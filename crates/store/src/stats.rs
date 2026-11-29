@@ -2,7 +2,7 @@
 //! on the account, and the public profile built from them with the account's
 //! other totals.
 
-use crate::account::name_key;
+use crate::account::{name_key, role_from_columns, AccountRole};
 use crate::library::{LISTED, SCORE};
 use crate::{Error, Result, Store};
 use rusqlite::{OptionalExtension, params};
@@ -41,6 +41,8 @@ pub struct ProfileMap {
 pub struct Profile {
     pub id: i64,
     pub name: String,
+    /// Optional admin-assigned role badge.
+    pub role: Option<AccountRole>,
     /// Unix seconds when the account was made.
     pub joined: i64,
     /// Experience total.
@@ -75,22 +77,23 @@ impl Store {
         let db = self.db();
         let found = db
             .query_row(
-                "SELECT id, name, created, xp, games, wins, rounds_won, kills, deaths, play_seconds \
+                "SELECT id, name, role, role_color, created, xp, games, wins, rounds_won, kills, deaths, play_seconds \
                  FROM accounts WHERE name_key = ?1",
                 params![name_key(name)],
                 |r| {
                     Ok(Profile {
                         id: r.get(0)?,
                         name: r.get(1)?,
-                        joined: r.get(2)?,
-                        xp: r.get::<_, i64>(3)? as u64,
+                        role: role_from_columns(r.get(2)?, r.get(3)?),
+                        joined: r.get(4)?,
+                        xp: r.get::<_, i64>(5)? as u64,
                         stats: MatchStats {
-                            games: r.get(4)?,
-                            wins: r.get(5)?,
-                            rounds_won: r.get(6)?,
-                            kills: r.get(7)?,
-                            deaths: r.get(8)?,
-                            play_seconds: r.get(9)?,
+                            games: r.get(6)?,
+                            wins: r.get(7)?,
+                            rounds_won: r.get(8)?,
+                            kills: r.get(9)?,
+                            deaths: r.get(10)?,
+                            play_seconds: r.get(11)?,
                         },
                         friends: 0,
                         published: 0,
@@ -195,5 +198,13 @@ mod tests {
         let bo_profile = s.profile("bo").unwrap().unwrap();
         assert_eq!(bo_profile.records, 0);
         assert_eq!(bo_profile.friends, 1);
+        assert_eq!(bo_profile.role, None);
+
+        // Assigned roles appear on the public profile and vanish when cleared.
+        s.admin_set_role(bo, "Champion", Some("#38bdf8")).unwrap();
+        let bo_with_role = s.profile("bo").unwrap().unwrap();
+        assert_eq!(bo_with_role.role, Some(AccountRole { label: "Champion".into(), color: Some("#38bdf8".into()) }));
+        s.admin_set_role(bo, "", None).unwrap();
+        assert_eq!(s.profile("bo").unwrap().unwrap().role, None);
     }
 }

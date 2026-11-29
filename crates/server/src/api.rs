@@ -703,6 +703,8 @@ async fn library_favourite(
 #[derive(Serialize)]
 struct PlayerJson {
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<neobox_store::AccountRole>,
     level: u32,
     xp: u64,
     joined: String,
@@ -719,6 +721,7 @@ impl PlayerJson {
     fn new(p: Profile, color: Option<u32>) -> PlayerJson {
         PlayerJson {
             name: p.name,
+            role: p.role,
             level: level_of(p.xp),
             xp: p.xp,
             joined: iso_time(p.joined),

@@ -20,7 +20,7 @@ mod session;
 mod stats;
 mod xp;
 
-pub use account::{Account, AccountSummary, MAX_PREFS_BYTES};
+pub use account::{Account, AccountRole, AccountSummary, MAX_PREFS_BYTES, MAX_ROLE_CHARS};
 pub use clips::{ClipSummary, MAX_CLIPS, MAX_CLIP_BYTES};
 pub use feedback::{Feedback, FeedbackKind, FeedbackStatus, NewFeedback, MAX_CONTEXT_CHARS, MAX_FEEDBACK_CHARS};
 pub use friends::{Friend, FriendState, MAX_FRIENDS, MAX_INCOMING_REQUESTS, MAX_OUTGOING_REQUESTS};
@@ -298,6 +298,10 @@ CREATE INDEX ip_bans_ip ON ip_bans (ip, until);
 -- the reason a map was rejected, which its author sees.
 ALTER TABLE reports ADD COLUMN category TEXT NOT NULL DEFAULT 'other';
 ALTER TABLE maps ADD COLUMN reject_reason TEXT NOT NULL DEFAULT '';
+"#, r#"
+-- Optional admin-assigned role badge shown on a player's public profile.
+ALTER TABLE accounts ADD COLUMN role TEXT NOT NULL DEFAULT '';
+ALTER TABLE accounts ADD COLUMN role_color TEXT NOT NULL DEFAULT '';
 "#];
 
 /// High-level database counts for the admin insights dashboard.

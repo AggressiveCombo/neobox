@@ -10,8 +10,29 @@ use std::sync::LazyLock;
 
 /// Largest saved preferences document, in bytes.
 pub const MAX_PREFS_BYTES: usize = 16 * 1024;
+/// Longest custom profile role label, in Unicode scalar values.
+pub const MAX_ROLE_CHARS: usize = 24;
 const PASSWORD_MIN_CHARS: usize = 8;
 const PASSWORD_MAX_CHARS: usize = 128;
+
+/// Optional admin-assigned role badge shown on a player's public profile.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AccountRole {
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+pub(crate) fn role_from_columns(label: String, color: String) -> Option<AccountRole> {
+    if label.is_empty() {
+        None
+    } else {
+        Some(AccountRole {
+            label,
+            color: if color.is_empty() { None } else { Some(color) },
+        })
+    }
+}
 
 /// A registered account. `name` is the player name as registered.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +50,9 @@ pub struct AccountSummary {
     pub xp: u64,
     /// Unix seconds.
     pub created: i64,
+    /// Optional admin-assigned profile role badge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<AccountRole>,
 }
 
 /// Reads `id, name` (in that order).
@@ -194,6 +218,41 @@ impl Store {
         if n == 0 { Err(Error::NotFound) } else { Ok(()) }
     }
 
+    /// Set or clear an account's profile role badge. Admin action only.
+    /// Passing an empty/whitespace-only label clears the role and its colour.
+    pub fn admin_set_role(&self, id: i64, label: &str, color: Option<&str>) -> Result<Option<AccountRole>> {
+        let label = label.trim();
+        let (stored_label, stored_color) = if label.is_empty() {
+            (String::new(), String::new())
+        } else {
+            if label.chars().count() > MAX_ROLE_CHARS {
+                return Err(Error::Invalid("Roles are at most 24 characters"));
+            }
+            if label.chars().any(char::is_control) {
+                return Err(Error::Invalid("Roles cannot contain control characters"));
+            }
+            let c = match color.map(str::trim).filter(|s| !s.is_empty()) {
+                None => String::new(),
+                Some(raw) => {
+                    let b = raw.as_bytes();
+                    if b.len() != 7 || b[0] != b'#' || !b[1..].iter().all(u8::is_ascii_hexdigit) {
+                        return Err(Error::Invalid("Role colour must be a hex colour like #5cc8ff"));
+                    }
+                    raw.to_ascii_lowercase()
+                }
+            };
+            (label.to_owned(), c)
+        };
+        let n = self.db().execute(
+            "UPDATE accounts SET role = ?1, role_color = ?2 WHERE id = ?3",
+            params![stored_label, stored_color, id],
+        )?;
+        if n == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(role_from_columns(stored_label, stored_color))
+    }
+
     fn password_hash_of(&self, id: i64) -> Result<String> {
         self.db()
             .query_row("SELECT password_hash FROM accounts WHERE id = ?1", [id], |r| r.get::<_, String>(0))
@@ -224,7 +283,7 @@ impl Store {
         let escaped = escaped.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let db = self.db();
         let mut stmt = db.prepare(
-            "SELECT id, name, xp, created FROM accounts WHERE name_key LIKE ?1 ESCAPE '\\' \
+            "SELECT id, name, xp, created, role, role_color FROM accounts WHERE name_key LIKE ?1 ESCAPE '\\' \
              ORDER BY created DESC, id DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![format!("%{escaped}%"), limit as i64], |r| {
@@ -233,6 +292,7 @@ impl Store {
                 name: r.get(1)?,
                 xp: r.get::<_, i64>(2)?.max(0) as u64,
                 created: r.get(3)?,
+                role: role_from_columns(r.get(4)?, r.get(5)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -510,5 +570,31 @@ mod tests {
         assert_eq!(names("_"), vec!["Ada_1"]);
         assert_eq!(names("%"), Vec::<String>::new());
         assert_eq!(names(""), vec!["Bob", "adam", "Ada_1"]);
+    }
+
+    #[test]
+    fn admin_role_validates_sets_and_clears() {
+        let s = store();
+        let id = raw_account(&s, "Ada");
+        assert_eq!(s.find_accounts("ada", 5).unwrap()[0].role, None);
+
+        let set = s.admin_set_role(id, "  Mapper  ", Some("#5CC8FF")).unwrap();
+        assert_eq!(set, Some(AccountRole { label: "Mapper".into(), color: Some("#5cc8ff".into()) }));
+        assert_eq!(s.find_accounts("ada", 5).unwrap()[0].role, set);
+
+        // default colour when omitted
+        let plain = s.admin_set_role(id, "Staff", None).unwrap();
+        assert_eq!(plain, Some(AccountRole { label: "Staff".into(), color: None }));
+
+        // invalid colour or label rejected
+        assert!(matches!(s.admin_set_role(id, "Staff", Some("blue")), Err(Error::Invalid(_))));
+        assert!(matches!(s.admin_set_role(id, "Staff", Some("#12345g")), Err(Error::Invalid(_))));
+        assert!(matches!(s.admin_set_role(id, &"x".repeat(MAX_ROLE_CHARS + 1), None), Err(Error::Invalid(_))));
+        assert!(matches!(s.admin_set_role(id, "bad\nline", None), Err(Error::Invalid(_))));
+        assert_eq!(s.admin_set_role(id + 99, "Staff", None), Err(Error::NotFound));
+
+        // empty label clears both label and colour
+        assert_eq!(s.admin_set_role(id, "   ", Some("#5cc8ff")).unwrap(), None);
+        assert_eq!(s.find_accounts("ada", 5).unwrap()[0].role, None);
     }
 }

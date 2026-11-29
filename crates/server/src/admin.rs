@@ -57,6 +57,7 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/admin/api/accounts/{id}/suspend", post(account_suspend))
         .route("/admin/api/accounts/{id}/unsuspend", post(account_unsuspend))
         .route("/admin/api/accounts/{id}/rename", post(account_rename))
+        .route("/admin/api/accounts/{id}/role", post(account_role))
         .route("/admin/api/accounts/{id}/delete", post(account_delete))
         .route("/admin/api/ip-bans", post(ip_ban))
         .route("/admin/api/ip-bans/lift", post(ip_ban_lift))
@@ -799,6 +800,22 @@ async fn account_rename(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id
     }
     let b: RenameBody = parse_body(&body)?;
     db(&hub, move |s| s.admin_rename_account(id, &b.name)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(Deserialize)]
+struct RoleSetBody {
+    role: String,
+    color: Option<String>,
+}
+
+/// Set or clear an account's public profile role badge.
+async fn account_role(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
+    if !authorized(&hub, &headers) {
+        return Ok(StatusCode::UNAUTHORIZED.into_response());
+    }
+    let b: RoleSetBody = parse_body(&body)?;
+    db(&hub, move |s| s.admin_set_role(id, &b.role, b.color.as_deref())).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

@@ -1088,9 +1088,16 @@ async function loadAccounts() {
     tb.innerHTML = "";
     for (const a of accounts) {
       const tr = document.createElement("tr");
-      tr.innerHTML = `<td><b>${esc(a.name)}</b></td><td class="num">${a.xp}</td><td>${esc(fmtShortDate(a.created))}</td><td></td>`;
+      let roleHtml = `<span class="muted">—</span>`;
+      if (a.role && a.role.label) {
+        const bg = a.role.color && /^#[0-9a-f]{6}$/i.test(a.role.color) ? a.role.color : "";
+        const style = bg ? ` style="background:${bg};color:${roleInk(bg)}"` : "";
+        roleHtml = `<span class="pill"${style}>${esc(a.role.label)}</span>`;
+      }
+      tr.innerHTML = `<td><b>${esc(a.name)}</b></td><td>${roleHtml}</td><td class="num">${a.xp}</td><td>${esc(fmtShortDate(a.created))}</td><td></td>`;
       const actions = tr.lastChild;
       const mk = (label, fn, cls) => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; actions.appendChild(b); };
+      mk("Set role", () => setRole(a));
       mk("Set password", () => setPassword(a));
       mk("Rename", () => renameAccount(a));
       mk("Suspend", () => suspendAccount(a), "bad");
@@ -1099,6 +1106,29 @@ async function loadAccounts() {
     }
     $("#noacc").hidden = accounts.length > 0;
   } catch (_) {}
+}
+function roleInk(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const lin = (c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+  const lum = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return lum > 0.36 ? "#0a0a0a" : "#ffffff";
+}
+async function setRole(a) {
+  const curLabel = a.role ? a.role.label : "";
+  const curColor = a.role && a.role.color ? a.role.color : "";
+  const role = prompt("Role label for " + a.name + " (up to 24 chars; leave empty to clear):", curLabel);
+  if (role === null) return;
+  let color = null;
+  if (role.trim() !== "") {
+    const raw = prompt("Role hex colour for " + a.name + " (e.g. #5cc8ff; leave empty for default):", curColor);
+    if (raw === null) return;
+    if (raw.trim() !== "") color = raw.trim();
+  }
+  const r = await api("/admin/api/accounts/" + a.id + "/role", { role, color });
+  $("#accmsg").textContent = r.ok
+    ? (role.trim() ? "Role of " + a.name + " set to " + role.trim() + "." : "Cleared role of " + a.name + ".")
+    : "Could not set the role of " + a.name + ": " + (await errorText(r)) + ".";
+  loadAccounts();
 }
 async function setPassword(a) {
   const password = prompt("New password for " + a.name + ". Its sessions are signed out.");
