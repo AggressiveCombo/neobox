@@ -222,9 +222,16 @@ export interface PlayerMap {
   score: number;
 }
 
+/** Optional admin-assigned role badge shown on a player's public profile. */
+export interface PlayerRole {
+  label: string;
+  color?: string;
+}
+
 /** A signed-in player's public profile. `joined` is an ISO time. */
 export interface PlayerProfile {
   name: string;
+  role?: PlayerRole | null;
   level: number;
   xp: number;
   joined: string;

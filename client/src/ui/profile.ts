@@ -4,7 +4,7 @@
 // error states.
 
 import "./profile.css";
-import { ApiError, errorText, getPlayer, type PlayerMap, type PlayerProfile } from "../account";
+import { ApiError, errorText, getPlayer, type PlayerMap, type PlayerProfile, type PlayerRole } from "../account";
 import type { AppCtx } from "../ctx";
 import { xpForLevel } from "../levels";
 import { reducedMotion } from "./a11y";
@@ -90,7 +90,7 @@ function card(p: PlayerProfile): HTMLElement {
       h(
         "div",
         { class: "profile-id" },
-        h("p", { class: "profile-name" }, p.name),
+        h("div", { class: "profile-name-row" }, h("p", { class: "profile-name" }, p.name), p.role ? roleBadge(p.role) : null),
         h("div", { class: "profile-level" }, h("span", {}, `Level ${p.level}`), h("span", { class: "num" }, `${p.xp.toLocaleString()} xp`)),
         meter,
         h("p", { class: "profile-xp" }, `${(to - p.xp).toLocaleString()} xp to level ${p.level + 1}`),
@@ -116,6 +116,28 @@ function card(p: PlayerProfile): HTMLElement {
     ),
     mapsSection(p),
   );
+}
+
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
+/** Pick dark or light ink for a custom role fill using WCAG relative luminance. */
+export function roleInk(hex: string): "#0a0a0a" | "#ffffff" {
+  const n = Number.parseInt(hex.slice(1), 16);
+  const lin = (c: number): number => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = 0.2126 * lin((n >> 16) & 0xff) + 0.7152 * lin((n >> 8) & 0xff) + 0.0722 * lin(n & 0xff);
+  return lum > 0.36 ? "#0a0a0a" : "#ffffff";
+}
+
+function roleBadge(role: PlayerRole): HTMLElement {
+  const el = h("span", { class: "profile-role", title: `Role: ${role.label}` }, role.label);
+  if (role.color && HEX_COLOR_RE.test(role.color)) {
+    el.style.setProperty("--role-bg", role.color);
+    el.style.setProperty("--role-ink", roleInk(role.color));
+  }
+  return el;
 }
 
 function mapsSection(p: PlayerProfile): HTMLElement {

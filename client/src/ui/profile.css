@@ -37,12 +37,33 @@ dialog.modal.profile-dialog .modal-body {
   min-width: 0;
 }
 
+.profile-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
 .profile-name {
   margin: 0;
   font-size: 1.375rem;
   font-weight: 600;
   line-height: 1.2;
   overflow-wrap: anywhere;
+}
+
+.profile-role {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  background: var(--role-bg, var(--accent));
+  color: var(--role-ink, var(--accent-ink));
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  white-space: nowrap;
 }
 
 .profile-level {
