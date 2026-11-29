@@ -20,6 +20,12 @@ interface NewsEntry {
  */
 const NEWS: NewsEntry[] = [
   {
+    date: "2026-11-29",
+    items: [
+      "Chat: the limit on repeating a message also catches small changes such as extra letters, punctuation or one swapped character (mango, mangoo, mango1), so a line can't be spammed by tweaking it (thanks for the report, whaleice).",
+    ],
+  },
+  {
     date: "2026-11-28",
     items: [
       "Hitbox.io map search: browse Hot, Top rated, Newest and Picks or search by map name and author, then click any map to import it straight into your room, the map editor or Practice. Also available under the Hitbox.io tab in the Library.",
