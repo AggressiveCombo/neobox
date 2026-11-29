@@ -1,4 +1,12 @@
 "use strict";
+// Match the theme the player chose in the game (same origin); "system" leaves it to prefers-color-scheme.
+try {
+  const theme = JSON.parse(localStorage.getItem("neobox.prefs") || "null")?.theme;
+  if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+} catch {
+  // storage unavailable or malformed: follow the system theme
+}
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const $ = (s) => document.querySelector(s);
 let selected = null;
 let autoSelectedOnce = false;
@@ -352,7 +360,7 @@ function drawSpark(id, series, fmtVal) {
   let maxV = 1;
   for (const s of series) for (const v of s.data) if (v > maxV) maxV = v;
   // Subtle baseline & mid gridlines
-  ctx.strokeStyle = "rgba(10,10,10,.09)";
+  ctx.strokeStyle = cssVar("--grid");
   ctx.lineWidth = Math.max(1, dpr);
   for (const frac of [0.25, 0.5, 0.75, 1]) {
     const y = Math.round((H - 4 * dpr) * frac) + 2 * dpr;
@@ -376,12 +384,14 @@ function drawSpark(id, series, fmtVal) {
       const x0 = ((HISTORY_MAX - arr.length) / (HISTORY_MAX - 1)) * W;
       ctx.lineTo(x0, H - padY);
       ctx.closePath();
-      ctx.fillStyle = s.fill;
+      ctx.globalAlpha = 0.12;
+      ctx.fillStyle = s.color;
       ctx.fill();
+      ctx.globalAlpha = 1;
     }
   }
   if (fmtVal) {
-    ctx.fillStyle = "rgba(92,92,92,.85)";
+    ctx.fillStyle = cssVar("--muted");
     ctx.font = `${10 * dpr}px "Hanken Grotesk", system-ui, sans-serif`;
     ctx.textAlign = "right";
     ctx.textBaseline = "top";
@@ -468,17 +478,18 @@ function renderInsights(st) {
   $("#chart-bw-lbl").textContent = `in ${fmtBytes(s.bytes_in_per_s)} · out ${fmtBytes(s.bytes_out_per_s)}`;
   $("#chart-step-lbl").textContent = `avg ${Math.round(avgStep)} µs · max ${Math.round(maxStep)} µs`;
 
+  const accent = cssVar("--accent-text"), muted = cssVar("--muted"), good = cssVar("--good"), bad = cssVar("--bad");
   drawSpark("#chart-pop", [
-    { data: hist.rooms, color: "#777777" },
-    { data: hist.players, color: "#006fe0", fill: "rgba(0,111,224,.12)" },
+    { data: hist.rooms, color: muted },
+    { data: hist.players, color: accent, fill: true },
   ], (v) => Math.round(v));
   drawSpark("#chart-bw", [
-    { data: hist.bwIn, color: "#006fe0" },
-    { data: hist.bwOut, color: "#18794e", fill: "rgba(24,121,78,.12)" },
+    { data: hist.bwIn, color: accent },
+    { data: hist.bwOut, color: good, fill: true },
   ], fmtBytes);
   drawSpark("#chart-step", [
-    { data: hist.stepAvg, color: "#006fe0" },
-    { data: hist.stepMax, color: "#b3261e", fill: "rgba(179,38,30,.1)" },
+    { data: hist.stepAvg, color: accent },
+    { data: hist.stepMax, color: bad, fill: true },
   ], (v) => Math.round(v) + "µs");
 }
 
