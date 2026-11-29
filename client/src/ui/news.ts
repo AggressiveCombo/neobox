@@ -24,6 +24,7 @@ const NEWS: NewsEntry[] = [
     items: [
       "Hitbox.io map search: browse Hot, Top rated, Newest and Picks or search by map name and author, then click any map to import it straight into your room, the map editor or Practice. Also available under the Hitbox.io tab in the Library.",
       "Lobby: removed the Fastest Times button from the room's map panel (Fastest Times stay on each map in the Library).",
+      "Server status page at /status (also linked from About) and a proper 404 page for unknown addresses.",
     ],
   },
   {
