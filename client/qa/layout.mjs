@@ -50,6 +50,19 @@ const TOL = 0.5; // px: below this a sub-pixel difference is not a move
 const CHAT_BURST = 3;
 const CHAT_REFILL_MS = 3100;
 const MESSAGES = 10; // enough to overflow the chat log on both lobbies
+// Ten different two-line messages: the server refuses a third near-repeat of a line within 30 s (moderation.rs).
+const CHAT_LINES = [
+  "Layout check: the first message is long enough to wrap onto a second line in the log.",
+  "Anyone up for a round of Lives on the new arena once the others have joined us here?",
+  "Remember that the red team spawns on the left side and the blue team on the right one.",
+  "I think the jump pads near the middle platform launch you a little too far to the side.",
+  "Quick question about the map editor: can I copy a shape and paste it on another layer?",
+  "Good game everyone, that last round was close and the comeback at the end was great!",
+  "My connection dropped for a second there, sorry about leaving the match so suddenly.",
+  "Shall we switch to Team rounds next time and play with five lives for every player?",
+  "Thanks for the invite link, the name prompt before joining works nicely on my phone.",
+  "Last message of the layout check: the log should scroll and the lobby must hold still.",
+];
 const MESSAGE_WAIT_MS = 8000;
 const SETTLE_MS = 400;
 const SCROLL_HEIGHT = 1200; // the main menu fits here with no scrollbar; every screen opened from it scrolls
@@ -139,7 +152,7 @@ async function chatCase(s, base, { phone, width, height }) {
   try {
     for (; sent < MESSAGES; sent++) {
       if (sent >= CHAT_BURST) await sleep(CHAT_REFILL_MS);
-      await chat.fill(`layout check message ${sent} with enough words to wrap onto a second line in the log`);
+      await chat.fill(CHAT_LINES[sent % CHAT_LINES.length]);
       await chat.press("Enter");
       await page.waitForFunction((n) => document.querySelectorAll("div.room-chat-log .room-chat-line").length >= n, start + sent + 1, { timeout: MESSAGE_WAIT_MS });
     }

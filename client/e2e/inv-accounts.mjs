@@ -789,6 +789,12 @@ async function platform(s) {
   check((await dark.page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === "rgb(10, 10, 10)", "dark body background is not rgb(10,10,10)");
   await navTo(dark.page, "Settings");
   check((await dark.page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)) === true, "dark not matched");
+  // The admin and status pages, which the server renders itself, follow the dark scheme as well.
+  for (const path of ["/admin", "/status"]) {
+    await dark.page.goto(`${s.base}${path}`);
+    const bg = await dark.page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    check(bg === "rgb(10, 10, 10)", `${path} body background in the dark scheme is ${bg}, expected rgb(10, 10, 10)`);
+  }
 
   const motion = await s.open("motion");
   await motion.page.emulateMedia({ reducedMotion: "reduce" });
@@ -830,7 +836,7 @@ async function platform(s) {
   const setSmall = await targets();
   check(setSmall.length === 0, `settings controls under 44px on a coarse pointer: ${JSON.stringify(setSmall.slice(0, 6))}`);
   await expectNoOverflow(phone.page, "phone settings");
-  return "dark, reduced motion, touch capable, coarse targets";
+  return "dark (game, admin, status), reduced motion, touch capable, coarse targets";
 }
 
 async function platformMatrix(s) {
