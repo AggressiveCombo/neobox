@@ -82,8 +82,11 @@ fn shell_request(uri: &Uri) -> Option<Option<String>> {
     Some(named.filter(|code| is_code(code)))
 }
 
-fn is_code(s: &str) -> bool {
-    s.len() == 6 && s.bytes().all(|b| ROOM_CODE_CHARS.contains(&b))
+/// Top-level 6-letter routes that happen to use only `ROOM_CODE_CHARS` and must not be treated as room invites.
+const RESERVED_CODES: &[&str] = &["STATUS"];
+
+pub(crate) fn is_code(s: &str) -> bool {
+    s.len() == 6 && !RESERVED_CODES.contains(&s) && s.bytes().all(|b| ROOM_CODE_CHARS.contains(&b))
 }
 
 /// The room with `code`, on this server or on a game node.
@@ -170,6 +173,7 @@ mod tests {
         assert_eq!(shell_request(&uri("/?room=")), Some(None));
         assert_eq!(shell_request(&uri("/ws")), None);
         assert_eq!(shell_request(&uri("/api/maps")), None);
+        assert_eq!(shell_request(&uri("/status")), None);
         assert_eq!(shell_request(&uri("/og.png")), None);
         assert_eq!(shell_request(&uri("/ABCDEFG")), None);
         assert_eq!(shell_request(&uri("/ABC0EF")), None);

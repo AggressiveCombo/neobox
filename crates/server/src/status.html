@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server status · neobox</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<style>
+  @font-face {
+    font-family: "Hanken Grotesk";
+    font-style: normal;
+    font-weight: 300 800;
+    font-display: swap;
+    src: url("/fonts/hanken-grotesk-latin.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+      U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+
+  @font-face {
+    font-family: "Hanken Grotesk";
+    font-style: normal;
+    font-weight: 300 800;
+    font-display: swap;
+    src: url("/fonts/hanken-grotesk-latin-ext.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+      U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  }
+
+  @font-face {
+    font-family: "OpenDyslexic";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    size-adjust: 89%;
+    src: url("/fonts/opendyslexic-regular.woff2") format("woff2");
+  }
+
+  @font-face {
+    font-family: "OpenDyslexic";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    size-adjust: 89%;
+    src: url("/fonts/opendyslexic-bold.woff2") format("woff2");
+  }
+
+  :root {
+    color-scheme: light;
+    --ground: #f7f7f7;
+    --surface: #ebebeb;
+    --surface-2: #e0e0e0;
+    --surface-3: #d4d4d4;
+    --ink: #0a0a0a;
+    --muted: #5c5c5c;
+    --line: rgb(10 10 10 / 0.14);
+    --line-strong: rgb(10 10 10 / 0.34);
+    --accent: #006fe0;
+    --accent-hover: #005fc4;
+    --accent-ink: #ffffff;
+    --danger: #ae251d;
+    --good: #196839;
+    --warn: #8c5a00;
+    --font: "Hanken Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --step-small: 0.875rem;
+    --step-body: 1rem;
+    --step-lead: clamp(1.1875rem, 1.05rem + 0.5vw, 1.5rem);
+    --step-head: clamp(1.75rem, 1.2rem + 2.2vw, 2.75rem);
+    --margin: clamp(16px, 3vw, 40px);
+    --page-column: 1200px;
+    --control: 44px;
+    --ease: cubic-bezier(0.2, 0, 0, 1);
+    --fast: 140ms;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --ground: #0a0a0a;
+      --surface: #161616;
+      --surface-2: #202020;
+      --surface-3: #2b2b2b;
+      --ink: #f2f2f2;
+      --muted: #a6a6a6;
+      --line: rgb(242 242 242 / 0.14);
+      --line-strong: rgb(242 242 242 / 0.34);
+      --danger: #ff7a6e;
+      --good: #5fd08c;
+      --warn: #f0b840;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --ground: #0a0a0a;
+    --surface: #161616;
+    --surface-2: #202020;
+    --surface-3: #2b2b2b;
+    --ink: #f2f2f2;
+    --muted: #a6a6a6;
+    --line: rgb(242 242 242 / 0.14);
+    --line-strong: rgb(242 242 242 / 0.34);
+    --danger: #ff7a6e;
+    --good: #5fd08c;
+    --warn: #f0b840;
+  }
+
+  :root[data-font="readable"] {
+    --font: "OpenDyslexic", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --read-leading: 1.6;
+  }
+
+  :root[data-font="readable"] body {
+    letter-spacing: 0.05em;
+    word-spacing: 0.1em;
+    line-height: var(--read-leading);
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html {
+    font-size: calc(100% * var(--text-scale, 1));
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: var(--step-body);
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  p,
+  ul {
+    margin: 0;
+  }
+
+  h1,
+  h2 {
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    text-wrap: balance;
+  }
+
+  h1 {
+    font-size: var(--step-head);
+    letter-spacing: -0.035em;
+  }
+
+  h2 {
+    font-size: var(--step-lead);
+  }
+
+  a {
+    color: inherit;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+
+  a:hover {
+    text-decoration-thickness: 2px;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+  }
+
+  .page {
+    width: 100%;
+    min-height: 100vh;
+    padding: 0 var(--margin) calc(32px + env(safe-area-inset-bottom));
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .page-head {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 64px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+    padding-bottom: 8px;
+    padding-inline: max(0px, calc((100% - var(--page-column)) / 2));
+    background: var(--ground);
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
+    text-decoration: none;
+    color: var(--ink);
+  }
+
+  .mark {
+    display: block;
+    width: 32px;
+    height: 32px;
+    flex: none;
+  }
+
+  .page-head h1 {
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+
+  .page-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .page-inner {
+    width: 100%;
+    max-width: var(--page-column);
+    margin-inline: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    flex: 1;
+  }
+
+  button,
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: var(--control);
+    padding: 0 18px;
+    border: 0;
+    border-radius: 0;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    font-weight: 500;
+    line-height: var(--read-leading, 1.15);
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: manipulation;
+    transition-property: background-color, color, transform, opacity;
+    transition-duration: var(--fast);
+    transition-timing-function: var(--ease);
+  }
+
+  button:hover:not(:disabled),
+  .button:hover {
+    background: var(--surface-2);
+  }
+
+  button:active:not(:disabled),
+  .button:active {
+    transform: scale(0.96);
+  }
+
+  button.primary,
+  .button.primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  button.primary:hover:not(:disabled),
+  .button.primary:hover {
+    background: var(--accent-hover);
+  }
+
+  button.quiet,
+  .button.quiet {
+    background: transparent;
+  }
+
+  button.quiet:hover:not(:disabled),
+  .button.quiet:hover {
+    background: var(--surface);
+  }
+
+  svg.icon {
+    flex: none;
+    display: inline-block;
+  }
+
+  .banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 24px;
+    padding: 20px 24px;
+    background: var(--surface);
+    border-left: 4px solid var(--muted);
+  }
+
+  .banner.is-ok {
+    border-left-color: var(--good);
+  }
+
+  .banner.is-warn {
+    border-left-color: var(--warn);
+  }
+
+  .banner.is-bad {
+    border-left-color: var(--danger);
+  }
+
+  .banner-state {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: var(--step-lead);
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+  }
+
+  .dot {
+    width: 10px;
+    height: 10px;
+    background: var(--muted);
+    flex: none;
+  }
+
+  .is-ok .dot {
+    background: var(--good);
+  }
+
+  .is-warn .dot {
+    background: var(--warn);
+  }
+
+  .is-bad .dot {
+    background: var(--danger);
+  }
+
+  .banner-meta {
+    color: var(--muted);
+    font-size: var(--step-small);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .kpi {
+    padding: 20px 24px;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .kpi-label {
+    color: var(--muted);
+    font-size: var(--step-small);
+  }
+
+  .kpi-val {
+    font-size: var(--step-head);
+    font-weight: 500;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.05;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 24px;
+    background: var(--surface);
+  }
+
+  .rows {
+    list-style: none;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .row:first-child {
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  .row:last-child {
+    padding-bottom: 0;
+  }
+
+  .row-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .row-name {
+    font-weight: 500;
+  }
+
+  .row-detail {
+    color: var(--muted);
+    font-size: var(--step-small);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    background: var(--surface-2);
+    color: var(--ink);
+    font-size: var(--step-small);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .pill .dot {
+    width: 8px;
+    height: 8px;
+  }
+
+  .foot {
+    margin-top: auto;
+    padding-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px 16px;
+    color: var(--muted);
+    font-size: var(--step-small);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .foot a {
+    color: var(--ink);
+  }
+
+  @media (max-width: 860px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 600px) {
+    :root {
+      --control: 48px;
+    }
+
+    .page-head {
+      flex-wrap: wrap;
+    }
+
+    .page-actions {
+      width: 100%;
+    }
+
+    .page-actions > * {
+      flex: 1 1 auto;
+    }
+
+    .kpis {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .kpi,
+    .panel,
+    .banner {
+      padding: 16px;
+    }
+  }
+
+  @media (pointer: coarse) {
+    :root {
+      --control: 48px;
+    }
+  }
+
+  :root[data-motion="reduce"] *,
+  :root[data-motion="reduce"] *::before,
+  :root[data-motion="reduce"] *::after {
+    transition-duration: 0.001ms !important;
+  }
+</style>
+<script defer src="/status/status.js"></script>
+</head>
+<body>
+<main class="page">
+  <header class="page-head">
+    <a class="brand" href="/">
+      <img src="/logo.svg" alt="" class="mark" width="32" height="32">
+      <h1>Server status</h1>
+    </a>
+    <div class="page-actions">
+      <button type="button" id="refresh">
+        <svg class="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+        Refresh
+      </button>
+      <a class="button primary" href="/">
+        <svg class="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true" focusable="false"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+        Play neobox
+      </a>
+    </div>
+  </header>
+
+  <div class="page-inner">
+    <section id="banner" class="banner" role="status" aria-live="polite">
+      <div class="banner-state">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="headline">Checking server…</span>
+      </div>
+      <span id="meta" class="banner-meta"></span>
+    </section>
+
+    <section class="kpis" aria-label="Live metrics">
+      <div class="kpi"><span class="kpi-label">Players online</span><span id="k-online" class="kpi-val">—</span></div>
+      <div class="kpi"><span class="kpi-label">Active rooms</span><span id="k-rooms" class="kpi-val">—</span></div>
+      <div class="kpi"><span class="kpi-label">Live matches</span><span id="k-matches" class="kpi-val">—</span></div>
+      <div class="kpi"><span class="kpi-label">Uptime</span><span id="k-uptime" class="kpi-val">—</span></div>
+    </section>
+
+    <div class="grid">
+      <section class="panel" aria-label="Services">
+        <h2>Services</h2>
+        <ul id="services" class="rows">
+          <li class="row"><span class="row-name">Loading…</span></li>
+        </ul>
+      </section>
+
+      <section class="panel" aria-label="Game servers">
+        <h2>Game servers</h2>
+        <ul id="nodes" class="rows">
+          <li class="row"><span class="row-name">Loading…</span></li>
+        </ul>
+      </section>
+    </div>
+
+    <footer class="foot">
+      <span id="build">Build: —</span>
+      <span>Updates every 10 s · Contact <a href="mailto:neobox@aggressivecombo.com">neobox@aggressivecombo.com</a></span>
+    </footer>
+  </div>
+</main>
+</body>
+</html>

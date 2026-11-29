@@ -25,6 +25,7 @@ mod room;
 mod rotation;
 mod rtc;
 mod share;
+mod status;
 mod ticket;
 mod youtube;
 
@@ -72,20 +73,24 @@ const ASSET_EXTS: &[&str] = &[
     "mp3", "ogg", "wav", "mp4", "webm", "txt", "xml",
 ];
 
-/// Serves the app shell for an unknown page path. A path whose last segment ends in a known asset extension
-/// names an asset, so a missing one is a 404 rather than HTML handed to a script or stylesheet request.
+/// Serves the app shell for `/` and `/CODE` invite links; returns a real 404 for unknown paths.
+/// Missing asset extensions (`.js`, `.png`, etc.) get an empty 404 so failed module loads never receive HTML.
 async fn spa_fallback(uri: Uri, index: PathBuf) -> Response {
+    let trimmed = uri.path().trim_matches('/');
+    if trimmed.is_empty() || share::is_code(&trimmed.to_ascii_uppercase()) {
+        return match tokio::fs::read(&index).await {
+            Ok(bytes) => Html(bytes).into_response(),
+            Err(e) => {
+                tracing::error!(path = %index.display(), "cannot read app shell: {e}");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        };
+    }
     let last = uri.path().rsplit('/').next().unwrap_or_default();
     if last.rsplit_once('.').is_some_and(|(_, ext)| ASSET_EXTS.iter().any(|known| known.eq_ignore_ascii_case(ext))) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match tokio::fs::read(&index).await {
-        Ok(bytes) => Html(bytes).into_response(),
-        Err(e) => {
-            tracing::error!(path = %index.display(), "cannot read app shell: {e}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
+    (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")], Html(include_str!("not_found.html"))).into_response()
 }
 
 /// Unknown `/api` paths answer 404 JSON, never the web shell.
@@ -169,6 +174,7 @@ async fn main() {
             .route("/api/maps", get(map_list))
             .route("/healthz", get(|| async { "ok" }))
             .merge(admin::router())
+            .merge(status::router())
             .merge(api::router())
             .merge(clips::router())
             .merge(cluster::router())

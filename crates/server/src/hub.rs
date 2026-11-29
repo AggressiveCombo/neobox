@@ -375,7 +375,10 @@ impl Hub {
         loop {
             let mut r = rand::rng();
             let code: String = (0..6).map(|_| ROOM_CODE_CHARS[r.random_range(0..ROOM_CODE_CHARS.len())] as char).collect();
-            if !rooms.contains_key(&code) && !self.nodes.lock().unwrap().values().any(|n| n.rooms.iter().any(|r| r.code == code)) {
+            if crate::share::is_code(&code)
+                && !rooms.contains_key(&code)
+                && !self.nodes.lock().unwrap().values().any(|n| n.rooms.iter().any(|r| r.code == code))
+            {
                 return code;
             }
         }
