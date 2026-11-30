@@ -16,6 +16,8 @@ import {
   JOINT_KINDS,
   MAP,
   MOTOR_MODES,
+  MOTION_DYNAMIC,
+  MOTION_STATIC,
   type Obj,
   SETTINGS,
   SETTINGS_DEFAULTS,
@@ -35,7 +37,7 @@ import {
   shapeColor,
   withField,
 } from "./schema";
-import { type Ref, getList, isCircle, kindLabel, mergeBodies, patchEntity, patchShape, setShapeColor, setShapeOutline, shapeOutline } from "./model";
+import { type Ref, getList, isCircle, kindLabel, patchEntity, patchShape, setShapeColor, setShapeOutline, shapeOutline } from "./model";
 
 type Value = number | boolean | string;
 type Apply = (v: Value) => void;
@@ -55,6 +57,12 @@ interface Field {
   /** Stored in radians, shown in degrees. */
   deg?: boolean;
   options?: readonly Option[];
+  /** Note shown under the row while the value is 0. */
+  zeroHint?: string;
+  /** The sim ignores this field for the item (its value is kept): the row is disabled. */
+  inert?: (o: Obj) => boolean;
+  /** Title of an inert row. */
+  inertNote?: string;
 }
 
 /** A heading and the fields under it. */
@@ -91,6 +99,27 @@ const OBJECTIVE_TARGETS: Option[] = [
 /** Capture zones A to G, stored as 0 to 6. */
 const ZONES: Option[] = ["A", "B", "C", "D", "E", "F", "G"].map((label, value) => ({ value, label }));
 
+/** Turret bullet shapes, numbered as the sim numbers them. */
+const BULLET_SHAPES: Option[] = [
+  { value: 0, label: "Round" },
+  { value: 1, label: "Rocket" },
+  { value: 2, label: "Capsule" },
+];
+
+// Field.inert predicates: the sim ignores these fields for the item (see the inert notes).
+const motionOf = (o: Obj): number => num(o, BODY.motion, MOTION_STATIC);
+const jointKind = (o: Obj): number => num(o, JOINT.kind, 0);
+const isStatic = (o: Obj): boolean => motionOf(o) === MOTION_STATIC;
+const isNotDynamic = (o: Obj): boolean => motionOf(o) !== MOTION_DYNAMIC;
+const noSpring = (o: Obj): boolean => jointKind(o) !== 0;
+const noMotor = (o: Obj): boolean => jointKind(o) === 0;
+const noLatch = (o: Obj): boolean => jointKind(o) !== 2 || num(o, JOINT.motorMode, 0) !== 3;
+const NO_STATIC = "No effect on static bodies";
+const NO_STATIC_OR_KINEMATIC = "No effect on static or kinematic bodies";
+const NO_SPRING = "Only spring joints use this";
+const NO_MOTOR = "Only pivot and slider joints use this";
+const NO_LATCH = "Only slider joints in latch mode use this";
+
 const BODY_GROUPS: Group[] = [
   [
     "Position",
@@ -105,28 +134,28 @@ const BODY_GROUPS: Group[] = [
   [
     "Start motion",
     [
-      { key: BODY.velocityX, label: "Start velocity X", kind: "num", step: 0.5 },
-      { key: BODY.velocityY, label: "Start velocity Y", kind: "num", step: 0.5 },
-      { key: BODY.angularVelocity, label: "Start spin (rad/s)", kind: "num", step: 0.1 },
+      { key: BODY.velocityX, label: "Start velocity X", kind: "num", step: 0.5, inert: isStatic, inertNote: NO_STATIC },
+      { key: BODY.velocityY, label: "Start velocity Y", kind: "num", step: 0.5, inert: isStatic, inertNote: NO_STATIC },
+      { key: BODY.angularVelocity, label: "Start spin (rad/s)", kind: "num", step: 0.1, inert: isStatic, inertNote: NO_STATIC },
     ],
   ],
   [
     "Material",
     [
-      { key: BODY.density, label: "Density", kind: "num", step: 0.1, min: 0 },
+      { key: BODY.density, label: "Density", kind: "num", step: 0.1, min: 0, inert: isNotDynamic, inertNote: NO_STATIC_OR_KINEMATIC },
       { key: BODY.restitution, label: "Bounce", kind: "num", step: 0.05, min: 0 },
       { key: BODY.friction, label: "Friction", kind: "num", step: 0.05, min: 0 },
-      { key: BODY.linearDamping, label: "Linear damping", kind: "num", step: 0.05, min: 0 },
-      { key: BODY.angularDamping, label: "Angular damping", kind: "num", step: 0.05, min: 0 },
-      { key: BODY.fixedRotation, label: "Fixed rotation", kind: "bool" },
+      { key: BODY.linearDamping, label: "Linear damping", kind: "num", step: 0.05, min: 0, inert: isNotDynamic, inertNote: NO_STATIC_OR_KINEMATIC },
+      { key: BODY.angularDamping, label: "Angular damping", kind: "num", step: 0.05, min: 0, inert: isNotDynamic, inertNote: NO_STATIC_OR_KINEMATIC },
+      { key: BODY.fixedRotation, label: "Fixed rotation", kind: "bool", inert: isNotDynamic, inertNote: NO_STATIC_OR_KINEMATIC },
     ],
   ],
   [
     "Forces",
     [
-      { key: BODY.forceX, label: "Force X", kind: "num", step: 0.5 },
-      { key: BODY.forceY, label: "Force Y", kind: "num", step: 0.5 },
-      { key: BODY.torque, label: "Torque", kind: "num", step: 0.5 },
+      { key: BODY.forceX, label: "Force X", kind: "num", step: 0.5, inert: isNotDynamic, inertNote: NO_STATIC_OR_KINEMATIC },
+      { key: BODY.forceY, label: "Force Y", kind: "num", step: 0.5, inert: isNotDynamic, inertNote: NO_STATIC_OR_KINEMATIC },
+      { key: BODY.torque, label: "Torque", kind: "num", step: 0.5, inert: isNotDynamic, inertNote: NO_STATIC_OR_KINEMATIC },
       { key: BODY.dynamicThreshold, label: "Dynamic threshold", kind: "num", step: 0.1, min: 0 },
       { key: BODY.removalThreshold, label: "Removal threshold", kind: "num", step: 0.1, min: 0 },
     ],
@@ -148,7 +177,7 @@ const BODY_GROUPS: Group[] = [
       { key: BODY.damage, label: "Damage", kind: "num", step: 1, min: 0 },
       { key: BODY.freezePlayers, label: "Freeze players", kind: "bool" },
       { key: BODY.noJump, label: "No jump", kind: "bool" },
-      { key: BODY.continuousCollision, label: "Bullet", kind: "bool" },
+      { key: BODY.continuousCollision, label: "Bullet", kind: "bool", inert: isNotDynamic, inertNote: NO_STATIC_OR_KINEMATIC },
       { key: BODY.abilityImmune, label: "Immune to abilities", kind: "bool" },
       { key: BODY.checkpoint, label: "Race checkpoint (0 = none, highest = finish)", kind: "num", step: 1, min: 0 },
       { key: BODY.raceObject, label: "Race object", kind: "bool" },
@@ -192,23 +221,23 @@ const JOINT_GROUPS: Group[] = [
     [
       { key: JOINT.kind, label: "Kind", kind: "select", options: JOINT_KINDS },
       { key: JOINT.collideConnected, label: "Bodies collide", kind: "bool" },
-      { key: JOINT.latched, label: "Latched", kind: "bool" },
+      { key: JOINT.latched, label: "Latched", kind: "bool", inert: noLatch, inertNote: NO_LATCH },
     ],
   ],
   [
     "Spring",
     [
-      { key: JOINT.frequency, label: "Frequency", kind: "num", step: 0.1, min: 0 },
-      { key: JOINT.damping, label: "Damping", kind: "num", step: 0.05, min: 0 },
-      { key: JOINT.length, label: "Length", kind: "num", step: 0.5, min: 0 },
+      { key: JOINT.frequency, label: "Frequency", kind: "num", step: 0.1, min: 0, inert: noSpring, inertNote: NO_SPRING },
+      { key: JOINT.damping, label: "Damping", kind: "num", step: 0.05, min: 0, inert: noSpring, inertNote: NO_SPRING },
+      { key: JOINT.length, label: "Length", kind: "num", step: 0.5, min: 0, inert: noSpring, inertNote: NO_SPRING },
     ],
   ],
   [
     "Motor",
     [
-      { key: JOINT.motorSpeed, label: "Motor speed", kind: "num", step: 0.5 },
-      { key: JOINT.maxMotor, label: "Max motor force", kind: "num", step: 1, min: 0 },
-      { key: JOINT.motorMode, label: "Motor mode", kind: "select", options: MOTOR_MODES },
+      { key: JOINT.motorSpeed, label: "Motor speed", kind: "num", step: 0.5, inert: noMotor, inertNote: NO_MOTOR },
+      { key: JOINT.maxMotor, label: "Max motor force", kind: "num", step: 1, min: 0, inert: noMotor, inertNote: NO_MOTOR },
+      { key: JOINT.motorMode, label: "Motor mode", kind: "select", options: MOTOR_MODES, inert: noMotor, inertNote: NO_MOTOR },
     ],
   ],
 ];
@@ -237,7 +266,7 @@ const TURRET_GROUPS: Group[] = [
   [
     "Bullet",
     [
-      { key: TURRET.bulletVx, label: "Bullet speed", kind: "num", step: 0.5, min: 0 },
+      { key: TURRET.bulletVx, label: "Bullet speed", kind: "num", step: 0.5, min: 0, zeroHint: "A speed of 0 fires bullets that do not move." },
       { key: TURRET.bulletSize, label: "Bullet size", kind: "num", step: 0.1, min: 0 },
       { key: TURRET.bulletDensity, label: "Bullet density", kind: "num", step: 0.1, min: 0 },
       { key: TURRET.bulletFriction, label: "Bullet friction", kind: "num", step: 0.05, min: 0 },
@@ -247,7 +276,7 @@ const TURRET_GROUPS: Group[] = [
       { key: TURRET.bulletTurnRate, label: "Bullet turn rate", kind: "num", step: 0.1 },
       { key: TURRET.bulletExplodeRadius, label: "Explosion radius", kind: "num", step: 0.5, min: 0 },
       { key: TURRET.bulletBounces, label: "Bullets bounce", kind: "bool" },
-      { key: TURRET.bulletShape, label: "Bullet shape", kind: "num", step: 1, min: 0 },
+      { key: TURRET.bulletShape, label: "Bullet shape", kind: "select", options: BULLET_SHAPES },
       { key: TURRET.bulletLinearDamping, label: "Bullet linear damping", kind: "num", step: 0.05, min: 0 },
     ],
   ],
@@ -293,11 +322,11 @@ const MAP_GROUPS: Group[] = [
         kind: "select",
         options: [
           { value: 0, label: "Off" },
-          { value: 0.5, label: "0.5" },
-          { value: 1, label: "1" },
-          { value: 2, label: "2" },
-          { value: 5, label: "5" },
-          { value: 10, label: "10" },
+          { value: 0.5, label: "0.5 units" },
+          { value: 1, label: "1 unit" },
+          { value: 2, label: "2 units" },
+          { value: 5, label: "5 units" },
+          { value: 10, label: "10 units" },
         ],
       },
       {
@@ -361,7 +390,7 @@ function readField(o: Obj, f: Field, defaults: Obj): Value {
     return typeof v === "string" ? v : d;
   }
   const v = num(o, f.key, typeof d === "number" ? d : 0);
-  return f.deg ? (v * 180) / Math.PI : v;
+  return f.deg ? wrapDeg((v * 180) / Math.PI) : v;
 }
 
 /** Stored form of an input value: degrees back to radians, floats rounded to shed float noise. */
@@ -371,61 +400,129 @@ function stored(f: Field, v: Value): Value {
   return Math.round(x * 1e6) / 1e6;
 }
 
-function fieldRow(f: Field, value: Value, apply: Apply, mixed = false): HTMLElement {
-  const labelText = mixed ? `${f.label} (mixed)` : f.label;
+/** Wraps degrees to [0, 360), rounded to shed float noise. */
+function wrapDeg(d: number): number {
+  const r = Math.round(d * 1e6) / 1e6;
+  return ((r % 360) + 360) % 360;
+}
+
+/** A typed number as it commits: angles wrap to [0, 360), other numbers clamp to the field's range. */
+function committed(f: Field, n: number): number {
+  if (f.deg) return wrapDeg(n);
+  let x = n;
+  if (f.min !== undefined) x = Math.max(f.min, x);
+  if (f.max !== undefined) x = Math.min(f.max, x);
+  return x;
+}
+
+/** A number as an input shows it, rounded to shed float noise. */
+function displayNumber(v: number): string {
+  return String(Math.round(v * 1e6) / 1e6);
+}
+
+function fieldRow(f: Field, value: Value, apply: Apply, mixed = false, inert = false): HTMLElement {
+  // A commit writes one value to every item it edits, so a mixed field agrees afterwards. The panel is not rebuilt while focus stays inside it, so the row settles itself.
+  let isMixed = mixed;
+  let shown = Number(value);
+  const name = h("span", f.kind === "bool" ? null : { class: "field-label" }, mixed ? `${f.label} (mixed)` : f.label);
+  const title = inert ? f.inertNote : undefined;
+  const settle = (): void => {
+    if (!isMixed) return;
+    isMixed = false;
+    name.textContent = f.label;
+  };
   if (f.kind === "bool") {
     const input = h("input", {
       type: "checkbox",
       role: "switch",
       checked: !mixed && value === true,
-      onchange: (e: Event) => apply((e.target as HTMLInputElement).checked),
+      disabled: inert,
+      onchange: (e: Event) => {
+        apply((e.target as HTMLInputElement).checked);
+        input.indeterminate = false;
+        settle();
+      },
     });
     if (mixed) input.indeterminate = true;
-    return h("label", { class: "check" }, input, h("span", null, labelText));
+    return h("label", { class: "check", title }, input, name);
   }
   if (f.kind === "select") {
     const sel = h(
       "select",
       {
+        "aria-label": f.label,
+        disabled: inert,
         onchange: (e: Event) => {
           const picked = (e.target as HTMLSelectElement).value;
           const opt = (f.options ?? []).find((o) => String(o.value) === picked);
-          if (opt) apply(opt.value);
+          if (!opt) return;
+          apply(opt.value);
+          settle();
         },
       },
       ...(mixed ? [h("option", { value: "__mixed__", disabled: true }, "Mixed…")] : []),
       ...(f.options ?? []).map((o) => h("option", { value: String(o.value) }, o.label)),
     );
     sel.value = mixed ? "__mixed__" : String(value);
-    return h("label", { class: "field" }, h("span", { class: "field-label" }, labelText), sel);
+    return h("label", { class: "field", title }, name, sel);
   }
   if (f.kind === "colour") {
     const input = h("input", {
       type: "color",
       value: colorHex(Number(value)),
+      disabled: inert,
       onchange: (e: Event) => apply(hexColor((e.target as HTMLInputElement).value)),
     });
-    return h("label", { class: "field" }, h("span", { class: "field-label" }, labelText), input);
+    return h("label", { class: "field", title }, name, input);
   }
   const input = h("input", {
     type: "number",
     step: f.step ?? "any",
     min: f.min,
     max: f.max,
-    value: mixed ? "" : String(Math.round(Number(value) * 1e6) / 1e6),
+    value: mixed ? "" : displayNumber(Number(value)),
     placeholder: mixed ? "Mixed" : undefined,
     inputmode: "decimal",
+    disabled: inert,
     onchange: (e: Event) => {
       const el = e.target as HTMLInputElement;
       const n = Number(el.value);
       if (el.value.trim() === "" || !Number.isFinite(n)) {
-        el.value = mixed ? "" : String(Math.round(Number(value) * 1e6) / 1e6);
+        el.value = isMixed ? "" : displayNumber(shown);
         return;
       }
-      apply(n);
+      const v = committed(f, n);
+      apply(v);
+      shown = v;
+      el.value = displayNumber(v);
+      settle();
     },
   });
-  return h("label", { class: "field" }, h("span", { class: "field-label" }, labelText), input);
+  return h("label", { class: "field", title }, name, input);
+}
+
+/** A field's row, with its note under it while the value is 0. */
+function fieldRows(f: Field, value: Value, apply: Apply, mixed = false, inert = false): HTMLElement[] {
+  if (f.zeroHint === undefined) return [fieldRow(f, value, apply, mixed, inert)];
+  const note = h("p", { class: "hint" }, f.zeroHint);
+  note.style.display = !mixed && value === 0 ? "" : "none";
+  const row = fieldRow(
+    f,
+    value,
+    (v) => {
+      apply(v);
+      note.style.display = v === 0 ? "" : "none";
+    },
+    mixed,
+    inert,
+  );
+  return [row, note];
+}
+
+/** Whether `f` has no effect on every item in `items`. */
+function inertAll(f: Field, items: readonly Obj[]): boolean {
+  const pred = f.inert;
+  return pred !== undefined && items.length > 0 && items.every((o) => pred(o));
 }
 
 /** Shared value across `items` for field `f`, plus whether the items disagree. */
@@ -444,9 +541,9 @@ function multiFieldGroups(gs: readonly Group[], items: readonly Obj[], defaults:
       "section",
       { class: "inspector-group" },
       h("h3", null, icon(GROUP_ICONS[title] ?? "pencil-ruler", 20), title),
-      ...fs.map((f) => {
+      ...fs.flatMap((f) => {
         const { value, mixed } = readMultiField(items, f, defaults);
-        return fieldRow(f, value, (v) => set(f, v), mixed);
+        return fieldRows(f, value, (v) => set(f, v), mixed, inertAll(f, items));
       }),
     ),
   );
@@ -478,6 +575,9 @@ const GROUP_ICONS: Record<string, IconName> = {
   Bullet: "send",
   Screen: "monitor",
   Physics: "gauge",
+  Spawn: "flag",
+  "Capture zone": "target",
+  Grapple: "anchor",
 };
 
 /** Field rows under their headings. `item` is read through `defaults`; `set` gets each change. */
@@ -487,9 +587,14 @@ function fieldGroups(gs: readonly Group[], item: Obj, defaults: Obj, set: (f: Fi
       "section",
       { class: "inspector-group" },
       h("h3", null, icon(GROUP_ICONS[title] ?? "pencil-ruler", 20), title),
-      ...fs.map((f) => fieldRow(f, readField(item, f, defaults), (v) => set(f, v))),
+      ...fs.flatMap((f) => fieldRows(f, readField(item, f, defaults), (v) => set(f, v), false, inertAll(f, [item]))),
     ),
   );
+}
+
+/** A group section: its heading, then the rows. */
+function section(title: string, rows: (Node | string | false | null | undefined)[]): HTMLElement {
+  return h("section", { class: "inspector-group" }, h("h3", null, icon(GROUP_ICONS[title] ?? "pencil-ruler", 20), title), ...rows);
 }
 
 /** A map edit: takes the current map and returns the next one. */
@@ -504,6 +609,8 @@ export interface InspectorOpts {
   commit(edit: Edit): void;
   /** Delete the selected entities. */
   remove(): void;
+  /** Merge the selected bodies, as the toolbar's Merge does. */
+  merge(): void;
   /** Body being edited in place and its selected shapes, if any. */
   scope?: { index: number; shapes: readonly number[] } | null;
 }
@@ -517,14 +624,14 @@ export function renderInspector(o: InspectorOpts): HTMLElement {
   }
   if (sel.length === 0) return mapSettings(doc, o.commit);
   if (sel.length > 1) {
-    return multiInspector(doc, sel, o.commit, o.remove);
+    return multiInspector(doc, sel, o.commit, o.merge, o.remove);
   }
   const ref = sel[0]!;
   const item = getList(doc, ref.kind)[ref.i];
   if (!item) return mapSettings(doc, o.commit);
   const apply = (patch: Obj): void => o.commit((d) => patchEntity(d, ref, patch));
   const setField = (f: Field, v: Value): void => apply({ [f.key]: stored(f, v) });
-  const fields = (fs: Field[], defaults: Obj): HTMLElement[] => fs.map((f) => fieldRow(f, readField(item, f, defaults), (v) => setField(f, v)));
+  const fields = (fs: Field[], defaults: Obj): HTMLElement[] => fs.flatMap((f) => fieldRows(f, readField(item, f, defaults), (v) => setField(f, v)));
 
   const children: (Node | string | false | null | undefined)[] = [
     // bodies go by their map id: the id joints and grapple points refer to
@@ -540,11 +647,13 @@ export function renderInspector(o: InspectorOpts): HTMLElement {
   } else if (ref.kind === "spawn") {
     const team = flag(item, SPAWN.teamRed, false) ? 1 : flag(item, SPAWN.teamBlue, false) ? 2 : 0;
     children.push(
-      ...fields(SPAWN_FIELDS, SPAWN_DEFAULTS),
-      fieldRow({ key: "team", label: "Team", kind: "select", options: SPAWN_TEAMS }, team, (v) => {
-        const t = Number(v);
-        apply({ [SPAWN.teamFreeForAll]: t === 0, [SPAWN.teamRed]: t === 1, [SPAWN.teamBlue]: t === 2 });
-      }),
+      section("Spawn", [
+        ...fields(SPAWN_FIELDS, SPAWN_DEFAULTS),
+        fieldRow({ key: "team", label: "Team", kind: "select", options: SPAWN_TEAMS }, team, (v) => {
+          const t = Number(v);
+          apply({ [SPAWN.teamFreeForAll]: t === 0, [SPAWN.teamRed]: t === 1, [SPAWN.teamBlue]: t === 2 });
+        }),
+      ]),
     );
   } else if (ref.kind === "turret") {
     children.push(...fieldGroups(TURRET_GROUPS, item, TURRET_DEFAULTS, setField));
@@ -558,9 +667,9 @@ export function renderInspector(o: InspectorOpts): HTMLElement {
         ...getList(doc, "body").map((b) => ({ value: num(b, BODY.id, -1), label: `Body ${num(b, BODY.id, -1)}` })),
       ],
     };
-    children.push(...fields([...GRAPPLE_FIELDS, attach], GRAPPLE_DEFAULTS));
+    children.push(section("Grapple", fields([...GRAPPLE_FIELDS, attach], GRAPPLE_DEFAULTS)));
   } else {
-    children.push(...fields(CAP_FIELDS, CAP_DEFAULTS));
+    children.push(section("Capture zone", fields(CAP_FIELDS, CAP_DEFAULTS)));
   }
   children.push(h("button", { type: "button", class: "danger", onclick: o.remove }, icon("trash-2", 18), "Delete"));
   return h("div", { class: "inspector" }, ...children);
@@ -571,7 +680,7 @@ function anchorName(id: number): string {
 }
 
 /** Bulk property editor when multiple top-level entities are selected. */
-function multiInspector(doc: Obj, sel: readonly Ref[], commit: Commit, remove: () => void): HTMLElement {
+function multiInspector(doc: Obj, sel: readonly Ref[], commit: Commit, merge: () => void, remove: () => void): HTMLElement {
   const byKind = new Map<Ref["kind"], Ref[]>();
   for (const r of sel) {
     const arr = byKind.get(r.kind);
@@ -628,7 +737,7 @@ function multiInspector(doc: Obj, sel: readonly Ref[], commit: Commit, remove: (
       h("label", { class: "field shape-row" }, h("span", { class: "field-label" }, mixedCol ? "Shape colour (mixed)" : "Shape colour"), colourInput),
     );
     if (singleKind === "body" && bodies.length > 1) {
-      children.push(h("button", { type: "button", onclick: () => commit((d) => mergeBodies(d, bodies).doc) }, icon("combine", 18), "Merge bodies"));
+      children.push(h("button", { type: "button", onclick: () => merge() }, icon("combine", 18), "Merge bodies"));
     }
     if (bodyObjs.length > 0) {
       if (singleKind !== "body") {
@@ -644,19 +753,21 @@ function multiInspector(doc: Obj, sel: readonly Ref[], commit: Commit, remove: (
     const teams = items.map((item) => (flag(item, SPAWN.teamRed, false) ? 1 : flag(item, SPAWN.teamBlue, false) ? 2 : 0));
     const mixedTeam = teams.some((t) => t !== teams[0]);
     children.push(
-      ...SPAWN_FIELDS.map((f) => {
-        const { value, mixed } = readMultiField(items, f, SPAWN_DEFAULTS);
-        return fieldRow(f, value, (v) => setAllField(sel)(f, v), mixed);
-      }),
-      fieldRow(
-        { key: "team", label: "Team", kind: "select", options: SPAWN_TEAMS },
-        teams[0] ?? 0,
-        (v) => {
-          const t = Number(v);
-          patchAll(sel, { [SPAWN.teamFreeForAll]: t === 0, [SPAWN.teamRed]: t === 1, [SPAWN.teamBlue]: t === 2 });
-        },
-        mixedTeam,
-      ),
+      section("Spawn", [
+        ...SPAWN_FIELDS.flatMap((f) => {
+          const { value, mixed } = readMultiField(items, f, SPAWN_DEFAULTS);
+          return fieldRows(f, value, (v) => setAllField(sel)(f, v), mixed);
+        }),
+        fieldRow(
+          { key: "team", label: "Team", kind: "select", options: SPAWN_TEAMS },
+          teams[0] ?? 0,
+          (v) => {
+            const t = Number(v);
+            patchAll(sel, { [SPAWN.teamFreeForAll]: t === 0, [SPAWN.teamRed]: t === 1, [SPAWN.teamBlue]: t === 2 });
+          },
+          mixedTeam,
+        ),
+      ]),
     );
   } else if (singleKind === "turret") {
     const items = sel.map((r) => getList(doc, "turret")[r.i]).filter((x): x is Obj => x !== undefined);
@@ -673,18 +784,24 @@ function multiInspector(doc: Obj, sel: readonly Ref[], commit: Commit, remove: (
       ],
     };
     children.push(
-      ...[...GRAPPLE_FIELDS, attach].map((f) => {
-        const { value, mixed } = readMultiField(items, f, GRAPPLE_DEFAULTS);
-        return fieldRow(f, value, (v) => setAllField(sel)(f, v), mixed);
-      }),
+      section(
+        "Grapple",
+        [...GRAPPLE_FIELDS, attach].flatMap((f) => {
+          const { value, mixed } = readMultiField(items, f, GRAPPLE_DEFAULTS);
+          return fieldRows(f, value, (v) => setAllField(sel)(f, v), mixed);
+        }),
+      ),
     );
   } else if (singleKind === "cap") {
     const items = sel.map((r) => getList(doc, "cap")[r.i]).filter((x): x is Obj => x !== undefined);
     children.push(
-      ...CAP_FIELDS.map((f) => {
-        const { value, mixed } = readMultiField(items, f, CAP_DEFAULTS);
-        return fieldRow(f, value, (v) => setAllField(sel)(f, v), mixed);
-      }),
+      section(
+        "Capture zone",
+        CAP_FIELDS.flatMap((f) => {
+          const { value, mixed } = readMultiField(items, f, CAP_DEFAULTS);
+          return fieldRows(f, value, (v) => setAllField(sel)(f, v), mixed);
+        }),
+      ),
     );
   }
 
@@ -786,6 +903,7 @@ function shapesBlock(doc: Obj, bodyIdx: number, commit: Commit): HTMLElement {
 function pointFields(bodyIdx: number, si: number, shape: Obj, commit: Commit): HTMLElement {
   const outline = shapeOutline(shape);
   const axis = (k: number, which: "x" | "y", value: number): HTMLElement => {
+    let shown = value;
     const input = h("input", {
       type: "number",
       step: 0.5,
@@ -794,7 +912,10 @@ function pointFields(bodyIdx: number, si: number, shape: Obj, commit: Commit): H
       onchange: (e: Event) => {
         const el = e.target as HTMLInputElement;
         const n = Number(el.value);
-        if (!Number.isFinite(n)) return;
+        if (el.value.trim() === "" || !Number.isFinite(n)) {
+          el.value = displayNumber(shown);
+          return;
+        }
         try {
           commit((d) => {
             const pts = shapeOutline(shapeAt(d, bodyIdx, si));
@@ -802,9 +923,10 @@ function pointFields(bodyIdx: number, si: number, shape: Obj, commit: Commit): H
             const moved = which === "x" ? { x: n, y: q.y } : { x: q.x, y: n };
             return setShapeOutline(d, bodyIdx, si, pts.map((p, i) => (i === k ? moved : p)));
           });
+          shown = n;
         } catch {
           // Not a simple polygon: keep the stored outline and show it again.
-          el.value = String(value);
+          el.value = displayNumber(shown);
         }
       },
     });
@@ -845,6 +967,26 @@ function shapeBlock(bodyIdx: number, body: Obj, si: number, shape: Obj, commit: 
   const overrides = OVERRIDES.map(([key, label, bodyKey]) => {
     const inherited = num(body, bodyKey, Number(BODY_DEFAULTS[bodyKey]));
     const own = key in shape;
+    let shown = displayNumber(num(shape, key, inherited));
+    const input = h("input", {
+      type: "number",
+      step: 0.1,
+      min: 0,
+      value: shown,
+      disabled: !own,
+      onchange: (e: Event) => {
+        const el = e.target as HTMLInputElement;
+        const n = Number(el.value);
+        if (el.value.trim() === "" || !Number.isFinite(n)) {
+          el.value = shown;
+          return;
+        }
+        const v = Math.max(0, n);
+        set({ [key]: v });
+        shown = displayNumber(v);
+        el.value = shown;
+      },
+    });
     return h(
       "label",
       { class: "check" },
@@ -854,22 +996,18 @@ function shapeBlock(bodyIdx: number, body: Obj, si: number, shape: Obj, commit: 
         checked: own,
         onchange: (e: Event) => {
           const on = (e.target as HTMLInputElement).checked;
+          // The number follows the checkbox at once: the panel is not rebuilt while focus stays inside it.
+          input.disabled = !on;
+          if (!on) {
+            shown = displayNumber(inherited);
+            input.value = shown;
+          }
           // The inherited value is read when the edit runs, like the other shape commits.
           commit((d) => patchShape(d, bodyIdx, si, { [key]: on ? num(getList(d, "body")[bodyIdx] ?? {}, bodyKey, Number(BODY_DEFAULTS[bodyKey])) : undefined }));
         },
       }),
       h("span", null, `Own ${label.toLowerCase()}`),
-      h("input", {
-        type: "number",
-        step: 0.1,
-        min: 0,
-        value: String(Math.round(num(shape, key, inherited) * 1e6) / 1e6),
-        disabled: !own,
-        onchange: (e: Event) => {
-          const n = Number((e.target as HTMLInputElement).value);
-          if (Number.isFinite(n)) set({ [key]: n });
-        },
-      }),
+      input,
     );
   });
   const label = circle ? "Circle" : `Polygon, ${flatPoints(shape).length / 2} points`;
