@@ -513,7 +513,8 @@ export class Overlay {
       ctx.strokeStyle = TURRET_RING;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.ellipse(x, y, t.range * sx * cssW / 2, t.range * sy * cssH / 2, 0, 0, 2 * Math.PI);
+      // worldXf's y scale is negative (screen y runs down); radii are lengths, so take magnitudes.
+      ctx.ellipse(x, y, Math.abs(t.range * sx * cssW / 2), Math.abs(t.range * sy * cssH / 2), 0, 0, 2 * Math.PI);
       ctx.stroke();
       const left = x - TURRET_BORDER_W / 2;
       const top = y - TURRET_BAR_TOP;
