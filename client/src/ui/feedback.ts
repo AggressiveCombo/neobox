@@ -22,9 +22,9 @@ function captureContext(ctx: AppCtx): { screen: string; context: string; summary
   if (s.room) {
     parts.push(`room=${s.room.code}`);
     summaryParts.push(`room ${s.room.code}`);
-    if (s.room.map) {
-      parts.push(`map=${s.room.map}`);
-      summaryParts.push(`map "${s.room.map}"`);
+    if (s.room.map_name) {
+      parts.push(s.room.map ? `map=${s.room.map_name} (#${s.room.map.id})` : `map=${s.room.map_name}`);
+      summaryParts.push(`map "${s.room.map_name}"`);
     }
     const modeNum = s.room.settings["game_mode"];
     if (typeof modeNum === "number") {
