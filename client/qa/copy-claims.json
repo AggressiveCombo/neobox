@@ -964,17 +964,25 @@
       }
     },
     {
-      "id": "inspector-scenery-no-physics",
-      "text": "Scenery (no physics)",
+      "id": "inspector-scenery-body",
+      "text": "Scenery: whole body (no physics)",
       "basis": "code",
       "source": { "file": "client/src/editor/inspector.ts" },
       "truth": {
-        "check": "Scenery objects with no_physics are skipped by the simulation's physics.",
+        "check": "A scenery body (BODY.scenery = no_physics on the body def) creates no physics body.",
         "value": true,
-        "evidence": [
-          { "file": "crates/sim/src/objects.rs", "contains": "if def.no_physics" },
-          { "file": "crates/sim/src/objects.rs", "contains": "if s.no_physics {" }
-        ]
+        "evidence": [{ "file": "crates/sim/src/objects.rs", "contains": "if def.no_physics" }]
+      }
+    },
+    {
+      "id": "inspector-scenery-shape",
+      "text": "Scenery: this shape only (no physics)",
+      "basis": "code",
+      "source": { "file": "client/src/editor/inspector.ts" },
+      "truth": {
+        "check": "A scenery shape (SHAPE.noPhysics) creates no fixture; the body's other shapes keep theirs.",
+        "value": true,
+        "evidence": [{ "file": "crates/sim/src/objects.rs", "contains": "if s.no_physics {" }]
       }
     },
     {

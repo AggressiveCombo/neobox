@@ -20,6 +20,12 @@ interface NewsEntry {
  */
 const NEWS: NewsEntry[] = [
   {
+    date: "2026-11-30",
+    items: [
+      "Map editor: the two Scenery switches now say what they cover, the whole body or a single shape, and a shape's Z index reads Z index within body (thanks for the suggestion, whaleice).",
+    ],
+  },
+  {
     date: "2026-11-29",
     items: [
       "Chat: the limit on repeating a message also catches small changes such as extra letters, punctuation or one swapped character (mango, mangoo, mango1), so a line can't be spammed by tweaking it (thanks for the report, whaleice).",

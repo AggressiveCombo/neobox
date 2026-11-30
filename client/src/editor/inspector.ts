@@ -137,7 +137,7 @@ const BODY_GROUPS: Group[] = [
       { key: BODY.zIndex, label: "Z index", kind: "num", step: 1 },
       { key: BODY.parallax, label: "Parallax", kind: "num", step: 0.05 },
       { key: BODY.invisible, label: "Invisible", kind: "bool" },
-      { key: BODY.scenery, label: "Scenery (no physics)", kind: "bool" },
+      { key: BODY.scenery, label: "Scenery: whole body (no physics)", kind: "bool" },
       { key: BODY.lifetime, label: "Lifetime (ticks, -1 = forever)", kind: "num", step: 1 },
     ],
   ],
@@ -726,8 +726,8 @@ function scopeInspector(doc: Obj, bi: number, body: Obj, shapes: readonly number
       { key: SHAPE.y, label: "Offset Y", kind: "num", step: 0.5 },
       ...(allCircles ? [{ key: SHAPE.radius, label: "Radius", kind: "num" as const, step: 0.5, min: 0 }] : []),
       ...(allPolys ? [{ key: SHAPE.closed, label: "Closed", kind: "bool" as const }] : []),
-      { key: SHAPE.noPhysics, label: "Scenery (no physics)", kind: "bool" },
-      { key: SHAPE.zIndex, label: "Z index", kind: "num", step: 1 },
+      { key: SHAPE.noPhysics, label: "Scenery: this shape only (no physics)", kind: "bool" },
+      { key: SHAPE.zIndex, label: "Z index within body", kind: "num", step: 1 },
     ];
     return h(
       "div",
@@ -830,8 +830,8 @@ function shapeBlock(bodyIdx: number, body: Obj, si: number, shape: Obj, commit: 
     { key: SHAPE.x, label: "Offset X", kind: "num", step: 0.5 },
     { key: SHAPE.y, label: "Offset Y", kind: "num", step: 0.5 },
     circle ? { key: SHAPE.radius, label: "Radius", kind: "num", step: 0.5, min: 0 } : { key: SHAPE.closed, label: "Closed", kind: "bool" },
-    { key: SHAPE.noPhysics, label: "Scenery (no physics)", kind: "bool" },
-    { key: SHAPE.zIndex, label: "Z index", kind: "num", step: 1 },
+    { key: SHAPE.noPhysics, label: "Scenery: this shape only (no physics)", kind: "bool" },
+    { key: SHAPE.zIndex, label: "Z index within body", kind: "num", step: 1 },
   ];
   const colour = h("input", {
     type: "color",

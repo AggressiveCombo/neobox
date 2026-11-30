@@ -971,7 +971,11 @@ async function matchEditorGuest(s) {
   return "guest Save to library shows the sign-in prompt in one modal";
 }
 
-/** editor-inspector: shape fields keep every edit across a reselect: one committed with Enter, one committed by a click on the canvas, both read back after the body is selected again. */
+/**
+ * editor-inspector: shape fields keep every edit across a reselect: one committed with Enter, one committed by a click on the canvas, both read back after the body is selected again.
+ * The body's lone shape opens under the body's own fields, so no label may name both a body field and a shape field
+ * (player report #4: two "Scenery (no physics)" switches, one per scope).
+ */
 async function matchEditorInspector(s) {
   const user = await signedIn(s, "edinsp");
   const { page } = user;
@@ -995,6 +999,15 @@ async function matchEditorInspector(s) {
     await offX.waitFor({ state: "visible" });
   };
   await selectBody();
+  const repeats = await page.locator(".editor-side .inspector").first().evaluate((panel) => {
+    const text = (l) => (l.querySelector("input, select")?.getAttribute("aria-label") ?? l.querySelector(".field-label, span")?.textContent ?? "").trim();
+    const own = [...panel.querySelectorAll("label")].filter((l) => !l.closest(".inspector-shape")).map(text);
+    return [...panel.querySelectorAll(".inspector-shape")].flatMap((shapeEl) => {
+      const names = [...shapeEl.querySelectorAll("label")].map(text);
+      return names.filter((t, i) => t !== "" && (own.includes(t) || names.indexOf(t) !== i));
+    });
+  });
+  check(repeats.length === 0, `body and shape fields share labels: ${[...new Set(repeats)].join(", ")}`);
   // The offsets move the shape in map units: at the opening zoom (Screen width across the canvas) 7.5 units is about
   // 200px, past the 160px box, so the reselect click at the centre would miss it. Small offsets keep it under the pointer.
   await offX.fill("1.5");
@@ -1012,7 +1025,7 @@ async function matchEditorInspector(s) {
   }
   check(got.x === want.x, `Offset X is ${got.x} after reselect, edited to ${want.x}`);
   check(got.y === want.y, `Offset Y is ${got.y} after reselect, edited to ${want.y}`);
-  return "shape Offset X and Y survive a reselect after Enter and blur commits";
+  return "shape Offset X and Y survive a reselect after Enter and blur commits; body and shape labels distinct";
 }
 
 /**
