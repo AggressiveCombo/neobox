@@ -175,9 +175,10 @@
   font-size: var(--step-small);
 }
 
+/* Light chip on the dark scope bar in both themes: its ink is the fixed HUD ink, not the theme's. */
 .editor-scope button {
   background: var(--hud-ink);
-  color: var(--ink);
+  color: var(--hud-solid);
 }
 
 .editor-lag {
@@ -252,12 +253,14 @@
   box-shadow: var(--float-shadow);
 }
 
+/* The float is dark in both themes, so its buttons are fixed light chips with the fixed dark HUD ink:
+   the theme's --ink turns light in the dark theme and the icons vanished on the light chips. */
 .editor-float .icon {
   width: var(--control);
   height: var(--control);
   padding: 0;
   background: var(--hud-ink);
-  color: var(--ink);
+  color: var(--hud-solid);
 }
 
 /* The float is dark in both themes: the ink ring would vanish on it, so the ring uses the accent. */
