@@ -429,8 +429,9 @@ export function emptyDoc(): Obj {
     [MAP.turrets]: [],
     [MAP.grapples]: [],
     [MAP.caps]: [],
-    // A new map starts 16:9; maps without the key (every Hitbox map) are the classic 16:10.
-    [MAP.settings]: { [SETTINGS.aspect]: "wide" },
+    // A new map starts 16:9; maps without the key (every Hitbox map) are the classic 16:10. It gets the built-in maps'
+    // arena: with none (0 x 0) a player dies as soon as they fall below y = 0, so every floor would be out of bounds.
+    [MAP.settings]: { [SETTINGS.aspect]: "wide", [SETTINGS.width]: 40, [SETTINGS.height]: 25 },
   };
 }
 

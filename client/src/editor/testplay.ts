@@ -9,6 +9,7 @@ import { TEAM_BLUE, TEAM_FFA, TEAM_RED, isTeamMode, type MatchStart } from "../p
 import { h } from "../ui/dom";
 import { icon } from "../ui/icons";
 import { touchControls } from "../ui/screens/hud";
+import { testPlayProblem } from "./testplay-rules";
 import type { Obj } from "./schema";
 
 const TICK_HZ = 30;
@@ -27,12 +28,14 @@ function errText(err: unknown): string {
 
 /**
  * Start a game on `doc` in `mode`. Endless is the player alone; any other mode adds one idle dummy (on the other
- * team in team modes), so modes that end when one player is left still play. Rejects with the engine's message
- * when the map is invalid. `onLeave` runs when the player taps Edit, or with a message when the game stops on an error.
+ * team in team modes), so modes that end when one player is left still play. Rejects with the reason when the map
+ * cannot run in `mode`, or with the engine's message. `onLeave` runs when the player taps Edit, or with a message when the game stops on an error.
  */
 export async function startTestPlay(ctx: AppCtx, doc: Obj, mode: number, onLeave: (failure?: string) => void): Promise<TestPlay> {
-  const eng: Engine = await ctx.engine();
   const solo = mode === TEST_PLAY_DEFAULT_MODE;
+  const problem = testPlayProblem(doc, mode);
+  if (problem) throw new Error(problem);
+  const eng: Engine = await ctx.engine();
   const team = isTeamMode(mode);
   const names: ReadonlyMap<number, string> = new Map([
     [0, ctx.store.state.name || "You"],
