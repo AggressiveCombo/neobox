@@ -1068,6 +1068,145 @@ async function matchEditorPanelAndMode(s) {
 }
 
 /**
+ * editor-testplay-drawn: a map drawn from scratch plays. A floor, two spawns above it and a turret; in Team rounds both
+ * players stand on the floor for 2 s (they fell out of a new map's 0 x 0 arena at once) and the turret's range ring
+ * draws (a negative ellipse radius stopped test play).
+ */
+async function matchEditorDrawnPlays(s) {
+  const user = await signedIn(s, "eddrawn");
+  const { page } = user;
+  await navTo(page, "Map editor");
+  const canvas = editorCanvas(page);
+  await canvas.waitFor({ state: "visible" });
+  const box = await waitStable(canvas);
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await button(page, "Box").click();
+  await page.mouse.move(cx - 250, cy + 100);
+  await page.mouse.down();
+  await page.mouse.move(cx + 250, cy + 140, { steps: 8 });
+  await page.mouse.up();
+  for (const [tool, dx, dy] of [["Spawn", -120, 40], ["Spawn", 120, 40], ["Turret", 0, 60]]) {
+    await button(page, tool).click();
+    await page.mouse.click(cx + dx, cy + dy);
+  }
+  await page.getByRole("combobox", { name: "Test play mode", exact: true }).selectOption({ label: "Team rounds" });
+  await button(page, "Test play").click();
+  await page.locator(".offline.playing").waitFor();
+  const labels = () => page.evaluate(() => (globalThis.__qaDraw?.rects ?? []).filter((r) => r.kind === "label").length);
+  await page.waitForFunction(() => (globalThis.__qaDraw?.rects ?? []).filter((r) => r.kind === "label").length === 2, null, { timeout: 15000 });
+  await sleep(2000);
+  const stopped = await page.getByText(/Test play stopped/).count();
+  check(stopped === 0, `test play stopped: ${stopped ? await page.getByText(/Test play stopped/).first().textContent() : ""}`);
+  const left = await labels();
+  check(left === 2, `${left} of 2 players are still on the map 2 s into test play`);
+  await button(page.locator(".offline-top"), "Edit").click();
+  await canvas.waitFor({ state: "visible" });
+  return "a drawn floor, two spawns and a turret play in Team rounds: both players stay 2 s, no stop";
+}
+
+/** A box across the middle of the canvas: the Box tool draws it, then Select is back. */
+async function drawEditorBox(page, box) {
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await button(page, "Box").click();
+  await page.mouse.move(cx - 80, cy - 50);
+  await page.mouse.down();
+  await page.mouse.move(cx + 80, cy + 50, { steps: 8 });
+  await page.mouse.up();
+  await button(page, "Select").click();
+}
+
+/**
+ * editor-draft-title: the title and the library link are kept beside the autosaved draft. The title shows after Save to
+ * library; after a reload with unsaved edits the title is back, Save offers Overwrite, and no leave-page prompt was raised.
+ */
+async function matchEditorDraftTitle(s) {
+  const user = await signedIn(s, "eddraft");
+  const { page } = user;
+  const dialogs = [];
+  page.on("dialog", (d) => {
+    dialogs.push(d.type());
+    void d.accept();
+  });
+  await navTo(page, "Map editor");
+  const canvas = editorCanvas(page);
+  await canvas.waitFor({ state: "visible" });
+  const title = page.getByRole("textbox", { name: "Editor map name", exact: true });
+  const name = uniqueName("eddraft");
+  await title.fill(name);
+  await title.press("Tab");
+  await drawEditorBox(page, await waitStable(canvas));
+  await button(page, "Menu").click();
+  await page.getByRole("button", { name: "Save to library", exact: true }).click();
+  const modal = page.locator("dialog.modal[open]");
+  await modal.waitFor({ state: "visible" });
+  await modal.getByRole("button", { name: "Upload", exact: true }).click();
+  await page.locator(".toast-info").filter({ hasText: "Saved to your library" }).waitFor({ state: "visible" });
+  check((await title.inputValue()) === name, `title is "${await title.inputValue()}" after Save to library, named "${name}"`);
+  await drawEditorBox(page, await waitStable(canvas));
+  await page.reload();
+  await menuName(page).waitFor();
+  await navTo(page, "Map editor");
+  await canvas.waitFor({ state: "visible" });
+  const restored = page.getByRole("textbox", { name: "Editor map name", exact: true });
+  check((await restored.inputValue()) === name, `title after reload is "${await restored.inputValue()}", not "${name}"`);
+  await button(page, "Menu").click();
+  await page.getByRole("button", { name: "Save to library", exact: true }).click();
+  await modal.waitFor({ state: "visible" });
+  check(await modal.getByRole("button", { name: "Overwrite", exact: true }).isVisible(), "save dialog offers no Overwrite after a reload");
+  await modal.getByRole("button", { name: "Cancel", exact: true }).click();
+  await modal.waitFor({ state: "hidden" });
+  check(!dialogs.includes("beforeunload"), "reloading the editor with unsaved edits asked to leave the page");
+  return `title "${name}" and the library link survive a reload; Save offers Overwrite; no leave prompt`;
+}
+
+/**
+ * editor-paste-messages: the menu's paste box and file load explain a refusal in a plain sentence: an empty box, a code
+ * that does not decode, and a file with no map keys. A pasted code opens untitled.
+ */
+async function matchEditorPasteMessages(s) {
+  const user = await signedIn(s, "edpaste");
+  const { page } = user;
+  await navTo(page, "Map editor");
+  const canvas = editorCanvas(page);
+  await canvas.waitFor({ state: "visible" });
+  const menu = page.locator(".editor-menu");
+  const toast = (text, kind) => page.locator(`.toast-${kind}`).filter({ hasText: text });
+  const pasteBox = page.getByRole("textbox", { name: "Map code to open", exact: true });
+  await button(page, "Menu").click();
+  await menu.waitFor({ state: "visible" });
+  const open = menu.getByRole("button", { name: "Open", exact: true });
+  await open.click();
+  await toast("Paste a map code first", "error").waitFor({ state: "visible" });
+  await pasteBox.fill("not a map code");
+  await open.click();
+  await toast("That is not a map code.", "error").waitFor({ state: "visible" });
+  await page.locator('input[type="file"][aria-label="Open map file"]').setInputFiles({
+    name: "hitbox.json",
+    mimeType: "application/json",
+    buffer: Buffer.from('{"name":"hitbox","maps":[]}'),
+  });
+  await toast("This is not a neobox map.", "error").waitFor({ state: "visible" });
+  await button(page, "Close").click();
+  await menu.waitFor({ state: "hidden" });
+  await drawEditorBox(page, await waitStable(canvas));
+  await button(page, "Menu").click();
+  await menu.waitFor({ state: "visible" });
+  const code = await page.locator("textarea.editor-code").inputValue();
+  check(code.length > 0, "share code is empty after a box is drawn");
+  await pasteBox.fill(code);
+  await open.click();
+  const replace = page.getByRole("alertdialog", { name: "Replace the current map?", exact: true });
+  await replace.waitFor({ state: "visible" });
+  await replace.getByRole("button", { name: "Replace map", exact: true }).click();
+  await toast("Opened map code", "info").waitFor({ state: "visible" });
+  const title = await page.getByRole("textbox", { name: "Editor map name", exact: true }).inputValue();
+  check(title === "", `a pasted code titled the map "${title}"`);
+  return "empty paste, bad code and a file with no map keys show plain messages; a pasted code opens untitled";
+}
+
+/**
  * editor-testplay-pending: Test play waits for the engine download. The button is busy and the engine strip shows
  * progress; a failed download keeps the play pending behind Try again, and Try again starts the game.
  */
@@ -1203,6 +1342,9 @@ export const matchInvScenarios = [
   { name: "inv match editor guest", inv: ["editor-save-dialog (guest)"], run: matchEditorGuest },
   { name: "inv match editor inspector", inv: ["editor-inspector-shape"], run: matchEditorInspector },
   { name: "inv match editor panel and mode", inv: ["editor-inspector-close", "editor-testplay-mode"], run: matchEditorPanelAndMode },
+  { name: "inv match editor drawn map plays", inv: ["editor-testplay-drawn"], run: matchEditorDrawnPlays },
+  { name: "inv match editor draft title", inv: ["editor-draft-title", "editor-save-dialog (overwrite)"], run: matchEditorDraftTitle },
+  { name: "inv match editor paste messages", inv: ["editor-paste-messages", "editor-file-refused"], run: matchEditorPasteMessages },
   { name: "inv match editor test play pending", inv: ["editor-testplay-pending"], run: matchEditorTestPlayPending },
   { name: "inv match postgame", inv: ["postgame"], run: matchPostgame },
   { name: "inv match round card", inv: ["round-winner-card"], run: matchWinnerCard },
