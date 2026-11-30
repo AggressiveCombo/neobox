@@ -262,8 +262,9 @@
 }
 
 /* The float is dark in both themes, so its buttons are fixed light chips with the fixed dark HUD ink:
-   the theme's --ink turns light in the dark theme and the icons vanished on the light chips. */
-.editor-float .icon {
+   the theme's --ink turns light in the dark theme and the icons vanished on the light chips. `button.icon`, not `.icon`:
+   the glyph inside is an svg.icon too, and the chip's size stretched it to the whole button. */
+.editor-float button.icon {
   width: var(--control);
   height: var(--control);
   padding: 0;
@@ -757,7 +758,7 @@
   .editor-top input,
   .editor-side-toggle,
   .editor-tool,
-  .editor-float .icon {
+  .editor-float button.icon {
     min-width: var(--control);
     min-height: var(--control);
   }
