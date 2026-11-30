@@ -7,7 +7,7 @@
 import { deleteMap, errorText, listFavourites, listMine, updateMap, uploadMap, type LibraryMap, type Visibility } from "../../account";
 import type { ScreenFactory } from "../../ctx";
 import { EditorController, lagVerdict, type Tool } from "../../editor/controller";
-import { downloadMap, mapText, parseMap, readMapFile } from "../../editor/io";
+import { downloadMap, loadDraftMeta, mapText, parseMap, readMapFile, saveDraft, saveDraftMeta } from "../../editor/io";
 import { renderInspector } from "../../editor/inspector";
 import { emptyDoc, hexColor, type Obj } from "../../editor/schema";
 import { TEST_PLAY_DEFAULT_MODE, startTestPlay, type TestPlay } from "../../editor/testplay";
@@ -49,9 +49,9 @@ const TOOL_GROUPS: { tool: Tool; label: string; key: string; icon: IconName }[][
 ];
 const VISIBILITIES: Visibility[] = ["public", "unlisted", "private"];
 
-/** A square icon-only button; `label` is its accessible name and tooltip. */
-function iconButton(name: IconName, label: string, onclick: () => void): HTMLButtonElement {
-  return h("button", { type: "button", class: "icon", "aria-label": label, title: label, onclick }, icon(name));
+/** A square icon-only button; `label` is its accessible name, `title` its tooltip (the shortcut, where there is one). */
+function iconButton(name: IconName, label: string, onclick: () => void, title = label): HTMLButtonElement {
+  return h("button", { type: "button", class: "icon", "aria-label": label, title, onclick }, icon(name));
 }
 
 /** Writes only a changed value: an unchanged write still dirties style and layout, and the chrome refreshes on every selection change. */
@@ -139,13 +139,13 @@ export const editorScreen: ScreenFactory = (ctx) => {
     ),
   );
 
-  const undoBtn = iconButton("undo-2", "Undo", () => ctrl.undo());
-  const redoBtn = iconButton("redo-2", "Redo", () => ctrl.redo());
+  const undoBtn = iconButton("undo-2", "Undo", () => ctrl.undo(), "Undo (Ctrl+Z)");
+  const redoBtn = iconButton("redo-2", "Redo", () => ctrl.redo(), "Redo (Ctrl+Shift+Z)");
   const saveBtn = iconButton("save", "Save", () => openSaveDialog());
   const copyBtn = iconButton("copy", "Copy (Ctrl+C)", () => ctrl.copySelection());
   const cutBtn = iconButton("scissors", "Cut (Ctrl+X)", () => ctrl.cutSelection());
   const pasteBtn = iconButton("clipboard", "Paste (Ctrl+V)", () => ctrl.pasteSelection());
-  const mergeBtn = iconButton("combine", "Merge shapes", () => ctrl.mergeSelected());
+  const mergeBtn = iconButton("combine", "Merge bodies", () => ctrl.mergeSelected());
   const deleteBtn = iconButton("trash-2", "Delete", () => ctrl.removeSelection());
   const zoomOutBtn = iconButton("zoom-out", "Zoom out", () => ctrl.zoomBy(0.8));
   const zoomInBtn = iconButton("zoom-in", "Zoom in", () => ctrl.zoomBy(1.25));
@@ -189,14 +189,12 @@ export const editorScreen: ScreenFactory = (ctx) => {
   );
 
   const nameInput = h("input", { type: "text", class: "editor-name", placeholder: "Untitled map", maxlength: 40, "aria-label": "Editor map name" });
-  nameInput.addEventListener("change", () => {
-    mapName = nameInput.value.trim() || null;
-  });
+  nameInput.addEventListener("change", () => setMapName(nameInput.value.trim() || null));
 
   const menuId = uid("editor-menu");
   const menuBtn = h(
     "button",
-    { type: "button", class: "editor-menu-toggle", "aria-label": "Menu", "aria-expanded": "false", "aria-controls": menuId, onclick: () => toggleMenu() },
+    { type: "button", class: "editor-menu-toggle", "aria-label": "Menu", title: "Menu", "aria-expanded": "false", "aria-controls": menuId, onclick: () => toggleMenu() },
     icon("menu"),
     h("span", { class: "editor-label" }, "Menu"),
   );
@@ -224,7 +222,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
       "div",
       { class: "editor-side-head" },
       sideTitle,
-      h("button", { type: "button", class: "icon", "aria-label": "Close inspector", onclick: () => setSide(false) }, icon("x")),
+      h("button", { type: "button", class: "icon", "aria-label": "Close inspector", title: "Close inspector", onclick: () => setSide(false) }, icon("x")),
     ),
     inspectorHost,
   );
@@ -243,7 +241,6 @@ export const editorScreen: ScreenFactory = (ctx) => {
     {
       type: "button",
       class: "danger",
-      hidden: true,
       onclick: () => {
         if (libraryMap) void deleteLibraryMap(libraryMap);
       },
@@ -251,6 +248,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
     icon("trash-2"),
     "Delete map",
   );
+  // Set apart from the New map row: a click on it must not be one of the buttons beside it.
+  const deleteRow = h("div", { class: "editor-delete-row", hidden: true }, deleteMapBtn);
   const menu = h(
     "div",
     { class: "editor-menu", id: menuId, role: "dialog", "aria-label": "Map menu" },
@@ -271,8 +270,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
           h("button", { type: "button", onclick: () => { downloadMap(ctrl.doc); markSaved(); } }, icon("download"), "Download"),
           h("button", { type: "button", onclick: () => void copyCode() }, icon("copy"), "Copy map code"),
           h("button", { type: "button", onclick: () => void newMap() }, icon("file-plus"), "New map"),
-          deleteMapBtn,
         ),
+        deleteRow,
         fileInput,
       ),
       h("section", { class: "editor-group" }, h("h3", null, icon("library-big", 20), "Built-in maps"), builtinList),
@@ -282,7 +281,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
         "section",
         { class: "editor-group" },
         h("h3", null, icon("clipboard", 20), "Paste code"),
-        h("div", { class: "editor-row" }, pasteInput, h("button", { type: "button", onclick: () => void openCode(pasteInput.value, "pasted code") }, icon("folder-open", 18), "Open")),
+        h("div", { class: "editor-row" }, pasteInput, h("button", { type: "button", onclick: () => openPasted() }, icon("folder-open", 18), "Open")),
       ),
       h("section", { class: "editor-group" }, h("h3", null, icon("clipboard", 20), "Map code"), codeBox),
     ),
@@ -310,9 +309,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
     fileInput.value = "";
     if (!file) return;
     void readMapFile(file)
-      .then(async (doc) => {
-        if (await replaceMap(doc, file.name)) libraryMap = null;
-      })
+      .then((doc) => replaceMap(doc, file.name, null))
       .catch((err: unknown) => ctx.toast(errorText(err), "error"));
   });
 
@@ -358,6 +355,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
           scope: ctrl.scope,
           commit: (edit) => ctrl.commit(edit(ctrl.doc)),
           remove: () => ctrl.removeSelection(),
+          merge: () => ctrl.mergeSelected(),
         }),
       );
     }, 0);
@@ -369,7 +367,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
     setDisabled(redoBtn, !ctrl.canRedo);
     setDisabled(resetZoomBtn, ctrl.atFit);
     const scope = ctrl.scope;
-    const showEmpty = !scope && isEmptyMap();
+    // The prompt asks for a drawing tool; once one is picked it would only sit under the taps that draw.
+    const showEmpty = !scope && ctrl.tool === "select" && isEmptyMap();
     if (emptyEl.hidden === showEmpty) emptyEl.hidden = !showEmpty;
     if (scopeBar.hidden !== !scope) scopeBar.hidden = !scope;
     setText(scopeText, scope ? `Editing shapes inside body ${scope.id}. Esc returns.` : "");
@@ -395,7 +394,25 @@ export const editorScreen: ScreenFactory = (ctx) => {
     savedState = JSON.stringify([ctrl.doc, mapName]);
   }
 
-  /** Warns before the page closes or reloads while edits are unsaved. */
+  /** Sets the title on screen and keeps it with the draft. */
+  function setMapName(name: string | null): void {
+    mapName = name;
+    nameInput.value = name ?? "";
+    saveMeta();
+  }
+
+  /** Keeps the title and library map beside the draft, so a reload restores both. Room maps have no draft. */
+  function saveMeta(): void {
+    if (!inRoom) saveDraftMeta({ name: mapName, library: libraryMap });
+  }
+
+  /** Saves the draft when the page goes away: the autosave may not have run yet. */
+  function flushDraft(): void {
+    saveDraft(ctrl.doc);
+    saveMeta();
+  }
+
+  /** Warns before the page closes or reloads while edits are unsaved. Only room maps need it: the editor's draft keeps the rest. */
   function onBeforeUnload(e: BeforeUnloadEvent): void {
     if (JSON.stringify([ctrl.doc, mapName]) === savedState) return;
     e.preventDefault();
@@ -430,8 +447,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
     return JSON.stringify(ctrl.doc) === JSON.stringify(emptyDoc());
   }
 
-  /** Replace the open map; asks first when the current map is not empty. Resolves false when the user declined. */
-  async function replaceMap(doc: Obj, label: string): Promise<boolean> {
+  /** Replace the open map; asks first when the current map is not empty. `from` is the library entry it came from, when Save should update it. Resolves false when the user declined. */
+  async function replaceMap(doc: Obj, label: string | null, from: LibraryMap | null): Promise<boolean> {
     if (!isEmptyMap()) {
       const ok = await confirmDialog({
         title: "Replace the current map?",
@@ -441,11 +458,12 @@ export const editorScreen: ScreenFactory = (ctx) => {
       if (!ok) return false;
     }
     ctrl.load(doc);
-    mapName = label;
+    libraryMap = from;
+    setMapName(label);
     refresh();
     markSaved();
     toggleMenu(false);
-    ctx.toast(`Opened ${label}`);
+    ctx.toast(label ? `Opened ${label}` : "Opened map code");
     return true;
   }
 
@@ -459,26 +477,40 @@ export const editorScreen: ScreenFactory = (ctx) => {
       if (!ok) return;
     }
     ctrl.load(emptyDoc());
-    mapName = null;
-    refresh();
     libraryMap = null;
+    setMapName(null);
+    refresh();
     markSaved();
     toggleMenu(false);
   }
 
   async function decode(code: string): Promise<Obj> {
     const eng = await ctx.engine();
-    return parseMap(eng.mapDecode(code.trim()));
+    let text: string;
+    try {
+      text = eng.mapDecode(code.trim());
+    } catch {
+      throw new Error("That is not a map code.");
+    }
+    return parseMap(text);
   }
 
   /** Open a map code. `from` is the library entry it came from, when Save should update that entry. */
-  async function openCode(code: string, label: string, from: LibraryMap | null = null): Promise<void> {
+  async function openCode(code: string, label: string | null, from: LibraryMap | null = null): Promise<void> {
     try {
-      const doc = await decode(code);
-      if (await replaceMap(doc, label)) libraryMap = from;
+      await replaceMap(await decode(code), label, from);
     } catch (err) {
       ctx.toast(errorText(err), "error");
     }
+  }
+
+  /** The menu's paste box. A pasted code has no title: it opens untitled. */
+  function openPasted(): void {
+    if (pasteInput.value.trim() === "") {
+      ctx.toast("Paste a map code first", "error");
+      return;
+    }
+    void openCode(pasteInput.value, null);
   }
 
   async function copyCode(): Promise<void> {
@@ -544,7 +576,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
       await deleteMap(m.id);
       if (libraryMap?.id === m.id) {
         libraryMap = null;
-        deleteMapBtn.hidden = true;
+        deleteRow.hidden = true;
+        saveMeta();
       }
       ctx.toast("Map deleted.");
       void showMine();
@@ -621,7 +654,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
     }
     const current = libraryMap;
     const name = h("input", { type: "text", placeholder: "Map name", maxlength: 40 });
-    name.value = current?.name ?? mapName ?? "";
+    // The title on screen, which Save names the map by; the library name is the stale one once the title changed.
+    name.value = mapName ?? current?.name ?? "";
     const description = h("textarea", { rows: 3, placeholder: "What is the map about?" });
     description.value = current?.description ?? "";
     let visibility: Visibility = current?.visibility ?? "public";
@@ -643,6 +677,12 @@ export const editorScreen: ScreenFactory = (ctx) => {
       setFieldError(name, null);
       if (name.value.trim() === "") {
         setFieldError(name, "Give the map a name.");
+        name.focus();
+        return;
+      }
+      // A copy under the open map's name would look like an overwrite that did not happen.
+      if (mode === "new" && current && name.value.trim() === current.name) {
+        setFieldError(name, "Use a different name for the copy.");
         name.focus();
         return;
       }
@@ -703,7 +743,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
         await uploadMap({ name: title, description, code, visibility: f.visibility });
         libraryMap = await findUploaded(title);
       }
-      mapName = title;
+      setMapName(title);
       markSaved();
       done();
       ctx.toast("Saved to your library");
@@ -722,7 +762,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
   }
 
   function refreshMenu(): void {
-    deleteMapBtn.hidden = libraryMap === null;
+    deleteRow.hidden = libraryMap === null;
     refreshCode();
     void showBuiltins();
     void showMine();
@@ -815,11 +855,18 @@ export const editorScreen: ScreenFactory = (ctx) => {
     if (failure) ctx.toast(`Test play stopped: ${failure}`, "error");
   }
 
+  // The draft's doc is restored by the controller; its title and library map come back here.
+  if (!inRoom) {
+    const meta = loadDraftMeta();
+    libraryMap = meta?.library ?? null;
+    mapName = meta?.name ?? null;
+  }
   // Docked and shown on desktop; the sheet starts closed on phones and narrow windows.
   setSide(desktopSide.matches);
   refresh();
   markSaved();
-  window.addEventListener("beforeunload", onBeforeUnload);
+  if (inRoom) window.addEventListener("beforeunload", onBeforeUnload);
+  else window.addEventListener("pagehide", flushDraft);
   if (inRoom) {
     queuedEditorMap = null;
     void loadRoomMap();
@@ -843,6 +890,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
       closePicker = null;
       endPlayWait();
       window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener("pagehide", flushDraft);
       observer.disconnect();
       if (testing) {
         testing.destroy();

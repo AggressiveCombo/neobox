@@ -92,7 +92,13 @@
   gap: 8px;
   padding: 10px 0;
   overflow-y: auto;
-  background: var(--ground);
+  /* Scroll cue: the shadows at the ends show only where the rail has more tiles to scroll to. The covers are local, so they move with the tiles. */
+  background:
+    linear-gradient(var(--ground) 30%, transparent) top / 100% 40px no-repeat local,
+    linear-gradient(transparent, var(--ground) 70%) bottom / 100% 40px no-repeat local,
+    linear-gradient(rgb(0 0 0 / 0.22), transparent) top / 100% 12px no-repeat scroll,
+    linear-gradient(transparent, rgb(0 0 0 / 0.22)) bottom / 100% 12px no-repeat scroll,
+    var(--ground);
   border-right: 1px solid var(--line);
 }
 
@@ -192,6 +198,8 @@
   color: var(--hud-ink);
   font-size: var(--step-small);
   font-variant-numeric: tabular-nums;
+  /* A readout, not a control: the canvas under it keeps its pointer input. */
+  pointer-events: none;
 }
 
 /* The empty map's prompt sits over the canvas; only its button takes pointer input, so the canvas under it still works. */
@@ -587,6 +595,16 @@
   .editor-tools .editor-label {
     display: none;
   }
+
+  /* The menu's button rows: two even columns on phones, so Load file and Download line up. */
+  .editor-buttons {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .editor-buttons button {
+    min-width: 0;
+  }
 }
 
 /* Portrait phone: icon rail along the bottom, sheet rises from the bottom. */
@@ -611,6 +629,7 @@
     overflow: hidden;
     border-right: 0;
     border-top: 1px solid var(--line);
+    background: var(--ground);
   }
 
   .editor-tool-group {
@@ -635,9 +654,15 @@
     top: auto;
     left: 0;
     width: auto;
-    height: 52dvh;
+    height: 40dvh;
     transform: translateY(100%);
     transition: transform 260ms var(--ease), visibility 0s linear 260ms;
+  }
+
+  /* An open sheet takes its height from the stage, so the canvas and selection stay visible above it. */
+  .editor-body:has(> .editor-side[data-open="true"]) .editor-side {
+    position: static;
+    transform: none;
   }
 
   .editor-top {
@@ -686,7 +711,14 @@
   }
 
   .editor-lag {
-    bottom: 64px;
+    top: 12px;
+    bottom: auto;
+    left: 12px;
+  }
+
+  /* The scope bar takes the same top corner; the readout would print over it. */
+  .editor-viewport:has(> .editor-scope:not([hidden])) > .editor-lag {
+    display: none;
   }
 
   .editor-menu {

@@ -2,14 +2,16 @@
 // the map JSON the sim reads; the engine validates it when it is tested or
 // encoded, so this module only checks the outer shape.
 
+import type { LibraryMap } from "../account";
 import { type Obj, LIST_KEYS, MAP, asObj } from "./schema";
-import { DRAFT_KEY } from "../storage-keys";
-
+import { DRAFT_KEY, DRAFT_META_KEY } from "../storage-keys";
 
 /** Check the outer shape of a map and keep every other key and the key order. */
 export function normalise(value: unknown): Obj {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new Error("The map is not a JSON object");
   const src = value as Obj;
+  // Any other JSON (a Hitbox file, a random download) has none of the keys a map is made of.
+  if (![...LIST_KEYS, MAP.settings].some((key) => src[key] !== undefined)) throw new Error("This is not a neobox map.");
   for (const key of LIST_KEYS) {
     const v = src[key];
     if (v === undefined) continue;
@@ -57,6 +59,43 @@ export function saveDraft(doc: Obj): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** The editor's title and library map, kept beside the draft so a reload restores both. */
+export interface DraftMeta {
+  name: string | null;
+  library: LibraryMap | null;
+}
+
+function isLibraryMap(value: unknown): value is LibraryMap {
+  if (value === null || typeof value !== "object") return false;
+  const m = value as Partial<LibraryMap>;
+  return typeof m.id === "number" && typeof m.name === "string" && typeof m.description === "string" && typeof m.visibility === "string";
+}
+
+/** The saved draft meta, or null when there is none or it cannot be read. */
+export function loadDraftMeta(): DraftMeta | null {
+  try {
+    const text = localStorage.getItem(DRAFT_META_KEY);
+    if (text === null) return null;
+    const value = JSON.parse(text) as Partial<Record<keyof DraftMeta, unknown>> | null;
+    if (value === null || typeof value !== "object") return null;
+    return {
+      name: typeof value.name === "string" ? value.name : null,
+      library: isLibraryMap(value.library) ? value.library : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Save the draft meta. A failed write is not reported: the title only comes back on a reload. */
+export function saveDraftMeta(meta: DraftMeta): void {
+  try {
+    localStorage.setItem(DRAFT_META_KEY, JSON.stringify(meta));
+  } catch {
+    // Storage full or unavailable: the title is not kept.
   }
 }
 

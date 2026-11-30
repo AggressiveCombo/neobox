@@ -14,6 +14,8 @@ export const PREFS_KEY = "neobox.prefs";
 export const GUEST_XP_KEY = "neobox.guestXp";
 export const NEWS_SEEN_KEY = "neobox.newsSeen";
 export const DRAFT_KEY = "neobox.editor.draft";
+/** The editor draft's title and library link, so a reload keeps the title and Save still overwrites the library map. */
+export const DRAFT_META_KEY = "neobox.editor.draftMeta";
 export const PHONE_SPLASH_SEEN_KEY = "neobox.phoneSplashSeen";
 /** The first-visit "Start here" badge on Training was dismissed. */
 export const TRAINING_SEEN_KEY = "neobox.hintSeen";
@@ -41,6 +43,7 @@ export const STORAGE_KEYS: readonly StorageKey[] = [
   { key: GUEST_XP_KEY, scope: "local", purpose: "XP you earned as a guest" },
   { key: NEWS_SEEN_KEY, scope: "local", purpose: "the news items you have read" },
   { key: DRAFT_KEY, scope: "local", purpose: "an unsaved map draft from the editor" },
+  { key: DRAFT_META_KEY, scope: "local", purpose: "the title and library map of the editor draft" },
   { key: PHONE_SPLASH_SEEN_KEY, scope: "local", purpose: "whether you have seen the phone welcome" },
   { key: TRAINING_SEEN_KEY, scope: "local", purpose: "whether you have dismissed the Training badge" },
   { key: JUKEBOX_VIDEO_KEY, scope: "local", purpose: "whether the jukebox shows its video large" },
