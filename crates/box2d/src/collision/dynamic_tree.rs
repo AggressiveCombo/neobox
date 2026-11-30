@@ -19,6 +19,9 @@ struct Node {
     parent: u32,
     child1: u32,
     child2: u32,
+    /// A leaf of a dynamic body, or an internal node with one below it. Not in the original: [`DynamicTree::query_movers_with_stack`]
+    /// skips subtrees without one, which only ever hold pairs that cannot collide.
+    mover: bool,
 }
 
 impl Node {
@@ -52,8 +55,9 @@ impl DynamicTree {
         }
     }
 
-    /// `b2DynamicTree.prototype.CreateProxy`: inserts a leaf with the fattened `aabb`.
-    pub fn create_proxy(&mut self, aabb: AABB, user: FixtureId) -> u32 {
+    /// `b2DynamicTree.prototype.CreateProxy`: inserts a leaf with the fattened `aabb`. `mover`: the leaf belongs to a
+    /// dynamic body.
+    pub fn create_proxy(&mut self, aabb: AABB, user: FixtureId, mover: bool) -> u32 {
         let e = self.allocate_node();
         let node = &mut self.nodes[e as usize];
         node.aabb.lower_bound.x = aabb.lower_bound.x - AABB_EXTENSION;
@@ -61,8 +65,33 @@ impl DynamicTree {
         node.aabb.upper_bound.x = aabb.upper_bound.x + AABB_EXTENSION;
         node.aabb.upper_bound.y = aabb.upper_bound.y + AABB_EXTENSION;
         node.user_data = user;
+        node.mover = mover;
         self.insert_leaf(e);
         e
+    }
+
+    /// Marks leaf `id` as belonging to a dynamic body or not (its body's type changed).
+    pub fn set_mover(&mut self, id: u32, mover: bool) {
+        self.nodes[id as usize].mover = mover;
+        self.refresh_movers(self.nodes[id as usize].parent);
+    }
+
+    /// Whether leaf `id` belongs to a dynamic body.
+    pub fn is_mover(&self, id: u32) -> bool {
+        self.nodes[id as usize].mover
+    }
+
+    /// Recomputes the mover flag of `n` and its ancestors from their children, stopping once a flag is unchanged.
+    fn refresh_movers(&mut self, mut n: u32) {
+        while n != NULL_NODE {
+            let node = self.nodes[n as usize];
+            let mover = self.nodes[node.child1 as usize].mover || self.nodes[node.child2 as usize].mover;
+            if mover == node.mover {
+                break;
+            }
+            self.nodes[n as usize].mover = mover;
+            n = node.parent;
+        }
     }
 
     /// `b2DynamicTree.prototype.DestroyProxy`.
@@ -175,6 +204,29 @@ impl DynamicTree {
         }
     }
 
+    /// `query_with_stack` for a querying leaf that is not a mover: subtrees with no mover leaf are skipped, since none of
+    /// their pairs with it can collide. The mover leaves are reported in the order `query_with_stack` reports them.
+    pub fn query_movers_with_stack(&self, stack: &mut Vec<u32>, callback: &mut dyn FnMut(u32) -> bool, aabb: AABB) {
+        if self.root == NULL_NODE {
+            return;
+        }
+        stack.clear();
+        stack.push(self.root);
+        while let Some(id) = stack.pop() {
+            let node = &self.nodes[id as usize];
+            if node.mover && node.aabb.test_overlap(&aabb) {
+                if node.is_leaf() {
+                    if !callback(id) {
+                        return;
+                    }
+                } else {
+                    stack.push(node.child1);
+                    stack.push(node.child2);
+                }
+            }
+        }
+    }
+
     /// `b2DynamicTree.prototype.RayCast`. `callback` returns the new max fraction:
     /// `0` stops, a positive value clips the ray box, a negative value ignores the hit.
     pub fn ray_cast(
@@ -257,6 +309,7 @@ impl DynamicTree {
             node.parent = NULL_NODE;
             node.child1 = NULL_NODE;
             node.child2 = NULL_NODE;
+            node.mover = false;
             return id;
         }
         self.nodes.push(Node {
@@ -265,6 +318,7 @@ impl DynamicTree {
             parent: NULL_NODE,
             child1: NULL_NODE,
             child2: NULL_NODE,
+            mover: false,
         });
         (self.nodes.len() - 1) as u32
     }
@@ -307,17 +361,26 @@ impl DynamicTree {
         let leaf_aabb = self.nodes[leaf as usize].aabb;
         let sibling_aabb = self.nodes[sibling as usize].aabb;
         let new_parent = self.allocate_node();
+        let mover = self.nodes[leaf as usize].mover;
         {
             let np = &mut self.nodes[new_parent as usize];
             np.parent = old_parent;
             np.user_data = NULL_USER_DATA;
             np.aabb.combine_from(&leaf_aabb, &sibling_aabb);
         }
+        self.nodes[new_parent as usize].mover = mover || self.nodes[sibling as usize].mover;
         self.nodes[new_parent as usize].child1 = sibling;
         self.nodes[new_parent as usize].child2 = leaf;
         self.nodes[sibling as usize].parent = new_parent;
         self.nodes[leaf as usize].parent = new_parent;
-
+        // The AABB refit below stops early; a new mover marks every ancestor up to the first that already has one.
+        if mover {
+            let mut a = old_parent;
+            while a != NULL_NODE && !self.nodes[a as usize].mover {
+                self.nodes[a as usize].mover = true;
+                a = self.nodes[a as usize].parent;
+            }
+        }
         if old_parent != NULL_NODE {
             if self.nodes[old_parent as usize].child1 == sibling {
                 self.nodes[old_parent as usize].child1 = new_parent;
@@ -370,6 +433,7 @@ impl DynamicTree {
             }
             self.nodes[o as usize].parent = n;
             self.free_node(e);
+            self.refresh_movers(n);
 
             while n != NULL_NODE {
                 let s = self.nodes[n as usize].aabb;

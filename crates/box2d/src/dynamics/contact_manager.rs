@@ -8,7 +8,7 @@
 //! (including the current one) or creates new ones.
 
 use crate::collision::broadphase::BroadPhase;
-use crate::dynamics::body::should_collide;
+use crate::dynamics::body::{should_collide, BodyType};
 use crate::dynamics::contact::{self, Contact, ContactListener};
 use crate::dynamics::store::Store;
 use crate::ids::{ContactId, FixtureId};
@@ -154,7 +154,16 @@ impl ContactManager {
     /// pair in the order the broad phase produced it.
     pub fn find_new_contacts(&mut self, store: &mut Store) {
         let pairs = &mut self.pair_buf;
-        if self.broad_phase.update_pairs(&mut |a, b| pairs.push((a, b))) {
+        let st: &Store = store;
+        // A pair of two bodies that are not dynamic never becomes a contact (`add_pair` drops it at `should_collide`),
+        // so it is dropped here, before the buffer and `add_pair`'s pair-set lookup: overlapping static bodies report
+        // one such pair per overlap every step. The pairs kept, and their order, are what `add_pair` would have used.
+        let dynamic = |f: FixtureId| st.body(st.fixture(f).body).body_type == BodyType::Dynamic;
+        if self.broad_phase.update_pairs(&mut |a, b| {
+            if dynamic(a) || dynamic(b) {
+                pairs.push((a, b));
+            }
+        }) {
             self.overloaded = true;
         }
         for i in 0..self.pair_buf.len() {

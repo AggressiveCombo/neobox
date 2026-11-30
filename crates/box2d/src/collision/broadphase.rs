@@ -45,12 +45,17 @@ impl BroadPhase {
         }
     }
 
-    /// `b2DynamicTreeBroadPhase.prototype.CreateProxy`.
-    pub fn create_proxy(&mut self, aabb: AABB, user: FixtureId) -> u32 {
-        let proxy = self.tree.create_proxy(aabb, user);
+    /// `b2DynamicTreeBroadPhase.prototype.CreateProxy`. `mover`: the proxy's body is dynamic.
+    pub fn create_proxy(&mut self, aabb: AABB, user: FixtureId, mover: bool) -> u32 {
+        let proxy = self.tree.create_proxy(aabb, user, mover);
         self.proxy_count += 1;
         self.buffer_move(proxy);
         proxy
+    }
+
+    /// The proxy's body became dynamic, or stopped being dynamic.
+    pub fn set_mover(&mut self, proxy: u32, mover: bool) {
+        self.tree.set_mover(proxy, mover);
     }
 
     /// `b2DynamicTreeBroadPhase.prototype.DestroyProxy`.
@@ -94,6 +99,10 @@ impl BroadPhase {
     /// make `proxyA` always the moved proxy), then adjacent duplicates are collapsed and
     /// `callback(userA, userB)` is invoked once per distinct pair in buffer order.
     /// Collection stops at [`MAX_PAIRS`]; returns whether it did.
+    ///
+    /// Not in the original: a moved proxy whose body is not dynamic skips the tree's subtrees without a dynamic proxy.
+    /// Their pairs can never collide (two non-dynamic bodies), and the pairs it does report keep their order, so the
+    /// contacts created are the original's. Overlapping static bodies made this the step's main cost.
     pub fn update_pairs(&mut self, callback: &mut dyn FnMut(FixtureId, FixtureId)) -> bool {
         self.pair_count = 0;
         let mut overflow = false;
@@ -103,28 +112,30 @@ impl BroadPhase {
             let tree = &self.tree;
             let pair_buffer = &mut self.pair_buffer;
             let pair_count = &mut self.pair_count;
-            tree.query_with_stack(
-                &mut self.stack,
-                &mut |found: u32| {
-                    if found == moved {
-                        return true;
-                    }
-                    if *pair_count == MAX_PAIRS {
-                        overflow = true;
-                        return false;
-                    }
-                    if *pair_count == pair_buffer.len() {
-                        pair_buffer.push(Pair::default());
-                    }
-                    pair_buffer[*pair_count] = Pair {
-                        proxy_a: moved,
-                        proxy_b: found,
-                    };
-                    *pair_count += 1;
-                    true
-                },
-                fat,
-            );
+            let mut found_cb = |found: u32| {
+                if found == moved {
+                    return true;
+                }
+                if *pair_count == MAX_PAIRS {
+                    overflow = true;
+                    return false;
+                }
+                if *pair_count == pair_buffer.len() {
+                    pair_buffer.push(Pair::default());
+                }
+                pair_buffer[*pair_count] = Pair {
+                    proxy_a: moved,
+                    proxy_b: found,
+                };
+                *pair_count += 1;
+                true
+            };
+            if tree.is_mover(moved) {
+                tree.query_with_stack(&mut self.stack, &mut found_cb, fat);
+            } else {
+                tree.query_movers_with_stack(&mut self.stack, &mut found_cb, fat);
+            }
+            drop(found_cb);
             if overflow {
                 break;
             }

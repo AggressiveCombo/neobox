@@ -261,9 +261,15 @@ impl World {
         body::set_active(&mut self.store, &mut self.contact_manager, body, flag, listener);
     }
 
-    /// `b2Body.SetType`.
+    /// `b2Body.SetType`. Also marks the body's proxies as dynamic or not, for `BroadPhase::update_pairs`.
     pub fn set_type(&mut self, body: BodyId, t: BodyType) {
         body::set_type(&mut self.store, body, t);
+        for i in 0..self.store.body(body).fixture_list.len() {
+            let fid = self.store.body(body).fixture_list[i];
+            if let Some(proxy) = self.store.fixture(fid).proxy_id {
+                self.contact_manager.broad_phase.set_mover(proxy, t == BodyType::Dynamic);
+            }
+        }
     }
 
     /// `b2Body.SetFixedRotation`.

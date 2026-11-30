@@ -646,7 +646,8 @@ pub fn create_fixture(
     let xf = store.body(id).xf;
     let fid = FixtureId(store.fixtures.insert(Fixture::new(id, def)));
     if store.body(id).is_active() {
-        store.fixture_mut(fid).create_proxy(bp, &xf, fid);
+        let mover = store.body(id).body_type == BodyType::Dynamic;
+        store.fixture_mut(fid).create_proxy(bp, &xf, fid, mover);
     }
     store.body_mut(id).fixture_list.push(fid);
     if store.fixture(fid).density > 0.0 {
@@ -705,10 +706,11 @@ pub fn set_active(
     if flag {
         store.body_mut(id).flags |= ACTIVE_FLAG;
         let xf = store.body(id).xf;
+        let mover = store.body(id).body_type == BodyType::Dynamic;
         let n = store.body(id).fixture_list.len();
         for i in (0..n).rev() {
             let fid = store.body(id).fixture_list[i];
-            store.fixture_mut(fid).create_proxy(&mut cm.broad_phase, &xf, fid);
+            store.fixture_mut(fid).create_proxy(&mut cm.broad_phase, &xf, fid, mover);
         }
     } else {
         store.body_mut(id).flags &= !ACTIVE_FLAG;

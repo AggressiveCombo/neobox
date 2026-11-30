@@ -178,10 +178,10 @@ impl Fixture {
         self.shape.compute_mass(self.density)
     }
 
-    /// `b2Fixture.prototype.CreateProxy(broadPhase, xf)`.
-    pub fn create_proxy(&mut self, bp: &mut BroadPhase, xf: &Transform, id: FixtureId) {
+    /// `b2Fixture.prototype.CreateProxy(broadPhase, xf)`. `mover`: the body is dynamic (see `BroadPhase::create_proxy`).
+    pub fn create_proxy(&mut self, bp: &mut BroadPhase, xf: &Transform, id: FixtureId, mover: bool) {
         self.shape.compute_aabb(&mut self.aabb, xf);
-        self.proxy_id = Some(bp.create_proxy(self.aabb, id));
+        self.proxy_id = Some(bp.create_proxy(self.aabb, id, mover));
     }
 
     /// `b2Fixture.prototype.DestroyProxy(broadPhase)`.
