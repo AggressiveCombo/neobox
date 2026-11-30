@@ -41,7 +41,7 @@ const toPx = (v, [X, Y]) => [v.ox + (X - v.vx) * v.scale, v.oy + (Y - v.vy) * v.
 /** The view after a PAN pan from the product's default framing (draft set "3" frame width, arena "15"/"16"). */
 function viewAfterPan(set, box) {
   const frameW = set["3"] ?? 30;
-  const frameH = frameW / 1.6;
+  const frameH = frameW / (set.aspect === "wide" ? 16 / 9 : 1.6);
   const arenaW = set["15"] ?? 0;
   const arenaH = set["16"] ?? 0;
   const clamp = (c, size, arena) => (arena < size ? arena / 2 : Math.min(Math.max(c, size / 2), arena - size / 2));
@@ -95,6 +95,9 @@ for (const engine of engines) {
         const { page } = await s.open(c.id);
         await page.goto(s.base);
         await lib.menuName(page).waitFor();
+        // The fixture was measured in the original editor on a map with no arena, its view on the origin. A new map now has
+        // an arena (its view sits on the arena's middle), so the editor opens on an empty draft without one.
+        await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({ b: [], j: [], s: [], tu: [], gp: [], c: [], set: { aspect: "wide" } })), DRAFT);
         await lib.navTo(page, "Map editor");
         const canvas = page.locator("canvas.editor-canvas");
         await canvas.waitFor({ state: "visible" });

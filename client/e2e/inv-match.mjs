@@ -1227,7 +1227,12 @@ async function matchEditorTestPlayPending(s) {
   await page.goto(s.base);
   await menuName(page).waitFor();
   await navTo(page, "Map editor");
-  await page.locator("canvas.editor-canvas").waitFor({ state: "visible" });
+  const canvas = page.locator("canvas.editor-canvas");
+  await canvas.waitFor({ state: "visible" });
+  // Test play refuses a map with no spawn before it loads the engine; one spawn is enough for Endless.
+  const box = await waitStable(canvas);
+  await button(page, "Spawn").click();
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   const test = page.locator('button[aria-label="Test play"]');
   await test.click();
   await page.waitForFunction(() => document.querySelector('button[aria-label="Test play"]')?.disabled === true, null, { timeout: 300 });

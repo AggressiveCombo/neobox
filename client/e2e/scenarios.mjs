@@ -1593,6 +1593,10 @@ async function editorPhone(s) {
   const canvas = page.locator("canvas.editor-canvas");
   await canvas.waitFor({ state: "visible" });
   await expectNoOverflow(page, "editor");
+  // Test play needs a spawn: a new map has none.
+  const box = await waitStable(canvas);
+  await button(page, "Spawn").click();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   await button(page, "Test play").click();
   await page.locator(".offline.playing").waitFor();
   await button(page, "Edit").click();
@@ -1600,7 +1604,7 @@ async function editorPhone(s) {
   return "editor and test play fit the phone";
 }
 
-/** Back asks before leaving unsaved map edits, and page unload warns only then. */
+/** Back asks before leaving unsaved map edits; a reload does not ask, because the draft brings the edits back. */
 async function editorLeave(s) {
   const h = await s.open("editor-leave");
   const { page } = h;
@@ -1624,14 +1628,7 @@ async function editorLeave(s) {
   await page.mouse.move(cx + 80, cy + 50, { steps: 8 });
   await page.mouse.up();
   check(await button(page, "Undo").isEnabled(), "box drawn does not enable Undo");
-  // Page unload with unsaved edits asks the browser to confirm; the harness dismisses it, which keeps the page.
-  h.allowedDialogs.add("beforeunload");
-  const unload = page.waitForEvent("dialog", { timeout: 10000 }).then((d) => d.type());
-  void page.reload().catch(() => {});
-  check((await unload) === "beforeunload", "reload with unsaved edits did not ask before unloading");
-  h.allowedDialogs.delete("beforeunload");
-  await canvas.waitFor({ state: "visible" });
-  // In-app Back asks too: Cancel keeps the editor open, Leave goes back.
+  // In-app Back asks: Cancel keeps the editor open.
   const dialog = page.getByRole("alertdialog", { name: "Leave without saving?", exact: true });
   await back(page).click();
   await dialog.waitFor();
@@ -1639,14 +1636,19 @@ async function editorLeave(s) {
   // A closed modal fades out for MODAL_CLOSE_MS before it leaves the DOM; role locators skip it at once, so wait on the element.
   await page.locator("dialog.modal", { hasText: "Leave without saving?" }).waitFor({ state: "detached" });
   await canvas.waitFor({ state: "visible" });
-  await back(page).click();
-  await dialog.waitFor();
-  await dialog.getByRole("button", { name: "Leave", exact: true }).click();
-  await menuName(page).waitFor();
-  // The confirmed Leave removed the editor's unload guard: a reload from the menu does not ask.
+  // A reload keeps the unsaved box: the draft is saved as the page goes, so the browser is not asked to confirm
+  // (an unexpected beforeunload dialog fails the scenario), and the editor opens on it again.
   await page.reload();
   await menuName(page).waitFor();
-  return "Back and unload ask only with unsaved edits; Cancel keeps the editor; Leave drops the guard";
+  await navTo(page, "Map editor");
+  await canvas.waitFor({ state: "visible" });
+  const kept = await page.evaluate(() => (JSON.parse(localStorage.getItem("neobox.editor.draft") ?? "{}").b ?? []).length);
+  check(kept === 1, `the draft holds ${kept} bodies after a reload, not the drawn box`);
+  check(await page.locator(".editor-empty").isHidden(), "the editor opened empty after a reload, not on the draft");
+  await back(page).click();
+  if (await dialog.waitFor({ timeout: 1500 }).then(() => true, () => false)) await dialog.getByRole("button", { name: "Leave", exact: true }).click();
+  await menuName(page).waitFor();
+  return "Back asks with unsaved edits and Cancel keeps the editor; a reload keeps the draft without a prompt";
 }
 
 /** A guest name typed on the menu is kept for the next visit before any play action. */

@@ -74,6 +74,9 @@ async function mapAspectEditor(s) {
   await page.waitForFunction(() => document.querySelector(".editor-hint")?.textContent.includes("opposite corner"));
   await page.mouse.click(cx - box.width * 0.1, cy - box.height * 0.1);
   await page.waitForFunction(() => (JSON.parse(localStorage.getItem("neobox.editor.draft") ?? "{}").b ?? []).length > 0);
+  // And a spawn: test play refuses a map without one.
+  await button(page, "Spawn").click();
+  await page.mouse.click(cx - box.width * 0.15, cy - box.height * 0.3);
   // The new body is selected: the Select tool and a click on empty canvas clear it, so the Map panel (with View) shows.
   await button(page, "Select").click();
   await page.mouse.click(cx + box.width * 0.35, cy - box.height * 0.35);
