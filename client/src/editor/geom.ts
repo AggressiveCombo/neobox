@@ -224,8 +224,8 @@ function mergeConvex(input: Pt[][]): Pt[][] {
 export function convexParts(input: readonly Pt[]): Pt[][] {
   const pts = cleanPoly(input);
   if (pts.length < 3) throw new Error("A shape needs at least 3 different points");
-  if (Math.abs(area2(pts)) < EPS) throw new Error("The shape has no area");
   if (selfIntersects(pts)) throw new Error("The outline crosses itself");
+  if (Math.abs(area2(pts)) < EPS) throw new Error("The shape has no area");
   const outline = ccw(pts);
   if (isConvexCcw(outline)) return [outline];
   const tris = triangulate(outline);

@@ -89,6 +89,11 @@ function round(v: number): number {
   return Math.round(v * 1e6) / 1e6;
 }
 
+/** Positions moved by a drag or nudge keep 3 decimals; outline corners keep round()'s 1e-6. */
+function roundMove(v: number): number {
+  return Math.round(v * 1000) / 1000;
+}
+
 export function nextBodyId(doc: Obj): number {
   let max = -1;
   for (const b of getList(doc, "body")) max = Math.max(max, num(b, BODY.id, 0));
@@ -332,7 +337,7 @@ export function moveRefs(doc: Obj, refs: Ref[], dx: number, dy: number): Obj {
 
 function shiftEntity(kind: Kind, o: Obj, dx: number, dy: number): Obj {
   const [kx, ky] = kind === "body" ? [BODY.x, BODY.y] : [MARKER.x, MARKER.y];
-  return { ...o, [kx!]: num(o, kx!, 0) + dx, [ky!]: num(o, ky!, 0) + dy };
+  return { ...o, [kx!]: roundMove(num(o, kx!, 0) + dx), [ky!]: roundMove(num(o, ky!, 0) + dy) };
 }
 
 /** Moves a selected joint's anchors in world space; anchors on a moved body already follow it. */
@@ -356,24 +361,32 @@ function shiftJoint(doc: Obj, j: Obj, moved: Set<number>, dx: number, dy: number
   return out;
 }
 
-/** Delete entities. Joints on a deleted body go with it. */
+/** Delete entities. Joints on a deleted body go with it; grapples attached to it are detached. */
 export function removeRefs(doc: Obj, refs: Ref[]): Obj {
   const bodyIds = new Set<number>();
   const kill = new Map<Kind, Set<number>>();
   for (const r of refs) {
-    if (r.kind === "body") bodyIds.add(bodyIdAt(doc, r.i));
+    if (r.kind === "body") {
+      const id = bodyIdAt(doc, r.i);
+      if (id >= 0) bodyIds.add(id);
+    }
     const set = kill.get(r.kind) ?? new Set<number>();
     set.add(r.i);
     kill.set(r.kind, set);
   }
+  let next = doc;
   if (bodyIds.size > 0) {
     const set = kill.get("joint") ?? new Set<number>();
     getList(doc, "joint").forEach((j, i) => {
       if (bodyIds.has(num(j, JOINT.bodyA, -1)) || bodyIds.has(num(j, JOINT.bodyB, -1))) set.add(i);
     });
     kill.set("joint", set);
+    // Later bodies can reuse a removed id (nextBodyId takes max + 1), so the grapple must not keep it.
+    const grapples = getList(doc, "grapple");
+    if (grapples.some((g) => bodyIds.has(num(g, GRAPPLE.body, -1)))) {
+      next = withList(next, "grapple", grapples.map((g) => (bodyIds.has(num(g, GRAPPLE.body, -1)) ? withField(g, GRAPPLE.body, -1, GRAPPLE_DEFAULTS) : g)));
+    }
   }
-  let next = doc;
   for (const [kind, set] of kill) {
     next = withList(
       next,
@@ -452,6 +465,41 @@ export function setShapeOutline(doc: Obj, bodyIdx: number, shapeIdx: number, out
   return setBodyShapes(doc, bodyIdx, [...shapes.slice(0, shapeIdx), ...made, ...shapes.slice(shapeIdx + 1)]);
 }
 
+/** Corners are stored rounded to 1e-6, so two copies of one corner can differ by that much. */
+const CORNER_TOL = 1e-5;
+
+/**
+ * Move the polygon corner at world point `from` to `to` in every shape of one body that has a corner there.
+ * A split outline is several shapes sharing corners; moving only the dragged one would open a gap between them.
+ * Returns `doc` unchanged when no shape has the corner.
+ */
+export function moveSharedVertex(doc: Obj, bodyIdx: number, from: Pt, to: Pt): Obj {
+  const body = getList(doc, "body")[bodyIdx];
+  if (!body) return doc;
+  const xf = bodyXf(body);
+  const a = toLocal(xf, from);
+  const b = toLocal(xf, to);
+  let hit = false;
+  const shapes = list(body, BODY.shapes).map((s) => {
+    const shape = asObj(s);
+    const flat = flatPoints(shape);
+    const ox = num(shape, SHAPE.x, 0);
+    const oy = num(shape, SHAPE.y, 0);
+    const next = flat.slice();
+    let touched = false;
+    for (let k = 0; k + 1 < flat.length; k += 2) {
+      if (Math.abs(ox + flat[k]! - a.x) > CORNER_TOL || Math.abs(oy + flat[k + 1]! - a.y) > CORNER_TOL) continue;
+      next[k] = round(b.x - ox);
+      next[k + 1] = round(b.y - oy);
+      touched = true;
+    }
+    if (!touched) return s;
+    hit = true;
+    return { ...shape, [SHAPE.points]: next };
+  });
+  return hit ? setBodyShapes(doc, bodyIdx, shapes) : doc;
+}
+
 /** Append a body with the given shapes (already relative to `centre`) and rotation `angle`. Returns the new doc and its index. */
 export function addBody(doc: Obj, shapes: Obj[], centre: Pt, angle = 0): { doc: Obj; index: number } {
   const items = getList(doc, "body");
@@ -494,8 +542,20 @@ export function addMarker(doc: Obj, kind: Exclude<Kind, "body" | "joint">, x: nu
   return { doc: withList(doc, kind, [...items, { [MARKER.x]: round(x), [MARKER.y]: round(y) }]), index: items.length };
 }
 
-/** Append a joint between two anchored points. `body` is a body id, or -1 for the ground. */
+/**
+ * Why a joint between two bodies (ids; -1 is the ground) is refused, or null when it is allowed.
+ * Ground-to-ground and body-to-itself joints make no sense, so the editor rejects them up front.
+ */
+export function jointRefusal(bodyA: number, bodyB: number): string | null {
+  if (bodyA < 0 && bodyB < 0) return "A joint needs at least one body. The ground cannot join to itself.";
+  if (bodyA === bodyB) return "A joint cannot join a body to itself.";
+  return null;
+}
+
+/** Append a joint between two anchored points. `body` is a body id, or -1 for the ground. Throws when `jointRefusal` refuses the pair. */
 export function addJoint(doc: Obj, a: { body: number; p: Pt }, b: { body: number; p: Pt }, kind: number): { doc: Obj; index: number } {
+  const refused = jointRefusal(a.body, b.body);
+  if (refused) throw new Error(refused);
   const items = getList(doc, "joint");
   const joint: Obj = {
     [JOINT.anchorAX]: round(a.p.x),

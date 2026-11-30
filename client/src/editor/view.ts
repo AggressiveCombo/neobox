@@ -18,7 +18,7 @@ import {
   shapeWorld,
   toWorld,
 } from "./model";
-import { BODY, JOINT, MAP, MARKER, SETTINGS, SHAPE, type Obj, asObj, list, num } from "./schema";
+import { BODY, JOINT, MAP, MARKER, SETTINGS, SHAPE, type Obj, asObj, flag, list, num } from "./schema";
 
 /** `scale` is screen pixels per map unit; (x, y) is the map point at the canvas centre. */
 export interface View {
@@ -75,6 +75,8 @@ const EDGE = "rgba(255, 255, 255, 0.35)";
 const ACCENT = "#0095ff";
 const ACCENT_FILL = "rgba(0, 149, 255, 0.14)";
 const FRAME = "rgba(0, 149, 255, 0.6)";
+/** The arena's bottom edge: players fall out of the map below it (the HUD's danger red, readable on the dark canvas). */
+const OUT = "rgba(255, 122, 110, 0.75)";
 const JOINT_COLOUR = ["#e8a33b", "#5ab38b", "#4fa3d1"] as const;
 const MARKER_COLOUR: Record<(typeof MARKER_KINDS)[number], string> = {
   spawn: "#5ab38b",
@@ -202,6 +204,7 @@ function renderLayer(target: HTMLCanvasElement, doc: Obj, view: View, w: number,
       c.fillRect(0, 0, lw, lh);
       drawGrid(c, view, lw, lh);
       drawFrame(c, doc, S);
+      drawOutLine(c, doc, S, lw);
     }
     for (let i = from; i < to; i++) {
       const b = bodies[i];
@@ -381,6 +384,24 @@ function drawFrame(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt): voi
   c.restore();
 }
 
+/** The line below which a player is out (crates/sim player.rs post_step), unless players wrap around the arena. */
+function drawOutLine(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt, w: number): void {
+  const settings = asObj(doc[MAP.settings]);
+  if (flag(settings, SETTINGS.wrap, false)) return;
+  const y = Math.round(S({ x: 0, y: num(settings, SETTINGS.height, 0) }).y) + 0.5;
+  c.save();
+  c.lineWidth = 1;
+  c.strokeStyle = OUT;
+  c.beginPath();
+  c.moveTo(0, y);
+  c.lineTo(w, y);
+  c.stroke();
+  c.fillStyle = OUT;
+  c.font = "11px system-ui, sans-serif";
+  c.fillText("Players fall out below this line", 6, y - 5);
+  c.restore();
+}
+
 /** camera.ts clampAxis: centre a view on `c`, held inside `[0, arena]`; a view wider than the arena is centred on it. */
 function clampAxis(c: number, view: number, arena: number): number {
   if (arena < view) return arena / 2;
@@ -392,7 +413,7 @@ function drawBody(c: CanvasRenderingContext2D, geo: BodyGeo, invisible: boolean,
     c.beginPath();
     c.globalAlpha = alpha;
     if (s.circle) {
-      c.arc(ox + s.x * k, oy + s.y * k, s.r * k, 0, TAU);
+      c.arc(ox + s.x * k, oy + s.y * k, Math.abs(s.r * k), 0, TAU);
     } else {
       const pts = s.pts;
       if (pts.length < 3) continue;
@@ -542,7 +563,7 @@ function drawSelection(c: CanvasRenderingContext2D, doc: Obj, sel: readonly Ref[
     }
   }
   const only = sel.length === 1 && sel[0]!.kind === "body" ? getList(doc, "body")[sel[0]!.i] : undefined;
-  if (only) drawVertexHandles(c, only, S);
+  if (only) drawVertexHandles(c, only, list(only, BODY.shapes), S);
 }
 
 /** Outline the selected shapes of the body being edited in place, and the body's bounds. */
@@ -565,7 +586,7 @@ function drawScope(c: CanvasRenderingContext2D, body: Obj, sel: readonly number[
     c.beginPath();
     if (isCircle(shape)) {
       const centre = S(toWorld(bodyXf(body), { x: num(shape, SHAPE.x, 0), y: num(shape, SHAPE.y, 0) }));
-      c.arc(centre.x, centre.y, num(shape, SHAPE.radius, 0) * scale + 3, 0, TAU);
+      c.arc(centre.x, centre.y, Math.abs(num(shape, SHAPE.radius, 0)) * scale + 3, 0, TAU);
     } else {
       shapeWorld(body, shape).forEach((q, i) => {
         const p = S(q);
@@ -576,16 +597,17 @@ function drawScope(c: CanvasRenderingContext2D, body: Obj, sel: readonly number[
     }
     c.stroke();
   }
+  drawVertexHandles(c, body, sel.map((si) => shapes[si]), S);
 }
 
-/** Squares on the corners of a body's polygon shapes, shown when one body is selected. */
-function drawVertexHandles(c: CanvasRenderingContext2D, body: Obj, S: (p: Pt) => Pt): void {
+/** Squares on the corners of the given polygon shapes: a body's shapes when one body is selected, the selected shapes when editing in place. */
+function drawVertexHandles(c: CanvasRenderingContext2D, body: Obj, shapes: readonly unknown[], S: (p: Pt) => Pt): void {
   c.fillStyle = ACCENT;
   c.strokeStyle = BG;
   c.lineWidth = 1;
-  for (const s of list(body, BODY.shapes)) {
+  for (const s of shapes) {
     const shape = asObj(s);
-    if (isCircle(shape)) continue;
+    if (!shape || isCircle(shape)) continue;
     for (const q of shapeWorld(body, shape)) {
       const p = S(q);
       c.fillRect(p.x - 4, p.y - 4, 8, 8);

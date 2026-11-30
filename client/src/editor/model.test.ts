@@ -1,7 +1,7 @@
 // Run: bun test client/src/editor/model.test.ts
 import { expect, test } from "bun:test";
-import { addBody, addJoint, addMarker, circleShape, copyRefs, copyShapes, getList, pasteClipboard, pasteShapes } from "./model";
-import { BODY, GRAPPLE, JOINT, SHAPE, emptyDoc, num } from "./schema";
+import { addBody, addJoint, addMarker, bodyIdAt, circleShape, copyRefs, copyShapes, getList, jointRefusal, moveRefs, moveSharedVertex, patchEntity, pasteClipboard, pasteShapes, removeRefs } from "./model";
+import { BODY, GRAPPLE, JOINT, SHAPE, emptyDoc, flatPoints, num } from "./schema";
 
 test("copy and paste bodies remaps body IDs, joints, and grapples with offset", () => {
   let doc = emptyDoc();
@@ -62,4 +62,56 @@ test("copy and paste shapes inside a body and outside as a new body", () => {
   const asBody = pasteClipboard(made.doc, clip!, 3, 4, true);
   expect(getList(asBody.doc, "body").length).toBe(2);
   expect(asBody.refs).toEqual([{ kind: "body", i: 1 }]);
+});
+
+test("removing a body detaches grapples attached to it", () => {
+  let doc = emptyDoc();
+  const a = addBody(doc, [circleShape(2, 0xff0000)], { x: 0, y: 0 });
+  doc = a.doc;
+  const b = addBody(doc, [circleShape(2, 0x00ff00)], { x: 10, y: 0 });
+  doc = b.doc;
+  const idB = bodyIdAt(doc, b.index);
+  const gp = addMarker(doc, "grapple", 3, 3);
+  doc = patchEntity(gp.doc, { kind: "grapple", i: gp.index }, { [GRAPPLE.body]: idB });
+
+  const kept = removeRefs(doc, [{ kind: "body", i: a.index }]);
+  expect(num(getList(kept, "grapple")[0]!, GRAPPLE.body, -1)).toBe(idB);
+
+  const cleared = removeRefs(doc, [{ kind: "body", i: b.index }]);
+  expect(num(getList(cleared, "grapple")[0]!, GRAPPLE.body, -1)).toBe(-1);
+  expect(getList(cleared, "body").length).toBe(1);
+});
+
+test("positions moved by a fractional offset are rounded to 3 decimals", () => {
+  const doc = addBody(emptyDoc(), [circleShape(1, 0xff0000)], { x: 0, y: 0 }).doc;
+  const moved = moveRefs(doc, [{ kind: "body", i: 0 }], 1.3470873786407767, 0.4004854368932039);
+  const body = getList(moved, "body")[0]!;
+  expect(num(body, BODY.x, 0)).toBe(1.347);
+  expect(num(body, BODY.y, 0)).toBe(0.4);
+});
+
+test("joints between the ground and itself, or a body and itself, are refused", () => {
+  const p = { x: 0, y: 0 };
+  expect(jointRefusal(-1, -1)).toBe("A joint needs at least one body. The ground cannot join to itself.");
+  expect(jointRefusal(4, 4)).toBe("A joint cannot join a body to itself.");
+  expect(jointRefusal(-1, 4)).toBeNull();
+  expect(jointRefusal(4, 5)).toBeNull();
+  expect(() => addJoint(emptyDoc(), { body: -1, p }, { body: -1, p }, 0)).toThrow("A joint needs at least one body");
+  expect(() => addJoint(emptyDoc(), { body: 4, p }, { body: 4, p }, 0)).toThrow("A joint cannot join a body to itself.");
+  expect(getList(addJoint(emptyDoc(), { body: -1, p }, { body: 4, p }, 0).doc, "joint").length).toBe(1);
+});
+
+test("moving a shared corner moves it in every shape of the body that has it", () => {
+  const sq1 = { [SHAPE.points]: [0, 0, 2, 0, 2, 2] };
+  const sq2 = { [SHAPE.points]: [0, 0, 2, 2, 0, 2] };
+  const other = { [SHAPE.points]: [5, 5, 6, 5, 6, 6] };
+  const doc = addBody(emptyDoc(), [sq1, sq2, other], { x: 10, y: 0 }).doc;
+
+  const moved = moveSharedVertex(doc, 0, { x: 12, y: 2 }, { x: 13, y: 3 });
+  const shapes = getList(moved, "body")[0]![BODY.shapes] as Record<string, unknown>[];
+  expect(flatPoints(shapes[0]!)).toEqual([0, 0, 2, 0, 3, 3]);
+  expect(flatPoints(shapes[1]!)).toEqual([0, 0, 3, 3, 0, 2]);
+  expect(shapes[2]).toBe(other);
+
+  expect(moveSharedVertex(doc, 0, { x: 0, y: 0 }, { x: 1, y: 1 })).toBe(doc);
 });

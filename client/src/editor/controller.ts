@@ -22,10 +22,12 @@ import {
   getList,
   hitTest,
   isCircle,
+  jointRefusal,
   localPolyShapes,
   mergeBodies,
   moveRefs,
   moveShapes,
+  moveSharedVertex,
   nextBodyId,
   pasteClipboard,
   pasteShapes,
@@ -64,6 +66,8 @@ const TOOL_KEYS: Record<string, Tool> = {
 
 const HIT_PX = 8;
 const DRAG_PX = 3;
+/** A box or circle press that moves less than this is a tap (a corner or centre), not a tiny drag: a finger wobbles a few pixels. */
+const TAP_PX = 8;
 /** Smallest box the editor creates, in map units. */
 const MIN_SIZE = 1;
 /** The original clamps a circle's radius to half a unit (its circle drag), so a small drag makes the smallest circle rather than none. */
@@ -74,6 +78,7 @@ const KEY_PX = 40;
 const JOINT_PIVOT = 1;
 const DRAFT_MS = 400;
 const DOUBLE_MS = 350;
+const NUDGE_GROUP_MS = 500;
 const DOUBLE_PX = 12;
 
 interface Anchor {
@@ -91,7 +96,7 @@ type Gesture =
   | { kind: "shapeMarquee"; a: Pt; b: Pt; keep: number[]; bi: number }
   | { kind: "rect"; origin: Pt; anchor: Pt; p: Pt; startPx: Pt; moved: boolean }
   | { kind: "circle"; origin: Pt; anchor: Pt; p: Pt; startPx: Pt; moved: boolean }
-  | { kind: "pan"; p0: Pt; v0: View };
+  | { kind: "pan"; p0: Pt; v0: View; click: Pt | null; moved: boolean };
 
 function dist(a: Pt, b: Pt): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -249,6 +254,10 @@ export class EditorController {
   private colour = bodyColor(0);
   private clipboard: ClipboardData | null = null;
   private pasteCount = 0;
+  /** The last nudge: its result, the selection it moved, and when. A repeat of it (same doc, same selection, soon after) joins its undo step. */
+  private nudged: { doc: Obj; key: string; t: number } | null = null;
+  /** Text fields the user has typed in since their last change event; Ctrl+Z there stays native. */
+  private readonly typedFields = new WeakSet<EventTarget>();
   /** Bumped on each load: entity clips copied under an older epoch came from another map. */
   private mapEpoch = 0;
   private readonly cleanups: (() => void)[] = [];
@@ -275,6 +284,12 @@ export class EditorController {
     this.listen(window, "keydown", (e) => this.onKey(e as KeyboardEvent));
     this.listen(window, "keyup", (e) => {
       if ((e as KeyboardEvent).code === "Space") this.spaceDown = false;
+    });
+    this.listen(window, "input", (e) => {
+      if (e.target) this.typedFields.add(e.target);
+    });
+    this.listen(window, "change", (e) => {
+      if (e.target) this.typedFields.delete(e.target);
     });
   }
 
@@ -351,7 +366,7 @@ export class EditorController {
         return "Drag a box, or tap two corners. Enter places a box at the view centre.";
       case "circle":
         if (this.pending) return "Tap the edge, or press Enter for the view centre. Esc cancels.";
-        return "Drag from the centre to set the radius, or tap centre then edge. Enter places a circle at the view centre.";
+        return "Drag a box to fit a circle in it, or tap centre then edge. Enter places a circle at the view centre.";
       case "poly":
         return this.poly.length
           ? "Tap points in order. Tap the first point or press Shift+Enter to close. Enter adds the view-centre point."
@@ -373,12 +388,18 @@ export class EditorController {
   }
 
   setTool(tool: Tool): void {
+    // Picking the active tool again (its rail button, the empty map's prompt) keeps a box, circle or polygon in progress.
+    if (tool === this.activeTool) {
+      this.notify();
+      return;
+    }
+    const dropped = this.poly.length > 0;
     this.cancelGesture();
     this.poly = [];
     this.jointFrom = null;
     this.pending = null;
     this.activeTool = tool;
-    this.note = "";
+    this.note = dropped ? "The unfinished polygon was discarded." : "";
     this.notify();
     this.paint();
   }
@@ -482,13 +503,13 @@ export class EditorController {
 
   undo(): void {
     this.cancelGesture();
-    if (this.history.undo()) this.clearSelection();
+    if (this.history.undo()) this.keepExistingSelection();
     this.afterHistory();
   }
 
   redo(): void {
     this.cancelGesture();
-    if (this.history.redo()) this.clearSelection();
+    if (this.history.redo()) this.keepExistingSelection();
     this.afterHistory();
   }
 
@@ -532,12 +553,21 @@ export class EditorController {
   /** Move the selection by whole map units (the scoped shapes while editing in place). */
   nudge(dx: number, dy: number): void {
     const scope = this.scope;
+    let next: Obj;
     if (scope) {
-      if (scope.shapes.length) this.commit(moveShapes(this.doc, scope.index, scope.shapes, dx, dy));
-      return;
+      if (scope.shapes.length === 0) return;
+      next = moveShapes(this.doc, scope.index, scope.shapes, dx, dy);
+    } else {
+      if (this.selection.length === 0) return;
+      next = moveRefs(this.doc, this.selection, dx, dy);
     }
-    if (this.selection.length === 0) return;
-    this.commit(moveRefs(this.doc, this.selection, dx, dy));
+    const key = JSON.stringify([this.scopeId, this.shapeSel, this.selection]);
+    const now = performance.now();
+    const chained = this.nudged?.doc === this.doc && this.nudged.key === key && now - this.nudged.t < NUDGE_GROUP_MS;
+    if (chained) this.history.amend(next);
+    else this.history.set(next);
+    this.nudged = { doc: next, key, t: now };
+    this.afterHistory();
   }
 
   /** Scale the view by `factor` around the canvas centre. */
@@ -598,7 +628,9 @@ export class EditorController {
       return;
     }
     if (e.button === 1 || e.button === 2 || (e.button === 0 && (this.spaceDown || e.ctrlKey))) {
-      this.gesture = { kind: "pan", p0: p, v0: { ...this.view } };
+      // A Ctrl+click that does not move toggles the clicked item in the selection, like Shift+click (finish).
+      const click = e.button === 0 && e.ctrlKey && !this.spaceDown ? this.worldOf(p) : null;
+      this.gesture = { kind: "pan", p0: p, v0: { ...this.view }, click, moved: false };
       return;
     }
     if (e.button !== 0) return;
@@ -617,13 +649,20 @@ export class EditorController {
       case "circle":
         this.gesture = { kind: "circle", origin: raw, anchor: { x: floorTo(raw.x, this.snapStep()), y: floorTo(raw.y, this.snapStep()) }, p: s, startPx: p, moved: false };
         break;
-      case "poly":
-        if (this.poly.length >= 3 && dist(raw, this.poly[0]!) <= tol) this.finishPoly();
-        else {
+      case "poly": {
+        const first = this.poly[0];
+        const onFirst = first !== undefined && (dist(raw, first) <= tol || (s.x === first.x && s.y === first.y));
+        if (this.poly.length >= 3 && onFirst) this.finishPoly();
+        else if (this.poly.some((q) => q.x === s.x && q.y === s.y)) {
+          // A repeated point would give the outline no area there; a tap on the first point closes only from 3 points.
+          this.note = onFirst ? "Place at least 3 points to close the shape." : "";
+          this.notify();
+        } else {
           this.poly.push(s);
           this.notify();
         }
         break;
+      }
       case "joint":
         this.jointDown(raw, s, tol);
         break;
@@ -683,6 +722,12 @@ export class EditorController {
       return;
     }
     const from = this.jointFrom;
+    const refused = jointRefusal(from.body, anchor.body);
+    if (refused) {
+      this.note = refused;
+      this.notify();
+      return;
+    }
     this.jointFrom = null;
     this.create(() => {
       const made = addJoint(this.doc, from, anchor, JOINT_PIVOT);
@@ -693,10 +738,13 @@ export class EditorController {
   /** Paint the shape under the pointer with the current colour. */
   private fillDown(raw: Pt, tol: number): void {
     const bi = this.bodyUnder(raw, tol);
-    if (bi === null) return;
-    const body = getList(this.doc, "body")[bi];
+    const body = bi === null ? undefined : getList(this.doc, "body")[bi];
     const si = body ? shapeAt(body, raw, tol) : null;
-    if (si === null) return;
+    if (bi === null || si === null) {
+      this.note = "Click a shape to paint it.";
+      this.notify();
+      return;
+    }
     const colour = this.colour;
     this.create(() => this.commit(setShapeColor(this.doc, bi, si, colour)));
   }
@@ -729,6 +777,7 @@ export class EditorController {
     }
     switch (g.kind) {
       case "pan":
+        if (!g.moved && dist(p, g.p0) >= DRAG_PX) g.moved = true;
         this.view = { ...g.v0, x: g.v0.x - (p.x - g.p0.x) / g.v0.scale, y: g.v0.y - (p.y - g.p0.y) / g.v0.scale };
         break;
       case "move": {
@@ -774,14 +823,14 @@ export class EditorController {
       }
       case "rect":
         if (!g.moved) {
-          if (dist(p, g.startPx) < DRAG_PX) return;
+          if (dist(p, g.startPx) < TAP_PX) return;
           g.moved = true;
         }
         Object.assign(g, this.dragBox(g.origin, g.anchor, this.worldOf(p)));
         break;
       case "circle":
         if (!g.moved) {
-          if (dist(p, g.startPx) < DRAG_PX) return;
+          if (dist(p, g.startPx) < TAP_PX) return;
           g.moved = true;
         }
         Object.assign(g, this.dragBox(g.origin, g.anchor, this.worldOf(p)));
@@ -794,13 +843,28 @@ export class EditorController {
     const body = getList(g.base, "body")[g.bi];
     const shape = body ? asObj(list(body, BODY.shapes)[g.si]) : null;
     if (!body || !shape) return;
-    const local = toLocal(bodyXf(body), target);
+    const xf = bodyXf(body);
+    const local = toLocal(xf, target);
     const ox = num(shape, SHAPE.x, 0);
     const oy = num(shape, SHAPE.y, 0);
-    const outline = shapeOutline(shape).map((q, i) => (i === g.k ? { x: local.x - ox, y: local.y - oy } : q));
+    const before = shapeOutline(shape);
+    const corner = before[g.k];
+    if (!corner) return;
+    const outline = before.map((q, i) => (i === g.k ? { x: local.x - ox, y: local.y - oy } : q));
     try {
-      this.history.live(setShapeOutline(g.base, g.bi, g.si, outline));
-      this.note = "";
+      const moved = setShapeOutline(g.base, g.bi, g.si, outline);
+      // Pieces of one split outline share corners: move the corner in each, so the pieces stay joined.
+      const next = moveSharedVertex(moved, g.bi, toWorld(xf, { x: corner.x + ox, y: corner.y + oy }), target);
+      const pieces = list(getList(next, "body")[g.bi] ?? {}, BODY.shapes);
+      const moveds = list(getList(moved, "body")[g.bi] ?? {}, BODY.shapes);
+      pieces.forEach((s, i) => {
+        if (s !== moveds[i] && convexParts(shapeOutline(asObj(s))).length !== 1) throw new Error("A piece joined at this corner cannot bend that far.");
+      });
+      this.history.live(next);
+      const was = list(body, BODY.shapes).length;
+      if (pieces.length > was) this.note = `The shape was split into ${pieces.length - was + 1} convex pieces.`;
+      else if (shapeOutline(asObj(pieces[g.si])).length < outline.length) this.note = "A corner in a straight line was removed.";
+      else this.note = "";
     } catch (err) {
       this.note = errText(err);
     }
@@ -825,6 +889,7 @@ export class EditorController {
   private finish(g: Gesture): void {
     switch (g.kind) {
       case "pan":
+        if (g.click && !g.moved && this.activeTool === "select") this.toggleAt(g.click);
         return;
       case "move":
         if (g.moved) {
@@ -858,7 +923,10 @@ export class EditorController {
       case "rect":
         if (!g.moved) return this.tapCorner(this.snap(g.origin));
         this.pending = null;
-        if (g.anchor.x === g.p.x || g.anchor.y === g.p.y) return this.notify();
+        if (g.anchor.x === g.p.x || g.anchor.y === g.p.y) {
+          this.note = "Drag a larger box.";
+          return this.notify();
+        }
         this.placeBox(g.anchor, g.p);
         return;
       case "circle": {
@@ -1007,9 +1075,9 @@ export class EditorController {
     }
   }
 
-  private clearSelection(): void {
-    this.selection = [];
-    this.shapeSel = [];
+  /** After undo or redo: keep the selected refs the restored map still has, drop the rest. */
+  private keepExistingSelection(): void {
+    this.selection = this.selection.filter((r) => r.i < getList(this.doc, r.kind).length);
   }
 
   /** True when this press completes a double tap or click: same spot and close in time. */
@@ -1020,6 +1088,24 @@ export class EditorController {
     if (!prev || now - prev.t > DOUBLE_MS || dist(prev.p, p) > DOUBLE_PX) return false;
     this.lastTap = null;
     return true;
+  }
+
+  /** Ctrl+click: add the item under `raw` to the selection, or take it out (a shape while editing in place). */
+  private toggleAt(raw: Pt): void {
+    const tol = HIT_PX / this.view.scale;
+    const scope = this.scope;
+    if (scope) {
+      const body = getList(this.doc, "body")[scope.index];
+      const si = body ? shapeAt(body, raw, tol) : null;
+      if (si === null) return;
+      this.shapeSel = scope.shapes.includes(si) ? scope.shapes.filter((i) => i !== si) : [...scope.shapes, si];
+    } else {
+      const ref = hitTest(this.doc, raw, tol);
+      if (!ref) return;
+      const was = this.selection.some((r) => sameRef(r, ref));
+      this.selection = was ? this.selection.filter((r) => !sameRef(r, ref)) : [...this.selection, ref];
+    }
+    this.notify();
   }
 
   /** Double-click: enter the body under the pointer, or leave the scope when the pointer is on empty space. False when neither applies. */
@@ -1052,6 +1138,14 @@ export class EditorController {
   private scopedSelectDown(e: PointerEvent, p: Pt, raw: Pt, tol: number, s: Pt, scope: BodyScope): void {
     const body = getList(this.doc, "body")[scope.index]!;
     const shift = e.shiftKey;
+    // One polygon selected in place: its corners drag, as a selected body's do.
+    if (!shift && scope.shapes.length === 1) {
+      const v = vertexAt(this.doc, scope.index, raw, tol);
+      if (v) {
+        this.gesture = { kind: "vertex", base: this.doc, bi: scope.index, si: v.si, k: v.k };
+        return;
+      }
+    }
     const si = shapeAt(body, raw, tol);
     if (si !== null) {
       const was = scope.shapes.includes(si);
@@ -1088,7 +1182,9 @@ export class EditorController {
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
     const { w, h } = this.size();
-    this.zoomAt(this.pos(e), Math.exp(-e.deltaY * 0.0015), w, h);
+    // Some browsers report wheel deltas in lines or pages; scale them to pixels so a notch zooms the same everywhere.
+    const px = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? e.deltaY * h : e.deltaY;
+    this.zoomAt(this.pos(e), Math.exp(-px * 0.0015), w, h);
     this.paint();
   }
 
@@ -1103,11 +1199,21 @@ export class EditorController {
 
   private onKey(e: KeyboardEvent): void {
     if (this.paused) return;
-    if (document.querySelector("dialog[open]")) return;
+    // The Map menu is a dialog-role panel that stays in the DOM; its data-open flag is its open state.
+    if (document.querySelector('dialog[open], [role="dialog"][data-open="true"]')) return;
     const t = e.target;
+    // Ctrl+Z / Ctrl+Y in a field the user has not typed in: the map's undo, not the field's text undo.
+    if (t instanceof HTMLInputElement && !this.typedFields.has(t) && (e.ctrlKey || e.metaKey) && !e.altKey && ["z", "y"].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      if (e.key.toLowerCase() === "y" || e.shiftKey) this.redo();
+      else this.undo();
+      return;
+    }
     if (t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement) return;
     if (t instanceof HTMLElement && t.isContentEditable) return;
     if (e.code === "Space") {
+      // Space activates a focused button, link or summary; it pans only when focus is on the canvas or the page.
+      if (t !== this.canvas && t !== document.body) return;
       if (!e.repeat) this.spaceDown = true;
       e.preventDefault();
       return;
@@ -1141,10 +1247,15 @@ export class EditorController {
     } else if (e.key === "Escape") {
       this.escape();
     } else if (e.key === "Enter") {
-      if (t instanceof HTMLButtonElement) return;
+      // A focused button takes Enter as its own activation, except the tool buttons, which place at the view centre.
+      if (t instanceof HTMLButtonElement && !t.classList.contains("editor-tool")) return;
       if (e.shiftKey) {
-        if (this.activeTool !== "poly" || this.poly.length < 3) return;
-        this.finishPoly();
+        if (this.activeTool !== "poly") return;
+        if (this.poly.length >= 3) this.finishPoly();
+        else {
+          this.note = "Place at least 3 points to close the shape.";
+          this.notify();
+        }
       } else if (!this.placeAtView()) return;
     } else if (e.key.startsWith("Arrow")) {
       const big = e.shiftKey;
@@ -1189,7 +1300,12 @@ export class EditorController {
         return false;
       case "rect":
         if (this.pending) this.tapCorner(s);
-        else this.placeBox({ x: s.x - KEY_PX / this.view.scale, y: s.y - KEY_PX / this.view.scale }, { x: s.x + KEY_PX / this.view.scale, y: s.y + KEY_PX / this.view.scale });
+        else {
+          // The default box's half-size on the grid, so its edges land on grid lines like a drawn box's.
+          const step = this.snapStep();
+          const half = step > 0 ? Math.max(step, Math.round(KEY_PX / this.view.scale / step) * step) : KEY_PX / this.view.scale;
+          this.placeBox({ x: s.x - half, y: s.y - half }, { x: s.x + half, y: s.y + half });
+        }
         break;
       case "circle":
         if (this.pending) this.tapCentre(s);

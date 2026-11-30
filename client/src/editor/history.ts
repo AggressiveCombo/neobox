@@ -48,6 +48,13 @@ export class History<T> {
     this.settle();
   }
 
+  /** Replace the present of the last recorded change, so a run of edits reads as one undo step. Only valid right after `set` or `amend`, with no other change since. Drops the redo stack like any edit. */
+  amend(next: T): void {
+    this.cur = next;
+    this.base = next;
+    this.future = [];
+  }
+
   /** Drop all history and start over from `next`. */
   reset(next: T): void {
     this.past = [];
