@@ -354,6 +354,10 @@ export function checkRegister(claims, register, { root, strings = [] }) {
       if (missing) reason = `evidence not found: ${missing?.file ?? "?"} lacks "${missing?.contains ?? "?"}"`;
     }
     if (reason === null && e.basis === "hitbox") reason = "copied from hitbox, not measured on this engine";
+    // A lag verdict is a claim about speed: code can only show which text a count gets, not that the text is true.
+    if (reason === null && e.basis !== "measurement" && own.some((c) => c.groups.includes("verdict"))) {
+      reason = `a lag verdict needs basis "measurement" (a measured artifact), not "${e.basis}"`;
+    }
     for (const c of [...own, ...visible]) {
       if (verdicts.has(c.id)) {
         failures.push(`claim ${c.id}: matched by entries ${verdicts.get(c.id).entry} and ${e.id}`);
