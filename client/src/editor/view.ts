@@ -398,7 +398,9 @@ function drawOutLine(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt, w:
   c.stroke();
   c.fillStyle = OUT;
   c.font = "11px system-ui, sans-serif";
-  c.fillText("Players fall out below this line", 6, y - 5);
+  // Under the screen frame's label: the layer is wider than the canvas, so its own left edge is off screen.
+  const { cx, width } = frameOf(doc);
+  c.fillText("Players fall out below this line", Math.max(S({ x: cx - width / 2, y: 0 }).x, 0) + 6, y - 5);
   c.restore();
 }
 
