@@ -301,7 +301,7 @@ export async function measureState(page, { row, fit = false, dialog = false, han
   const dom = await page.evaluate(domMeasure, opts);
   const png = await page.screenshot({ animations: "disabled", caret: "hide" });
   assertScreenshotSize(png, row);
-  const pixels = analyseScreenshot(png, { W: row.W, H: row.H, texts: dom.texts, controls: dom.controls, surfaces: dom.surfaces });
+  const pixels = analyseScreenshot(png, { W: row.W, H: row.H, texts: dom.texts, controls: dom.controls, icons: dom.icons, surfaces: dom.surfaces });
   const metrics = { ...dom.metrics, ...pixels.metrics };
   const details = { ...dom.details, ...pixels.details };
   lap("dom+pixels");

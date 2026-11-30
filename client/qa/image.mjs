@@ -42,7 +42,7 @@ function maxRectCells(grid, rows, cols) {
   return best;
 }
 
-export function analyseScreenshot(buf, { W, H, texts = [], controls = [], surfaces = [] }) {
+export function analyseScreenshot(buf, { W, H, texts = [], controls = [], icons = [], surfaces = [] }) {
   const png = PNG.sync.read(buf);
   const sx = png.width / W;
   const sy = png.height / H;
@@ -90,11 +90,8 @@ export function analyseScreenshot(buf, { W, H, texts = [], controls = [], surfac
   const voidRatio = uniform / total;
   const voidMaxRect = maxRectCells(grid, rows, cols) / total;
 
-  // contrast of text over media: background = most common colour in the text box (text is the minority)
-  const fails = [];
-  for (const t of texts) {
-    const pixels = pixelsIn(t.rect.x, t.rect.y, t.rect.x + t.rect.w, t.rect.y + t.rect.h);
-    if (pixels.length === 0) continue;
+  // The most common colour among `pixels` (5-bit bins, averaged): the background of a box whose content is the minority.
+  const dominant = (pixels) => {
     const bins = new Map();
     for (const p of pixels) {
       const key = (p[0] >> 3) * 1024 + (p[1] >> 3) * 32 + (p[2] >> 3);
@@ -107,7 +104,15 @@ export function analyseScreenshot(buf, { W, H, texts = [], controls = [], surfac
     }
     let best = null;
     for (const bin of bins.values()) if (!best || bin.n > best.n) best = bin;
-    const bg = best.sum.map((v) => Math.round(v / best.n));
+    return best.sum.map((v) => Math.round(v / best.n));
+  };
+
+  // contrast of text over media: background = most common colour in the text box (text is the minority)
+  const fails = [];
+  for (const t of texts) {
+    const pixels = pixelsIn(t.rect.x, t.rect.y, t.rect.x + t.rect.w, t.rect.y + t.rect.h);
+    if (pixels.length === 0) continue;
+    const bg = dominant(pixels);
     const ratio = contrastRatio(t.fg, bg);
     const need = t.large ? 3 : 4.5;
     if (ratio < need) fails.push({ desc: t.desc, ratio: Number(ratio.toFixed(2)), need });
@@ -121,6 +126,13 @@ export function analyseScreenshot(buf, { W, H, texts = [], controls = [], surfac
     if (side.x < 0 || side.x >= W) continue;
     const bg = at(Math.floor(side.x * sx), Math.floor(side.y * sy));
     const ratio = contrastRatio(c.border, bg);
+    if (ratio < 3) ctrlFails.push({ desc: c.desc, ratio: Number(ratio.toFixed(2)) });
+  }
+  // non-text: a control's icon against the control's own fill (the dominant colour inside it)
+  for (const c of icons) {
+    const pixels = pixelsIn(c.rect.x, c.rect.y, c.rect.x + c.rect.w, c.rect.y + c.rect.h);
+    if (pixels.length === 0) continue;
+    const ratio = contrastRatio(c.fg, dominant(pixels));
     if (ratio < 3) ctrlFails.push({ desc: c.desc, ratio: Number(ratio.toFixed(2)) });
   }
 

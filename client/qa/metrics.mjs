@@ -626,6 +626,23 @@ export function domMeasure(opts) {
     const r = el.getBoundingClientRect();
     controls.push({ rect: { x: r.left, y: r.top, w: r.width, h: r.height }, border: c.rgb, desc: describe(el) });
   }
+  // Icons of enabled controls (WCAG 1.4.11: a glyph the control needs to be understood). The pixel pass compares the
+  // icon colour with the dominant colour inside the control; a disabled control has no contrast requirement.
+  const icons = [];
+  for (const el of interactive) {
+    if (el.matches(':disabled, [aria-disabled="true"]')) continue;
+    const svg = [...el.querySelectorAll("svg")].find((g) => visible(g));
+    if (!svg) continue;
+    const st = cs(svg).stroke;
+    const c = (st && st !== "none" ? parseColour(st) : null) ?? parseColour(cs(svg).color);
+    if (!c || c.a < 0.5) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    // Painted over at its centre (a scrim or dialog on top): the pixels there are not the control's.
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!hit || (hit !== el && !el.contains(hit) && !hit.contains(el))) continue;
+    icons.push({ rect: { x: r.left, y: r.top, w: r.width, h: r.height }, fg: c.rgb, desc: `icon of ${describe(el)}` });
+  }
 
   const metrics = {
     "overflow.docX": docX,
@@ -656,6 +673,7 @@ export function domMeasure(opts) {
     details,
     texts,
     controls,
+    icons,
     surfaces: mediaRects,
     info: { interactive: interactive.length, content: content.length, dialog: modal ? describe(modal) : null, scrollH: docScrollH, viewport: [W, H] },
   };

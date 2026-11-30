@@ -244,6 +244,18 @@ const FIXTURES = [
     html: doc(main(`<button style="background:#fff;border:2px solid #f2f2f2">Faint border</button>`)),
   },
   {
+    // A pale icon on a pale button (the editor's dark-theme float bar, 11-30): the glyph is invisible, so it must fail.
+    name: "contrast.nonText.icon",
+    keys: ["contrast.nonText.fails"],
+    html: doc(main(`<h1>Icon fixture</h1><button aria-label="Zoom in" style="width:44px;height:44px;padding:10px;border:0;background:#f7f7f7;color:#f2f2f2"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16M12 4v16"/></svg></button>`)),
+  },
+  {
+    // The same button with a dark icon: clean.
+    name: "contrast.nonText.iconClean",
+    keys: [],
+    html: doc(main(`<h1>Icon fixture</h1><button aria-label="Zoom in" style="width:44px;height:44px;padding:10px;border:0;background:#f7f7f7;color:#0a0a0a"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16M12 4v16"/></svg></button>`)),
+  },
+  {
     name: "contrast.more.fails",
     keys: ["contrast.more.fails"],
     axis: "more",
