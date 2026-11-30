@@ -45,7 +45,7 @@ import {
   toWorld,
 } from "./model";
 import { type MarkerKind, type Preview, type Scene, type View, clampScale, drawMap, fitView, worldAt } from "./view";
-import { BODY, MAP, SETTINGS, SHAPE, type Obj, asObj, emptyDoc, list, num } from "./schema";
+import { BODY, MAP, MOTION_DYNAMIC, MOTION_STATIC, SETTINGS, SHAPE, type Obj, asObj, emptyDoc, list, num } from "./schema";
 import { loadDraft, saveDraft } from "./io";
 
 export type Tool = "select" | "rect" | "circle" | "poly" | "joint" | "fill" | MarkerKind;
@@ -123,30 +123,46 @@ function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Physics shapes a map costs: shapes of bodies that are not scenery (BODY.scenery) and are not scenery shapes (SHAPE.noPhysics). */
+/** Physics shapes a map has: shapes of bodies that are not scenery (BODY.scenery) and are not scenery shapes (SHAPE.noPhysics). */
 export function physicsShapeCount(doc: Obj): number {
-  let n = 0;
+  return physicsShapes(doc).all;
+}
+
+function physicsShapes(doc: Obj): { all: number; dynamic: number } {
+  let all = 0;
+  let dynamic = 0;
   for (const b of getList(doc, "body")) {
     if (b[BODY.scenery]) continue;
-    for (const s of list(b, BODY.shapes)) if (!asObj(s)?.[SHAPE.noPhysics]) n++;
+    const moving = num(b, BODY.motion, MOTION_STATIC) === MOTION_DYNAMIC;
+    for (const s of list(b, BODY.shapes)) {
+      if (asObj(s)?.[SHAPE.noPhysics]) continue;
+      all++;
+      if (moving) dynamic++;
+    }
   }
-  return n;
+  return { all, dynamic };
+}
+
+/** A dynamic shape costs this many static ones (client/qa/lag-bands.json `dynamicWeight`: falling cubes touch each other). */
+const DYNAMIC_WEIGHT = 2;
+
+/** What the map's physics costs per frame, in static shapes: lagVerdict's input. */
+export function physicsCost(doc: Obj): number {
+  const { all, dynamic } = physicsShapes(doc);
+  return all + (DYNAMIC_WEIGHT - 1) * dynamic;
 }
 
 /**
- * Editor wording for a physics shape count. Calibrated from the wasm engine in Chromium (endless mode,
- * 30 Hz tick, static squares, no contacts; median of 5 runs of 60 ticks; CDP CPU throttle 1x and 4x; see
- * client/qa/lag-bands.ts). Medians, ms per tick, at 802 / 1602 / 2402 / 3202 / 4802 shapes: 1x 1.6 / 4.5 / 8.3 /
- * 12.9 / 26.1; 4x 4.9 / 14.2 / 42.6 / 57.6 / 120.6. A 60 Hz frame is 16.7 ms. The 4x run stands for a weak
- * device, so it must fit a frame with room to spare (about 8 ms gives "no lag" up to 1000 shapes); it passes 16.7 ms
- * near 1670 shapes ("may lag" to 1500). A typical 1x device passes 16.7 ms near 3660 shapes ("laggy" to 3500).
- * Contacts and dynamic bodies cost more than this scene; see client/qa/copy-claims.json (physics-lag-no-lag
- * through physics-lag-unplayable).
+ * Editor wording for a physics cost (physicsCost). Measured in the browser by client/qa/lag-bands.mjs (results in
+ * client/qa/lag-bands.json `staticBands`): test play of 1 x 1 cubes, the frame engine time's p99 on Chromium at CPU
+ * throttle 4x (the weakest devices) and 1x (a typical device), static cubes in rows and stacked on one spot (the
+ * stricter wins). No lag: the weakest device holds 60 fps. May lag: a typical device holds 60 fps with room. Laggy: a
+ * typical device holds 30 fps.
  */
-export function lagVerdict(n: number): string {
-  if (n <= 1000) return "no lag expected";
-  if (n <= 1500) return "may lag on the weakest devices";
-  if (n <= 3500) return "laggy on many devices";
+export function lagVerdict(cost: number): string {
+  if (cost <= 500) return "no lag expected";
+  if (cost <= 1000) return "may lag on the weakest devices";
+  if (cost <= 2000) return "laggy on many devices";
   return "probably unplayable on most devices";
 }
 
@@ -323,9 +339,14 @@ export class EditorController {
     return this.colour;
   }
 
-  /** Physics shapes the map costs (see physicsShapeCount). */
+  /** Physics shapes the map has (see physicsShapeCount). */
   get physicsShapes(): number {
     return physicsShapeCount(this.doc);
+  }
+
+  /** What the map's physics costs, lagVerdict's input (see physicsCost). */
+  get physicsCost(): number {
+    return physicsCost(this.doc);
   }
 
   /** The view is already the whole map at the canvas width, so Reset zoom has nothing to do (and no canvas to act on). */

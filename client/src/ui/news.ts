@@ -25,6 +25,8 @@ const NEWS: NewsEntry[] = [
       "Map editor: the two Scenery switches now say what they cover, the whole body or a single shape, and a shape's Z index reads Z index within body (thanks for the suggestion, whaleice).",
       "Map editor: new maps come with an arena, so players no longer fall out the moment test play starts; a red line marks where players fall out.",
       "Maps with turrets no longer stop test play or matches.",
+      "Overlapping static shapes no longer slow the game down (1000 of them piled on one spot used to drop test play to about 5 frames a second).",
+      "Map editor: the lag estimate under the canvas is now measured in the browser on slow and typical devices, and dynamic shapes count double. A map of 1000 static shapes now says it may lag on the weakest devices.",
       "Map editor: the bottom toolbar's icons are visible in the dark theme.",
       "Map editor: undo keeps your selection, held arrow keys undo as one step, Ctrl+click adds to the selection, polygon corners can be dragged while editing inside a body, and pieces of a split polygon stay joined.",
       "Map editor: fields that do nothing for the selected body or joint are greyed out, and Turret bullet shape is a list (Round, Rocket, Capsule).",
