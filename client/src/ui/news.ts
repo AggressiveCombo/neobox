@@ -23,6 +23,12 @@ const NEWS: NewsEntry[] = [
     date: "2026-11-30",
     items: [
       "Map editor: the two Scenery switches now say what they cover, the whole body or a single shape, and a shape's Z index reads Z index within body (thanks for the suggestion, whaleice).",
+      "Map editor: new maps come with an arena, so players no longer fall out the moment test play starts; a red line marks where players fall out.",
+      "Maps with turrets no longer stop test play or matches.",
+      "Map editor: the bottom toolbar's icons are visible in the dark theme.",
+      "Map editor: undo keeps your selection, held arrow keys undo as one step, Ctrl+click adds to the selection, polygon corners can be dragged while editing inside a body, and pieces of a split polygon stay joined.",
+      "Map editor: fields that do nothing for the selected body or joint are greyed out, and Turret bullet shape is a list (Round, Rocket, Capsule).",
+      "Map editor: the map name and library link survive a page reload, Save uses the name on screen, and a pasted or unreadable map code gives a clear message.",
     ],
   },
   {

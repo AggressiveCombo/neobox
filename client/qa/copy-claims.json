@@ -986,6 +986,111 @@
       }
     },
     {
+      "id": "editor-poly-three-points",
+      "text": "Place at least 3 points to close the shape.",
+      "basis": "code",
+      "source": { "file": "client/src/editor/controller.ts" },
+      "truth": {
+        "check": "The polygon closes only with 3 or more points.",
+        "value": true,
+        "evidence": [{ "file": "client/src/editor/controller.ts", "contains": "if (this.poly.length >= 3) this.finishPoly();" }]
+      }
+    },
+    {
+      "id": "inspector-inert-static",
+      "text": "No effect on static bodies",
+      "basis": "code",
+      "source": { "file": "client/src/editor/inspector.ts" },
+      "truth": {
+        "check": "Box2D ignores a static body's linear velocity (start velocity) and never integrates it (start spin).",
+        "value": true,
+        "evidence": [{ "file": "crates/box2d/src/dynamics/body.rs", "contains": "if self.body_type != BodyType::Static {" }]
+      }
+    },
+    {
+      "id": "inspector-inert-static-kinematic",
+      "text": "No effect on static or kinematic bodies",
+      "basis": "code",
+      "source": { "file": "client/src/editor/inspector.ts" },
+      "truth": {
+        "check": "Forces, torque, damping and mass apply to dynamic bodies only.",
+        "value": true,
+        "evidence": [
+          { "file": "crates/box2d/src/dynamics/body.rs", "contains": "if self.body_type == BodyType::Dynamic {" },
+          { "file": "crates/box2d/src/dynamics/island.rs", "contains": "if !b.is_dynamic() {" }
+        ]
+      }
+    },
+    {
+      "id": "inspector-inert-spring",
+      "text": "Only spring joints use this",
+      "basis": "code",
+      "source": { "file": "client/src/editor/inspector.ts" },
+      "truth": {
+        "check": "Frequency, damping and length are read only when the sim builds a distance joint.",
+        "value": true,
+        "evidence": [{ "file": "crates/sim/src/objects.rs", "contains": "frequency_hz: j.frequency," }]
+      }
+    },
+    {
+      "id": "inspector-inert-motor",
+      "text": "Only pivot and slider joints use this",
+      "basis": "code",
+      "source": { "file": "client/src/editor/inspector.ts" },
+      "truth": {
+        "check": "The motor is set up only for revolute (pivot) and prismatic (slider) joints.",
+        "value": true,
+        "evidence": [
+          { "file": "crates/sim/src/objects.rs", "contains": "enable_motor: j.motor_mode == REVOLUTE_MOTOR_ON," },
+          { "file": "crates/sim/src/objects.rs", "contains": "if j.kind == JOINT_PRISMATIC {" }
+        ]
+      }
+    },
+    {
+      "id": "inspector-inert-latch",
+      "text": "Only slider joints in latch mode use this",
+      "basis": "code",
+      "source": { "file": "client/src/editor/inspector.ts" },
+      "truth": {
+        "check": "Latched is read for prismatic joints in MOTOR_LATCH mode.",
+        "value": true,
+        "evidence": [{ "file": "crates/sim/src/objects.rs", "contains": "if row.motor_mode == MOTOR_LATCH {" }]
+      }
+    },
+    {
+      "id": "inspector-turret-zero-speed",
+      "text": "A speed of 0 fires bullets that do not move.",
+      "basis": "code",
+      "source": { "file": "client/src/editor/inspector.ts" },
+      "truth": {
+        "check": "The turret's bullet velocity comes from the map's bullet vx field, default 0.",
+        "value": true,
+        "evidence": [{ "file": "crates/sim/src/map.rs", "contains": "vx: num(o, bullet::VX, b.vx)," }]
+      }
+    },
+    {
+      "id": "testplay-ffa-spawn",
+      "text": "Add a free-for-all spawn for this mode.",
+      "basis": "code",
+      "source": { "file": "client/src/editor/testplay-rules.ts" },
+      "truth": {
+        "check": "Outside team modes only free-for-all spawns take players; the rule refuses a map with none.",
+        "value": true,
+        "evidence": [{ "file": "client/src/editor/testplay-rules.ts", "contains": "!open.some((s) => flag(s, SPAWN.teamFreeForAll, true))" }]
+      }
+    },
+    {
+      "id": "news-turret-ring",
+      "text": "Maps with turrets no longer stop test play or matches.",
+      "basis": "code",
+      "source": { "file": "client/src/ui/news.ts" },
+      "truth": {
+        "check": "The turret range ring is drawn with non-negative radii, so ctx.ellipse no longer throws.",
+        "value": true,
+        "evidence": [{ "file": "client/src/render/overlay.ts", "contains": "ctx.ellipse(x, y, Math.abs(t.range * sx * cssW / 2), Math.abs(t.range * sy * cssH / 2)" }]
+      }
+    },
+    {
       "id": "offline-no-network",
       "text": "This device has no network connection, so the server cannot be reached.",
       "basis": "code",
