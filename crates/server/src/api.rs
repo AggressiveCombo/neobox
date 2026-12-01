@@ -710,8 +710,6 @@ struct PlayerJson {
     joined: String,
     /// The appearance colour (0xRRGGBB) the player shows in rooms; null when unset.
     color: Option<u32>,
-    /// The second appearance colour (0xRRGGBB); null when the player shows one colour.
-    color2: Option<u32>,
     stats: MatchStats,
     friends: i64,
     published: i64,
@@ -720,7 +718,7 @@ struct PlayerJson {
 }
 
 impl PlayerJson {
-    fn new(p: Profile, (color, color2): (Option<u32>, Option<u32>)) -> PlayerJson {
+    fn new(p: Profile, color: Option<u32>) -> PlayerJson {
         PlayerJson {
             name: p.name,
             role: p.role,
@@ -728,7 +726,6 @@ impl PlayerJson {
             xp: p.xp,
             joined: iso_time(p.joined),
             color,
-            color2,
             stats: p.stats,
             friends: p.friends,
             published: p.published,
@@ -738,11 +735,11 @@ impl PlayerJson {
     }
 }
 
-/// The appearance colours (main, second) from a player's stored preferences (already public: rooms show them).
-fn pref_colors(prefs: &str) -> (Option<u32>, Option<u32>) {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(prefs) else { return (None, None) };
-    let colour = |key: &str| v.get(key)?.as_u64().and_then(|c| u32::try_from(c).ok()).filter(|c| *c <= 0xff_ffff);
-    (colour("color"), colour("color2"))
+/// The appearance colour from a player's stored preferences (already public: rooms show it).
+fn pref_color(prefs: &str) -> Option<u32> {
+    let v: serde_json::Value = serde_json::from_str(prefs).ok()?;
+    let c = v.get("color")?.as_u64()?;
+    u32::try_from(c).ok().filter(|c| *c <= 0xff_ffff)
 }
 
 /// A player's public profile by name (ignoring case). Guests have none.
@@ -757,14 +754,14 @@ async fn player(
     }
     let found = db(&hub, move |s| {
         let Some(p) = s.profile(&name)? else { return Ok(None) };
-        let colors = pref_colors(&s.get_prefs(p.id)?);
-        Ok(Some((p, colors)))
+        let color = pref_color(&s.get_prefs(p.id)?);
+        Ok(Some((p, color)))
     })
     .await?;
-    let Some((p, colors)) = found else {
+    let Some((p, color)) = found else {
         return Err(Fail::new(StatusCode::NOT_FOUND, "No such player"));
     };
-    Ok(Json(PlayerJson::new(p, colors)))
+    Ok(Json(PlayerJson::new(p, color)))
 }
 
 // Reports

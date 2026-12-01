@@ -24,7 +24,7 @@ export type QuickQueue = string;
 export type JukeboxAction = "play" | "pause" | "resume" | "stop";
 
 export type ClientMsg =
-  | { t: "hello"; version: number; name: string; color?: number | null; color2?: number | null; ticket?: string | null; build?: string | null }
+  | { t: "hello"; version: number; name: string; color?: number | null; ticket?: string | null; build?: string | null }
   | { t: "list_rooms" }
   | { t: "create_room"; name: string; password: string | null; max_players: number; public: boolean }
   | { t: "join_room"; room: string; password: string | null; resume?: string | null }
@@ -46,7 +46,7 @@ export type ClientMsg =
   | { t: "give_host"; player: number }
   | { t: "move_player"; player: number; team: number }
   | { t: "set_lock"; locked: boolean }
-  | { t: "set_color"; color: number; color2: number | null }
+  | { t: "set_color"; color: number }
   | { t: "typing" }
   | { t: "editing"; open: boolean }
   | { t: "jukebox"; action: JukeboxAction; video?: string | null }
@@ -111,8 +111,6 @@ export interface PlayerInfo {
   level: number;
   /** Appearance colour (0xRRGGBB). */
   color: number;
-  /** Second appearance colour (0xRRGGBB): the block is split corner to corner. null: one colour. */
-  color2: number | null;
   /** In the map editor. */
   editing: boolean;
 }

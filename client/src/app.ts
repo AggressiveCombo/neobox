@@ -454,11 +454,10 @@ export function start(): Store<AppState> {
   mountJukebox(ctx);
   mountFeedbackBar(ctx);
 
-  // The appearance colours follow the preference into the room.
+  // The appearance colour follows the preference into the room.
   prefs.subscribe((next, prev) => {
-    const changed = next.color !== prev.color || next.color2 !== prev.color2;
-    if (changed && next.color !== null && net.status === "open" && store.state.serverName !== "") {
-      net.send({ t: "set_color", color: next.color, color2: next.color2 });
+    if (next.color !== prev.color && next.color !== null && net.status === "open" && store.state.serverName !== "") {
+      net.send({ t: "set_color", color: next.color });
     }
   });
   prefs.subscribe((next, prev) => {
@@ -928,7 +927,7 @@ export function start(): Store<AppState> {
     // guests have no account to vouch for: no ticket (asking would only get a 401)
     const ticket = server === null || store.state.account === null ? null : await fetchTicket();
     if (seq !== linkSeq || net.status !== "open") return;
-    net.send({ t: "hello", version: PROTOCOL_VERSION, name, color: prefs.value.color, color2: prefs.value.color2, ticket, build: buildId ?? null });
+    net.send({ t: "hello", version: PROTOCOL_VERSION, name, color: prefs.value.color, ticket, build: buildId ?? null });
   }
 
   function handleServer(msg: ServerMsg): void {

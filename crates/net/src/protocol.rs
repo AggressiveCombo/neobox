@@ -99,9 +99,6 @@ pub enum ClientMsg {
         name: String,
         #[serde(default)]
         color: Option<u32>,
-        /// Second appearance colour: the block is split corner to corner between the two. Absent: one colour.
-        #[serde(default)]
-        color2: Option<u32>,
         #[serde(default)]
         ticket: Option<String>,
         /// The client build's id (`build-id.txt` of its static files). A server on another build refuses the game
@@ -163,12 +160,8 @@ pub enum ClientMsg {
     MovePlayer { player: u32, team: u8 },
     /// Host: lock teams (players can no longer change their own team).
     SetLock { locked: bool },
-    /// Appearance colour (0xRRGGBB) and the optional second colour (see `Hello`).
-    SetColor {
-        color: u32,
-        #[serde(default)]
-        color2: Option<u32>,
-    },
+    /// Appearance colour (0xRRGGBB).
+    SetColor { color: u32 },
     /// The player is typing a chat line (sent at most once a second).
     Typing,
     /// The player opened (`true`) or closed the map editor from the room.
@@ -263,9 +256,6 @@ pub struct PlayerInfo {
     pub level: u32,
     /// Appearance colour (0xRRGGBB).
     pub color: u32,
-    /// Second appearance colour (0xRRGGBB): the block is split corner to corner. `None`: one colour.
-    #[serde(default)]
-    pub color2: Option<u32>,
     /// In the map editor.
     pub editing: bool,
 }

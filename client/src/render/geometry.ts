@@ -83,13 +83,10 @@ export function scaledSize(widthPx: number, heightPx: number): [number, number] 
 
 /** Colours the room gave its players (id to 0xRRGGBB); used for FFA players on the default palette. */
 let playerColours = new Map<number, number>();
-/** Second colours of the room's players who chose one (id to 0xRRGGBB): their block is split corner to corner. */
-let playerSeconds = new Map<number, number>();
 
-/** Replace the room's player colours and second colours; players without one keep the palette colour. */
-export function setPlayerColors(colours: ReadonlyMap<number, number>, seconds: ReadonlyMap<number, number>): void {
+/** Replace the room's player colours; players without one keep the palette colour. */
+export function setPlayerColors(colours: ReadonlyMap<number, number>): void {
   playerColours = new Map(colours);
-  playerSeconds = new Map(seconds);
 }
 
 /** Team colour (red, blue) or the per-id FFA colour, from the palette pref, as 0xRRGGBB. */
@@ -103,13 +100,6 @@ export function playerRgb(team: number, id: number): number {
   }
   return c.ffa[id % c.ffa.length];
 }
-
-/** The player's second colour where their own colours show (FFA on the default palette), else null. */
-export function playerRgb2(team: number, id: number): number | null {
-  if (team !== TEAM_FFA || prefs.value.palette !== "default") return null;
-  return playerSeconds.get(id) ?? null;
-}
-
 /** QA hook (like __qaCam): the client's colour for a player, so instruments can check the frame's corpse colour against it. */
 Object.assign(globalThis, { __qaPlayerRgb: playerRgb });
 
@@ -146,12 +136,6 @@ export function packRgba(rgb: number, alpha: number): number {
 /** CSS hex colour for 0xRRGGBB. */
 export function cssHex(rgb: number): string {
   return `#${rgb.toString(16).padStart(6, "0")}`;
-}
-
-/** CSS background of a player's block: `rgb`, or split corner to corner with `rgb2` as the body is drawn (top right
- *  half `rgb`, bottom left half `rgb2`). */
-export function cssBlock(rgb: number, rgb2: number | null): string {
-  return rgb2 === null ? cssHex(rgb) : `linear-gradient(to bottom left, ${cssHex(rgb)} 50%, ${cssHex(rgb2)} 50%)`;
 }
 
 function bodyRgb(flags: number, rgb: number): number {
@@ -283,7 +267,7 @@ export class Geometry {
 
   private putPlayer(scene: Scene, p: PlayerRec): void {
     const rgb = playerRgb(p.team, p.id);
-    this.putBody(p, rgb, playerRgb2(p.team, p.id) ?? rgb);
+    this.putBody(p, rgb);
     // The launcher and egg aim are drawn over the body, as the original's are (its bar crosses the body).
     this.putLauncher(p);
     this.putEgg(p);
@@ -391,11 +375,9 @@ export class Geometry {
     this.put(at.x, at.y, colour);
   }
 
-  /** Square of side `size` centred on the player, rotated by `angle`: triangle a-b-c in `rgb`, a-c-d in `rgb2`. */
-  private putBody(p: PlayerRec, rgb: number, rgb2: number): void {
-    const alpha = (p.flags & FLAG_GHOST) !== 0 ? GHOST_ALPHA : 1;
-    const colour = packRgba(bodyRgb(p.flags, rgb), alpha);
-    const colour2 = rgb2 === rgb ? colour : packRgba(bodyRgb(p.flags, rgb2), alpha);
+  /** Square of side `size` centred on the player, rotated by `angle`. */
+  private putBody(p: PlayerRec, rgb: number): void {
+    const colour = packRgba(bodyRgb(p.flags, rgb), (p.flags & FLAG_GHOST) !== 0 ? GHOST_ALPHA : 1);
     const h = p.size / 2;
     const co = Math.cos(p.angle);
     const si = Math.sin(p.angle);
@@ -413,9 +395,9 @@ export class Geometry {
     this.put(ax, ay, colour);
     this.put(bx, by, colour);
     this.put(cx, cy, colour);
-    this.put(ax, ay, colour2);
-    this.put(cx, cy, colour2);
-    this.put(dx, dy, colour2);
+    this.put(ax, ay, colour);
+    this.put(cx, cy, colour);
+    this.put(dx, dy, colour);
   }
 
   /**

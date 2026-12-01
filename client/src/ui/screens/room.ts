@@ -450,7 +450,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     return h(
       "li",
       { class: isMe ? "room-player is-me" : "room-player" },
-      avatar(p.name, p.color, p.color2),
+      avatar(p.name, p.color),
       h(
         "div",
         { class: "room-player-line" },
@@ -644,14 +644,14 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     ];
   }
 
-  /** Opens the appearance colour picker; the saved colours are kept locally and sent to the room. */
+  /** Opens the appearance colour picker; the saved colour is kept locally and sent to the room. */
   function openAppearance(): void {
     closePicker?.();
     const me = st.room?.players.find((p) => p.id === st.myId);
-    closePicker = openColorPicker(me?.color ?? prefs.value.color ?? 0x888888, me ? me.color2 : prefs.value.color2, (color, color2) => {
+    closePicker = openColorPicker(me?.color ?? prefs.value.color ?? 0x888888, (color) => {
       closePicker = null;
-      prefs.set({ color, color2 });
-      ctx.send({ t: "set_color", color, color2 });
+      prefs.set({ color });
+      ctx.send({ t: "set_color", color });
     });
   }
 

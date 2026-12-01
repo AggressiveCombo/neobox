@@ -237,8 +237,6 @@ export interface PlayerProfile {
   joined: string;
   /** Appearance colour (0xRRGGBB) shown in rooms; null when the player never chose one. */
   color: number | null;
-  /** Second appearance colour (0xRRGGBB); null when the player shows one colour. */
-  color2: number | null;
   stats: PlayerStats;
   friends: number;
   published: number;

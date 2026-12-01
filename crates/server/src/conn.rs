@@ -222,7 +222,7 @@ impl Session {
             Err(_) => return self.error("bad_message", "Malformed message"),
         };
         match msg {
-            ClientMsg::Hello { version, name, color, color2, ticket, build } => {
+            ClientMsg::Hello { version, name, color, ticket, build } => {
                 if let Some(id) = &self.hub.cfg.build_id {
                     if build.as_deref() != Some(id.as_str()) {
                         self.error("outdated", "A new version of neobox is out. Reload to play.");
@@ -256,7 +256,6 @@ impl Session {
                     connected: Instant::now(),
                     account: self.account.clone(),
                     color: color.map(|c| c & 0xffffff),
-                    color2: color2.map(|c| c & 0xffffff),
                 });
                 debug!(conn = self.conn_id, %name, "hello");
                 self.send(&ServerMsg::Welcome {
@@ -363,9 +362,8 @@ impl Session {
             }
             other => {
                 // the colour also applies to rooms joined later on this connection
-                if let (ClientMsg::SetColor { color, color2 }, Some(info)) = (&other, self.info.as_mut()) {
+                if let (ClientMsg::SetColor { color }, Some(info)) = (&other, self.info.as_mut()) {
                     info.color = Some(color & 0xffffff);
-                    info.color2 = color2.map(|c| c & 0xffffff);
                 }
                 match &self.room {
                     Some((r, id)) => {

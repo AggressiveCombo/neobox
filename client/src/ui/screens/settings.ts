@@ -23,7 +23,7 @@ import {
   type TouchAction,
   type TouchSlot,
 } from "../../prefs";
-import { PALETTES, cssBlock, cssHex } from "../../render/geometry";
+import { PALETTES, cssHex } from "../../render/geometry";
 import type { Screen } from "../../state";
 import { openColorPicker } from "../color-picker";
 import { TOUCH_BUTTONS } from "./hud";
@@ -241,13 +241,13 @@ export const settingsScreen: ScreenFactory = (ctx) => {
       type: "button",
       onclick: () => {
         closePicker?.();
-        closePicker = openColorPicker(prefs.value.color ?? 0x888888, prefs.value.color2, (color, color2) => prefs.set({ color, color2 }));
+        closePicker = openColorPicker(prefs.value.color ?? 0x888888, (color) => prefs.set({ color }));
       },
     },
     icon("palette", 18),
     "Choose colour",
   );
-  const autoColor = h("button", { type: "button", onclick: () => prefs.set({ color: null, color2: null }) }, "Automatic");
+  const autoColor = h("button", { type: "button", onclick: () => prefs.set({ color: null }) }, "Automatic");
 
   // Touch: a small drawing of the on-screen controls that follows the size, side and button layout.
   const touchSize = rangeField("Control size", 70, 150, 5, (v) => prefs.set({ touchScale: v / 100 }));
@@ -314,9 +314,8 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     const color = prefs.value.color;
     colorSwatch.classList.toggle("is-auto", color === null);
     autoColor.setAttribute("aria-pressed", String(color === null));
-    colorSwatch.style.background = color !== null ? cssBlock(color, prefs.value.color2) : "";
-    colorNote.textContent =
-      color === null ? "The server picks a colour until you choose one." : prefs.value.color2 === null ? "Your colour in rooms." : "Your colours in rooms.";
+    colorSwatch.style.background = color !== null ? cssHex(color) : "";
+    colorNote.textContent = color === null ? "The server picks a colour until you choose one." : "Your colour in rooms.";
   }
 
   /** Cancel a pending key capture (if any) and make its waiter a no-op. */

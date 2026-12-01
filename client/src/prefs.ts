@@ -88,8 +88,6 @@ export interface Prefs {
   showStats: boolean;
   /** Appearance colour (0xRRGGBB); null until the player picks one (the server assigns one meanwhile). */
   color: number | null;
-  /** Second appearance colour (0xRRGGBB): the block is split corner to corner. null: one colour. */
-  color2: number | null;
   /** Main-menu music off. */
   musicMuted: boolean;
   /** Match music off (the in-game playlist). */
@@ -130,7 +128,6 @@ export const DEFAULT_PREFS: Prefs = {
   touchLayout: DEFAULT_TOUCH_LAYOUT,
   showStats: false,
   color: null,
-  color2: null,
   musicMuted: false,
   matchMusicMuted: false,
   musicVolume: 0.6,
@@ -150,11 +147,6 @@ type PrefsListener = (next: Prefs, prev: Prefs) => void;
 
 function clamp(v: unknown, lo: number, hi: number, dflt: number): number {
   return typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt;
-}
-
-/** `v` if it is an 0xRRGGBB colour, else `dflt`. */
-function rgbOr(v: unknown, dflt: number | null): number | null {
-  return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 0xffffff ? v : dflt;
 }
 
 /** A layout is kept only when every slot names an action and no action repeats; otherwise the default. */
@@ -192,8 +184,8 @@ export function sanitizePrefs(raw: unknown): Prefs {
     touchLeftHanded: typeof o.touchLeftHanded === "boolean" ? o.touchLeftHanded : DEFAULT_PREFS.touchLeftHanded,
     touchLayout: sanitizeTouchLayout(o.touchLayout),
     showStats: typeof o.showStats === "boolean" ? o.showStats : DEFAULT_PREFS.showStats,
-    color: rgbOr(o.color, DEFAULT_PREFS.color),
-    color2: rgbOr(o.color2, DEFAULT_PREFS.color2),
+    color:
+      typeof o.color === "number" && Number.isInteger(o.color) && o.color >= 0 && o.color <= 0xffffff ? o.color : DEFAULT_PREFS.color,
     musicMuted: typeof o.musicMuted === "boolean" ? o.musicMuted : DEFAULT_PREFS.musicMuted,
     matchMusicMuted: typeof o.matchMusicMuted === "boolean" ? o.matchMusicMuted : DEFAULT_PREFS.matchMusicMuted,
     musicVolume: clamp(o.musicVolume, 0, 1, DEFAULT_PREFS.musicVolume),
