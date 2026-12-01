@@ -469,6 +469,7 @@ function fieldRow(f: Field, value: Value, apply: Apply, mixed = false, inert = f
   if (f.kind === "colour") {
     const input = h("input", {
       type: "color",
+      class: "editor-colour",
       value: colorHex(Number(value)),
       disabled: inert,
       onchange: (e: Event) => apply(hexColor((e.target as HTMLInputElement).value)),
@@ -717,6 +718,7 @@ function multiInspector(doc: Obj, sel: readonly Ref[], commit: Commit, merge: ()
     const mixedCol = allColours.some((c) => c !== firstHex);
     const colourInput = h("input", {
       type: "color",
+      class: "editor-colour",
       value: firstHex,
       "aria-label": "Shape colour for all selected bodies",
       onchange: (e: Event) => {
@@ -831,6 +833,7 @@ function scopeInspector(doc: Obj, bi: number, body: Obj, shapes: readonly number
     const mixedCol = colours.some((c) => c !== firstHex);
     const colour = h("input", {
       type: "color",
+      class: "editor-colour",
       value: firstHex,
       "aria-label": "Colour for all selected shapes",
       onchange: (e: Event) => {
@@ -957,6 +960,7 @@ function shapeBlock(bodyIdx: number, body: Obj, si: number, shape: Obj, commit: 
   ];
   const colour = h("input", {
     type: "color",
+    class: "editor-colour",
     value: shapeColor(shape),
     "aria-label": `Shape ${si + 1} colour`,
     onchange: (e: Event) => {

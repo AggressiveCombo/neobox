@@ -289,13 +289,29 @@
   border-left: 1px solid var(--line);
 }
 
+/* A colour input (toolbar fill colour, inspector colours): a square swatch in a square control. */
 .editor-colour {
+  flex: none;
   width: var(--control);
   height: var(--control);
   padding: 6px;
   border: 0;
   background: var(--surface);
   cursor: pointer;
+}
+
+/* Chromium and WebKit inset the swatch more across than down, which leaves it a short rectangle. */
+.editor-colour::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+/* Separate rules: a selector list with the other engine's pseudo-element is dropped whole. */
+.editor-colour::-webkit-color-swatch {
+  border: 0;
+}
+
+.editor-colour::-moz-color-swatch {
+  border: 0;
 }
 
 /* The inspector toggle heads the tool rail on phones and narrow windows only. */
