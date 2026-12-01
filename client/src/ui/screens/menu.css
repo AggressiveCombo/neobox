@@ -72,7 +72,7 @@ button.home-account {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  border-radius: 9px;
+  border-radius: 0;
   background: var(--accent);
   color: #fff;
   font-size: 11px;
