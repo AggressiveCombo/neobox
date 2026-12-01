@@ -11,7 +11,7 @@ import { BIT } from "../../input";
 import { filterProfanity } from "../../profanity";
 import { TOUCH_SLOTS, prefs, type TouchAction, type TouchSlot } from "../../prefs";
 import { MAX_CHAT_LEN, TEAM_BLUE, TEAM_RED, TEAM_SPECTATOR, isTeamMode, type PlayerInfo, type XpAward } from "../../protocol";
-import { cssHex, mixRgb, playerRgb, setPlayerColors } from "../../render/geometry";
+import { cssBlock, cssHex, mixRgb, playerRgb, playerRgb2, setPlayerColors } from "../../render/geometry";
 import { objectiveLabel, objectiveProgress } from "../../render/overlay";
 import { CHAT_LIMIT, type AppState, type ChatLine, type Stats } from "../../state";
 import { chatPlaceholder } from "../chat-hint";
@@ -721,7 +721,7 @@ export const hudScreen: HudFactory = (ctx) => {
       lastObjectiveKey = key;
       const items: Node[] = rows.map((r) => {
         const swatch = h("span", { class: "hud-life-swatch" });
-        swatch.style.background = cssHex(playerRgb(r.team, r.id));
+        swatch.style.background = cssBlock(playerRgb(r.team, r.id), playerRgb2(r.team, r.id));
         const cls = r.lives === 0 ? "hud-life-item is-out" : r.local ? "hud-life-item is-local" : "hud-life-item";
         return h("span", { class: cls }, swatch, h("span", { class: "hud-life-name" }, r.name), h("span", { class: "hud-life-num" }, String(r.lives)));
       });
@@ -1014,7 +1014,11 @@ export const hudScreen: HudFactory = (ctx) => {
     if (!same("room")) {
       roomPlayers = new Map((state.room?.players ?? []).map((p): [number, PlayerInfo] => [p.id, p]));
       roomNames = new Map([...roomPlayers].map(([id, p]): [number, string] => [id, p.name]));
-      setPlayerColors(new Map([...roomPlayers].map(([id, p]): [number, number] => [id, p.color])));
+      const players = [...roomPlayers.values()];
+      setPlayerColors(
+        new Map(players.map((p): [number, number] => [p.id, p.color])),
+        new Map(players.flatMap((p): [number, number][] => (p.color2 === null ? [] : [[p.id, p.color2]]))),
+      );
     }
     if (!same("showStats")) statsEl.hidden = !state.showStats;
     if (state.showStats && (!same("showStats") || !same("stats"))) renderStats(state.stats);
@@ -1080,7 +1084,7 @@ export const hudScreen: HudFactory = (ctx) => {
       rotate.destroy();
       chatInput.blur();
       latestScene = null;
-      setPlayerColors(new Map());
+      setPlayerColors(new Map(), new Map());
       ctx.setObjectiveInTopbar(false);
       releaseTop();
       el.remove();

@@ -4,7 +4,7 @@
 import { h, type Child } from "./dom";
 import { icon, type IconName } from "./icons";
 import { reducedMotion } from "./a11y";
-import { PALETTES } from "../render/geometry";
+import { PALETTES, cssBlock } from "../render/geometry";
 import { prefs } from "../prefs";
 
 /** What Tab can land on inside a modal. */
@@ -200,16 +200,19 @@ export function loading(text: string): HTMLElement {
 
 /**
  * A player's coloured square with their initial. `color` is 0xRRGGBB; with none chosen, one of the palette's player
- * colours picked by the name, so a player keeps one colour (never a grey placeholder). The letter takes whichever ink
- * contrasts more with it.
+ * colours picked by the name, so a player keeps one colour (never a grey placeholder). `color2`: the second colour,
+ * splitting the square corner to corner as the player's block is drawn. The letter takes whichever ink contrasts more
+ * with the colours.
  */
-export function avatar(name: string, color: number | null, small = false): HTMLElement {
+export function avatar(name: string, color: number | null, color2: number | null = null, small = false): HTMLElement {
   const el = h("span", { class: small ? "avatar small" : "avatar", "aria-hidden": "true" }, small ? "" : initial(name));
   const c = color ?? nameColor(name);
-  el.style.setProperty("--avatar", `#${c.toString(16).padStart(6, "0")}`);
-  el.style.color = contrastRatio(c, 0xffffff) > contrastRatio(c, 0x0a0a0a) ? "#ffffff" : "#0a0a0a";
+  const colours = color2 === null ? [c] : [c, color2];
+  el.style.setProperty("--avatar", cssBlock(c, color2));
+  const worst = (ink: number): number => Math.min(...colours.map((x) => contrastRatio(x, ink)));
+  el.style.color = worst(0xffffff) > worst(0x0a0a0a) ? "#ffffff" : "#0a0a0a";
   // A colour within 3:1 of either theme's ground loses its edge: outline it in ink.
-  if (GROUNDS.some((g) => contrastRatio(c, g) < 3)) el.classList.add("is-edged");
+  if (GROUNDS.some((g) => colours.some((x) => contrastRatio(x, g) < 3))) el.classList.add("is-edged");
   return el;
 }
 

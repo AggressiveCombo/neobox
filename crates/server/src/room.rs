@@ -243,6 +243,8 @@ struct RPlayer {
     in_match: bool,
     /// Appearance colour (0xRRGGBB).
     color: u32,
+    /// Second appearance colour (`None`: one colour).
+    color2: Option<u32>,
     /// In the map editor.
     editing: bool,
     /// Last input change or chat line (quick-play idle check).
@@ -909,6 +911,7 @@ impl Room {
             xp,
             ip: conn.ip,
             token: token.clone(),
+            color2: conn.color2,
             link: Link::Live(conn),
             team,
             in_match,
@@ -1062,6 +1065,7 @@ impl Room {
                     connected: p.live().is_some(),
                     level: p.xp.map_or(0, level_of),
                     color: p.color,
+                    color2: p.color2,
                     editing: p.editing,
                 })
                 .collect(),
@@ -1417,9 +1421,10 @@ impl Room {
             ClientMsg::GetMap => {
                 self.to(id, &ServerMsg::MapCode { code: self.map_code.clone(), name: self.map_name.clone() });
             }
-            ClientMsg::SetColor { color } => {
+            ClientMsg::SetColor { color, color2 } => {
                 if let Some(p) = self.player_mut(id) {
                     p.color = color & 0xffffff;
+                    p.color2 = color2.map(|c| c & 0xffffff);
                     self.broadcast_room();
                 }
             }
@@ -2204,6 +2209,7 @@ mod tests {
             connected: Instant::now(),
             account: None,
             color: None,
+            color2: None,
             xp: None,
         };
         (info, rx)

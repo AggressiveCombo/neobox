@@ -1,10 +1,12 @@
-// Appearance colour picker: a grid of preset colour squares and a custom colour input in a dialog.
-// Saving hands the colour (0xRRGGBB) to `onSave`; Cancel, Escape or the scrim close without saving.
+// Appearance colour picker: a grid of preset colour squares and a custom colour input in a dialog, for the main colour
+// and an optional second colour (the block is split corner to corner between the two).
+// Saving hands both colours (0xRRGGBB; the second null for one colour) to `onSave`; Cancel, Escape or the scrim close
+// without saving.
 
-import { cssHex } from "../render/geometry";
+import { cssBlock, cssHex } from "../render/geometry";
 import { h } from "./dom";
 import { icon } from "./icons";
-import { openModal } from "./kit";
+import { openModal, seg } from "./kit";
 
 /** Preset appearance colours. Pale and dark ends are included so every background stays readable. */
 const PRESETS: readonly { color: number; name: string }[] = [
@@ -26,34 +28,66 @@ const PRESETS: readonly { color: number; name: string }[] = [
 
 const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
+type Slot = "main" | "second";
+
 /** Ink for the check on a swatch: dark on the pale presets, white on the rest. */
 function markColor(color: number): string {
   const luma = 0.299 * ((color >> 16) & 0xff) + 0.587 * ((color >> 8) & 0xff) + 0.114 * (color & 0xff);
   return luma > 160 ? "#0a0a0a" : "#ffffff";
 }
 
+/** Preset name of `color`, or "Custom #rrggbb". */
+function colourName(color: number): string {
+  return PRESETS.find((p) => p.color === color)?.name ?? `Custom ${cssHex(color)}`;
+}
+
 /** Open the colour picker over the current screen. Returns a function that closes it. */
-export function openColorPicker(initial: number, onSave: (color: number) => void): () => void {
-  let chosen = initial;
+export function openColorPicker(
+  initial: number,
+  initial2: number | null,
+  onSave: (color: number, color2: number | null) => void,
+): () => void {
+  let main = initial;
+  let second = initial2;
+  let slot: Slot = "main";
 
   const preview = h("span", { class: "color-preview", "aria-hidden": "true" });
   const colorName = h("span", { class: "color-name", "aria-live": "polite" });
   const custom = h("input", {
     type: "color",
     class: "color-custom",
-    value: cssHex(initial),
+    "aria-label": "Custom colour",
     oninput: () => select(Number.parseInt(custom.value.slice(1), 16)),
   });
-  const swatches: HTMLButtonElement[] = PRESETS.map(({ color, name }) =>
-    h("button", {
-      type: "button",
-      role: "radio",
-      class: "color-swatch",
-      "aria-label": name,
-      "aria-checked": "false",
-      style: `background:${cssHex(color)};color:${markColor(color)}`,
-      onclick: () => select(color),
-    }),
+  // `null`: the second slot's "no second colour" choice, listed first and shown only there.
+  const choices: readonly (number | null)[] = [null, ...PRESETS.map((p) => p.color)];
+  const swatches: HTMLButtonElement[] = choices.map((color) =>
+    color === null
+      ? h(
+          "button",
+          { type: "button", role: "radio", class: "color-swatch is-none", "aria-label": "No second colour", "aria-checked": "false", onclick: () => select(null) },
+        )
+      : h("button", {
+          type: "button",
+          role: "radio",
+          class: "color-swatch",
+          "aria-label": colourName(color),
+          "aria-checked": "false",
+          style: `background:${cssHex(color)};color:${markColor(color)}`,
+          onclick: () => select(color),
+        }),
+  );
+  const slots = seg<Slot>(
+    "Colour to edit",
+    [
+      { value: "main", label: "Main colour" },
+      { value: "second", label: "Second colour" },
+    ],
+    slot,
+    (v) => {
+      slot = v;
+      render();
+    },
   );
 
   /** Arrow keys move the choice around the grid, as in any radio group. */
@@ -62,26 +96,38 @@ export function openColorPicker(initial: number, onSave: (color: number) => void
     const step = STEP[e.key];
     if (step === undefined) return;
     e.preventDefault();
-    const at = swatches.indexOf(document.activeElement as HTMLButtonElement);
-    const next = (Math.max(0, at) + step + swatches.length) % swatches.length;
-    select(PRESETS[next].color);
-    swatches[next].focus();
+    const shown = swatches.filter((el) => !el.hidden);
+    const at = shown.indexOf(document.activeElement as HTMLButtonElement);
+    const next = shown[(Math.max(0, at) + step + shown.length) % shown.length];
+    next.click();
+    next.focus();
   }
 
-  /** Mark `color` as the chosen one: preview, name, custom input and the radio states follow it. */
-  function select(color: number): void {
-    chosen = color;
-    const hex = cssHex(color);
-    preview.style.background = hex;
-    custom.value = hex;
-    const index = PRESETS.findIndex((p) => p.color === color);
-    colorName.textContent = index >= 0 ? PRESETS[index].name : `Custom ${hex}`;
+  /** Make `color` the edited slot's colour (`null`: no second colour). */
+  function select(color: number | null): void {
+    if (slot === "main") {
+      if (color !== null) main = color;
+    } else {
+      second = color;
+    }
+    render();
+  }
+
+  /** Preview, name, custom input and the radio states follow the colours and the edited slot. */
+  function render(): void {
+    const current = slot === "main" ? main : second;
+    preview.style.background = cssBlock(main, second);
+    colorName.textContent = second === null ? colourName(main) : `${colourName(main)} and ${colourName(second)}`;
+    custom.value = cssHex(current ?? main);
+    const index = choices.indexOf(current);
     swatches.forEach((el, i) => {
-      const on = i === index;
+      el.hidden = choices[i] === null && slot === "main";
+      const on = i === index && !el.hidden;
       el.setAttribute("aria-checked", String(on));
-      // Roving tabindex: the grid is one tab stop, on the chosen colour (or the first when custom).
-      el.tabIndex = on || (index < 0 && i === 0) ? 0 : -1;
-      el.replaceChildren(...(on ? [icon("check", 18)] : []));
+      // Roving tabindex: the grid is one tab stop, on the chosen colour (or the first shown when custom).
+      const firstShown = slot === "main" ? 1 : 0;
+      el.tabIndex = on || (index < 0 && i === firstShown) ? 0 : -1;
+      el.replaceChildren(...(on ? [icon(choices[i] === null ? "x" : "check", 18)] : []));
     });
   }
 
@@ -92,7 +138,7 @@ export function openColorPicker(initial: number, onSave: (color: number) => void
       type: "button",
       class: "primary",
       onclick: () => {
-        onSave(chosen);
+        onSave(main, second);
         close();
       },
     },
@@ -106,12 +152,8 @@ export function openColorPicker(initial: number, onSave: (color: number) => void
       h(
         "div",
         { class: "color-picker" },
-        h(
-          "div",
-          { class: "color-preview-row" },
-          preview,
-          h("div", { class: "color-preview-text" }, colorName),
-        ),
+        h("div", { class: "color-preview-row" }, preview, h("div", { class: "color-preview-text" }, colorName)),
+        slots.el,
         h("div", { class: "color-swatches", role: "radiogroup", "aria-label": "Colour", onkeydown: onGridKey }, swatches),
         h("label", { class: "color-custom-row" }, "Custom colour", custom),
       ),
@@ -119,6 +161,6 @@ export function openColorPicker(initial: number, onSave: (color: number) => void
     actions: [cancelBtn, saveBtn],
   });
 
-  select(initial);
+  render();
   return close;
 }

@@ -223,6 +223,8 @@ pub struct ConnInfo {
     pub account: Option<AccountRef>,
     /// Appearance colour the player chose (`None`: the room assigns one).
     pub color: Option<u32>,
+    /// Second appearance colour (`None`: one colour).
+    pub color2: Option<u32>,
     /// The account's XP as the ticket or main server gave it (`None`: guest or unknown).
     pub xp: Option<u64>,
 }

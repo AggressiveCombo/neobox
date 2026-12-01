@@ -66,7 +66,9 @@ async fn play(
     let (mut tx, mut rx) = ws.split();
     let send_json = |m: &ClientMsg| Message::Text(serde_json::to_string(m).unwrap().into());
     let build = std::env::var("NEOBOX_BUILD_ID").ok();
-    tx.send(send_json(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.to_string(), color: None, ticket: None, build })).await.map_err(|e| e.to_string())?;
+    tx.send(send_json(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.to_string(), color: None, color2: None, ticket: None, build }))
+        .await
+        .map_err(|e| e.to_string())?;
     let host = index == 0;
     if host {
         tx.send(send_json(&ClientMsg::CreateRoom { name: "bots".into(), password: None, max_players: players as u8, public: false }))

@@ -86,7 +86,7 @@ function card(p: PlayerProfile): HTMLElement {
     h(
       "div",
       { class: "profile-head" },
-      avatar(p.name, p.color),
+      avatar(p.name, p.color, p.color2),
       h(
         "div",
         { class: "profile-id" },

@@ -680,8 +680,34 @@ async function settingsPrefs(s) {
   await page.keyboard.press("Enter");
   await button(page, "Save colour").click();
   check((await prefs(page)).color === 16740419, "colour Orange (#FF7043) not stored from the keyboard");
+  // a second colour is picked in its own slot and stored beside the main one; None clears only the second
+  const slot = page.getByRole("radiogroup", { name: "Colour to edit", exact: true });
+  await grp.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Choose colour", exact: true }).click();
+  check(!(await grp.getByRole("radio", { name: "No second colour", exact: true }).isVisible()), "the main colour offers No second colour");
+  await slot.getByRole("radio", { name: "Second colour", exact: true }).click();
+  await grp.getByRole("radio", { name: "Blue", exact: true }).click();
+  check((await page.getByRole("dialog").locator(".color-name").textContent()) === "Orange and Blue", "the picker does not name both colours");
+  await button(page, "Save colour").click();
+  await grp.waitFor({ state: "detached" });
+  const two = await prefs(page);
+  check(two.color === 16740419 && two.color2 === 0x1e88e5, `second colour Blue not stored beside Orange: ${two.color} ${two.color2}`);
+  await page.getByRole("button", { name: "Choose colour", exact: true }).click();
+  await slot.getByRole("radio", { name: "Second colour", exact: true }).click();
+  check((await grp.getByRole("radio", { name: "Blue", exact: true }).getAttribute("aria-checked")) === "true", "the second slot does not show the saved Blue");
+  await grp.getByRole("radio", { name: "No second colour", exact: true }).click();
+  await button(page, "Save colour").click();
+  await grp.waitFor({ state: "detached" });
+  const one = await prefs(page);
+  check(one.color === 16740419 && one.color2 === null, `None did not clear only the second colour: ${one.color} ${one.color2}`);
+  await page.getByRole("button", { name: "Choose colour", exact: true }).click();
+  await slot.getByRole("radio", { name: "Second colour", exact: true }).click();
+  await grp.getByRole("radio", { name: "Blue", exact: true }).click();
+  await button(page, "Save colour").click();
+  await grp.waitFor({ state: "detached" });
   await page.getByRole("button", { name: "Automatic", exact: true }).click();
-  check((await prefs(page)).color === null, "Automatic did not clear the colour");
+  const auto = await prefs(page);
+  check(auto.color === null && auto.color2 === null, "Automatic did not clear both colours");
 
   await section(page, "Chat");
   await page.getByRole("switch", { name: /^Filter profanity/ }).click();

@@ -141,7 +141,7 @@ impl Client {
         }
         let (ws, _) = tokio_tungstenite::connect_async(req).await.expect("connect");
         let mut c = Client { ws };
-        c.send(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.into(), color: None, ticket: None, build: None }).await;
+        c.send(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.into(), color: None, color2: None, ticket: None, build: None }).await;
         c.until("welcome", |m| matches!(m, ServerMsg::Welcome { .. }).then_some(Ok(()))).await.unwrap();
         c
     }
@@ -386,8 +386,11 @@ async fn lobby_signals_and_start_countdown() {
     assert_eq!(who.await.unwrap(), g.you);
 
     // colours and editor presence show in the room state
-    guest.send(&ClientMsg::SetColor { color: 0x123456 }).await;
-    host.room_where("colour", |r| r.players.iter().any(|p| p.id == g.you && p.color == 0x123456)).await;
+    guest.send(&ClientMsg::SetColor { color: 0x123456, color2: Some(0x654321) }).await;
+    host.room_where("colour", |r| r.players.iter().any(|p| p.id == g.you && p.color == 0x123456 && p.color2 == Some(0x654321))).await;
+    // one colour again: the second is cleared, not kept from before
+    guest.send(&ClientMsg::SetColor { color: 0x123456, color2: None }).await;
+    host.room_where("one colour", |r| r.players.iter().any(|p| p.id == g.you && p.color2.is_none())).await;
     guest.send(&ClientMsg::Editing { open: true }).await;
     host.room_where("editing", |r| r.players.iter().any(|p| p.id == g.you && p.editing)).await;
 

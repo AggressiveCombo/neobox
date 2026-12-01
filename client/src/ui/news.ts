@@ -20,6 +20,12 @@ interface NewsEntry {
  */
 const NEWS: NewsEntry[] = [
   {
+    date: "2026-12-01",
+    items: [
+      "Appearance: your block can have two colours, split corner to corner. In Settings or with the room's Appearance button, pick a Second colour; None goes back to one colour (thanks for the suggestion, Takenby17_2).",
+    ],
+  },
+  {
     date: "2026-11-30",
     items: [
       "Map editor: the two Scenery switches now say what they cover, the whole body or a single shape, and a shape's Z index reads Z index within body (thanks for the suggestion, whaleice).",

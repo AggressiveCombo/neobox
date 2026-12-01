@@ -58,6 +58,12 @@
   box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 5px var(--ink);
 }
 
+/* The second colour's "none" choice: the checkerboard of an unset colour. */
+.color-swatch.is-none {
+  background: repeating-conic-gradient(var(--surface-2) 0% 25%, var(--surface-3) 0% 50%) 50% / 12px 12px;
+  color: var(--ink);
+}
+
 .color-custom-row {
   display: flex;
   align-items: center;
