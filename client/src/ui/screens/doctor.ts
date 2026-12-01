@@ -109,19 +109,23 @@ async function latency(): Promise<Finding> {
   return { label: "Server", value, level: "ok", note: "" };
 }
 
-/** Frames the display shows a second, from one second of animation frames. */
+/** Frames the display shows a second: the median gap between animation frames over 1.5 s. The median ignores the
+ *  stalls of a page still loading, which an average over the same time counts as a slow display. */
 function frameRate(): Promise<Finding> {
   const { promise, resolve } = Promise.withResolvers<Finding>();
-  let frames = 0;
+  const gaps: number[] = [];
   let start = 0;
+  let last = 0;
   const step = (t: number): void => {
     if (start === 0) start = t;
-    else frames++;
-    if (t - start < 1000) {
+    else gaps.push(t - last);
+    last = t;
+    if (t - start < 1500) {
       requestAnimationFrame(step);
       return;
     }
-    const hz = Math.round((frames * 1000) / (t - start));
+    gaps.sort((a, b) => a - b);
+    const hz = Math.round(1000 / gaps[gaps.length >> 1]);
     const value = `${hz} Hz`;
     resolve(
       hz < 50

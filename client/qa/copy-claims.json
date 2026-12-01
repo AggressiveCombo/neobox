@@ -917,9 +917,9 @@
       "basis": "code",
       "source": { "file": "client/src/ui/screens/doctor.ts" },
       "truth": {
-        "check": "Animation frames counted over one second.",
+        "check": "1000 over the median gap between animation frames over 1.5 s.",
         "value": true,
-        "evidence": [{ "file": "client/src/ui/screens/doctor.ts", "contains": "const hz = Math.round((frames * 1000) / (t - start));" }]
+        "evidence": [{ "file": "client/src/ui/screens/doctor.ts", "contains": "const hz = Math.round(1000 / gaps[gaps.length >> 1]);" }]
       }
     },
     {
