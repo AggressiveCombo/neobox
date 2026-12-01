@@ -189,7 +189,7 @@ impl Store {
     }
 
     /// Delete the account. Cascades remove its sessions, friendships, votes,
-    /// favourites, preferences, maps and suspensions. Feedback it wrote and
+    /// favourites, preferences, maps, suspensions and notifications. Feedback it wrote and
     /// reports it filed keep their text, but lose the name, IP and account link.
     fn remove_account(&self, id: i64) -> Result<()> {
         let mut db = self.db();

@@ -22,6 +22,7 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-01",
     items: [
+      "Notifications: signed-in players can get messages from the neobox team, for example a question about a suggestion you sent. The bell next to Bug and Suggest shows how many are new.",
       "Piles of static shapes no longer slow the game down, even with a player standing on them: the physics keeps them from one frame to the next instead of rebuilding them.",
       "Map editor: the lag estimate is measured again for the faster physics: a map of up to 3000 static shapes now says no lag expected, and falling shapes have their own limits instead of counting double.",
       "Map editor: colour fields in the side panel show a square swatch.",

@@ -984,6 +984,7 @@ async function loadFeedback(reset) {
       } else {
         mk("Reopen", () => setFeedbackStatus(item, "open"));
       }
+      if (item.author_account !== null) mk("Message", () => toggleComposer(item, tr));
       mk("Delete", () => { if (confirm("Delete feedback #" + item.id + " for good?")) deleteFeedback(item); }, "bad");
       tb.appendChild(tr);
       fbCursor = item.id;
@@ -991,6 +992,37 @@ async function loadFeedback(reset) {
     $("#nofb").hidden = tb.children.length > 0;
     $("#fbmore").disabled = items.length < FB_PAGE;
   } catch (_) {}
+}
+
+// Inline composer under a feedback entry: messages the author's account (a notification in the game).
+function toggleComposer(item, tr) {
+  if (tr.nextElementSibling?.classList.contains("notify-row")) { tr.nextElementSibling.remove(); return; }
+  const box = document.createElement("textarea");
+  box.rows = 3;
+  box.maxLength = 2000;
+  box.placeholder = "Message to " + item.author_name;
+  box.setAttribute("aria-label", "Message to " + item.author_name);
+  box.style.width = "100%";
+  const out = document.createElement("span");
+  out.className = "muted";
+  const send = document.createElement("button");
+  send.className = "primary";
+  send.textContent = "Send";
+  send.onclick = async () => { if (await sendNotification(item.author_name, box.value, out)) box.value = ""; };
+  const cell = document.createElement("td");
+  cell.colSpan = 7;
+  cell.append(box, send, out);
+  const row = document.createElement("tr");
+  row.className = "notify-row";
+  row.appendChild(cell);
+  tr.after(row);
+  box.focus();
+}
+async function sendNotification(name, body, out) {
+  out.textContent = "Sending…";
+  const r = await api("/admin/api/notifications", { name, body });
+  out.textContent = r.ok ? "Sent." : "Could not send: " + (await errorText(r)) + ".";
+  return r.ok;
 }
 function showFeedback(item) {
   const lines = [
@@ -1019,6 +1051,9 @@ $("#fbkind").onchange = () => loadFeedback(true);
 $("#fbstatus").onchange = () => loadFeedback(true);
 $("#fbrefresh").onclick = () => loadFeedback(true);
 $("#fbmore").onclick = () => loadFeedback(false);
+$("#notesend").onclick = async () => {
+  if (await sendNotification($("#notename").value.trim(), $("#notebody").value, $("#notemsg"))) $("#notebody").value = "";
+};
 
 // --- Reports ---
 const REPORT_PAGE = 25;

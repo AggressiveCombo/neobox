@@ -830,6 +830,17 @@
       }
     },
     {
+      "id": "notifications-empty",
+      "text": "No notifications yet.",
+      "basis": "code",
+      "source": { "file": "client/src/ui/feedback.ts" },
+      "truth": {
+        "check": "Shown only when GET /api/notifications returns no items for the signed-in player.",
+        "value": true,
+        "evidence": [{ "file": "client/src/ui/feedback.ts", "contains": "list.items.length === 0" }]
+      }
+    },
+    {
       "id": "training-menu-dummies",
       "text": "dummies that never attack",
       "basis": "code",

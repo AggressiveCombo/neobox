@@ -28,6 +28,11 @@ struct Server {
 
 impl Server {
     fn start() -> Server {
+        Server::start_with_admin_password("")
+    }
+
+    /// `start`, with the admin interface enabled under `admin_password`.
+    fn start_with_admin_password(admin_password: &str) -> Server {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let dir = std::env::temp_dir().join(format!("neobox-test-{}-{port}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -40,7 +45,7 @@ impl Server {
             .env("NEOBOX_STATIC", &dir)
             .env("NEOBOX_MAX_CONNS_PER_IP", "32")
             .env("NEOBOX_TRUST_PROXY", "false")
-            .env_remove("NEOBOX_ADMIN_PASSWORD")
+            .env("NEOBOX_ADMIN_PASSWORD", admin_password)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -611,4 +616,50 @@ async fn chat_drops_invisible_characters() {
         );
     }
     assert_eq!(lines, ["abc", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} hi"]);
+}
+
+/// Admin notifications reach the named player (any case) and no one else. The
+/// player reads them, marks them read, and guests and unknown names are refused.
+#[tokio::test]
+async fn notifications_reach_only_their_player() {
+    let server = Server::start_with_admin_password("admin-secret");
+    let alice = server.register("Alice").await;
+    let bob = server.register("Bob").await;
+    let (status, admin, body) = server.http("POST", "/admin/api/login", None, Some(json!({ "password": "admin-secret" }))).await;
+    assert_eq!(status, 200, "{body}");
+    let admin = admin.expect("login sets the admin cookie");
+
+    let (status, _, body) = server.http("POST", "/admin/api/notifications", None, Some(json!({ "name": "alice", "body": "hi" }))).await;
+    assert_eq!(status, 401, "{body}");
+    let (status, _, body) =
+        server.http("POST", "/admin/api/notifications", Some(&admin), Some(json!({ "name": "alice", "body": "What did you mean?" }))).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["id"].is_i64());
+
+    let (status, _, body) = server.http("GET", "/api/notifications", Some(&alice), None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["unread"], 1);
+    assert_eq!(body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(body["items"][0]["body"], "What did you mean?");
+    assert_eq!(body["items"][0]["read"], false);
+
+    let (status, _, _) = server.http("POST", "/api/notifications/read", Some(&alice), None).await;
+    assert_eq!(status, 204);
+    let (_, _, body) = server.http("GET", "/api/notifications", Some(&alice), None).await;
+    assert_eq!(body["unread"], 0);
+    assert_eq!(body["items"][0]["read"], true);
+
+    let (_, _, body) = server.http("GET", "/api/notifications", Some(&bob), None).await;
+    assert_eq!(body["unread"], 0);
+    assert!(body["items"].as_array().unwrap().is_empty());
+
+    let (status, _, _) = server.http("GET", "/api/notifications", None, None).await;
+    assert_eq!(status, 401);
+    let (status, _, _) = server.http("POST", "/api/notifications/read", None, None).await;
+    assert_eq!(status, 401);
+
+    let (status, _, _) = server.http("POST", "/admin/api/notifications", Some(&admin), Some(json!({ "name": "nobody", "body": "hi" }))).await;
+    assert_eq!(status, 404);
+    let (status, _, _) = server.http("POST", "/admin/api/notifications", Some(&admin), Some(json!({ "name": "bob", "body": "  " }))).await;
+    assert_eq!(status, 400);
 }

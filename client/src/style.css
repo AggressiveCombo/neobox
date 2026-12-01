@@ -1686,6 +1686,66 @@ dialog.modal:focus {
     font-size: 12px;
   }
 }
+/* Notifications: the bell in the WIP strip (hidden while signed out, badge hidden at 0) and its list in the modal. */
+.wip-btn[hidden],
+.wip-badge[hidden] {
+  display: none;
+}
+.wip-badge {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #000;
+  color: #ffd400;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.notify-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.notify-item {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.notify-item.unread {
+  border-color: var(--line-strong);
+}
+.notify-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--muted);
+  font-size: var(--step-small);
+}
+.notify-from {
+  color: var(--ink);
+  font-weight: 700;
+}
+.notify-new {
+  padding: 0 6px;
+  background: #ffd400;
+  color: #000;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.notify-text {
+  margin: 6px 0 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Feedback modal body */
 .feedback-form {
   display: flex;

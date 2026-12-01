@@ -52,6 +52,7 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/admin/api/feedback", get(feedback_list))
         .route("/admin/api/feedback/{id}/status", post(feedback_status))
         .route("/admin/api/feedback/{id}/delete", post(feedback_delete))
+        .route("/admin/api/notifications", post(send_notification))
         .route("/admin/api/accounts", get(accounts))
         .route("/admin/api/accounts/{id}/password", post(account_password))
         .route("/admin/api/accounts/{id}/suspend", post(account_suspend))
@@ -732,6 +733,24 @@ async fn feedback_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(i
     }
     db(&hub, move |s| s.delete_feedback(id)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[derive(Deserialize)]
+struct NotifyBody {
+    name: String,
+    body: String,
+}
+
+/// Send an in-game notification to the account with this name (any case).
+async fn send_notification(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes) -> Result<Response, Fail> {
+    if !authorized(&hub, &headers) {
+        return Ok(StatusCode::UNAUTHORIZED.into_response());
+    }
+    let b: NotifyBody = parse_body(&body)?;
+    let name = b.name.trim().to_string();
+    let account = db(&hub, move |s| s.find_account(&name)).await?.ok_or(Error::NotFound)?;
+    let id = db(&hub, move |s| s.create_notification(account.id, &b.body)).await?;
+    Ok(Json(serde_json::json!({ "id": id })).into_response())
 }
 
 #[derive(Deserialize)]

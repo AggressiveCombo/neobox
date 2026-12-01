@@ -4,6 +4,7 @@
 
 import {
   ADMIN_PASSWORD,
+  adminPost,
   PASSWORD,
   builtinMaps,
   button,
@@ -923,6 +924,39 @@ async function modalCloseThenNavigate(s) {
   return "a navigation right after a modal closed with Escape is not cancelled by the modal's history pop";
 }
 
+/** An admin's notification reaches a signed-in player: the bell shows the unread count, opening it shows the text and clears the count. */
+async function notifications(s) {
+  const h = await signedIn(s, "notify");
+  const { page } = h;
+  const body = "What did you mean by the grid suggestion?";
+  // The admin names the account in another case; matching is case-insensitive.
+  const sent = await adminPost(s.base, "/admin/api/notifications", { name: h.userName.toUpperCase(), body });
+  check(sent.status === 200, `admin send: HTTP ${sent.status} ${sent.text}`);
+  await goMenu(page, s.base);
+  const bell = page.locator("#wip-notify");
+  const badge = bell.locator(".wip-badge");
+  await badge.waitFor();
+  check((await badge.textContent()) === "1", "bell badge should show 1 unread");
+  check((await bell.getAttribute("aria-label")) === "Notifications, 1 unread", "bell label should carry the unread count");
+  await bell.click();
+  const dialog = page.getByRole("dialog", { name: "Notifications", exact: true });
+  await dialog.waitFor();
+  check(await dialog.getByText(body, { exact: true }).isVisible(), "notification text missing from the modal");
+  check(await dialog.getByText("neobox team", { exact: true }).first().isVisible(), "sender label missing");
+  check(await dialog.getByText("New", { exact: true }).first().isVisible(), "unread marker missing");
+  await page.keyboard.press("Escape");
+  await badge.waitFor({ state: "hidden" });
+  check((await bell.getAttribute("aria-label")) === "Notifications", "bell label should drop the count once read");
+  const after = await h.context.request.get(`${s.base}/api/notifications`);
+  check((await after.json()).unread === 0, "server still counts the notification as unread");
+
+  const guest = await s.open("notify-guest");
+  await goMenu(guest.page, s.base);
+  await guest.page.locator("#wip-notify").waitFor({ state: "attached" });
+  check(!(await guest.page.locator("#wip-notify").isVisible()), "guests must not see the notification bell");
+  return "admin message reaches a signed-in player: bell badge after reload, modal text and sender, badge cleared on open; guests see no bell";
+}
+
 export const accountsInvScenarios = [
   { name: "inv accounts guest sign-in", inv: ["account-signed-out", "menu-account-btn", "acct-empty-password", "acct-name-bad", "acct-pw-short", "acct-taken", "acct-login-wrong-password"], run: expectStatuses([400, 401, 409], guestSignIn) },
   { name: "inv accounts create and sign out", inv: ["account-create", "account-signed-in", "account-signout"], run: accountCreateAndSignOut },
@@ -944,4 +978,5 @@ export const accountsInvScenarios = [
   { name: "inv accounts platform matrix", inv: ["plat-css-600", "plat-css-900", "plat-css-landscape"], run: platformMatrix },
   { name: "inv accounts about and privacy", inv: ["about-page", "about-news-link", "privacy-page"], run: aboutAndPrivacy },
   { name: "inv accounts modal escape then navigate", inv: ["colour-modal-escape-then-navigate"], run: modalCloseThenNavigate },
+  { name: "inv accounts notifications", inv: ["notify-bell", "notify-badge", "notify-modal", "notify-guest-hidden"], run: notifications },
 ];

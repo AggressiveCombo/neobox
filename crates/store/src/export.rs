@@ -111,6 +111,7 @@ impl Store {
                  WHERE reporter_account = ?1 ORDER BY id",
                 id,
             )?,
+            "notifications": rows(&db, "SELECT id, body, created, read FROM notifications WHERE account = ?1 ORDER BY id", id)?,
         }))
     }
 }
@@ -150,6 +151,7 @@ mod tests {
             author_ip: "10.0.0.5".into(),
         })
         .unwrap();
+        s.create_notification(me, "Thanks for the suggestion").unwrap();
         s.create_report(&NewReport {
             kind: ReportKind::Player,
             category: ReportCategory::Spam,
@@ -178,6 +180,7 @@ mod tests {
         assert_eq!(v["feedback"][0]["message"], "more maps");
         assert_eq!(v["reports"][0]["category"], "spam");
         assert_eq!(v["reports"][0]["player_name"], "Other");
+        assert_eq!(v["notifications"][0]["body"], "Thanks for the suggestion");
         assert!(s.export_account(9999).is_err());
     }
 }

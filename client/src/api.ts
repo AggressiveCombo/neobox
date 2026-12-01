@@ -157,6 +157,30 @@ export async function sendFeedback(input: FeedbackInput): Promise<void> {
   await request<void>("POST", "/api/feedback", input);
 }
 
+/** One in-game notification from the neobox team. `created` is unix seconds. */
+export interface NotificationItem {
+  id: number;
+  body: string;
+  created: number;
+  read: boolean;
+}
+
+export interface NotificationList {
+  items: NotificationItem[];
+  /** How many of `items` are unread (the badge count). */
+  unread: number;
+}
+
+/** GET /api/notifications: the signed-in player's newest notifications, and how many are unread. */
+export function fetchNotifications(): Promise<NotificationList> {
+  return request<NotificationList>("GET", "/api/notifications");
+}
+
+/** POST /api/notifications/read: marks all of the signed-in player's notifications read. */
+export async function markNotificationsRead(): Promise<void> {
+  await request<void>("POST", "/api/notifications/read");
+}
+
 export type HitboxSort = "hot" | "top" | "new" | "picks" | "best";
 export type HitboxSearchBy = "both" | "name" | "author";
 

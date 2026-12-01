@@ -14,7 +14,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use neobox_net::level_of;
 use neobox_store::{
-    Account, Error, FeedbackKind, FriendState, MapDetail, MapSummary, MatchStats, NewFeedback, NewReport, Profile, ProfileMap, Record,
+    Account, Error, FeedbackKind, FriendState, MapDetail, MapSummary, MatchStats, NewFeedback, NewReport, Notification, Profile,
+    ProfileMap, Record,
     ReportCategory, ReportKind, ReportedMap, Reporter, Sort, Status, Store, Visibility, MAX_CODE_BYTES, SESSION_TTL,
 };
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,8 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/api/hitbox/maps", get(hitbox_maps))
         .route("/api/report", post(report))
         .route("/api/feedback", post(submit_feedback))
+        .route("/api/notifications", get(notifications))
+        .route("/api/notifications/read", post(read_notifications))
         .route("/api/players/{name}", get(player))
         .layer(DefaultBodyLimit::max(MAX_CODE_BYTES + 64 * 1024))
 }
@@ -899,6 +902,26 @@ async fn submit_feedback(
         author_ip: ip.to_string(),
     };
     db(&hub, move |s| s.create_feedback(&entry)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// In-game notifications from the neobox team
+
+#[derive(Serialize)]
+struct NotificationsJson {
+    items: Vec<Notification>,
+    unread: i64,
+}
+
+async fn notifications(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json<NotificationsJson>, Fail> {
+    let me = signed_in(&hub, &headers).await?.id;
+    let (items, unread) = db(&hub, move |s| Ok((s.list_notifications(me)?, s.unread_notification_count(me)?))).await?;
+    Ok(Json(NotificationsJson { items, unread }))
+}
+
+async fn read_notifications(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<StatusCode, Fail> {
+    let me = signed_in(&hub, &headers).await?.id;
+    db(&hub, move |s| s.mark_notifications_read(me)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -302,6 +302,10 @@ dialog.inspector::backdrop { background:rgba(10,10,10,.58); }
     <div class="row"><button id="fbmore">More</button></div>
     <div id="fbdetail" class="chat-box" hidden style="white-space:pre-wrap;max-height:220px"></div>
     <div id="fbmsg" class="muted"></div>
+    <h3>Message a player</h3>
+    <div class="row"><input id="notename" placeholder="Player name" aria-label="Player name"></div>
+    <textarea id="notebody" rows="3" maxlength="2000" placeholder="Shown in the player's notifications" aria-label="Notification text" style="width:100%"></textarea>
+    <div class="row"><button id="notesend" class="primary">Send</button><span id="notemsg" class="muted"></span></div>
   </section>
 
   <section id="sec-reports">

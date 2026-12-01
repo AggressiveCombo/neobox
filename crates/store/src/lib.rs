@@ -12,6 +12,7 @@ mod export;
 mod feedback;
 mod friends;
 mod library;
+mod notifications;
 mod records;
 mod reports;
 mod retention;
@@ -23,6 +24,7 @@ mod xp;
 pub use account::{Account, AccountRole, AccountSummary, MAX_PREFS_BYTES, MAX_ROLE_CHARS};
 pub use clips::{ClipSummary, MAX_CLIPS, MAX_CLIP_BYTES};
 pub use feedback::{Feedback, FeedbackKind, FeedbackStatus, NewFeedback, MAX_CONTEXT_CHARS, MAX_FEEDBACK_CHARS};
+pub use notifications::{Notification, MAX_NOTIFICATION_CHARS};
 pub use friends::{Friend, FriendState, MAX_FRIENDS, MAX_INCOMING_REQUESTS, MAX_OUTGOING_REQUESTS};
 pub use library::{
     Listing, MapDetail, MapSummary, RoomMap, Sort, Status, Verdict, Visibility, MAX_CODE_BYTES, MAX_FAVOURITES,
@@ -302,6 +304,17 @@ ALTER TABLE maps ADD COLUMN reject_reason TEXT NOT NULL DEFAULT '';
 -- Optional admin-assigned role badge shown on a player's public profile.
 ALTER TABLE accounts ADD COLUMN role TEXT NOT NULL DEFAULT '';
 ALTER TABLE accounts ADD COLUMN role_color TEXT NOT NULL DEFAULT '';
+"#, r#"
+-- In-game notifications from the neobox team. `read` is the unix time the
+-- player read it, 0 while unread.
+CREATE TABLE notifications (
+    id INTEGER PRIMARY KEY,
+    account INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    body TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    read INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX notifications_account ON notifications (account, id);
 "#];
 
 /// High-level database counts for the admin insights dashboard.
