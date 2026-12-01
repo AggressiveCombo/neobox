@@ -1,6 +1,7 @@
 //! Maps far beyond what the original can run must not take the process down:
 //! the physics engine's pair limit is hit deterministically and reported.
 
+use neobox_sim::input::{LEFT, RIGHT, UP};
 use neobox_sim::{advance, match_start, GameSettings, MapData, Sim, State};
 use serde_json::json;
 
@@ -41,4 +42,39 @@ fn stacked_static_shapes_cost_no_pairs() {
     let mut sim = Sim::new();
     advance(&mut sim, &state, &[0], None, &gs, &[lobby]);
     assert!(!sim.overloaded());
+}
+
+#[test]
+fn a_reused_sim_steps_static_piles_like_a_fresh_one() {
+    // The physics keeps the tree of each step's first static shapes for the next step (BroadPhase::create_proxy). A sim
+    // reused tick after tick must give the states of a fresh one each tick: piles away from and under the player, a
+    // kinematic body between them (the shapes differ from there every tick), a dynamic body falling on a pile, and a
+    // static body moved mid-match (the kept start no longer matches)
+    let square = json!({ "p": [-0.25, -0.25, 0.25, -0.25, 0.25, 0.25, -0.25, 0.25] });
+    let cube = |id: u32, x: f64, y: f64, motion: u8, vx: f64| json!({ "1": id, "2": x, "3": y, "14": motion, "6": vx, "s": [square] });
+    let mut bodies = vec![json!({ "1": 0, "14": 0, "s": [{ "p": [-30.0, 10.0, 30.0, 10.0, 30.0, 12.0, -30.0, 12.0] }] })];
+    bodies.extend((1..=100).map(|id| cube(id, 20.0, 5.0, 0, 0.0)));
+    bodies.push(cube(101, 0.0, 4.0, 1, 1.0));
+    bodies.extend((102..=201).map(|id| cube(id, 12.0, 9.75, 0, 0.0)));
+    bodies.push(cube(202, 20.0, 2.0, 2, 0.0));
+    let map = json!({ "b": bodies, "j": [], "s": [{ "1": 12.0, "2": 9.0, "5": true }], "set": { "15": 60.0, "16": 30.0, "18": 15.0 } });
+    let lobby = State::from_map(&MapData::from_json(&map).expect("valid map"));
+    let gs = GameSettings::default();
+    let lobbies = [lobby.clone()];
+    let mut state = match_start(&lobby, 1, &[(0, 1.0)], &gs, false, false);
+    let mut reused = Sim::new();
+    let mut played = 0;
+    for tick in 0..240 {
+        if tick == 150 {
+            state.bodies.get_mut(80).expect("body 80").x += 0.5;
+        }
+        let input = [if tick % 40 < 20 { RIGHT } else { LEFT | UP }];
+        let (next, _) = advance(&mut reused, &state, &input, None, &gs, &lobbies);
+        let (fresh, _) = advance(&mut Sim::new(), &state, &input, None, &gs, &lobbies);
+        // states hold NaN fields like the original's, so compare their printed form
+        assert_eq!(format!("{next:?}"), format!("{fresh:?}"), "tick {tick}");
+        played += usize::from(!next.players.is_empty());
+        state = next;
+    }
+    assert!(played > 100, "the player was in the world for {played} ticks");
 }

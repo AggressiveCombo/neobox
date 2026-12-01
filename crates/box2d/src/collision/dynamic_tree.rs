@@ -45,6 +45,20 @@ pub struct DynamicTree {
     path: u32,
 }
 
+impl Clone for DynamicTree {
+    fn clone(&self) -> Self {
+        DynamicTree { nodes: self.nodes.clone(), root: self.root, free_list: self.free_list, path: self.path }
+    }
+
+    /// Reuses `self`'s node storage.
+    fn clone_from(&mut self, source: &Self) {
+        self.nodes.clone_from(&source.nodes);
+        self.root = source.root;
+        self.free_list = source.free_list;
+        self.path = source.path;
+    }
+}
+
 impl DynamicTree {
     pub fn new() -> Self {
         DynamicTree {
@@ -223,6 +237,30 @@ impl DynamicTree {
                     stack.push(node.child1);
                     stack.push(node.child2);
                 }
+            }
+        }
+    }
+
+    /// The mover leaves into `out`, in the order the queries report them (`child2`'s subtree before `child1`'s). A
+    /// query's pruning never reorders: each parent's box contains its children's (refits keep it so, and a NaN bound
+    /// overlaps everything), so a query reports exactly the leaves whose own box overlaps, in this order.
+    pub fn movers_in_order(&self, stack: &mut Vec<u32>, out: &mut Vec<u32>) {
+        out.clear();
+        if self.root == NULL_NODE {
+            return;
+        }
+        stack.clear();
+        stack.push(self.root);
+        while let Some(id) = stack.pop() {
+            let node = &self.nodes[id as usize];
+            if !node.mover {
+                continue;
+            }
+            if node.is_leaf() {
+                out.push(id);
+            } else {
+                stack.push(node.child1);
+                stack.push(node.child2);
             }
         }
     }
