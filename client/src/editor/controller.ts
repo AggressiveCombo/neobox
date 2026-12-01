@@ -123,12 +123,14 @@ function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Physics shapes a map has: shapes of bodies that are not scenery (BODY.scenery) and are not scenery shapes (SHAPE.noPhysics). */
-export function physicsShapeCount(doc: Obj): number {
-  return physicsShapes(doc).all;
+/** A map's physics shapes: shapes of bodies that are not scenery (BODY.scenery) and are not scenery shapes
+ *  (SHAPE.noPhysics); `dynamic` of them on dynamic bodies. */
+export interface PhysicsShapes {
+  all: number;
+  dynamic: number;
 }
 
-function physicsShapes(doc: Obj): { all: number; dynamic: number } {
+export function physicsShapes(doc: Obj): PhysicsShapes {
   let all = 0;
   let dynamic = 0;
   for (const b of getList(doc, "body")) {
@@ -143,26 +145,20 @@ function physicsShapes(doc: Obj): { all: number; dynamic: number } {
   return { all, dynamic };
 }
 
-/** A dynamic shape costs this many static ones (client/qa/lag-bands.json `dynamicWeight`: falling cubes touch each other). */
-const DYNAMIC_WEIGHT = 2;
-
-/** What the map's physics costs per frame, in static shapes: lagVerdict's input. */
-export function physicsCost(doc: Obj): number {
-  const { all, dynamic } = physicsShapes(doc);
-  return all + (DYNAMIC_WEIGHT - 1) * dynamic;
-}
-
 /**
- * Editor wording for a physics cost (physicsCost). Measured in the browser by client/qa/lag-bands.mjs (results in
- * client/qa/lag-bands.json `staticBands`): test play of 1 x 1 cubes, the frame engine time's p99 on Chromium at CPU
- * throttle 4x (the weakest devices) and 1x (a typical device), static cubes in rows and stacked on one spot (the
- * stricter wins). No lag: the weakest device holds 60 fps. May lag: a typical device holds 60 fps with room. Laggy: a
- * typical device holds 30 fps.
+ * Editor wording for a map's physics shapes. Measured in the browser by client/qa/lag-bands.mjs (results in
+ * client/qa/lag-bands.json `staticBands` and `dynamicBands`): test play of 1 x 1 cubes, the frame engine time's p99 on
+ * Chromium at CPU throttle 4x (the weakest devices) and 1x (a typical device). No lag: the weakest device holds 60 fps.
+ * May lag: a typical device holds 60 fps with room. Laggy: a typical device holds 30 fps. Each band ends at the most
+ * shapes of a measured map in it, static (cubes in rows and on one spot, the stricter) and falling (dynamic cubes); a
+ * map with both stays in a band while its static and dynamic shares of those ends add up to at most 1.
  */
-export function lagVerdict(cost: number): string {
-  if (cost <= 500) return "no lag expected";
-  if (cost <= 1000) return "may lag on the weakest devices";
-  if (cost <= 2000) return "laggy on many devices";
+export function lagVerdict({ all, dynamic }: PhysicsShapes): string {
+  const statics = all - dynamic;
+  const within = (staticEnd: number, dynamicEnd: number): boolean => statics / staticEnd + dynamic / dynamicEnd <= 1;
+  if (within(3001, 301)) return "no lag expected";
+  if (within(4001, 501)) return "may lag on the weakest devices";
+  if (within(16001, 1501)) return "laggy on many devices";
   return "probably unplayable on most devices";
 }
 
@@ -339,14 +335,9 @@ export class EditorController {
     return this.colour;
   }
 
-  /** Physics shapes the map has (see physicsShapeCount). */
-  get physicsShapes(): number {
-    return physicsShapeCount(this.doc);
-  }
-
-  /** What the map's physics costs, lagVerdict's input (see physicsCost). */
-  get physicsCost(): number {
-    return physicsCost(this.doc);
+  /** The map's physics shapes, lagVerdict's input (see physicsShapes). */
+  get physicsShapes(): PhysicsShapes {
+    return physicsShapes(this.doc);
   }
 
   /** The view is already the whole map at the canvas width, so Reset zoom has nothing to do (and no canvas to act on). */

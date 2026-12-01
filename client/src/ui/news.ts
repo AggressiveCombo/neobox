@@ -20,6 +20,14 @@ interface NewsEntry {
  */
 const NEWS: NewsEntry[] = [
   {
+    date: "2026-12-01",
+    items: [
+      "Piles of static shapes no longer slow the game down, even with a player standing on them: the physics keeps them from one frame to the next instead of rebuilding them.",
+      "Map editor: the lag estimate is measured again for the faster physics: a map of up to 3000 static shapes now says no lag expected, and falling shapes have their own limits instead of counting double.",
+      "Map editor: colour fields in the side panel show a square swatch.",
+    ],
+  },
+  {
     date: "2026-11-30",
     items: [
       "Map editor: the two Scenery switches now say what they cover, the whole body or a single shape, and a shape's Z index reads Z index within body (thanks for the suggestion, whaleice).",

@@ -378,7 +378,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
     setDisabled(mergeBtn, ctrl.sel.filter((r) => r.kind === "body").length < 2);
     setDisabled(deleteBtn, !ctrl.hasSelection);
     const shapes = ctrl.physicsShapes;
-    setText(lagEl, `${shapes} physics ${shapes === 1 ? "shape" : "shapes"}: ${lagVerdict(ctrl.physicsCost)}`);
+    setText(lagEl, `${shapes.all} physics ${shapes.all === 1 ? "shape" : "shapes"}: ${lagVerdict(shapes)}`);
     setText(hintEl, ctrl.message || ctrl.hint);
     if (document.activeElement !== nameInput && nameInput.value !== (mapName ?? "")) nameInput.value = mapName ?? "";
     const sideName = ctrl.sel.length > 0 || scope ? "Selection" : "Map settings";

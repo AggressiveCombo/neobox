@@ -11,15 +11,20 @@
 //   may lag on the weakest devices      1x p99 <= 8 ms     (a typical device holds 60 fps with room to spare)
 //   laggy on many devices               1x p99 <= 33.3 ms  (a typical device holds 30 fps)
 //   probably unplayable on most devices beyond
-// Writes client/qa/lag-bands.json: per layout the measurements and the largest count in each band. lagVerdict counts a
-// dynamic shape as `dynamicWeight` static ones (the static bands over the dynamic bands) and takes the static layout
-// that ends a band first. Run (from client/): NEOBOX_DIST=<dist> bun qa/lag-bands.mjs
+// Writes client/qa/lag-bands.json: per layout the measurements and the largest count in each band; `staticBands` takes
+// the static layout that ends a band first, `dynamicBands` the dynamic layout's. lagVerdict keeps a map in a band while
+// its static and dynamic shares of the two ends add up to at most 1 (one weight cannot fit both: static shapes cost far
+// less per shape than falling ones, and grow differently). Run (from client/): NEOBOX_DIST=<dist> bun qa/lag-bands.mjs
 
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { QA_DIR, Scenario, launchEngine, menuName, navTo, runCleanups, setCpu, startServer, cdpOf, percentile } from "./lib-qa.mjs";
 
-const COUNTS = { static: [250, 500, 1000, 1500, 2000, 3000, 4000, 6000], stacked: [250, 500, 1000, 1500, 2000, 3000], dynamic: [50, 100, 200, 300, 500, 750, 1000] };
+// The two static layouts share their counts: a layout still inside a band at its largest count would cap the combined
+// band at that count. The counts run on until a typical device drops under 30 fps, so every band ends on a measurement
+// (rows past the arena cost the same: frame geometry is built for every body, on screen or not).
+const STATIC_COUNTS = [250, 500, 1000, 1500, 2000, 3000, 4000, 6000, 9000, 12000, 16000, 24000];
+const COUNTS = { static: STATIC_COUNTS, stacked: STATIC_COUNTS, dynamic: [50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000] };
 const SECS = 4;
 const FRAME_60 = 1000 / 60;
 const FRAME_30 = 1000 / 30;
@@ -97,7 +102,7 @@ await runCleanups();
 
 const keys = ["noLag", "mayLag", "laggy"];
 const staticBands = Object.fromEntries(keys.map((k) => [k, Math.min(layouts.static.bands[k], layouts.stacked.bands[k])]));
-const dynamicWeight = Math.max(...keys.map((k) => staticBands[k] / Math.max(1, layouts.dynamic.bands[k])));
+const dynamicBands = layouts.dynamic.bands;
 const file = path.join(QA_DIR, "lag-bands.json");
-writeFileSync(file, `${JSON.stringify({ measured: new Date().toISOString().slice(0, 10), staticBands, dynamicWeight: Math.ceil(dynamicWeight), layouts }, null, 2)}\n`);
-console.log(`static bands ${JSON.stringify(staticBands)}, dynamic weight ${Math.ceil(dynamicWeight)} -> ${file}`);
+writeFileSync(file, `${JSON.stringify({ measured: new Date().toISOString().slice(0, 10), staticBands, dynamicBands, layouts }, null, 2)}\n`);
+console.log(`static bands ${JSON.stringify(staticBands)}, dynamic bands ${JSON.stringify(dynamicBands)} -> ${file}`);

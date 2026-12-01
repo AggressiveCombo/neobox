@@ -719,11 +719,12 @@
       "basis": "measurement",
       "source": { "file": "client/src/editor/controller.ts" },
       "truth": {
-        "check": "Up to a cost of 500 (qa/lag-bands.json staticBands.noLag 501), the weakest device (CPU 4x) keeps test play's frame engine time p99 within a 60 Hz frame, cubes spread or stacked.",
+        "check": "Up to 3000 static shapes (qa/lag-bands.json staticBands.noLag 3001) or 300 falling ones (dynamicBands.noLag 301), or a mix within those shares, the weakest device (CPU 4x) keeps test play's frame engine time p99 within a 60 Hz frame, static cubes spread or stacked.",
         "value": true,
         "evidence": [
-          { "file": "client/qa/lag-bands.json", "contains": "\"noLag\": 501" },
-          { "file": "client/src/editor/controller.ts", "contains": "if (cost <= 500) return \"no lag expected\";" }
+          { "file": "client/qa/lag-bands.json", "contains": "\"noLag\": 3001" },
+          { "file": "client/qa/lag-bands.json", "contains": "\"noLag\": 301" },
+          { "file": "client/src/editor/controller.ts", "contains": "if (within(3001, 301)) return \"no lag expected\";" }
         ]
       }
     },
@@ -733,11 +734,12 @@
       "basis": "measurement",
       "source": { "file": "client/src/editor/controller.ts" },
       "truth": {
-        "check": "Up to a cost of 1000 (staticBands.mayLag 1001), a typical device (CPU 1x) keeps the p99 under 8 ms; the weakest device does not keep 60 fps beyond 500.",
+        "check": "Up to 4000 static shapes (staticBands.mayLag 4001) or 500 falling ones (dynamicBands.mayLag 501), a typical device (CPU 1x) keeps the p99 under 8 ms; the weakest device does not keep 60 fps beyond the no-lag band.",
         "value": true,
         "evidence": [
-          { "file": "client/qa/lag-bands.json", "contains": "\"mayLag\": 1001" },
-          { "file": "client/src/editor/controller.ts", "contains": "if (cost <= 1000) return \"may lag on the weakest devices\";" }
+          { "file": "client/qa/lag-bands.json", "contains": "\"mayLag\": 4001" },
+          { "file": "client/qa/lag-bands.json", "contains": "\"mayLag\": 501" },
+          { "file": "client/src/editor/controller.ts", "contains": "if (within(4001, 501)) return \"may lag on the weakest devices\";" }
         ]
       }
     },
@@ -747,11 +749,12 @@
       "basis": "measurement",
       "source": { "file": "client/src/editor/controller.ts" },
       "truth": {
-        "check": "Up to a cost of 2000 (staticBands.laggy 2001), a typical device keeps 30 fps, not 60 with room to spare.",
+        "check": "Up to 16000 static shapes (staticBands.laggy 16001) or 1500 falling ones (dynamicBands.laggy 1501), a typical device keeps 30 fps, not 60 with room to spare.",
         "value": true,
         "evidence": [
-          { "file": "client/qa/lag-bands.json", "contains": "\"laggy\": 2001" },
-          { "file": "client/src/editor/controller.ts", "contains": "if (cost <= 2000) return \"laggy on many devices\";" }
+          { "file": "client/qa/lag-bands.json", "contains": "\"laggy\": 16001" },
+          { "file": "client/qa/lag-bands.json", "contains": "\"laggy\": 1501" },
+          { "file": "client/src/editor/controller.ts", "contains": "if (within(16001, 1501)) return \"laggy on many devices\";" }
         ]
       }
     },
@@ -761,10 +764,11 @@
       "basis": "measurement",
       "source": { "file": "client/src/editor/controller.ts" },
       "truth": {
-        "check": "Beyond a cost of 2000 the stacked layout's typical-device p99 passes 33 ms (3000 stacked: 246 ms) and the weakest device falls under 10 fps.",
+        "check": "Beyond the laggy band a typical device's p99 passes 33 ms (24000 static cubes: 68.5 ms stacked, 70.5 ms spread; 2000 falling cubes: 255.3 ms) and the weakest device falls under 10 fps.",
         "value": true,
         "evidence": [
-          { "file": "client/qa/lag-bands.json", "contains": "\"laggy\": 2001" },
+          { "file": "client/qa/lag-bands.json", "contains": "\"p99\": 255.3" },
+          { "file": "client/qa/lag-bands.json", "contains": "\"p99\": 68.5" },
           { "file": "client/src/editor/controller.ts", "contains": "return \"probably unplayable on most devices\";" }
         ]
       }
@@ -775,11 +779,11 @@
       "basis": "measurement",
       "source": { "file": "client/src/ui/news.ts" },
       "truth": {
-        "check": "Non-dynamic proxies skip subtrees without a dynamic proxy; 1000 static cubes on one spot measured 205 ms per frame before (5 fps) and a 6.2 ms p99 after (qa/lag-bands.json stacked 1001, CPU 1x).",
+        "check": "Non-dynamic proxies skip subtrees without a dynamic proxy; 1000 static cubes on one spot measured 205 ms per frame before (5 fps). Now (12-01 calibration, after the 12-01 tree reuse too) stacked 1001 at CPU 1x has a 1.1 ms p99.",
         "value": true,
         "evidence": [
           { "file": "crates/box2d/src/collision/broadphase.rs", "contains": "tree.query_movers_with_stack(&mut self.stack, &mut found_cb, fat);" },
-          { "file": "client/qa/lag-bands.json", "contains": "\"p99\": 6.2" }
+          { "file": "client/qa/lag-bands.json", "contains": "\"p99\": 1.1" }
         ]
       }
     },
@@ -789,12 +793,39 @@
       "basis": "measurement",
       "source": { "file": "client/src/ui/news.ts" },
       "truth": {
-        "check": "lagVerdict's bands and the dynamic weight come from qa/lag-bands.mjs (test play in Chromium at CPU 1x and 4x); 1000 static shapes cost 1000, in the may-lag band.",
+        "check": "The estimate's bands come from qa/lag-bands.mjs (test play in Chromium at CPU 1x and 4x). The 11-30 entry's 'dynamic shapes count double' and '1000 static shapes may lag' were that day's measurement; the 12-01 entry gives the bands after the faster physics.",
         "value": true,
         "evidence": [
-          { "file": "client/qa/lag-bands.json", "contains": "\"dynamicWeight\": 2" },
-          { "file": "client/src/editor/controller.ts", "contains": "const DYNAMIC_WEIGHT = 2;" },
-          { "file": "client/src/editor/controller.ts", "contains": "if (cost <= 1000) return \"may lag on the weakest devices\";" }
+          { "file": "client/qa/lag-bands.mjs", "contains": "Measured in the browser" },
+          { "file": "client/qa/lag-bands.json", "contains": "\"staticBands\"" }
+        ]
+      }
+    },
+    {
+      "id": "news-pile-perf",
+      "text": "Piles of static shapes no longer slow the game down",
+      "basis": "measurement",
+      "source": { "file": "client/src/ui/news.ts" },
+      "truth": {
+        "check": "The broadphase reuses the tree of each step's static shapes and scans few movers flatly: 1000 piled cubes 5.9 -> 0.4 ms per physics tick, under a standing player 12.6 -> 1.35 ms (sim probe); in test play stacked 1001 at CPU 1x has a 1.1 ms p99 and stays in the no-lag band to 3000.",
+        "value": true,
+        "evidence": [
+          { "file": "crates/box2d/src/collision/broadphase.rs", "contains": "self.tree.clone_from(&self.cache_tree);" },
+          { "file": "client/qa/lag-bands.json", "contains": "\"p99\": 1.1" }
+        ]
+      }
+    },
+    {
+      "id": "news-lag-bands",
+      "text": "up to 3000 static shapes now says no lag expected",
+      "basis": "measurement",
+      "source": { "file": "client/src/ui/news.ts" },
+      "truth": {
+        "check": "qa/lag-bands.json 12-01: staticBands.noLag 3001, dynamicBands 301 / 501 / 1501; lagVerdict uses them directly.",
+        "value": true,
+        "evidence": [
+          { "file": "client/qa/lag-bands.json", "contains": "\"noLag\": 3001" },
+          { "file": "client/src/editor/controller.ts", "contains": "if (within(3001, 301)) return \"no lag expected\";" }
         ]
       }
     },
