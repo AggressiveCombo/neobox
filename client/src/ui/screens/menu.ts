@@ -16,6 +16,7 @@ import { reducedMotion } from "../a11y";
 import { type IconName, icon } from "../icons";
 import { mountMenuClips } from "../menu-clips";
 import { hasUnreadNews, openNews } from "../news";
+import { notificationBell } from "../notifications";
 import { REPO_URL } from "./about";
 import { type DrumItem, mountDrum } from "./menu-drum";
 
@@ -184,6 +185,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
   }
 
   const unreadMark = h("span", { class: "home-unread", "aria-hidden": "true", hidden: !hasUnreadNews() });
+  const bell = notificationBell(ctx);
   const muteBtn = toolButton("volume-2", "Mute music", () => prefs.set({ musicMuted: !prefs.value.musicMuted }));
   const fullscreenBtn = toolButton("maximize", "Fullscreen", () => toggleFullscreen());
   fullscreenBtn.hidden = !document.fullscreenEnabled;
@@ -533,7 +535,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
   const el = h(
     "main",
     { class: "page home" },
-    h("header", { class: "home-top" }, offlineChip, h("div", { class: "home-tools" }, accountBtn, muteBtn, fullscreenBtn)),
+    h("header", { class: "home-top" }, offlineChip, h("div", { class: "home-tools" }, bell.el, accountBtn, muteBtn, fullscreenBtn)),
     h(
       "div",
       { class: "home-copy enter" },
@@ -579,6 +581,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
       }
     },
     destroy() {
+      bell.destroy();
       window.clearInterval(statsTimer);
       window.removeEventListener("online", onConnection);
       window.removeEventListener("offline", onConnection);

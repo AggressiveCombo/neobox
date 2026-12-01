@@ -924,7 +924,8 @@ async function modalCloseThenNavigate(s) {
   return "a navigation right after a modal closed with Escape is not cancelled by the modal's history pop";
 }
 
-/** An admin's notification reaches a signed-in player: the bell shows the unread count, opening it shows the text and clears the count. */
+/** An admin's notification reaches a signed-in player: the menu's bell (beside account, sound and fullscreen, not in the
+ *  work-in-progress strip) shows the unread count, opening it shows the text and clears the count. */
 async function notifications(s) {
   const h = await signedIn(s, "notify");
   const { page } = h;
@@ -933,8 +934,9 @@ async function notifications(s) {
   const sent = await adminPost(s.base, "/admin/api/notifications", { name: h.userName.toUpperCase(), body });
   check(sent.status === 200, `admin send: HTTP ${sent.status} ${sent.text}`);
   await goMenu(page, s.base);
-  const bell = page.locator("#wip-notify");
-  const badge = bell.locator(".wip-badge");
+  const bell = page.locator(".home-tools .home-bell");
+  const badge = bell.locator(".home-badge");
+  check((await page.locator(".wip-actions button").count()) === 2, "the work-in-progress strip should hold only Bug and Suggest");
   await badge.waitFor();
   check((await badge.textContent()) === "1", "bell badge should show 1 unread");
   check((await bell.getAttribute("aria-label")) === "Notifications, 1 unread", "bell label should carry the unread count");
@@ -952,9 +954,9 @@ async function notifications(s) {
 
   const guest = await s.open("notify-guest");
   await goMenu(guest.page, s.base);
-  await guest.page.locator("#wip-notify").waitFor({ state: "attached" });
-  check(!(await guest.page.locator("#wip-notify").isVisible()), "guests must not see the notification bell");
-  return "admin message reaches a signed-in player: bell badge after reload, modal text and sender, badge cleared on open; guests see no bell";
+  await guest.page.locator(".home-tools .home-bell").waitFor({ state: "attached" });
+  check(!(await guest.page.locator(".home-tools .home-bell").isVisible()), "guests must not see the notification bell");
+  return "admin message reaches a signed-in player: menu bell badge after reload, modal text and sender, badge cleared on open; guests see no bell";
 }
 
 export const accountsInvScenarios = [

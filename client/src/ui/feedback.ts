@@ -3,14 +3,7 @@
 // ideas from any screen (menu, lobby, match, editor, settings) without losing state.
 
 import { errorText } from "../account";
-import {
-  fetchNotifications,
-  markNotificationsRead,
-  sendFeedback,
-  type FeedbackKind,
-  type NotificationItem,
-  type NotificationList,
-} from "../api";
+import { sendFeedback, type FeedbackKind } from "../api";
 import type { AppCtx } from "../ctx";
 import { GAME_MODES } from "../protocol";
 import { buildId } from "../version";
@@ -19,7 +12,6 @@ import { icon } from "./icons";
 import { openModal, seg } from "./kit";
 
 const MAX_LEN = 1000;
-const NOTIFY_POLL_MS = 60_000;
 
 function captureContext(ctx: AppCtx): { screen: string; context: string; summary: string; name: string } {
   const s = ctx.store.state;
@@ -173,7 +165,7 @@ export function mountFeedbackBar(ctx: AppCtx): void {
       "aria-label": "Report a bug",
       onclick: () => ctx.openFeedback("bug"),
     },
-    icon("bug", 12),
+    icon("bug", 14),
     h("span", { class: "wip-btn-lbl" }, "Bug"),
   );
   const suggestBtn = h(
@@ -186,89 +178,8 @@ export function mountFeedbackBar(ctx: AppCtx): void {
       "aria-label": "Send a suggestion",
       onclick: () => ctx.openFeedback("suggestion"),
     },
-    icon("lightbulb", 12),
+    icon("lightbulb", 14),
     h("span", { class: "wip-btn-lbl" }, "Suggest"),
   );
-  const badge = h("span", { class: "wip-badge", "aria-hidden": "true" });
-  badge.hidden = true;
-  const setUnread = (n: number): void => {
-    badge.textContent = n > 99 ? "99+" : String(n);
-    badge.hidden = n === 0;
-    bell.setAttribute("aria-label", n === 0 ? "Notifications" : `Notifications, ${n} unread`);
-  };
-  const bell = h(
-    "button",
-    {
-      type: "button",
-      class: "wip-btn wip-bell",
-      id: "wip-notify",
-      title: "Notifications",
-      "aria-label": "Notifications",
-      onclick: () => void openNotifications(ctx, setUnread),
-    },
-    icon("bell", 12),
-    badge,
-  );
-  bell.hidden = ctx.store.state.account === null;
-  // Guests have no notifications; the bell stays hidden for them and the count is only fetched when signed in.
-  const refreshUnread = async (): Promise<void> => {
-    if (ctx.store.state.account === null) return;
-    try {
-      setUnread((await fetchNotifications()).unread);
-    } catch {
-      // Offline or the session ended: keep the last count; the next poll tries again.
-    }
-  };
-  ctx.store.subscribe((state, prev) => {
-    if (state.account?.id === prev.account?.id) return;
-    bell.hidden = state.account === null;
-    if (state.account === null) setUnread(0);
-    else void refreshUnread();
-  });
-  void refreshUnread();
-  setInterval(() => {
-    if (document.visibilityState === "visible") void refreshUnread();
-  }, NOTIFY_POLL_MS);
-  wip.appendChild(h("div", { class: "wip-actions" }, bell, bugBtn, suggestBtn));
-}
-
-/** Opens the player's notifications, newest first. Opening marks them all read, which clears the badge. */
-async function openNotifications(ctx: AppCtx, setUnread: (n: number) => void): Promise<void> {
-  let list: NotificationList;
-  try {
-    list = await fetchNotifications();
-  } catch (err) {
-    ctx.toast(errorText(err), "error");
-    return;
-  }
-  openModal({
-    title: "Notifications",
-    body: [
-      list.items.length === 0
-        ? h("p", { class: "muted notify-empty" }, "No notifications yet.")
-        : h("ul", { class: "notify-list" }, ...list.items.map(notificationRow)),
-    ],
-  });
-  try {
-    await markNotificationsRead();
-    setUnread(0);
-  } catch (err) {
-    ctx.toast(errorText(err), "error");
-  }
-}
-
-function notificationRow(n: NotificationItem): HTMLElement {
-  const when = new Date(n.created * 1000);
-  return h(
-    "li",
-    { class: n.read ? "notify-item" : "notify-item unread" },
-    h(
-      "div",
-      { class: "notify-meta" },
-      h("span", { class: "notify-from" }, "neobox team"),
-      h("time", { datetime: when.toISOString() }, when.toLocaleString()),
-      n.read ? null : h("span", { class: "notify-new" }, "New"),
-    ),
-    h("p", { class: "notify-text" }, n.body),
-  );
+  wip.appendChild(h("div", { class: "wip-actions" }, bugBtn, suggestBtn));
 }

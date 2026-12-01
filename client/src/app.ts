@@ -37,6 +37,7 @@ import { privacyScreen } from "./ui/screens/privacy";
 import { termsScreen } from "./ui/screens/terms";
 import { mountJukebox } from "./ui/jukebox";
 import { mountFeedbackBar, openFeedbackModal } from "./ui/feedback";
+import { startNotifications } from "./ui/notifications";
 import { openInvitePrompt } from "./ui/invite-prompt";
 import { showPostGame } from "./ui/postgame";
 import { prefs } from "./prefs";
@@ -453,6 +454,7 @@ export function start(): Store<AppState> {
   });
   mountJukebox(ctx);
   mountFeedbackBar(ctx);
+  startNotifications(ctx);
 
   // The appearance colour follows the preference into the room.
   prefs.subscribe((next, prev) => {

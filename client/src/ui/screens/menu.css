@@ -64,6 +64,24 @@ button.home-account {
   font-variant-numeric: tabular-nums;
 }
 
+/* The notifications bell's unread count, on the bell's top right corner. */
+.home-badge {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 /* A dot on the News option: something new since it was last opened. */
 .home-unread {
   flex: none;

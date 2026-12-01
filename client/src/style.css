@@ -113,7 +113,7 @@
   --fast: 140ms;
   --tilt: -30deg;
   /* The work-in-progress strip's height (.wip-mark below): every full-window layer starts below it. */
-  --wip-h: 22px;
+  --wip-h: 32px;
 }
 
 :root[data-theme="dark"] {
@@ -1612,7 +1612,7 @@ dialog.modal:focus {
 /* Phones and short landscape: a thinner strip, and the shorter wording only. */
 @media (max-width: 600px), (max-height: 500px) {
   :root {
-    --wip-h: 20px;
+    --wip-h: 30px;
   }
   .wip-mark {
     font-size: 11px;
@@ -1638,14 +1638,14 @@ dialog.modal:focus {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: calc(var(--wip-h) - 4px);
+  height: calc(var(--wip-h) - 6px);
   min-height: 0;
-  padding: 0 7px;
+  padding: 0 10px;
   border: 1px solid rgb(0 0 0 / 0.28);
   background: rgb(0 0 0 / 0.08);
   color: #000;
   font-family: var(--font);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.04em;
@@ -1665,8 +1665,8 @@ dialog.modal:focus {
 }
 @media (max-width: 440px) {
   .wip-btn {
-    padding: 0 5px;
-    font-size: 10px;
+    padding: 0 7px;
+    font-size: 11px;
   }
 }
 /* Touch: the strip is one finger tall so Bug and Suggest meet the 44px touch-target floor, spaced apart. */
@@ -1686,24 +1686,7 @@ dialog.modal:focus {
     font-size: 12px;
   }
 }
-/* Notifications: the bell in the WIP strip (hidden while signed out, badge hidden at 0) and its list in the modal. */
-.wip-btn[hidden],
-.wip-badge[hidden] {
-  display: none;
-}
-.wip-badge {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: #000;
-  color: #ffd400;
-  font-size: 10px;
-  font-weight: 800;
-  line-height: 16px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
+/* Notifications (ui/notifications.ts): the list in the modal; the bell is in the menu's tools (menu.css). */
 .notify-list {
   display: grid;
   gap: 8px;
