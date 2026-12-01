@@ -338,7 +338,8 @@ class WebGpuRenderer implements Renderer {
   }
 }
 
-function gpuApi(): GpuApi | null {
+/** The browser's WebGPU entry point, or null without one. */
+export function gpuApi(): GpuApi | null {
   if (!("gpu" in navigator)) return null;
   const gpu: unknown = navigator.gpu;
   return isGpuApi(gpu) ? gpu : null;

@@ -19,7 +19,8 @@ export type Screen =
   | "account"
   | "friends"
   | "library"
-  | "editor";
+  | "editor"
+  | "doctor";
 
 export interface ChatLine {
   /** null = server/system message. */

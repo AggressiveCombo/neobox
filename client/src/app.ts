@@ -19,6 +19,7 @@ import { CHAT_LIMIT, Store, initialState, type AppState, type ChatLine, type Pen
 import { NAME_STORAGE_KEY, SEAT_STORAGE_KEY } from "./storage-keys";
 import { local, session } from "./storage";
 import { aboutScreen } from "./ui/screens/about";
+import { doctorScreen } from "./ui/screens/doctor";
 import { browserScreen } from "./ui/screens/browser";
 import { hudScreen } from "./ui/screens/hud";
 import { guestName, menuScreen, nameProblem, readStoredName, writeStoredName } from "./ui/screens/menu";
@@ -54,6 +55,7 @@ import { playScreenTransition } from "./ui/transition";
 const SCREEN_FACTORIES: Record<Exclude<Screen, "match">, ScreenFactory> = {
   menu: menuScreen,
   about: aboutScreen,
+  doctor: doctorScreen,
   privacy: privacyScreen,
   terms: termsScreen,
   browse: browserScreen,
@@ -115,8 +117,9 @@ function decodeSnapshot(state: string): Uint8Array {
   return Uint8Array.from(atob(state), (c) => c.charCodeAt(0));
 }
 
-/** What the page address asks for: a room code (`/CODE` or `?room=CODE`), an address that names no room, or null for the plain menu. */
-type UrlInvite = { code: string } | { error: "malformed" } | null;
+/** What the page address asks for: a room code (`/CODE` or `?room=CODE`), the Doctor page (`/doctor`), an address that
+ *  names no room, or null for the plain menu. */
+type UrlInvite = { code: string } | { screen: "doctor" } | { error: "malformed" } | null;
 
 /** The room code the address names, or why it names none. */
 function inviteFromUrl(): UrlInvite {
@@ -132,6 +135,7 @@ function inviteFromUrl(): UrlInvite {
     return { error: "malformed" };
   }
   if (path === "") return null;
+  if (path.toLowerCase() === "doctor") return { screen: "doctor" };
   const code = path.toUpperCase();
   return ROOM_CODE_RE.test(code) ? { code } : { error: "malformed" };
 }
@@ -154,6 +158,7 @@ function inRoomScreen(screen: Screen, editorForRoom: boolean): boolean {
     screen === "privacy" ||
     screen === "terms" ||
     screen === "about" ||
+    screen === "doctor" ||
     (screen === "editor" && editorForRoom)
   );
 }
@@ -1397,7 +1402,8 @@ export function start(): Store<AppState> {
   /** Writes the history entry for the screen change from `prev` to `state`: a screen entry, or the modal entry it takes over. */
   function recordScreen(state: AppState, prev: AppState): void {
     const cur: NavState | null = history.state;
-    const url = state.room === null ? "/" : `/${state.room.code}`;
+    // The Doctor page keeps its own address so a reload or a shared link opens it again; in a room the room's address stays.
+    const url = state.room !== null ? `/${state.room.code}` : state.screen === "doctor" ? "/doctor" : "/";
     const wasRoom = inRoomScreen(prev.screen, prev.editorForRoom);
     const isRoom = inRoomScreen(state.screen, state.editorForRoom);
     if (cur?.modal !== undefined) {
@@ -1534,5 +1540,6 @@ export function start(): Store<AppState> {
     }, 180);
   }
   if (invite !== null && "error" in invite) badLink();
+  if (invite !== null && "screen" in invite) store.set({ screen: invite.screen });
   return store;
 }

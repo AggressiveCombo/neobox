@@ -124,6 +124,22 @@ export const aboutScreen: ScreenFactory = (ctx) => {
           "ul",
           { class: "info-links" },
           h("li", null, h("a", { href: "/status" }, icon("signal", 16), "Server status")),
+          h(
+            "li",
+            null,
+            h(
+              "a",
+              {
+                href: "/doctor",
+                onclick: (e: Event) => {
+                  e.preventDefault();
+                  ctx.store.set({ screen: "doctor" });
+                },
+              },
+              icon("gauge", 16),
+              "Doctor: check this device",
+            ),
+          ),
           h("li", null, h("a", { href: REPO_URL, target: "_blank", rel: "noopener" }, "Source code", icon("external-link", 16))),
           h("li", null, h("a", { href: LICENSE_URL, target: "_blank", rel: "noopener" }, "AGPL-3.0-or-later licence text", icon("external-link", 16))),
         ),

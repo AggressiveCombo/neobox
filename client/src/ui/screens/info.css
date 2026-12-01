@@ -100,6 +100,64 @@
   margin: 0;
 }
 
+/* Doctor: one row per check, its status icon, name and value, and below them what it means for play. */
+.doctor-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.doctor-row {
+  display: grid;
+  grid-template-columns: auto minmax(8rem, auto) minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 12px;
+  padding: 12px 14px;
+  background: var(--surface);
+}
+
+.doctor-icon {
+  display: inline-grid;
+  color: var(--good);
+}
+
+.doctor-row.is-note .doctor-icon {
+  color: var(--muted);
+}
+
+.doctor-row.is-warn .doctor-icon {
+  color: var(--danger);
+}
+
+.doctor-label {
+  font-weight: 500;
+}
+
+.doctor-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.doctor-note {
+  grid-column: 2 / -1;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--step-small);
+}
+
+@media (max-width: 600px) {
+  .doctor-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .doctor-value,
+  .doctor-note {
+    grid-column: 2;
+  }
+}
+
 @media (max-width: 600px) {
   .info-grid {
     grid-template-columns: minmax(0, 1fr);

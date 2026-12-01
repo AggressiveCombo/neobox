@@ -22,7 +22,9 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-01",
     items: [
-      "Notifications: signed-in players can get messages from the neobox team, for example a question about a suggestion you sent. The bell next to Bug and Suggest shows how many are new.",
+      "Notifications: signed-in players can get messages from the neobox team, for example a question about a suggestion you sent. The bell at the top right of the main menu shows how many are new.",
+      "Doctor (About, or neobox.aggressivecombo.com/doctor): checks what in your browser and device can change how the game plays, such as the WebGL 2 graphics fallback, drawing without a graphics card, or game data falling back to WebSocket, and says what to do. Copy report adds it to a bug report.",
+      "The Bug and Suggest buttons at the top are bigger.",
       "Piles of static shapes no longer slow the game down, even with a player standing on them: the physics keeps them from one frame to the next instead of rebuilding them.",
       "Map editor: the lag estimate is measured again for the faster physics: a map of up to 3000 static shapes now says no lag expected, and falling shapes have their own limits instead of counting double.",
       "Map editor: colour fields in the side panel show a square swatch.",

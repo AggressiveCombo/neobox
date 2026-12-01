@@ -833,11 +833,129 @@
       "id": "notifications-empty",
       "text": "No notifications yet.",
       "basis": "code",
-      "source": { "file": "client/src/ui/feedback.ts" },
+      "source": { "file": "client/src/ui/notifications.ts" },
       "truth": {
         "check": "Shown only when GET /api/notifications returns no items for the signed-in player.",
         "value": true,
-        "evidence": [{ "file": "client/src/ui/feedback.ts", "contains": "list.items.length === 0" }]
+        "evidence": [{ "file": "client/src/ui/notifications.ts", "contains": "list.items.length === 0" }]
+      }
+    },
+    {
+      "id": "doctor-webgl2",
+      "text": "WebGL 2 (fallback)",
+      "basis": "code",
+      "source": { "file": "client/src/ui/screens/doctor.ts" },
+      "truth": {
+        "check": "createRenderer tries WebGPU first and uses WebGL 2 only when WebGPU fails; Doctor reads the renderer the game made (data-renderer).",
+        "value": true,
+        "evidence": [
+          { "file": "client/src/render/index.ts", "contains": "return createWebGl2Renderer(glCanvas, onLost, prefs.value.antialias);" },
+          { "file": "client/src/app.ts", "contains": "document.documentElement.dataset.renderer = r.kind;" }
+        ]
+      }
+    },
+    {
+      "id": "doctor-webgl2-same",
+      "text": "so the game draws with WebGL 2. The picture is the same.",
+      "basis": "code",
+      "source": { "file": "client/src/ui/screens/doctor.ts" },
+      "truth": {
+        "check": "Both backends draw the one vertex stream render/geometry.ts builds (background, world, players) behind the same Renderer interface.",
+        "value": true,
+        "evidence": [{ "file": "client/src/render/index.ts", "contains": "Build geometry from scene.view and draw background, world, then players." }]
+      }
+    },
+    {
+      "id": "doctor-no-webrtc",
+      "text": "This browser has no WebRTC, so game data goes over WebSocket",
+      "basis": "design",
+      "design": "Game data goes over an unordered data channel without retransmits; WebSocket is TCP, where one lost packet holds back the ones behind it until it is resent.",
+      "source": { "file": "client/src/ui/screens/doctor.ts" },
+      "truth": {
+        "check": "Without RTCPeerConnection the client keeps the WebSocket transport; the data channel is unordered with no retransmits.",
+        "value": true,
+        "evidence": [{ "file": "client/src/net.ts", "contains": "createDataChannel(\"g\", { ordered: false, maxRetransmits: 0 })" }]
+      }
+    },
+    {
+      "id": "doctor-ws-fallback",
+      "text": "WebRTC could not connect, often because of a firewall, VPN or network setting.",
+      "basis": "design",
+      "design": "Same reason as doctor-no-webrtc: WebSocket is TCP and stalls behind a lost packet; the data channel does not.",
+      "source": { "file": "client/src/ui/screens/doctor.ts" },
+      "truth": {
+        "check": "Shown in a room whose transport is not the open data channel; net.ts reports ws then.",
+        "value": true,
+        "evidence": [{ "file": "client/src/net.ts", "contains": "return this.rtc?.dc.readyState === \"open\" ? \"udp\" : \"ws\";" }]
+      }
+    },
+    {
+      "id": "doctor-offline",
+      "text": "This device has no network connection.",
+      "basis": "code",
+      "source": { "file": "client/src/ui/screens/doctor.ts" },
+      "truth": {
+        "check": "Shown only when navigator.onLine is false.",
+        "value": true,
+        "evidence": [{ "file": "client/src/ui/screens/doctor.ts", "contains": "if (!navigator.onLine) return" }]
+      }
+    },
+    {
+      "id": "doctor-rtt",
+      "text": "{} ms round trip",
+      "basis": "code",
+      "source": { "file": "client/src/ui/screens/doctor.ts" },
+      "truth": {
+        "check": "The fastest of five fetches of /api/stats, timed in the page.",
+        "value": true,
+        "evidence": [{ "file": "client/src/ui/screens/doctor.ts", "contains": "best = Math.min(best, performance.now() - t);" }]
+      }
+    },
+    {
+      "id": "doctor-hz",
+      "text": "{} Hz",
+      "basis": "code",
+      "source": { "file": "client/src/ui/screens/doctor.ts" },
+      "truth": {
+        "check": "Animation frames counted over one second.",
+        "value": true,
+        "evidence": [{ "file": "client/src/ui/screens/doctor.ts", "contains": "const hz = Math.round((frames * 1000) / (t - start));" }]
+      }
+    },
+    {
+      "id": "doctor-low-hz",
+      "text": "Fewer than 50 frames a second",
+      "basis": "code",
+      "source": { "file": "client/src/ui/screens/doctor.ts" },
+      "truth": {
+        "check": "Shown when the counted rate is under 50.",
+        "value": true,
+        "evidence": [{ "file": "client/src/ui/screens/doctor.ts", "contains": "hz < 50" }]
+      }
+    },
+    {
+      "id": "doctor-storage-blocked",
+      "text": "Settings, your name and sign-in last only until the page closes.",
+      "basis": "code",
+      "source": { "file": "client/src/ui/screens/doctor.ts" },
+      "truth": {
+        "check": "When storage throws, storage.ts keeps values in memory for the page's lifetime.",
+        "value": true,
+        "evidence": [{ "file": "client/src/storage.ts", "contains": "kept in memory for this page's lifetime" }]
+      }
+    },
+    {
+      "id": "news-doctor",
+      "text": "such as the WebGL 2 graphics fallback",
+      "basis": "code",
+      "source": { "file": "client/src/ui/news.ts" },
+      "truth": {
+        "check": "The Doctor screen reports the renderer (WebGPU or the WebGL 2 fallback), software rendering and the game data transport, each with a note on what to do.",
+        "value": true,
+        "evidence": [
+          { "file": "client/src/ui/screens/doctor.ts", "contains": "value: \"WebGL 2 (fallback)\"" },
+          { "file": "crates/server/src/share.rs", "contains": "const SHELL_PAGES: &[&str] = &[\"DOCTOR\"];" }
+        ]
       }
     },
     {

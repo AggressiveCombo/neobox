@@ -74,6 +74,9 @@ fn origin(public_url: &str, headers: &HeaderMap, trust_proxy: bool) -> String {
 /// `None` for every other path.
 fn shell_request(uri: &Uri) -> Option<Option<String>> {
     let path = uri.path().trim_matches('/').to_ascii_uppercase();
+    if SHELL_PAGES.contains(&path.as_str()) {
+        return Some(None);
+    }
     if !path.is_empty() && !is_code(&path) {
         return None;
     }
@@ -84,6 +87,9 @@ fn shell_request(uri: &Uri) -> Option<Option<String>> {
 
 /// Top-level 6-letter routes that happen to use only `ROOM_CODE_CHARS` and must not be treated as room invites.
 const RESERVED_CODES: &[&str] = &["STATUS"];
+
+/// Top-level routes the game shell serves as screens of its own (upper case): `/doctor`.
+const SHELL_PAGES: &[&str] = &["DOCTOR"];
 
 pub(crate) fn is_code(s: &str) -> bool {
     s.len() == 6 && !RESERVED_CODES.contains(&s) && s.bytes().all(|b| ROOM_CODE_CHARS.contains(&b))
@@ -174,6 +180,8 @@ mod tests {
         assert_eq!(shell_request(&uri("/ws")), None);
         assert_eq!(shell_request(&uri("/api/maps")), None);
         assert_eq!(shell_request(&uri("/status")), None);
+        assert_eq!(shell_request(&uri("/doctor")), Some(None));
+        assert_eq!(shell_request(&uri("/Doctor/")), Some(None));
         assert_eq!(shell_request(&uri("/og.png")), None);
         assert_eq!(shell_request(&uri("/ABCDEFG")), None);
         assert_eq!(shell_request(&uri("/ABC0EF")), None);
