@@ -42,7 +42,7 @@ export function startNotifications(ctx: AppCtx): void {
 
 /** The bell: hidden for guests, its badge shows the unread count. `destroy` stops following the count. */
 export function notificationBell(ctx: AppCtx): { el: HTMLButtonElement; destroy(): void } {
-  const badge = h("span", { class: "home-badge", "aria-hidden": "true", hidden: true });
+  const badge = h("span", { class: "home-bell-count", "aria-hidden": "true", hidden: true });
   const el = h(
     "button",
     { type: "button", class: "icon quiet home-tool home-bell", title: "Notifications", onclick: () => void openNotifications(ctx) },

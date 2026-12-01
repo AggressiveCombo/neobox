@@ -935,7 +935,7 @@ async function notifications(s) {
   check(sent.status === 200, `admin send: HTTP ${sent.status} ${sent.text}`);
   await goMenu(page, s.base);
   const bell = page.locator(".home-tools .home-bell");
-  const badge = bell.locator(".home-badge");
+  const badge = bell.locator(".home-bell-count");
   check((await page.locator(".wip-actions button").count()) === 2, "the work-in-progress strip should hold only Bug and Suggest");
   await badge.waitFor();
   check((await badge.textContent()) === "1", "bell badge should show 1 unread");

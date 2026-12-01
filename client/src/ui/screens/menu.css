@@ -65,7 +65,7 @@ button.home-account {
 }
 
 /* The notifications bell's unread count, on the bell's top right corner. */
-.home-badge {
+.home-bell-count {
   position: absolute;
   top: 6px;
   right: 4px;
