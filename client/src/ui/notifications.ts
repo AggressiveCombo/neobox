@@ -50,7 +50,7 @@ export function notificationBell(ctx: AppCtx): { el: HTMLButtonElement; destroy(
     badge,
   );
   const sync = (): void => {
-    el.hidden = ctx.store.state.account === null;
+    el.classList.toggle("home-bell-guest", ctx.store.state.account === null);
     badge.textContent = unread > 99 ? "99+" : String(unread);
     badge.hidden = unread === 0;
     el.setAttribute("aria-label", unread === 0 ? "Notifications" : `Notifications, ${unread} unread`);

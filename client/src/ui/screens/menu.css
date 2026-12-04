@@ -47,6 +47,13 @@ button.icon.home-tool {
   padding: 0;
 }
 
+/* Guests have no notifications, so the bell is hidden for them. Its slot stays, so the tool row does not
+   widen (and push the account button) when the account loads. visibility, not [hidden]: the global [hidden]
+   rule (style.css) sets display: none, which would drop the slot. */
+button.home-tool.home-bell.home-bell-guest {
+  visibility: hidden;
+}
+
 /* Account is one button: the avatar and "Level N", or a sign-in prompt for guests. */
 button.home-account {
   display: inline-flex;
@@ -179,6 +186,7 @@ button.home-account {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 1lh; /* the stats line is there from the start, so the column does not grow when it fills in */
   color: var(--muted);
   font-size: var(--step-small);
   font-variant-numeric: tabular-nums;
