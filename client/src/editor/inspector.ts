@@ -222,6 +222,7 @@ const JOINT_GROUPS: Group[] = [
       { key: JOINT.kind, label: "Kind", kind: "select", options: JOINT_KINDS },
       { key: JOINT.collideConnected, label: "Bodies collide", kind: "bool" },
       { key: JOINT.latched, label: "Latched", kind: "bool", inert: noLatch, inertNote: NO_LATCH },
+      { key: JOINT.drawLine, label: "Show line in game", kind: "bool" },
     ],
   ],
   [
@@ -638,12 +639,31 @@ export function renderInspector(o: InspectorOpts): HTMLElement {
   if (ref.kind === "body") {
     children.push(...fieldGroups(BODY_GROUPS, item, BODY_DEFAULTS, setField), shapesBlock(doc, ref.i, o.commit));
   } else if (ref.kind === "joint") {
+    const connectField: Field = {
+      key: JOINT.bodyA,
+      label: "Connected to",
+      kind: "select",
+      options: [
+        { value: -1, label: "Ground" },
+        ...getList(doc, "body").map((b) => ({ value: num(b, BODY.id, -1), label: `Body ${num(b, BODY.id, -1)}` })),
+      ],
+    };
+    // Hitbox starts a ground joint's anchor where the joint's own body (key 8) sits, and zeroes it otherwise.
+    const connectTo = (id: number): void => {
+      const own = getList(doc, "body").find((b) => num(b, BODY.id, -1) === num(item, JOINT.bodyB, -1));
+      const at = id === -1 && own ? { x: num(own, BODY.x, 0), y: num(own, BODY.y, 0) } : { x: 0, y: 0 };
+      apply({ [JOINT.bodyA]: id, [JOINT.anchorAX]: at.x, [JOINT.anchorAY]: at.y });
+    };
     children.push(
       h("p", { class: "hint" }, `Joins ${anchorName(num(item, JOINT.bodyA, -1))} and ${anchorName(num(item, JOINT.bodyB, -1))}`),
+      section("Connection", fieldRows(connectField, num(item, JOINT.bodyA, -1), (v) => connectTo(Number(v)))),
       ...fieldGroups(JOINT_GROUPS, item, JOINT_DEFAULTS, setField),
     );
   } else if (ref.kind === "spawn") {
+    // A spawn with no team ticked is used only as a team fallback; say so in the inspector.
+    const used = flag(item, SPAWN.teamFreeForAll, true) || flag(item, SPAWN.teamRed, false) || flag(item, SPAWN.teamBlue, false);
     children.push(
+      ...(used ? [] : [h("p", { class: "hint" }, "No team is ticked. This spawn is used only in team modes, and only when a team has no spawn of its own.")]),
       section("Spawn", [
         ...fields(SPAWN_FIELDS, SPAWN_DEFAULTS),
       ]),

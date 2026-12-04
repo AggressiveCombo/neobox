@@ -1495,6 +1495,31 @@
           { "file": "crates/net/src/replay.rs", "contains": "(self.keyframes[k].0, Restore::Keyframe(k))" }
         ]
       }
+    },
+    {
+      "id": "editor-motor-always-one-direction",
+      "text": "Always in one direction",
+      "basis": "code",
+      "source": { "file": "client/src/editor/schema.ts" },
+      "truth": {
+        "check": "Mode 1 keeps the motor's speed sign and stops at its end stop; only modes 2 and 3 reverse it.",
+        "value": true,
+        "evidence": [{ "file": "crates/sim/src/objects.rs", "contains": "if row.motor_mode == MOTOR_STOP {" }]
+      }
+    },
+    {
+      "id": "editor-spawn-no-team-fallback",
+      "text": "This spawn is used only in team modes",
+      "basis": "code",
+      "source": { "file": "client/src/editor/inspector.ts" },
+      "truth": {
+        "check": "A spawn with no team flag gets red or blue only when no spawn names that team, and never gets free-for-all (crates/sim start.rs place_players).",
+        "value": true,
+        "evidence": [
+          { "file": "crates/sim/src/start.rs", "contains": "let any_red = spawns.iter().any(|s| s.teams[2]);" },
+          { "file": "crates/sim/src/map.rs", "contains": "teams[1] = flag(o, k::TEAM_FFA, teams[1]);" }
+        ]
+      }
     }
   ]
 }

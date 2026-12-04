@@ -138,8 +138,8 @@ export const JOINT = {
   maxMotor: "13",
   /** Player id overriding body A (-1 none). */
   playerA: "14",
-  /** Sim field with no editor meaning. */
-  flag15: "15",
+  /** In game, draw a line along this joint (Hitbox "Draw Line"). */
+  drawLine: "15",
   /** 0 none, 1 stop, 2 ping-pong, 3 latch. */
   motorMode: "16",
   latched: "17",
@@ -256,10 +256,10 @@ export const MOTION_KINEMATIC = 1;
 export const MOTION_DYNAMIC = 2;
 
 export const MOTOR_MODES = [
-  { value: 0, label: "None" },
-  { value: 1, label: "Stop" },
-  { value: 2, label: "Ping-pong" },
-  { value: 3, label: "Latch" },
+  { value: 0, label: "Off" },
+  { value: 1, label: "Always in one direction" },
+  { value: 2, label: "Alternating direction" },
+  { value: 3, label: "Touch activated" },
 ] as const;
 
 export const TEAM_SPAWNS = [
@@ -359,6 +359,7 @@ export const JOINT_DEFAULTS: Obj = {
   [JOINT.playerA]: -1,
   [JOINT.motorMode]: 0,
   [JOINT.latched]: false,
+  [JOINT.drawLine]: false,
   [JOINT.axisX]: 0,
   [JOINT.axisY]: 0,
 };
