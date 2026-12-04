@@ -80,7 +80,7 @@ const SCREENS = [
   { id: "friends", open: (page) => navTo(page, "Friends") },
   { id: "library", open: (page) => navTo(page, "Library") },
   { id: "about", open: (page) => navTo(page, "About") },
-  { id: "privacy", open: (page) => page.locator("button.home-privacy").click() },
+  { id: "privacy", open: (page) => page.getByRole("button", { name: "Privacy", exact: true }).click() }, // Terms shares the class
   { id: "account", open: (page) => page.locator("button.home-account").click() },
 ];
 

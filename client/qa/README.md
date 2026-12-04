@@ -96,6 +96,15 @@ Transition settle time (RUBRIC D20 `motion.transition.ms`): menu modal open and 
 - Keys: `layout.moved` (regions that moved or resized), `layout.regions` (regions compared), `layout.scrolls` (scroll cases: the page really scrolled after the resize), `layout.moved.px` (largest move), `lobby.height` (chat cases: the lobby's scrollable height after the messages).
 - Not covered here: pixel animation (`motion.mjs`) and the content of each screen.
 
+## shift.mjs (things that move without the user asking, on every screen)
+
+- Command: `cd client && QA_OUT=<dir> bun qa/shift.mjs` (`QA_ENGINES=chromium` to limit; `QA_CASES=tour.1366` narrows by prefix; cases are `tour.`, `guest.` and `match.` at 1920x1080, 1366x768, 1280x720, 390x844 phone and 844x390 phone landscape). Self-test: `QA_SELF_TEST=shift-inject` puts a 24 px margin over the Library page head one second in, so `tour.1920x1080` must FAIL (separate `QA_OUT`).
+- Why it exists: `layout.mjs` checks a few named regions around one action with local-server timing. Real servers answer later, and pages that centre their content by its own height move it as soon as anything grows. Neither shows up that way.
+- Method: API calls are held 600 ms and fonts 1200 ms. Each surface is sampled every 200 ms for 3 s after it appears: any element present in two samples whose box moved fails it, and layout-shift entries with no user input are blamed. Hub pages must share their anchors (title, Back, content column top, x and width). Actions: hover and focus on the first three buttons in view (`none`: nothing visible may move); the first collapsed control (`fold`: nothing above it moves, its row keeps its y, content outside its box keeps its x and width). Animated and transformed elements are skipped while they move; canvases and fixed overlays are not sampled.
+- Surfaces: the tour (every hub page, Privacy, Terms, Doctor, the editor, the create-room dialog, a room lobby with More settings and Invite, practice play, offline Browse), the guest name field (refused and accepted names), and the in-match Menu.
+- Keys: `shift.surfaces.failing`, `shift.moves`, `shift.shifts`, `shift.anchors`. The case detail names the first two movers of each failing surface; failing surfaces get a screenshot in `evidence/shift-<engine>`.
+
+
 ## playfield.mjs (RUBRIC D16; play-field HUD, sprite contrast, camera, hit feedback)
 
 - Command: `cd client && QA_OUT=<dir> bun qa/playfield.mjs` (`QA_ENGINES=chromium` to limit; `PALETTES=default` to limit palettes). Env: `QA_CAM_MS` (15000), `QA_PLAY_MS` (30000).
