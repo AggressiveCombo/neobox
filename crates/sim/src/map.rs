@@ -204,10 +204,11 @@ pub struct MapShape {
     pub closed: bool,
     /// `9` circle radius.
     pub radius: f64,
-    /// Keys 11, 12, 13: editor/render fields (meaning unknown).
-    pub unknown_11: f64,
-    pub unknown_12: f64,
-    pub unknown_13: f64,
+    /// `11` outline width (0 = no outline), `12` outline colour (0xRRGGBB), `13` texture scale.
+    /// Widths are in the original's reference pixels (a 919-px-wide canvas spanning the map's frame width).
+    pub outline_width: f64,
+    pub outline_color: f64,
+    pub texture_scale: f64,
     /// `14` scenery (no fixture).
     pub no_physics: bool,
     /// `15` draw order.
@@ -229,9 +230,9 @@ impl Default for MapShape {
             color: 4627659.0,
             closed: true,
             radius: 0.0,
-            unknown_11: 0.0,
-            unknown_12: 0.0,
-            unknown_13: 1.0,
+            outline_width: 0.0,
+            outline_color: 0.0,
+            texture_scale: 1.0,
             no_physics: false,
             z_index: 0.0,
             points: Vec::new(),
@@ -778,9 +779,9 @@ fn decode_shape(o: &Map<String, Value>) -> MapShape {
         color: num(o, k::COLOR, d.color),
         closed: flag(o, k::CLOSED, d.closed),
         radius: num(o, k::RADIUS, d.radius),
-        unknown_11: num(o, k::UNKNOWN_11, d.unknown_11),
-        unknown_12: num(o, k::UNKNOWN_12, d.unknown_12),
-        unknown_13: num(o, k::UNKNOWN_13, d.unknown_13),
+        outline_width: num(o, k::OUTLINE_WIDTH, d.outline_width),
+        outline_color: num(o, k::OUTLINE_COLOR, d.outline_color),
+        texture_scale: num(o, k::TEXTURE_SCALE, d.texture_scale),
         no_physics: flag(o, k::NO_PHYSICS, d.no_physics),
         z_index: num(o, k::Z_INDEX, d.z_index),
         points,
@@ -1163,9 +1164,9 @@ fn encode_shape(s: &MapShape) -> Value {
     o.n(k::COLOR, s.color, d.color);
     o.b(k::CLOSED, s.closed, d.closed);
     o.n(k::RADIUS, s.radius, d.radius);
-    o.n(k::UNKNOWN_11, s.unknown_11, d.unknown_11);
-    o.n(k::UNKNOWN_12, s.unknown_12, d.unknown_12);
-    o.n(k::UNKNOWN_13, s.unknown_13, d.unknown_13);
+    o.n(k::OUTLINE_WIDTH, s.outline_width, d.outline_width);
+    o.n(k::OUTLINE_COLOR, s.outline_color, d.outline_color);
+    o.n(k::TEXTURE_SCALE, s.texture_scale, d.texture_scale);
     o.b(k::NO_PHYSICS, s.no_physics, d.no_physics);
     o.n(k::Z_INDEX, s.z_index, d.z_index);
     let mut p = Vec::with_capacity(s.points.len() * 2);
@@ -1501,5 +1502,36 @@ mod aspect_tests {
     #[test]
     fn unknown_aspect_is_rejected() {
         assert!(decode_settings(&obj(json!({ "aspect": "square" }))).is_err());
+    }
+}
+
+#[cfg(test)]
+mod outline_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn obj(v: Value) -> Map<String, Value> {
+        match v {
+            Value::Object(o) => o,
+            _ => panic!("not an object"),
+        }
+    }
+
+    #[test]
+    fn outline_and_texture_fields_round_trip() {
+        let s = decode_shape(&obj(json!({ "1": 0, "11": 3, "12": 16711680, "13": 2 })));
+        assert_eq!((s.outline_width, s.outline_color, s.texture_scale), (3.0, 16711680.0, 2.0));
+        let e = encode_shape(&s);
+        assert_eq!(e["11"].as_f64(), Some(3.0));
+        assert_eq!(e["12"].as_f64(), Some(16711680.0));
+        assert_eq!(e["13"].as_f64(), Some(2.0));
+    }
+
+    #[test]
+    fn default_outline_and_texture_are_not_written() {
+        let e = encode_shape(&MapShape::default());
+        for k in ["11", "12", "13"] {
+            assert!(e.get(k).is_none(), "default key {k} written");
+        }
     }
 }

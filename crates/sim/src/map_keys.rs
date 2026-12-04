@@ -84,9 +84,10 @@ pub mod shape {
     pub const COLOR: &str = "7";
     pub const CLOSED: &str = "8";
     pub const RADIUS: &str = "9";
-    pub const UNKNOWN_11: &str = "11";
-    pub const UNKNOWN_12: &str = "12";
-    pub const UNKNOWN_13: &str = "13";
+    /// `11` outline width (0 = none), `12` outline colour, `13` texture scale.
+    pub const OUTLINE_WIDTH: &str = "11";
+    pub const OUTLINE_COLOR: &str = "12";
+    pub const TEXTURE_SCALE: &str = "13";
     pub const NO_PHYSICS: &str = "14";
     pub const Z_INDEX: &str = "15";
     /// Polygon vertices (flat list of x, y pairs).
@@ -102,9 +103,9 @@ pub mod shape {
         COLOR,
         CLOSED,
         RADIUS,
-        UNKNOWN_11,
-        UNKNOWN_12,
-        UNKNOWN_13,
+        OUTLINE_WIDTH,
+        OUTLINE_COLOR,
+        TEXTURE_SCALE,
         NO_PHYSICS,
         Z_INDEX,
         POINTS,

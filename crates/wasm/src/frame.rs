@@ -124,16 +124,22 @@ pub struct Meta {
     pub rollbacks_per_s: f32,
     /// simulation ticks per second; a projectile's trail spans `TRAIL_MS` of it
     pub tick_hz: f64,
+    /// the map thumbnail being drawn: outlines are left out, as the original draws none on thumbnails
+    pub thumbnail: bool,
 }
 
 #[derive(Default)]
 pub struct FrameBuilder {
     pub words: Vec<u32>,
     verts: Vec<u32>,
-    /// triangulated local geometry per shape list, keyed by the address of the
-    /// body definition; the entry holds that definition, so the address cannot
-    /// be reused by another definition while it is cached
-    cache: HashMap<usize, (std::sync::Arc<BodyDef>, Vec<Mesh>)>,
+    /// triangulated local geometry per shape list, keyed by the address of the body definition and the reference-pixel
+    /// width it was built at; the entry holds that definition, so the address cannot be reused by another definition
+    /// while it is cached
+    cache: HashMap<(usize, u64), (std::sync::Arc<BodyDef>, Vec<Mesh>)>,
+    /// metres per reference pixel of the frame being built: the unit of outline and line widths
+    px: f64,
+    /// the frame being built is a map thumbnail
+    thumbnail: bool,
     tmp: Vec<[f32; 2]>,
     /// Damage bars of the built frame: x, y, fraction, colour (BAR_WORDS each).
     bars: Vec<u32>,
@@ -155,15 +161,26 @@ impl FrameBuilder {
     }
 }
 
-/// Local-space triangles of one shape and its colour.
+/// Local-space geometry of one shape and its colour.
 struct Mesh {
     tris: Vec<[f32; 2]>,
     color: u32,
     z: f64,
+    /// the outline: a stroke centred on the shape's edge, drawn over the fill
+    outline: Vec<[f32; 2]>,
+    outline_color: u32,
+    /// an open polygon's white line, drawn in place of a fill
+    line: Vec<[f32; 2]>,
 }
 
 /// Projectile bodies are drawn grey whatever their owner (the original's `beginFill(0xBBBBBB)`); the trail carries the owner's colour.
 const PROJECTILE_RGB: u32 = 0xbbbbbb;
+/// The original's line of an open polygon, in reference pixels.
+const LINE_PX: f64 = 1.0;
+const WHITE: u32 = 0xffffff;
+/// Width in pixels of the original's reference canvas, which spans the map's screen width; outline widths are in its pixels.
+const REFERENCE_PX: f64 = 919.0;
+
 /// How long a projectile's trail lasts, in milliseconds (the original's trail-lifetime constant).
 const TRAIL_MS: f64 = 140.0;
 
@@ -191,16 +208,45 @@ fn push_quad(verts: &mut Vec<u32>, x1: f64, y1: f64, x2: f64, y2: f64, w: f64, c
     }
 }
 
+/// Segments a circle of radius `r` is drawn with.
+fn circle_segments(r: f64) -> usize {
+    ((r * 24.0).ceil() as usize).clamp(12, 64)
+}
+
+/// Point `i` of the `n`-gon inscribed in the circle of radius `r` about (cx, cy).
+fn circle_point(cx: f64, cy: f64, r: f64, n: usize, i: usize) -> [f32; 2] {
+    let a = i as f64 / n as f64 * std::f64::consts::TAU;
+    [(cx + r * a.cos()) as f32, (cy + r * a.sin()) as f32]
+}
+
 fn circle_points(cx: f64, cy: f64, r: f64, out: &mut Vec<[f32; 2]>) {
-    let n = ((r * 24.0).ceil() as usize).clamp(12, 64);
-    let mut prev = [(cx + r) as f32, cy as f32];
-    for i in 1..=n {
-        let a = i as f64 / n as f64 * std::f64::consts::TAU;
-        let p = [(cx + r * a.cos()) as f32, (cy + r * a.sin()) as f32];
-        out.push([cx as f32, cy as f32]);
-        out.push(prev);
-        out.push(p);
-        prev = p;
+    let n = circle_segments(r);
+    let c = [cx as f32, cy as f32];
+    for i in 0..n {
+        out.extend([c, circle_point(cx, cy, r, n, i), circle_point(cx, cy, r, n, (i + 1) % n)]);
+    }
+}
+
+/// Triangles of a stroke `w` wide centred on the polyline `pts` (closed: back to its first point), with round joins.
+fn stroke_tris(pts: &[[f32; 2]], closed: bool, w: f32, out: &mut Vec<[f32; 2]>) {
+    let n = pts.len();
+    if !(w > 0.0) || n < 2 {
+        return;
+    }
+    let segs = if closed { n } else { n - 1 };
+    for i in 0..segs {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        if !(len > 1e-9) {
+            continue;
+        }
+        let (nx, ny) = (-dy / len * w * 0.5, dx / len * w * 0.5);
+        let p = [[a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny], [b[0] - nx, b[1] - ny], [a[0] - nx, a[1] - ny]];
+        out.extend([p[0], p[1], p[2], p[0], p[2], p[3]]);
+    }
+    for v in pts {
+        circle_points(f64::from(v[0]), f64::from(v[1]), f64::from(w) * 0.5, out);
     }
 }
 
@@ -590,17 +636,35 @@ fn fill_ring(pts: &[[f64; 2]], out: &mut Vec<[f64; 2]>) {
     }
 }
 
-fn shape_mesh(s: &MapShape, color: u32) -> Mesh {
-    let mut tris = Vec::new();
+/// One shape's local geometry: its fill, its outline (`outline_width` reference pixels wide) and, for an open polygon
+/// (which has no fill), the 1 px line the original draws instead.
+fn shape_mesh(s: &MapShape, color: u32, px: f64) -> Mesh {
+    let mut m = Mesh {
+        tris: Vec::new(),
+        color,
+        z: s.z_index,
+        outline: Vec::new(),
+        outline_color: s.outline_color as u32 & 0xffffff,
+        line: Vec::new(),
+    };
+    let outline_w = (s.outline_width * px) as f32;
     if s.kind == SHAPE_CIRCLE {
-        circle_points(s.x, s.y, s.radius, &mut tris);
+        circle_points(s.x, s.y, s.radius, &mut m.tris);
+        let n = circle_segments(s.radius);
+        let rim: Vec<[f32; 2]> = (0..n).map(|i| circle_point(s.x, s.y, s.radius, n, i)).collect();
+        stroke_tris(&rim, true, outline_w, &mut m.outline);
     } else {
         let pts: Vec<[f32; 2]> = s.points.iter().map(|p| [(p[0] + s.x) as f32, (p[1] + s.y) as f32]).collect();
         if pts.iter().all(|p| p[0].is_finite() && p[1].is_finite()) {
-            triangulate(&pts, &mut tris);
+            if s.closed {
+                triangulate(&pts, &mut m.tris);
+                stroke_tris(&pts, true, outline_w, &mut m.outline);
+            } else {
+                stroke_tris(&pts, false, (LINE_PX * px) as f32, &mut m.line);
+            }
         }
     }
-    Mesh { tris, color, z: s.z_index }
+    m
 }
 
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
@@ -626,17 +690,18 @@ fn lerp_aim(a: f64, b: f64, t: f64) -> f64 {
 
 impl FrameBuilder {
     fn meshes(&mut self, def: &std::sync::Arc<BodyDef>) -> &Vec<Mesh> {
-        let key = std::sync::Arc::as_ptr(def) as usize;
+        let key = (std::sync::Arc::as_ptr(def) as usize, self.px.to_bits());
         if self.cache.len() > 4096 {
             self.cache.clear();
         }
+        let px = self.px;
         let (_, meshes) = self.cache.entry(key).or_insert_with(|| {
             let mut v: Vec<Mesh> = def
                 .shapes
                 .iter()
                 .map(|s| {
                     let c = if def.source_player > -1.0 { self.colours.of(def.source_player, s.color) } else { s.color as u32 & 0xffffff };
-                    shape_mesh(s, c)
+                    shape_mesh(s, c, px)
                 })
                 .collect();
             v.sort_by(|a, b| a.z.partial_cmp(&b.z).unwrap_or(std::cmp::Ordering::Equal));
@@ -695,11 +760,15 @@ impl FrameBuilder {
             return;
         }
         let (x, y, a) = body_pose(prev, cur, t);
-        let key = std::sync::Arc::as_ptr(&cur.def) as usize;
+        let key = (std::sync::Arc::as_ptr(&cur.def) as usize, self.px.to_bits());
         self.meshes(&cur.def);
         let (_, meshes) = &self.cache[&key];
         for m in meshes {
             push_tris(&mut self.verts, &m.tris, x, y, a, rgba(m.color, 1.0));
+            if !self.thumbnail {
+                push_tris(&mut self.verts, &m.outline, x, y, a, rgba(m.outline_color, 1.0));
+            }
+            push_tris(&mut self.verts, &m.line, x, y, a, rgba(WHITE, 1.0));
         }
     }
 
@@ -820,6 +889,8 @@ impl FrameBuilder {
     /// Build the frame for `cur`, interpolating from `prev` by `t` in [0, 1].
     pub fn build(&mut self, prev: &State, cur: &State, t: f64, gs: &GameSettings, meta: Meta, feed: &Feed) {
         self.verts.clear();
+        self.px = cur.settings.screen_width / REFERENCE_PX;
+        self.thumbnail = meta.thumbnail;
         // Extent of the static bodies' drawn triangles (min x, min y, max x, max y): the map's fixed geometry, which the
         // camera frames. Moving bodies, projectiles, effects and aim lines are left out, so they never move a fixed view.
         let mut fixed = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
@@ -1338,6 +1409,47 @@ mod tests {
         for ring in [&u[..], &comb[..], &clockwise[..]] {
             assert_fills(ring);
         }
+    }
+
+    fn farthest(pts: &[[f32; 2]]) -> f32 {
+        pts.iter().map(|p| (p[0] * p[0] + p[1] * p[1]).sqrt()).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn circle_outline_reaches_half_its_width_past_the_rim() {
+        // radius 1 outlined 2 wide: the stroke's outer edge is at radius 2, which the rim's round joins reach exactly
+        let s = MapShape { kind: SHAPE_CIRCLE, radius: 1.0, outline_width: 2.0, outline_color: 16711680.0, ..MapShape::default() };
+        let m = shape_mesh(&s, 0, 1.0);
+        assert_eq!(m.outline_color, 0xff0000);
+        assert!((farthest(&m.outline) - 2.0).abs() < 1e-3);
+        assert!(m.line.is_empty());
+    }
+
+    #[test]
+    fn outline_width_scales_with_the_screen_in_reference_pixels() {
+        // 3 reference pixels on a screen 30 metres wide: a 3 * 30 / 919 metre stroke, half of it outside the rim
+        let px = 30.0 / REFERENCE_PX;
+        let s = MapShape { kind: SHAPE_CIRCLE, radius: 5.0, outline_width: 3.0, ..MapShape::default() };
+        let m = shape_mesh(&s, 0, px);
+        assert!((f64::from(farthest(&m.outline)) - (5.0 + 1.5 * px)).abs() < 2e-3);
+    }
+
+    #[test]
+    fn open_polygon_has_no_fill_and_a_white_line_instead() {
+        // an open polygon gets no aa outline either, only the 1 px line
+        let s = MapShape {
+            kind: 0.0,
+            closed: false,
+            points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+            outline_width: 4.0,
+            outline_color: 16711680.0,
+            ..MapShape::default()
+        };
+        let m = shape_mesh(&s, 0, 0.5);
+        assert!(m.tris.is_empty() && m.outline.is_empty());
+        // the line is 0.5 wide: half of it sticks out past the first vertex at x = 0
+        let min_x = m.line.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+        assert!((min_x + 0.25).abs() < 1e-4, "line reaches {min_x}");
     }
 
     #[test]

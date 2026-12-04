@@ -123,9 +123,9 @@ fn shape(s: &MapShape) -> Value {
         n(s.color),
         b(s.closed),
         n(0.0),
-        n(s.unknown_11),
-        n(s.unknown_12),
-        n(s.unknown_13),
+        n(s.outline_width),
+        n(s.outline_color),
+        n(s.texture_scale),
         b(s.no_physics),
         n(s.z_index),
     ];

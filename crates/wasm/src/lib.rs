@@ -619,6 +619,7 @@ pub extern "C" fn nb_frame(now_ms: f64, mask: u32) -> u32 {
             prediction: (new_head.saturating_sub(s.known)) as f32,
             rollbacks_per_s: a.rollback_rate,
             tick_hz: s.start.tick_hz,
+            ..Meta::default()
         };
         a.frame.build(prev, cur, alpha, &s.start.settings, meta, &a.feed);
         // send once per tick (heartbeat + unacknowledged changes) and
@@ -652,7 +653,7 @@ pub unsafe extern "C" fn nb_map_preview(code: u32, len: u32) -> i32 {
         };
         let state = State::from_map(&map);
         let gs = GameSettings::default();
-        a.frame.build(&state, &state, 1.0, &gs, Meta { local: -1, ..Meta::default() }, &Feed::default());
+        a.frame.build(&state, &state, 1.0, &gs, Meta { local: -1, thumbnail: true, ..Meta::default() }, &Feed::default());
         0
     })
 }
