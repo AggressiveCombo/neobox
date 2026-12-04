@@ -101,6 +101,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
   );
   const viewport = h("div", { class: "editor-viewport" }, canvas, scopeBar, lagEl, emptyEl);
   const ctrl = new EditorController(canvas, () => refresh(), !inRoom);
+  ctrl.onTest = () => void playTest();
   const observer = new ResizeObserver(() => {
     if (viewport.isConnected) ctrl.resize();
   });
@@ -188,7 +189,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
   // Test play is the screen's one primary action; in room mode "Use in room" takes that role.
   const testBtn = h(
     "button",
-    { type: "button", class: inRoom ? "" : "primary", "aria-label": "Test play", onclick: () => void playTest() },
+    { type: "button", class: inRoom ? "" : "primary", "aria-label": "Test play", title: "Test play (Ctrl+Space)", "aria-keyshortcuts": "Control+Space", onclick: () => void playTest() },
     icon("play"),
     h("span", { class: "editor-label" }, "Test play"),
   );

@@ -279,6 +279,8 @@ export class EditorController {
   /** Bumped on each load: entity clips copied under an older epoch came from another map. */
   private mapEpoch = 0;
   private readonly cleanups: (() => void)[] = [];
+  /** Ctrl+Space: start test play. The screen sets it, since the test play flow lives there. */
+  onTest: (() => void) | null = null;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -1258,6 +1260,13 @@ export class EditorController {
     }
     if (t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement) return;
     if (t instanceof HTMLElement && t.isContentEditable) return;
+    if (e.code === "Space" && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      // Ctrl+Space starts test play, as in Hitbox. Plain Space keeps panning below.
+      if (t !== this.canvas && t !== document.body) return;
+      if (!e.repeat) this.onTest?.();
+      e.preventDefault();
+      return;
+    }
     if (e.code === "Space") {
       // Space activates a focused button, link or summary; it pans only when focus is on the canvas or the page.
       if (t !== this.canvas && t !== document.body) return;
