@@ -327,16 +327,6 @@ button,
   gap: 20px;
 }
 
-/* Vertically centre compact hub/setup screens inside the viewport below their header; collapses to 0 when scrolling.
-   Quick Play stays top-aligned so the matching bar appearing below its cards never shifts them upward. */
-.page.practice-page > .page-inner,
-.page.offline-page > .page-inner,
-.page.account-page > .page-inner,
-.page.friends-page > .page-inner,
-.page.about > .page-inner {
-  margin-block: auto;
-}
-
 /* The page's top row: back, title, actions. */
 .page-head {
   position: sticky;

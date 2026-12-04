@@ -29,7 +29,9 @@ export function watchServiceWorker(store: Store<AppState>): void {
 
   store.subscribe(() => reloadWhenIdle(store));
 
-  window.addEventListener("load", () => {
+  // The worker registers once the page has loaded. main.ts may start this after the load event (it waits for the UI
+  // font first), so a page that has already loaded registers at once instead of waiting for an event that has passed.
+  const register = (): void => {
     sw.register("/sw.js", { updateViaCache: "none" })
       .then((reg) => {
         // Engines that block service workers (automation, some privacy modes) resolve no registration: nothing to update.
@@ -52,7 +54,9 @@ export function watchServiceWorker(store: Store<AppState>): void {
       .catch((err: unknown) => {
         if (!pageLeaving()) console.warn("service worker:", err);
       });
-  });
+  };
+  if (document.readyState === "complete") register();
+  else window.addEventListener("load", register, { once: true });
 
   sw.addEventListener("controllerchange", () => {
     const firstInstall = !hadController;

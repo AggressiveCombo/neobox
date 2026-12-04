@@ -7,7 +7,24 @@ import { startTheme } from "./theme";
 import { watchServiceWorker } from "./sw-update";
 import { LOGO_URL } from "./ui/logo";
 
+/** Longest the boot screen waits for the UI typeface before the app draws with the fallback (a very slow first visit). */
+const FONT_WAIT_MS = 1500;
+
+/**
+ * Waits until the typeface the page uses (`--font`, set by the readable-font preference) has loaded, at most
+ * FONT_WAIT_MS. The app's first frame then has its final text metrics: with `font-display: swap` alone the menu drew in
+ * the fallback font and every label, title and button changed width when the web font arrived (E74).
+ * (Executor form, not Promise.withResolvers: this runs before anything else on older browsers too.)
+ */
+async function fontReady(): Promise<void> {
+  const family = getComputedStyle(document.documentElement).getPropertyValue("--font").split(",")[0]?.trim();
+  if (!family || !document.fonts) return;
+  const loads = Promise.all([document.fonts.load(`400 1em ${family}`), document.fonts.load(`700 1em ${family}`)]).catch(() => undefined);
+  await Promise.race([loads, new Promise((resolve) => setTimeout(resolve, FONT_WAIT_MS))]);
+}
+
 startTheme();
+await fontReady();
 const store = start();
 installUiSounds();
 
