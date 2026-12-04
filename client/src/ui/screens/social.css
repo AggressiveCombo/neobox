@@ -171,11 +171,6 @@
   margin-inline: auto;
 }
 
-.friends-page.is-empty .page-inner {
-  flex: 1 0 auto;
-  justify-content: center;
-}
-
 .friend-accept {
   background: var(--accent);
   color: var(--accent-ink);

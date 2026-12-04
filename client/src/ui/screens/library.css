@@ -541,6 +541,12 @@ dialog.modal.map-picker {
   .library-layout {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  /* One column: the makers panel is under the list, so it appears once the list is in (library.ts settled) instead of
+     being pushed down by it. */
+  .library-layout.is-loading > .library-makers {
+    display: none;
+  }
 }
 
 @media (max-width: 600px) {

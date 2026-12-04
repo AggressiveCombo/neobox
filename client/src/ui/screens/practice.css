@@ -142,10 +142,13 @@
     flex: none;
   }
 
+  /* The page has no gap here (the Start footer sits flush under the list), so the list keeps the page gap as its own
+     top margin: it starts where every other page's content starts (E74). */
   .practice-page > .page-inner {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    margin-top: 20px;
     padding-bottom: 24px;
   }
 
@@ -173,5 +176,10 @@
   .practice-page .offline-choice {
     min-height: 52px;
     font-size: var(--step-body);
+  }
+
+  /* the phone page gap (style.css .page) */
+  .practice-page > .page-inner {
+    margin-top: 24px;
   }
 }

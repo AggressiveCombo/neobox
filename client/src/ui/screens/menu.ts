@@ -46,7 +46,8 @@ export function nameProblem(raw: string): string | null {
   if (NAME_RE.test(name)) return null;
   const bad = Array.from(new Set(name.replace(/[A-Za-z0-9 _]/g, "")));
   if (bad.length === 0) return NAME_RULE;
-  return `Names can't use ${bad.map((c) => `"${c}"`).join(" ")}. ${NAME_RULE}`;
+  // At most three characters are named, so the message fits the two lines the menu keeps for it (menu.css .home-line).
+  return `Names can't use ${bad.slice(0, 3).map((c) => `"${c}"`).join(" ")}. ${NAME_RULE}`;
 }
 
 export function readStoredName(): string {
@@ -541,9 +542,9 @@ export const menuScreen: ScreenFactory = (ctx) => {
       { class: "home-copy enter" },
       h("h1", { class: "home-title" }, h("span", { class: "mark", "aria-hidden": "true" }), "neobox"),
       form,
-      nameError,
-      onlineLine,
-      status,
+      // One slot for the name's error, the status line and the players-online line (menu.css .home-line): a message
+      // replaces the line under it instead of pushing the menu down (E74).
+      h("div", { class: "home-line" }, nameError, status, onlineLine),
     ),
     h("nav", { class: "home-index", "aria-label": "more" }, drum.listbox, drum.hint),
     // After the index: the art's clip control is the last stop before the footer, as it is visually on phones (order 3)

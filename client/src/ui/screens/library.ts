@@ -283,10 +283,19 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     }
   }
 
+  /**
+   * While a fresh list loads, the layout is marked `is-loading`: on one-column screens the top makers panel sits under
+   * the list and waits for it (library.css), so the cards or the empty state arriving do not push it down (E74).
+   */
+  function settled(): void {
+    layout.classList.remove("is-loading");
+  }
+
   async function load(append: boolean): Promise<void> {
     const req = ++seq;
     hitboxAbort?.abort();
     hitboxAbort = null;
+    if (!append) layout.classList.add("is-loading");
 
     if (tab === "hitbox") {
       const controller = new AbortController();
@@ -304,11 +313,13 @@ export const libraryScreen: ScreenFactory = (ctx) => {
         if (req !== seq) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
         status.textContent = errorText(err);
+        settled();
         return;
       } finally {
         if (hitboxAbort === controller) hitboxAbort = null;
       }
       paintHitboxList(!append);
+      settled();
       return;
     }
 
@@ -318,6 +329,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       grid.replaceChildren();
       emptyBox.hidden = true;
       status.textContent = "";
+      settled();
       return;
     }
     status.textContent = "Loading…";
@@ -328,10 +340,14 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       more = tab === "browse" && got.length === LIBRARY_PAGE_SIZE;
       maps = append ? [...maps, ...got] : got;
     } catch (err) {
-      if (req === seq) status.textContent = errorText(err);
+      if (req === seq) {
+        status.textContent = errorText(err);
+        settled();
+      }
       return;
     }
     paintList(!append);
+    settled();
   }
 
   function emptyText(): string {
@@ -872,6 +888,9 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     return `${room.code}|${host}`;
   }
 
+  // The empty state sits where the cards go: above the layout it pushed the top makers panel down when a list came
+  // back empty (E74). The loading line above keeps its height whether it has text or not (library.css .status).
+  const layout = h("div", { class: "library-layout is-loading" }, h("div", { class: "library-main" }, emptyBox, grid, moreBtn), makers);
   const el = page(
     "library-page",
     pageHead({ title: "Library", back: () => store.set({ screen: returnScreen(store.state) }) }),
@@ -879,8 +898,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     toolbar,
     gate,
     status,
-    emptyBox,
-    h("div", { class: "library-layout" }, h("div", { class: "library-main" }, grid, moreBtn), makers),
+    layout,
   );
 
   paintChrome();

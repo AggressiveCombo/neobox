@@ -54,10 +54,12 @@ button.home-tool.home-bell.home-bell-guest {
   visibility: hidden;
 }
 
-/* Account is one button: the avatar and "Level N", or a sign-in prompt for guests. */
+/* Account is one button: the avatar and "Level N", or a sign-in prompt for guests. Its width holds whichever label it
+   shows ("Sign in" until the account loads, then "Level N"), so the tools beside it never move (E74). */
 button.home-account {
   display: inline-flex;
   width: auto;
+  min-width: 7.25em;
   gap: 8px;
   padding: 0 12px 0 4px;
   color: var(--ink);
@@ -65,6 +67,25 @@ button.home-account {
   font-weight: 500;
   white-space: nowrap;
   min-height: 48px;
+}
+
+/* The name's error, the status line and the players-online line share one slot two lines tall (menu.ts): the error
+   (at most two lines, nameProblem) or a status replaces the online line in place, so nothing below it moves (E74). */
+.home-line {
+  display: grid;
+  min-height: 2lh;
+  font-size: var(--step-small);
+}
+
+.home-line > * {
+  grid-area: 1 / 1;
+  align-self: start;
+  margin: 0;
+}
+
+.home-line:has(> .field-error:not([hidden])) > :not(.field-error),
+.home-line:has(> .status:not(:empty)) > .menu-online {
+  visibility: hidden;
 }
 
 .home-level {
