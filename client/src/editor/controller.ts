@@ -38,11 +38,15 @@ import {
   sameRef,
   setShapeColor,
   setShapeOutline,
+  setShapeStrokeColour,
+  setShapeStrokeWidth,
   shapeLocal,
   shapeOutline,
   shapeWorld,
+  type Stroke,
   toLocal,
   toWorld,
+  withStroke,
 } from "./model";
 import { type MarkerKind, type Preview, type Scene, type View, clampScale, drawMap, fitView, worldAt } from "./view";
 import { BODY, MAP, MOTION_DYNAMIC, MOTION_STATIC, SETTINGS, SHAPE, type Obj, asObj, emptyDoc, list, num } from "./schema";
@@ -264,6 +268,8 @@ export class EditorController {
   private note = "";
   private fitShown = true;
   private colour = bodyColor(0);
+  /** The outline tool value: new shapes take it, and so do the selected shapes when it changes. */
+  private strokeStyle: Stroke = { width: 0, colour: 0xffffff };
   private clipboard: ClipboardData | null = null;
   private pasteCount = 0;
   /** The last nudge: its result, the selection it moved, and when. A repeat of it (same doc, same selection, soon after) joins its undo step. */
@@ -350,7 +356,36 @@ export class EditorController {
 
   setFillColour(colour: number): void {
     this.colour = colour;
-    this.notify();
+    this.editSelectedShapes((doc, bi, si) => setShapeColor(doc, bi, si, colour));
+  }
+
+  get strokeWidth(): number {
+    return this.strokeStyle.width;
+  }
+
+  get strokeColour(): number {
+    return this.strokeStyle.colour;
+  }
+
+  /** Outline width in reference pixels (0 = none) for new shapes and the selected shapes of the scoped body. */
+  setStrokeWidth(width: number): void {
+    this.strokeStyle = { ...this.strokeStyle, width };
+    this.editSelectedShapes((doc, bi, si) => setShapeStrokeWidth(doc, bi, si, width));
+  }
+
+  setStrokeColour(colour: number): void {
+    this.strokeStyle = { ...this.strokeStyle, colour };
+    this.editSelectedShapes((doc, bi, si) => setShapeStrokeColour(doc, bi, si, colour));
+  }
+
+  /** Apply `edit` to each selected shape of the scoped body as one undo step; with no selection there, only the tool value changes. */
+  private editSelectedShapes(edit: (doc: Obj, bi: number, si: number) => Obj): void {
+    const scope = this.scope;
+    if (!scope || scope.shapes.length === 0) {
+      this.notify();
+      return;
+    }
+    this.create(() => this.commit(scope.shapes.reduce((doc, si) => edit(doc, scope.index, si), this.doc)));
   }
 
   get canUndo(): boolean {
@@ -1018,12 +1053,12 @@ export class EditorController {
     const scope = this.scope;
     if (scope) {
       const xf = bodyXf(getList(this.doc, "body")[scope.index]!);
-      this.addScoped(scope.index, localPolyShapes(parts.map((part) => part.map((p) => toLocal(xf, p))), this.colour));
+      this.addScoped(scope.index, localPolyShapes(parts.map((part) => part.map((p) => toLocal(xf, p))), this.colour).map((s) => withStroke(s, this.strokeStyle)));
       return;
     }
     const box = bbox(parts.flat());
     const centre = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
-    const shapes = polyShapes(parts, centre, bodyColor(nextBodyId(this.doc)));
+    const shapes = polyShapes(parts, centre, bodyColor(nextBodyId(this.doc))).map((s) => withStroke(s, this.strokeStyle));
     const made = addBody(this.doc, shapes, centre);
     this.commitWith(made.doc, [{ kind: "body", i: made.index }]);
   }
@@ -1033,10 +1068,10 @@ export class EditorController {
     const scope = this.scope;
     if (scope) {
       const xf = bodyXf(getList(this.doc, "body")[scope.index]!);
-      this.addScoped(scope.index, [circleShape(r, this.colour, toLocal(xf, c))]);
+      this.addScoped(scope.index, [withStroke(circleShape(r, this.colour, toLocal(xf, c)), this.strokeStyle)]);
       return;
     }
-    const made = addBody(this.doc, [circleShape(r, bodyColor(nextBodyId(this.doc)))], c);
+    const made = addBody(this.doc, [withStroke(circleShape(r, bodyColor(nextBodyId(this.doc))), this.strokeStyle)], c);
     this.commitWith(made.doc, [{ kind: "body", i: made.index }]);
   }
 

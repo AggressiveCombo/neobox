@@ -21,6 +21,8 @@ import {
   SPAWN_DEFAULTS,
   TURRET_DEFAULTS,
   asObj,
+  colorHex,
+  flag,
   flatPoints,
   hexColor,
   list,
@@ -175,6 +177,11 @@ export interface ShapeGeo {
   r: number;
   pts: Pt[];
   colour: string;
+  /** An open polygon has no fill: the editor draws its line instead, as the match does. */
+  closed: boolean;
+  /** Outline width in reference pixels (0 = none) and its colour (CSS hex). */
+  outline: number;
+  outlineColour: string;
 }
 
 export interface BodyGeo {
@@ -197,14 +204,17 @@ export function bodyGeo(body: Obj): BodyGeo {
   for (const s of list(body, BODY.shapes)) {
     const shape = asObj(s);
     const colour = shapeColor(shape);
+    const closed = isCircle(shape) || flag(shape, SHAPE.closed, true);
+    const outline = num(shape, SHAPE.outlineWidth, 0);
+    const outlineColour = colorHex(num(shape, SHAPE.outlineColor, 0));
     if (isCircle(shape)) {
       const c = toWorld(xf, { x: num(shape, SHAPE.x, 0), y: num(shape, SHAPE.y, 0) });
       const r = num(shape, SHAPE.radius, 0);
-      shapes.push({ circle: true, x: c.x, y: c.y, r, pts: [], colour });
+      shapes.push({ circle: true, x: c.x, y: c.y, r, pts: [], colour, closed, outline, outlineColour });
       all.push({ x: c.x - r, y: c.y - r }, { x: c.x + r, y: c.y + r });
     } else {
       const pts = shapeLocal(shape).map((p) => toWorld(xf, p));
-      shapes.push({ circle: false, x: 0, y: 0, r: 0, pts, colour });
+      shapes.push({ circle: false, x: 0, y: 0, r: 0, pts, colour, closed, outline, outlineColour });
       all.push(...pts);
     }
   }
@@ -589,6 +599,30 @@ export function patchShape(doc: Obj, bodyIdx: number, shapeIdx: number, patch: O
 /** Set one shape's fill colour (0xRRGGBB). */
 export function setShapeColor(doc: Obj, bodyIdx: number, shapeIdx: number, colour: number): Obj {
   return patchShape(doc, bodyIdx, shapeIdx, { [SHAPE.color]: colour });
+}
+
+/** A shape's outline: width in reference pixels (0 = none) and colour (0xRRGGBB). */
+export interface Stroke {
+  width: number;
+  colour: number;
+}
+
+/** `shape` with the outline of `stroke`; zero values stay absent, as the default. */
+export function withStroke(shape: Obj, stroke: Stroke): Obj {
+  const next: Obj = { ...shape };
+  if (stroke.width) next[SHAPE.outlineWidth] = stroke.width;
+  if (stroke.colour) next[SHAPE.outlineColor] = stroke.colour;
+  return next;
+}
+
+/** Set one shape's outline width in reference pixels (0 removes the outline). */
+export function setShapeStrokeWidth(doc: Obj, bodyIdx: number, shapeIdx: number, width: number): Obj {
+  return patchShape(doc, bodyIdx, shapeIdx, { [SHAPE.outlineWidth]: width });
+}
+
+/** Set one shape's outline colour (0xRRGGBB). */
+export function setShapeStrokeColour(doc: Obj, bodyIdx: number, shapeIdx: number, colour: number): Obj {
+  return patchShape(doc, bodyIdx, shapeIdx, { [SHAPE.outlineColor]: colour });
 }
 
 /**

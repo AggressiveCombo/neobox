@@ -300,6 +300,23 @@
   cursor: pointer;
 }
 
+/* The outline width (reference pixels, 0 = none): a narrow number box beside the outline colour. The selector outranks
+   the page-wide input[type="number"] rule (width 100%) whichever stylesheet loads first; that rule stretched it over the
+   copy and zoom buttons. */
+.editor-float input.editor-stroke-width {
+  flex: none;
+  box-sizing: border-box;
+  width: calc(var(--control) * 1.6);
+  height: var(--control);
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Chromium and WebKit inset the swatch more across than down, which leaves it a short rectangle. */
 .editor-colour::-webkit-color-swatch-wrapper {
   padding: 0;

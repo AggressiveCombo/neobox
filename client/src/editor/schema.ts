@@ -105,10 +105,12 @@ export const SHAPE = {
   /** Polygon is solid; an open polygon creates no fixture. */
   closed: "8",
   radius: "9",
-  /** Editor/render fields the editor does not name. */
-  editor11: "11",
-  editor12: "12",
-  editor13: "13",
+  /** Outline (stroke) width in the original's reference pixels; 0 draws none. Centred on the edge. */
+  outlineWidth: "11",
+  /** Outline colour, 0xRRGGBB. */
+  outlineColor: "12",
+  /** Texture scale of a textured fill (kept for round-trip; the textures are not shipped). */
+  textureScale: "13",
   noPhysics: "14",
   zIndex: "15",
   /** Polygon vertices, local to the shape offset (flat array). */
@@ -335,6 +337,9 @@ export const SHAPE_DEFAULTS: Obj = {
   [SHAPE.radius]: 0,
   [SHAPE.noPhysics]: false,
   [SHAPE.zIndex]: 0,
+  [SHAPE.outlineWidth]: 0,
+  [SHAPE.outlineColor]: 0,
+  [SHAPE.textureScale]: 1,
 };
 
 export const JOINT_DEFAULTS: Obj = {

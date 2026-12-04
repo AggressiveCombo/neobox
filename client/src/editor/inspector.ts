@@ -37,7 +37,7 @@ import {
   shapeColor,
   withField,
 } from "./schema";
-import { type Ref, getList, isCircle, kindLabel, patchEntity, patchShape, setShapeColor, setShapeOutline, shapeOutline } from "./model";
+import { type Ref, getList, isCircle, kindLabel, patchEntity, patchShape, setShapeColor, setShapeOutline, setShapeStrokeColour, shapeOutline } from "./model";
 
 type Value = number | boolean | string;
 type Apply = (v: Value) => void;
@@ -291,6 +291,9 @@ const SPAWN_FIELDS: Field[] = [
     kind: "select",
     options: [{ value: -2, label: "Not activated" }, ...ZONES],
   },
+  { key: SPAWN.teamFreeForAll, label: "Used outside team modes", kind: "bool" },
+  { key: SPAWN.teamRed, label: "Used by red team", kind: "bool" },
+  { key: SPAWN.teamBlue, label: "Used by blue team", kind: "bool" },
 ];
 
 const GRAPPLE_FIELDS: Field[] = [{ key: GRAPPLE.range, label: "Range", kind: "num", step: 0.5, min: 0 }];
@@ -366,12 +369,6 @@ const MAP_GROUPS: Group[] = [
       { key: SETTINGS.parallax, label: "Background parallax", kind: "num", step: 0.05, min: 0 },
     ],
   ],
-];
-
-const SPAWN_TEAMS: Option[] = [
-  { value: 0, label: "Free for all" },
-  { value: 1, label: "Red" },
-  { value: 2, label: "Blue" },
 ];
 
 /** Shape keys that can be overridden per shape: shape key, label, body key it inherits from. */
@@ -646,14 +643,9 @@ export function renderInspector(o: InspectorOpts): HTMLElement {
       ...fieldGroups(JOINT_GROUPS, item, JOINT_DEFAULTS, setField),
     );
   } else if (ref.kind === "spawn") {
-    const team = flag(item, SPAWN.teamRed, false) ? 1 : flag(item, SPAWN.teamBlue, false) ? 2 : 0;
     children.push(
       section("Spawn", [
         ...fields(SPAWN_FIELDS, SPAWN_DEFAULTS),
-        fieldRow({ key: "team", label: "Team", kind: "select", options: SPAWN_TEAMS }, team, (v) => {
-          const t = Number(v);
-          apply({ [SPAWN.teamFreeForAll]: t === 0, [SPAWN.teamRed]: t === 1, [SPAWN.teamBlue]: t === 2 });
-        }),
       ]),
     );
   } else if (ref.kind === "turret") {
@@ -752,23 +744,12 @@ function multiInspector(doc: Obj, sel: readonly Ref[], commit: Commit, merge: ()
     children.push(...multiFieldGroups(JOINT_GROUPS, items, JOINT_DEFAULTS, setAllField(sel)));
   } else if (singleKind === "spawn") {
     const items = sel.map((r) => getList(doc, "spawn")[r.i]).filter((x): x is Obj => x !== undefined);
-    const teams = items.map((item) => (flag(item, SPAWN.teamRed, false) ? 1 : flag(item, SPAWN.teamBlue, false) ? 2 : 0));
-    const mixedTeam = teams.some((t) => t !== teams[0]);
     children.push(
       section("Spawn", [
         ...SPAWN_FIELDS.flatMap((f) => {
           const { value, mixed } = readMultiField(items, f, SPAWN_DEFAULTS);
           return fieldRows(f, value, (v) => setAllField(sel)(f, v), mixed);
         }),
-        fieldRow(
-          { key: "team", label: "Team", kind: "select", options: SPAWN_TEAMS },
-          teams[0] ?? 0,
-          (v) => {
-            const t = Number(v);
-            patchAll(sel, { [SPAWN.teamFreeForAll]: t === 0, [SPAWN.teamRed]: t === 1, [SPAWN.teamBlue]: t === 2 });
-          },
-          mixedTeam,
-        ),
       ]),
     );
   } else if (singleKind === "turret") {
@@ -841,6 +822,18 @@ function scopeInspector(doc: Obj, bi: number, body: Obj, shapes: readonly number
         commit((d) => shapes.reduce((acc, si) => setShapeColor(acc, bi, si, hex), d));
       },
     });
+    const outlines = picked.map((s) => colorHex(num(s, SHAPE.outlineColor, 0)));
+    const outlineMixed = outlines.some((c) => c !== outlines[0]);
+    const outlineColour = h("input", {
+      type: "color",
+      class: "editor-colour",
+      value: outlines[0] ?? "#ffffff",
+      "aria-label": "Outline colour for the selected shapes",
+      onchange: (e: Event) => {
+        const hex = hexColor((e.target as HTMLInputElement).value);
+        commit((d) => shapes.reduce((acc, si) => setShapeStrokeColour(acc, bi, si, hex), d));
+      },
+    });
     const fs: Field[] = [
       { key: SHAPE.x, label: "Offset X", kind: "num", step: 0.5 },
       { key: SHAPE.y, label: "Offset Y", kind: "num", step: 0.5 },
@@ -848,6 +841,7 @@ function scopeInspector(doc: Obj, bi: number, body: Obj, shapes: readonly number
       ...(allPolys ? [{ key: SHAPE.closed, label: "Closed", kind: "bool" as const }] : []),
       { key: SHAPE.noPhysics, label: "Scenery: this shape only (no physics)", kind: "bool" },
       { key: SHAPE.zIndex, label: "Z index within body", kind: "num", step: 1 },
+      { key: SHAPE.outlineWidth, label: "Outline width (0 = none)", kind: "num", step: 0.5, min: 0 },
     ];
     return h(
       "div",
@@ -855,6 +849,7 @@ function scopeInspector(doc: Obj, bi: number, body: Obj, shapes: readonly number
       h("h2", { class: "inspector-title" }, icon("pentagon", 20), `${shapes.length} shapes selected`),
       h("p", { class: "hint" }, "Edits below apply to all selected shapes in one step."),
       h("label", { class: "field shape-row" }, h("span", { class: "field-label" }, mixedCol ? "Colour (mixed)" : "Colour"), colour),
+      h("label", { class: "field shape-row" }, h("span", { class: "field-label" }, outlineMixed ? "Outline colour (mixed)" : "Outline colour"), outlineColour),
       ...fs.map((f) => {
         const { value, mixed } = readMultiField(picked, f, SHAPE_DEFAULTS);
         return fieldRow(
@@ -957,6 +952,7 @@ function shapeBlock(bodyIdx: number, body: Obj, si: number, shape: Obj, commit: 
     circle ? { key: SHAPE.radius, label: "Radius", kind: "num", step: 0.5, min: 0 } : { key: SHAPE.closed, label: "Closed", kind: "bool" },
     { key: SHAPE.noPhysics, label: "Scenery: this shape only (no physics)", kind: "bool" },
     { key: SHAPE.zIndex, label: "Z index within body", kind: "num", step: 1 },
+    { key: SHAPE.outlineWidth, label: "Outline width (0 = none)", kind: "num", step: 0.5, min: 0 },
   ];
   const colour = h("input", {
     type: "color",
@@ -966,6 +962,16 @@ function shapeBlock(bodyIdx: number, body: Obj, si: number, shape: Obj, commit: 
     onchange: (e: Event) => {
       const hex = hexColor((e.target as HTMLInputElement).value);
       commit((d) => setShapeColor(d, bodyIdx, si, hex));
+    },
+  });
+  const outlineColour = h("input", {
+    type: "color",
+    class: "editor-colour",
+    value: colorHex(num(shape, SHAPE.outlineColor, 0)),
+    "aria-label": `Shape ${si + 1} outline colour`,
+    onchange: (e: Event) => {
+      const hex = hexColor((e.target as HTMLInputElement).value);
+      commit((d) => setShapeStrokeColour(d, bodyIdx, si, hex));
     },
   });
   const overrides = OVERRIDES.map(([key, label, bodyKey]) => {
@@ -1020,6 +1026,7 @@ function shapeBlock(bodyIdx: number, body: Obj, si: number, shape: Obj, commit: 
     { class: "inspector-shape" },
     h("p", { class: "field-label" }, `Shape ${si + 1}: ${label}`),
     h("label", { class: "field shape-row" }, h("span", { class: "field-label" }, "Colour"), colour),
+    h("label", { class: "field shape-row" }, h("span", { class: "field-label" }, "Outline colour"), outlineColour),
     ...fs.map((f) => fieldRow(f, readField(shape, f, SHAPE_DEFAULTS), (v) => set({ [f.key]: stored(f, v) }))),
     ...(circle ? [] : [pointFields(bodyIdx, si, shape, commit)]),
     ...overrides,

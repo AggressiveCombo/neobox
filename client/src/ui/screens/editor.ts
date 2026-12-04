@@ -158,6 +158,26 @@ export const editorScreen: ScreenFactory = (ctx) => {
     value: `#${ctrl.fillColour.toString(16).padStart(6, "0")}`,
   });
   colourInput.addEventListener("input", () => ctrl.setFillColour(hexColor(colourInput.value)));
+  const strokeColourInput = h("input", {
+    type: "color",
+    class: "editor-colour",
+    title: "Outline colour",
+    "aria-label": "Outline colour",
+    value: `#${ctrl.strokeColour.toString(16).padStart(6, "0")}`,
+  });
+  strokeColourInput.addEventListener("input", () => ctrl.setStrokeColour(hexColor(strokeColourInput.value)));
+  // Outline width in the original's reference pixels: 0 draws no outline.
+  const strokeWidthInput = h("input", {
+    type: "number",
+    class: "editor-stroke-width",
+    min: 0,
+    max: 50,
+    step: 0.5,
+    title: "Outline width (0 = none)",
+    "aria-label": "Outline width",
+    value: String(ctrl.strokeWidth),
+  });
+  strokeWidthInput.addEventListener("change", () => ctrl.setStrokeWidth(Math.min(50, Math.max(0, Number(strokeWidthInput.value) || 0))));
   const useRoomBtn = h(
     "button",
     { type: "button", class: "primary", "aria-label": "Use in room", onclick: () => useInRoom() },
@@ -183,7 +203,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
     h(
       "div",
       { class: "editor-float" },
-      h("div", { class: "editor-cluster", role: "group", "aria-label": "Edit" }, colourInput, copyBtn, cutBtn, pasteBtn, mergeBtn, deleteBtn),
+      h("div", { class: "editor-cluster", role: "group", "aria-label": "Edit" }, colourInput, strokeColourInput, strokeWidthInput, copyBtn, cutBtn, pasteBtn, mergeBtn, deleteBtn),
       h("div", { class: "editor-cluster", role: "group", "aria-label": "View" }, zoomOutBtn, zoomInBtn, resetZoomBtn),
     ),
   );

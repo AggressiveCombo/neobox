@@ -130,12 +130,20 @@ let settling = false;
 const runScratch: HTMLCanvasElement[] = [];
 const NO_SKIP: readonly number[] = [];
 
-/** Draw body `i` when its bounds meet the canvas; (ox, oy) is the map origin in CSS px and k the px per unit. */
-function drawBodyAt(c: CanvasRenderingContext2D, body: Obj, i: number, scopeBi: number, ox: number, oy: number, k: number, w: number, h: number): void {
+/** The match's canvas width in outline reference pixels: an outline's width is in these, as the original's 919 px canvas. */
+const REF_WIDTH = 919;
+
+/** CSS px per outline reference pixel at zoom `k`: the frame is `frameOf(doc).width` map units across REF_WIDTH px. */
+function refScale(doc: Obj, k: number): number {
+  return (k * frameOf(doc).width) / REF_WIDTH;
+}
+
+/** Draw body `i` when its bounds meet the canvas; (ox, oy) is the map origin in CSS px, k the px per unit, refPx the CSS px per outline reference pixel. */
+function drawBodyAt(c: CanvasRenderingContext2D, body: Obj, i: number, scopeBi: number, ox: number, oy: number, k: number, refPx: number, w: number, h: number): void {
   const geo = bodyGeo(body);
   const bb = geo.bounds;
   if (!bb || bb.maxX * k + ox < 0 || bb.minX * k + ox > w || bb.maxY * k + oy < 0 || bb.minY * k + oy > h) return;
-  drawBody(c, geo, body[BODY.invisible] === true, ox, oy, k, scopeBi >= 0 && i !== scopeBi ? 0.3 : 1);
+  drawBody(c, geo, body[BODY.invisible] === true, ox, oy, k, refPx, scopeBi >= 0 && i !== scopeBi ? 0.3 : 1);
 }
 
 /** A canvas of the given device size, reusing `reuse` when it is given. */
@@ -182,6 +190,7 @@ function renderLayer(target: HTMLCanvasElement, doc: Obj, view: View, w: number,
   const k = view.scale;
   const ox = lw / 2 - view.x * k;
   const oy = lh / 2 - view.y * k;
+  const refPx = refScale(doc, k);
   const fixed = splitJoints(doc, skip).fixed;
   const runs: (HTMLCanvasElement | null)[] = [];
   for (let j = 0; j <= moving.length; j++) {
@@ -208,7 +217,7 @@ function renderLayer(target: HTMLCanvasElement, doc: Obj, view: View, w: number,
     }
     for (let i = from; i < to; i++) {
       const b = bodies[i];
-      if (b) drawBodyAt(c, b, i, scopeBi, ox, oy, k, lw, lh);
+      if (b) drawBodyAt(c, b, i, scopeBi, ox, oy, k, refPx, lw, lh);
     }
     if (last) drawJointSet(c, doc, fixed, S, scopeBi);
     runs.push(canvas);
@@ -293,10 +302,11 @@ export function drawMap(canvas: HTMLCanvasElement, doc: Obj, view: View, scene: 
   const k = view.scale;
   const ox = w / 2 - view.x * k;
   const oy = h / 2 - view.y * k;
+  const refPx = refScale(doc, k);
   const bodies = getList(doc, "body");
   const drawLive = (i: number): void => {
     const b = bodies[i];
-    if (b) drawBodyAt(c, b, i, scopeBi, ox, oy, k, w, h);
+    if (b) drawBodyAt(c, b, i, scopeBi, ox, oy, k, refPx, w, h);
   };
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (layer) {
@@ -410,7 +420,7 @@ function clampAxis(c: number, view: number, arena: number): number {
   return Math.min(Math.max(c, view / 2), arena - view / 2);
 }
 
-function drawBody(c: CanvasRenderingContext2D, geo: BodyGeo, invisible: boolean, ox: number, oy: number, k: number, alpha: number): void {
+function drawBody(c: CanvasRenderingContext2D, geo: BodyGeo, invisible: boolean, ox: number, oy: number, k: number, refPx: number, alpha: number): void {
   for (const s of geo.shapes) {
     c.beginPath();
     c.globalAlpha = alpha;
@@ -424,20 +434,36 @@ function drawBody(c: CanvasRenderingContext2D, geo: BodyGeo, invisible: boolean,
         if (i === 0) c.moveTo(ox + p.x * k, oy + p.y * k);
         else c.lineTo(ox + p.x * k, oy + p.y * k);
       }
-      c.closePath();
+      if (s.closed) c.closePath();
     }
-    c.lineWidth = 1;
-    c.strokeStyle = EDGE;
     if (invisible) {
+      // The match draws nothing for an invisible body; the editor keeps a dashed hint of it.
+      c.lineWidth = 1;
+      c.strokeStyle = EDGE;
       c.setLineDash([4, 3]);
       c.stroke();
       c.setLineDash([]);
+    } else if (!s.closed) {
+      // An open polygon has no fill or outline: the match draws its line in white, 1 reference px wide.
+      c.lineWidth = Math.max(1, refPx);
+      c.strokeStyle = "#ffffff";
+      c.stroke();
     } else {
       c.globalAlpha = 0.85 * alpha;
       c.fillStyle = s.colour;
       c.fill();
       c.globalAlpha = alpha;
+      c.lineWidth = 1;
+      c.strokeStyle = EDGE;
       c.stroke();
+      if (s.outline > 0) {
+        // Centred on the edge with round joins, drawn over the fill as the match does.
+        c.lineWidth = s.outline * refPx;
+        c.strokeStyle = s.outlineColour;
+        c.lineJoin = "round";
+        c.stroke();
+        c.lineJoin = "miter";
+      }
     }
   }
   c.globalAlpha = 1;

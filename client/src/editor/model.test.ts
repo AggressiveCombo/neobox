@@ -1,7 +1,7 @@
 // Run: bun test client/src/editor/model.test.ts
 import { expect, test } from "bun:test";
-import { addBody, addJoint, addMarker, bodyIdAt, circleShape, copyRefs, copyShapes, getList, jointRefusal, moveRefs, moveSharedVertex, patchEntity, pasteClipboard, pasteShapes, removeRefs } from "./model";
-import { BODY, GRAPPLE, JOINT, SHAPE, emptyDoc, flatPoints, num } from "./schema";
+import { addBody, addJoint, addMarker, bodyGeo, bodyIdAt, circleShape, copyRefs, copyShapes, getList, jointRefusal, moveRefs, moveSharedVertex, patchEntity, pasteClipboard, pasteShapes, removeRefs, setShapeStrokeColour, setShapeStrokeWidth, withStroke } from "./model";
+import { BODY, GRAPPLE, JOINT, SHAPE, emptyDoc, flatPoints, list, num } from "./schema";
 
 test("copy and paste bodies remaps body IDs, joints, and grapples with offset", () => {
   let doc = emptyDoc();
@@ -114,4 +114,25 @@ test("moving a shared corner moves it in every shape of the body that has it", (
   expect(shapes[2]).toBe(other);
 
   expect(moveSharedVertex(doc, 0, { x: 0, y: 0 }, { x: 1, y: 1 })).toBe(doc);
+});
+
+test("a shape's outline is written only when set, and is read back by the body geometry", () => {
+  expect(SHAPE.outlineWidth in withStroke(circleShape(2, 0xff0000), { width: 0, colour: 0 })).toBe(false);
+  const outlined = withStroke(circleShape(2, 0xff0000), { width: 3, colour: 0xff0000 });
+  const doc = addBody(emptyDoc(), [outlined], { x: 0, y: 0 }).doc;
+  const geo = bodyGeo(getList(doc, "body")[0]!);
+  expect(geo.shapes[0]!.outline).toBe(3);
+  expect(geo.shapes[0]!.outlineColour).toBe("#ff0000");
+});
+
+test("setting an outline edits only that shape, and width 0 removes the outline", () => {
+  let doc = addBody(emptyDoc(), [circleShape(2, 0x00ff00), circleShape(1, 0x0000ff)], { x: 0, y: 0 }).doc;
+  doc = setShapeStrokeWidth(doc, 0, 1, 2);
+  doc = setShapeStrokeColour(doc, 0, 1, 0x123456);
+  const shapes = list(getList(doc, "body")[0]!, BODY.shapes);
+  expect(SHAPE.outlineWidth in shapes[0]!).toBe(false);
+  expect(num(shapes[1]!, SHAPE.outlineWidth, 0)).toBe(2);
+  expect(num(shapes[1]!, SHAPE.outlineColor, 0)).toBe(0x123456);
+  doc = setShapeStrokeWidth(doc, 0, 1, 0);
+  expect(num(list(getList(doc, "body")[0]!, BODY.shapes)[1]!, SHAPE.outlineWidth, 0)).toBe(0);
 });
