@@ -15,6 +15,7 @@ import {
   getList,
   isCircle,
   jointAnchors,
+  shapeLocal,
   shapeWorld,
   toWorld,
 } from "./model";
@@ -72,6 +73,7 @@ const BG = "#0a0a0a";
 const GRID = "#1c1c1c";
 const AXIS = "#333333";
 const EDGE = "rgba(255, 255, 255, 0.35)";
+const LABEL_COLOUR = "rgba(255, 255, 255, 0.6)";
 const ACCENT = "#0095ff";
 const ACCENT_FILL = "rgba(0, 149, 255, 0.14)";
 const FRAME = "rgba(0, 149, 255, 0.6)";
@@ -561,6 +563,24 @@ function drawMarker(c: CanvasRenderingContext2D, kind: (typeof MARKER_KINDS)[num
   }
 }
 
+/** An open polygon's last segment as its (dx, dy) in body units, beside its end point. */
+function drawOpenLength(c: CanvasRenderingContext2D, body: Obj, shape: Obj, S: (p: Pt) => Pt): void {
+  if (isCircle(shape) || flag(shape, SHAPE.closed, true)) return;
+  const pts = shapeLocal(shape);
+  const n = pts.length;
+  if (n < 2) return;
+  const last = pts[n - 1]!;
+  const prev = pts[n - 2]!;
+  const q = S(toWorld(bodyXf(body), last));
+  c.save();
+  c.translate(q.x, q.y);
+  c.rotate(num(body, BODY.angle, 0));
+  c.font = "11px system-ui";
+  c.fillStyle = LABEL_COLOUR;
+  c.fillText(`(${(last.x - prev.x).toFixed(2)}, ${(last.y - prev.y).toFixed(2)})`, 8, -8);
+  c.restore();
+}
+
 function drawSelection(c: CanvasRenderingContext2D, doc: Obj, sel: readonly Ref[], S: (p: Pt) => Pt): void {
   c.strokeStyle = ACCENT;
   c.fillStyle = ACCENT;
@@ -576,6 +596,7 @@ function drawSelection(c: CanvasRenderingContext2D, doc: Obj, sel: readonly Ref[
       c.setLineDash([5, 3]);
       c.strokeRect(a.x - 4, a.y - 4, b.x - a.x + 8, b.y - a.y + 8);
       c.setLineDash([]);
+      for (const s of list(o, BODY.shapes)) drawOpenLength(c, o, asObj(s), S);
     } else if (ref.kind === "joint") {
       for (const p of jointAnchors(doc, o)) {
         const q = S(p);
@@ -624,6 +645,7 @@ function drawScope(c: CanvasRenderingContext2D, body: Obj, sel: readonly number[
       c.closePath();
     }
     c.stroke();
+    drawOpenLength(c, body, shape, S);
   }
   drawVertexHandles(c, body, sel.map((si) => shapes[si]), S);
 }
