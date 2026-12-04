@@ -2,10 +2,10 @@
 //! consecutive simulation states.
 
 use neobox_net::FedKeys;
-use neobox_sim::map::{BodyDef, MapShape, BODY_STATIC, SHAPE_CIRCLE};
+use neobox_sim::map::{BodyDef, MapJoint, MapShape, BODY_STATIC, SHAPE_CIRCLE};
 use neobox_sim::state::{Body, Effect, Player, Projectile, State, ATTACH_ON};
 use neobox_sim::step::kind;
-use neobox_sim::GameSettings;
+use neobox_sim::{GameSettings, JOINT_DISTANCE, JOINT_PRISMATIC};
 use std::collections::HashMap;
 
 pub const LAYOUT_VERSION: u32 = 10;
@@ -178,6 +178,10 @@ const PROJECTILE_RGB: u32 = 0xbbbbbb;
 /// The original's line of an open polygon, in reference pixels.
 const LINE_PX: f64 = 1.0;
 const WHITE: u32 = 0xffffff;
+/// Joint lines: 1.5 px, grey for a spring and a slider's axis, red at half alpha for a pivot and a slider's line to anchor B.
+const JOINT_LINE_PX: f64 = 1.5;
+const JOINT_GREY: u32 = 0xaaaaaa;
+const JOINT_RED: u32 = 0xcc1111;
 /// Width in pixels of the original's reference canvas, which spans the map's screen width; outline widths are in its pixels.
 const REFERENCE_PX: f64 = 919.0;
 
@@ -772,6 +776,29 @@ impl FrameBuilder {
         }
     }
 
+    /// The original's joint line, drawn under the bodies when the joint has `draw_line`: a spring or pivot joins its
+    /// anchors, grey for a spring, red at half alpha for a pivot. A slider draws its axis in grey and a thin red line from
+    /// anchor B to the nearest point of the axis, clamped to its ends. Thumbnails have none.
+    fn joint_line(&mut self, prev: &State, cur: &State, t: f64, j: &MapJoint) {
+        if j.kind == JOINT_PRISMATIC {
+            let (ax, ay, ex, ey) = (j.ax, j.ay, j.axis_x, j.axis_y);
+            self.quad_line(ax, ay, ex, ey, JOINT_LINE_PX * self.px, rgba(JOINT_GREY, 1.0));
+            let Some((bx, by)) = joint_point(prev, cur, j.body_b, j.bx, j.by, t) else { return };
+            let (dx, dy) = (ex - ax, ey - ay);
+            let len2 = dx * dx + dy * dy;
+            if len2 > 0.0 {
+                let s = (((bx - ax) * dx + (by - ay) * dy) / len2).clamp(0.0, 1.0);
+                self.quad_line(bx, by, ax + s * dx, ay + s * dy, LINE_PX * self.px, rgba(JOINT_RED, 0.5));
+            }
+            return;
+        }
+        let (Some((ax, ay)), Some((bx, by))) = (joint_anchor_a(prev, cur, j, t), joint_point(prev, cur, j.body_b, j.bx, j.by, t)) else {
+            return;
+        };
+        let (rgb, alpha) = if j.kind == JOINT_DISTANCE { (JOINT_GREY, 1.0) } else { (JOINT_RED, 0.5) };
+        self.quad_line(ax, ay, bx, by, JOINT_LINE_PX * self.px, rgba(rgb, alpha));
+    }
+
     /// Trail of projectile `id`: the polyline through its recent positions, each segment as wide as twice the projectile size
     /// times how fresh its newer end is and in the owner's colour, drawn under the body as the original does.
     fn trail(&mut self, id: u32, q: &Projectile, head: (f64, f64), meta: Meta) {
@@ -896,6 +923,14 @@ impl FrameBuilder {
         let mut fixed = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
         self.bars.clear();
         self.turrets.clear();
+        // joint lines, under the bodies (none on thumbnails)
+        if !self.thumbnail {
+            for (_, j) in cur.joints.iter() {
+                if j.draw_line {
+                    self.joint_line(prev, cur, t, j);
+                }
+            }
+        }
         // bodies, back to front by z-index (stable)
         let mut order: Vec<(f64, u32)> = cur.bodies.iter().map(|(k, b)| (b.def.z_index, k)).collect();
         order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -1150,6 +1185,34 @@ fn body_pose(prev: Option<&Body>, cur: &Body, t: f64) -> (f64, f64, f64) {
         }
         _ => (cur.x, cur.y, cur.angle),
     }
+}
+
+/// World point of the local point `(lx, ly)` on body `id` at the frame's pose. Ground (-1) has no body, so its points are
+/// already world. None when the body is gone.
+fn joint_point(prev: &State, cur: &State, id: f64, lx: f64, ly: f64, t: f64) -> Option<(f64, f64)> {
+    if id == -1.0 {
+        return Some((lx, ly));
+    }
+    if !(id >= 0.0) {
+        return None;
+    }
+    let body = cur.bodies.get(id as u32)?;
+    let (x, y, a) = body_pose(prev.bodies.get(id as u32), body, t);
+    let (rx, ry) = rotate(lx, ly, a);
+    Some((x + rx, y + ry))
+}
+
+/// Anchor A of joint `j` in world space. A joint with an overriding player (key 14) is joined to that player's body, as the sim joins it.
+fn joint_anchor_a(prev: &State, cur: &State, j: &MapJoint, t: f64) -> Option<(f64, f64)> {
+    if j.body_a != -1.0 && j.player_a > -1.0 {
+        if let Some(p) = cur.players.get(j.player_a as u32) {
+            let pp = prev.players.get(j.player_a as u32);
+            let (x, y) = interp_player(pp, p, t);
+            let (rx, ry) = rotate(j.ax, j.ay, interp_angle(pp, p, t));
+            return Some((x + rx, y + ry));
+        }
+    }
+    joint_point(prev, cur, j.body_a, j.ax, j.ay, t)
 }
 
 /// The original's damage bar routine: the fraction shown (0..1) and its colour, or None while

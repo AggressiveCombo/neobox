@@ -436,8 +436,8 @@ pub struct MapJoint {
     pub max_motor: f64,
     /// `14` player id overriding body A (-1 none).
     pub player_a: f64,
-    /// `15`, meaning unknown.
-    pub unknown_15: bool,
+    /// `15` draw a line in game between the anchors (Hitbox "Draw Line").
+    pub draw_line: bool,
     /// `16` motor mode: 0 none, 1 stop at ends, 2 ping-pong, 3 latch.
     pub motor_mode: f64,
     /// `17` latched.
@@ -465,7 +465,7 @@ impl Default for MapJoint {
             motor_speed: 0.0,
             max_motor: 0.0,
             player_a: -1.0,
-            unknown_15: false,
+            draw_line: false,
             motor_mode: 0.0,
             latched: false,
             axis_x: 0.0,
@@ -905,7 +905,7 @@ fn decode_joint(o: &Map<String, Value>) -> MapJoint {
         motor_speed: num(o, k::MOTOR_SPEED, d.motor_speed),
         max_motor: num(o, k::MAX_MOTOR, d.max_motor),
         player_a: num(o, k::PLAYER_A, d.player_a),
-        unknown_15: flag(o, k::UNKNOWN_15, d.unknown_15),
+        draw_line: flag(o, k::DRAW_LINE, d.draw_line),
         motor_mode: num(o, k::MOTOR_MODE, d.motor_mode),
         latched: flag(o, k::LATCHED, d.latched),
         axis_x: num(o, k::AXIS_X, d.axis_x),
@@ -1272,7 +1272,7 @@ fn encode_joint(j: &MapJoint) -> Value {
     o.always(k::MOTOR_SPEED, num_value(j.motor_speed));
     o.always(k::MAX_MOTOR, num_value(j.max_motor));
     o.n(k::PLAYER_A, j.player_a, d.player_a);
-    o.b(k::UNKNOWN_15, j.unknown_15, d.unknown_15);
+    o.b(k::DRAW_LINE, j.draw_line, d.draw_line);
     o.n(k::MOTOR_MODE, j.motor_mode, d.motor_mode);
     o.b(k::LATCHED, j.latched, d.latched);
     o.n(k::AXIS_X, j.axis_x, d.axis_x);

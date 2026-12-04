@@ -29,3 +29,4 @@ pub use settings::GameSettings;
 pub use start::{advance, match_start, next_round, Outcome};
 pub use state::State;
 pub use step::{Events, Sim};
+pub use objects::{JOINT_DISTANCE, JOINT_PRISMATIC};

@@ -34,7 +34,7 @@ Body keys (`BODY.*`): `"1"` id, `"2"` x, `"3"` y, `"4"` angle, `"5"` start spin 
 
 Shape keys (`SHAPE.*`): `"1"` kind (0 polygon, 1 circle), `"2"` x, `"3"` y, `"4"` density override, `"5"` friction override, `"6"` restitution override, `"7"` colour 0xRRGGBB, `"8"` closed, `"9"` radius, `"11"`-`"13"` editor fields, `"14"` no physics, `"15"` z index, `"p"` vertices.
 
-Joint keys (`JOINT.*`): `"1"`/`"2"` anchor A x/y, `"3"`/`"4"` anchor B x/y, `"5"` kind (0 spring, 1 pivot, 2 slider), `"6"` collide connected, `"7"`/`"8"` body A/B id (-1 ground), `"9"` frequency, `"10"` damping, `"11"` length, `"12"` motor speed, `"13"` max motor, `"14"` player overriding body A (-1 none), `"15"` sim field with no editor meaning (`flag15`), `"16"` motor mode (0 none, 1 stop, 2 ping-pong, 3 latch), `"17"` latched, `"18"`/`"19"` slider axis end x/y (body A local).
+Joint keys (`JOINT.*`): `"1"`/`"2"` anchor A x/y, `"3"`/`"4"` anchor B x/y, `"5"` kind (0 spring, 1 pivot, 2 slider), `"6"` collide connected, `"7"`/`"8"` body A/B id (-1 ground), `"9"` frequency, `"10"` damping, `"11"` length, `"12"` motor speed, `"13"` max motor, `"14"` player overriding body A (-1 none), `"15"` draw a line in game (`draw_line`), `"16"` motor mode (0 none, 1 stop, 2 ping-pong, 3 latch), `"17"` latched, `"18"`/`"19"` slider axis end x/y (body A local).
 
 Spawn keys (`SPAWN.*`): `"1"` x, `"2"` y, `"3"` priority, `"4"` angle, `"5"`-`"7"` team flags (free for all, red, blue), `"8"` capture sequence (-2 none).
 
@@ -91,7 +91,7 @@ Postcard state is positional: these renames change names only, never field order
 | `MapSettings` | `qn` | `unknown_13` | `"13"` |
 | `MapShape` | `aa` / `la` / `ua` | `unknown_11` / `unknown_12` / `unknown_13` | `"11"` / `"12"` / `"13"` |
 | `BodyDef` | `ea` | `unknown_63` | `"63"` |
-| `MapJoint` | `ha` | `unknown_15` | `"15"` (sim flag, no editor meaning) |
+| `MapJoint` | `ha` | `draw_line` | `"15"` (draw a line in game) |
 | `MapBody` | `ye` | `teleported` | sim field |
 | `MapBody` | `va` | `sound_limiter` | sim field |
 

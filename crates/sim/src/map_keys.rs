@@ -249,7 +249,7 @@ pub mod joint {
     pub const MOTOR_SPEED: &str = "12";
     pub const MAX_MOTOR: &str = "13";
     pub const PLAYER_A: &str = "14";
-    pub const UNKNOWN_15: &str = "15";
+    pub const DRAW_LINE: &str = "15";
     pub const MOTOR_MODE: &str = "16";
     pub const LATCHED: &str = "17";
     pub const AXIS_X: &str = "18";
@@ -270,7 +270,7 @@ pub mod joint {
         MOTOR_SPEED,
         MAX_MOTOR,
         PLAYER_A,
-        UNKNOWN_15,
+        DRAW_LINE,
         MOTOR_MODE,
         LATCHED,
         AXIS_X,

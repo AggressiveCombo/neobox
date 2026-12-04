@@ -216,7 +216,7 @@ fn joint(j: &MapJoint) -> Value {
     if j.kind == 1.0 || j.kind == 2.0 {
         v.extend([n(j.motor_speed), n(j.max_motor)]);
     }
-    v.extend([n(j.player_a), b(j.unknown_15), n(j.motor_mode), b(j.latched), n(j.axis_x), n(j.axis_y)]);
+    v.extend([n(j.player_a), b(j.draw_line), n(j.motor_mode), b(j.latched), n(j.axis_x), n(j.axis_y)]);
     Value::Array(v)
 }
 
