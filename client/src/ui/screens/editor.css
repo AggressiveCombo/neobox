@@ -783,6 +783,35 @@
     width: auto;
     max-height: none;
   }
+
+  /* The canvas is short (under 200px): the empty map's prompt is its button alone, under the top edge, clear of the
+     toolbar at the bottom (centred with its icon and sentence, it reached down over the copy and cut buttons). */
+  .editor-empty {
+    top: 12px;
+    transform: translateX(-50%);
+  }
+
+  .editor-empty > .icon,
+  .editor-empty-text {
+    display: none;
+  }
+
+  /* One row that scrolls sideways: wrapped onto a second row, the toolbar took most of the short canvas. Its focus ring
+     is drawn inside the control, since the scrolling row cuts off anything past its edges. */
+  .editor-float {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+
+  .editor-float > * {
+    flex: none;
+  }
+
+  .editor-float :is(button, input):focus-visible {
+    outline-offset: -3px;
+  }
 }
 
 /* Touch: every editor control is at least the 48px target, whatever the label or breakpoint sets. */
