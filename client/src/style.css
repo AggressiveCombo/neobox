@@ -300,6 +300,14 @@ button,
   pointer-events: none;
 }
 
+/* Engines without scrollbar-gutter (Safari before 18.2): a page always keeps its scrollbar's track, so a page that starts
+   to scroll does not narrow and move sideways (E52, E74). Game screens show no page, so the view gets no track. */
+@supports not (scrollbar-gutter: stable) {
+  #ui:has(> .page) {
+    overflow-y: scroll;
+  }
+}
+
 #ui > * {
   pointer-events: auto;
 }
