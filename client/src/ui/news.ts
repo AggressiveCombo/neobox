@@ -20,6 +20,18 @@ interface NewsEntry {
  */
 const NEWS: NewsEntry[] = [
   {
+    date: "2026-12-04",
+    items: [
+      "Shape outlines: a shape can have an outline with its own colour and width, drawn in matches, replays and the map editor. Hitbox.io maps that use outlines now show them (thanks for the suggestion, Elemental).",
+      "Map editor: set a shape's outline in the side panel, or for new shapes from the toolbar.",
+      "Map editor: joints have Show line in game, which draws a spring, pivot or slider during play, and Connected to, which picks the ground or another body.",
+      "Map editor: motor modes use Hitbox.io's names (Always in one direction, Alternating direction, Touch activated), and a spawn has three switches: used outside team modes, by red team, by blue team.",
+      "Map editor: Ctrl+Space starts test play (Space alone still moves the view), and a selected open shape shows where its last side ends.",
+      "Map editor on a phone held sideways: the toolbar stays on one row and the empty map's Box prompt sits clear of it.",
+      "Pages stay still while they load: every page starts at the same height, text appears in the game's font from the start, and the menu, Library, Friends and Practice keep their place while your account and lists arrive.",
+    ],
+  },
+  {
     date: "2026-12-01",
     items: [
       "Notifications: signed-in players can get messages from the neobox team, for example a question about a suggestion you sent. The bell at the top right of the main menu shows how many are new.",

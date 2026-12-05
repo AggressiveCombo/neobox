@@ -1520,6 +1520,28 @@
           { "file": "crates/sim/src/map.rs", "contains": "teams[1] = flag(o, k::TEAM_FFA, teams[1]);" }
         ]
       }
+    },
+    {
+      "id": "news-motor-mode-names",
+      "text": "motor modes use Hitbox.io's names (Always in one direction",
+      "basis": "code",
+      "source": { "file": "client/src/ui/news.ts" },
+      "truth": {
+        "check": "\"Always\" is the motor mode's label in the editor, quoted by name.",
+        "value": true,
+        "evidence": [{ "file": "client/src/editor/schema.ts", "contains": "{ value: 1, label: \"Always in one direction\" }," }]
+      }
+    },
+    {
+      "id": "news-pages-stay-still",
+      "text": "every page starts at the same height",
+      "basis": "measurement",
+      "source": { "file": "client/src/ui/news.ts" },
+      "truth": {
+        "check": "qa/shift.mjs compares every hub page's anchors (title, Back, first content box) with the first hub page's, at five sizes on three engines; 45/45 cases passed on bff8de4.",
+        "value": true,
+        "evidence": [{ "file": "client/qa/shift.mjs", "contains": "// A hub page's anchors must match the first hub page's" }]
+      }
     }
   ]
 }
