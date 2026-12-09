@@ -331,9 +331,12 @@ export class Overlay {
     // Device px, so the box, bar and marker edges sit on the pixel grid.
     const snap = (v: number): number => Math.round(v * dpr) / dpr;
     ctx.lineJoin = "round";
+    // Off-screen players get the edge indicator chip in drawAway instead of a clamped nameplate.
+    const away = cam.away.length > 0 ? new Set(cam.away) : null;
     const labels: NameLabel[] = [];
     for (const p of scene.players) {
       if (p.team === TEAM_SPECTATOR) continue;
+      if (away !== null && away.has(p.id)) continue;
       const name = names.get(p.id);
       if (name === undefined) continue;
       const x = ((p.x * sx + ox) + 1) * cssW / 2;
