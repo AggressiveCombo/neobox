@@ -35,6 +35,7 @@ import { filterProfanity } from "../../profanity";
 import { prefs } from "../../prefs";
 import { openColorPicker } from "../color-picker";
 import { icon, type IconName } from "../icons";
+import { toggleJukeboxPanel } from "../jukebox";
 import { showProfile } from "../profile";
 
 interface TeamAction {
@@ -783,6 +784,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     const trimmed = raw.trim();
     const text = trimmed === "" ? " " : trimmed;
     ctx.send({ t: "chat", text });
+    stickChatToBottom = true;
     sentHistory.push(text);
     if (sentHistory.length > SENT_LIMIT) sentHistory.shift();
     historyAt = -1;
@@ -1128,6 +1130,10 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   function selectTab(id: TabId): void {
     root.dataset.tab = id;
     for (const b of tabButtons) b.setAttribute("aria-selected", String(b.dataset.tab === id));
+    if (id === "chat") {
+      stickChatToBottom = true;
+      requestAnimationFrame(scrollChatToBottom);
+    }
   }
 
   const playersBody = h("div", { class: "room-players-body" });
@@ -1212,6 +1218,24 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const renderModeList = keyed(modeList, buildModeList);
 
   const chatLog = h("div", { class: "room-chat-log", role: "log", "aria-live": "polite" });
+  let stickChatToBottom = true;
+  const scrollChatToBottom = (): void => {
+    if (chatLog.clientHeight <= 0) return;
+    chatLog.scrollTop = chatLog.scrollHeight;
+  };
+  chatLog.addEventListener(
+    "scroll",
+    () => {
+      if (chatLog.clientHeight <= 0) return;
+      stickChatToBottom = chatLog.scrollHeight - chatLog.clientHeight - chatLog.scrollTop <= 24;
+    },
+    { passive: true },
+  );
+  // Keep chat pinned to the newest message once mounted into #ui, resized, or revealed on the mobile Chat tab.
+  const chatSize = new ResizeObserver(() => {
+    if (stickChatToBottom) scrollChatToBottom();
+  });
+  chatSize.observe(chatLog);
   const chatInput = h("input", {
     type: "text",
     class: "room-chat-input",
@@ -1291,6 +1315,20 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
             )
           : null,
         // the player's Settings, the same screen as the main menu's: the room stays connected behind it and Back returns here
+        room.quick === null
+          ? h(
+              "button",
+              {
+                type: "button",
+                class: room.jukebox?.playing ? "room-btn is-jukebox-playing" : "room-btn",
+                "data-focus-key": "jukebox",
+                title: room.jukebox ? `Jukebox: ${room.jukebox.title}` : "Open jukebox controls and volume",
+                onclick: toggleJukeboxPanel,
+              },
+              icon("music", 16),
+              "Jukebox",
+            )
+          : null,
         h("button", { type: "button", class: "room-btn", "data-focus-key": "settings", onclick: () => ctx.store.set({ screen: "settings" }) }, icon("settings", 16), "Settings"),
         h("button", { type: "button", class: "room-btn quiet", "data-focus-key": "leave", disabled: st.reconnecting, onclick: leave }, icon("log-out", 16), "Leave"),
       ),
@@ -1432,7 +1470,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     const mode = roomMode(room);
     lastMapName = room.map_name;
     previewRoomMap();
-    renderHeader(JSON.stringify([room.name, room.code, room.quick === null, st.inMatch, st.replayReady, st.reconnecting]));
+    renderHeader(JSON.stringify([room.name, room.code, room.quick === null, room.jukebox?.playing === true, st.inMatch, st.replayReady, st.reconnecting]));
     renderStartNotice(String(host));
     startButton.hidden = !host;
     startButton.disabled = room.in_match || room.starting || st.reconnecting;
@@ -1491,7 +1529,10 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     } else {
       chatLog.replaceChildren(...st.chat.map((line) => chatNode(line, host, filter)));
     }
-    chatLog.scrollTop = chatLog.scrollHeight;
+    if (stickChatToBottom) {
+      scrollChatToBottom();
+      requestAnimationFrame(scrollChatToBottom);
+    }
   }
 
   renderRoom();
@@ -1548,6 +1589,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       alive = false;
       clearInterval(typingTimer);
       bannerSize.disconnect();
+      chatSize.disconnect();
       unsubPrefs();
       closeVoteMenu();
       window.removeEventListener("pointerdown", onMenuOutside, true);
