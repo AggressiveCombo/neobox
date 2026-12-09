@@ -419,13 +419,20 @@ export const hudScreen: HudFactory = (ctx) => {
     const feedback = h("p", { class: "field-hint", role: "status", "aria-live": "polite" });
     const nowPlaying = h("div", { class: "hud-jukebox-now" });
     const suggestionsBox = h("div", { class: "hud-jukebox-suggests" });
+    const volOut = h("output", { class: "num" }, `${Math.round(prefs.value.jukeboxVolume * 100)}%`);
+    const onVol = (): void => {
+      const pct = Number(volSlider.value);
+      volOut.textContent = `${pct}%`;
+      prefs.set({ jukeboxVolume: pct / 100 });
+    };
     const volSlider = h("input", {
       type: "range",
       min: 0,
       max: 100,
       step: 1,
       value: String(Math.round(prefs.value.jukeboxVolume * 100)),
-      oninput: () => prefs.set({ jukeboxVolume: Number(volSlider.value) / 100 }),
+      oninput: onVol,
+      onchange: onVol,
     });
 
     const submitUrl = (): void => {
@@ -533,17 +540,25 @@ export const hudScreen: HudFactory = (ctx) => {
 
     refreshModal();
     const unsub = ctx.store.subscribe(refreshModal);
+    const unsubPrefs = prefs.subscribe((p) => {
+      const pct = Math.round(p.jukeboxVolume * 100);
+      volSlider.value = String(pct);
+      volOut.textContent = `${pct}%`;
+    });
     const modal = openModal({
       title: "Jukebox",
       body: [
         nowPlaying,
         form,
         feedback,
-        h("label", { class: "hud-jukebox-vol" }, icon("volume-2", 16), h("span", null, "Jukebox volume"), volSlider),
+        h("label", { class: "hud-jukebox-vol" }, icon("volume-2", 16), h("span", null, "Jukebox volume"), volSlider, volOut),
         suggestionsBox,
       ],
       actions: [h("button", { type: "button", onclick: () => modal.close() }, icon("x", 18), "Close")],
-      onclose: () => unsub(),
+      onclose: () => {
+        unsub();
+        unsubPrefs();
+      },
     });
     input.focus();
   }

@@ -1,6 +1,7 @@
 /* Jukebox panel: what is playing (title, who suggested it), the player and the transport. Floats over the page, mounted once on document.body. */
 
-/* Persistent clipped container for audio-only playback when the popup is off or video is hidden. */
+/* Permanent container for the YouTube iframe. Clipped to 0x0 for audio-only playback; aligned over
+   .jukebox-slot when "Show video" is active so the iframe is NEVER moved in the DOM. */
 .jukebox-audio-host {
   position: fixed;
   left: 0;
@@ -9,6 +10,24 @@
   height: 0;
   overflow: hidden;
   pointer-events: none;
+  z-index: 41;
+}
+
+.jukebox-audio-host.is-visible {
+  bottom: auto;
+  overflow: visible;
+  pointer-events: auto;
+}
+
+.jukebox-audio-host.is-visible .jukebox-screen {
+  position: static;
+  width: 100%;
+  height: 100%;
+}
+
+.jukebox-audio-host.is-visible .jukebox-screen iframe {
+  width: 100%;
+  height: 100%;
 }
 
 .jukebox {
@@ -31,15 +50,15 @@
 }
 
 /* On the panel's --surface, buttons step up one tone (as .panel does). */
-.jukebox button {
+.jukebox button:not(.quiet) {
   background: var(--surface-2);
 }
 
-.jukebox button:hover:not(:disabled) {
+.jukebox button:not(.quiet):hover:not(:disabled) {
   background: var(--surface-3);
 }
 
-/* What is playing sits beside the compact player; it wraps under the player when the panel is narrow. */
+/* What is playing sits beside the compact controls; the 16:9 video slot wraps underneath when active. */
 .jukebox-top {
   display: flex;
   flex-wrap: wrap;
@@ -55,6 +74,11 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
+}
+
+.jukebox-close {
+  flex: none;
+  margin-left: auto;
 }
 
 .jukebox-title {
@@ -97,8 +121,7 @@
 }
 
 /* Audio first: the player stays in the page at YouTube's minimum size (200 by 200 CSS pixels) inside a 0-by-0
-   clip, so no picture shows. display:none and visibility:hidden can stop playback, so the player is clipped, not hidden.
-   "Show video" makes it a 16:9 frame across the panel. */
+   clip, so no picture shows. display:none and visibility:hidden can stop playback, so the player is clipped, not hidden. */
 .jukebox-screen {
   flex: none;
   position: absolute;
@@ -114,39 +137,28 @@
   border: 0;
 }
 
-.jukebox-note {
-  flex: none;
-  width: 200px;
-  height: 200px;
+/* Placeholder inside the panel that reserves 16:9 space for .jukebox-audio-host when "Show video" is on. */
+.jukebox-slot {
+  flex: 1 0 100%;
+  width: 100%;
+  aspect-ratio: 16 / 9;
   background: #000;
 }
 
-.jukebox.is-large .jukebox-screen {
-  position: static;
-  flex-basis: 100%;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-}
-
-.jukebox.is-large .jukebox-screen iframe {
-  width: 100%;
-  height: 100%;
-}
-
-.jukebox.is-large .jukebox-note {
-  flex-basis: 100%;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
+.jukebox-slot[hidden] {
+  display: none;
 }
 
 /* Shown in place of the player when it could not load. */
 .jukebox-note {
+  flex: 1 0 100%;
+  width: 100%;
   margin: 0;
   padding: 16px 12px;
+  background: var(--surface-2);
   text-align: center;
-  color: var(--ink-2, inherit);
+  color: var(--muted);
+  font-size: var(--step-small);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -185,6 +197,10 @@
   display: flex;
   gap: 8px;
   min-width: 0;
+}
+
+.jukebox-transport[hidden] {
+  display: none;
 }
 
 .jukebox-add button,
@@ -235,4 +251,11 @@
   flex: 1;
   min-width: 0;
   accent-color: var(--ink);
+}
+
+.jukebox-vol-val {
+  min-width: 3.2ch;
+  text-align: right;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }

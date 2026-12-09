@@ -96,6 +96,12 @@ export function soundSettingsSection(): HTMLElement {
     for (const s of switches) s.set(p);
   };
   sync(prefs.value);
-  prefs.subscribe(sync);
+  const unsubPrefs = prefs.subscribe((p) => {
+    if (!root.isConnected) {
+      unsubPrefs();
+      return;
+    }
+    sync(p);
+  });
   return root;
 }
