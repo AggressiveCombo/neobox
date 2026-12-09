@@ -625,7 +625,8 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       h(
         "p",
         { class: "map-stats num" },
-        h("span", null, icon("thumbs-up", 14), plural(map.votes, "vote")),
+        h("span", { title: "Upvotes" }, icon("thumbs-up", 14), String(map.upvotes ?? Math.max(0, map.votes))),
+        h("span", { title: "Downvotes" }, icon("thumbs-down", 14), String(map.downvotes ?? Math.max(0, -map.votes))),
         h("span", null, icon("play", 14), plural(map.plays, "play")),
       ),
       h(

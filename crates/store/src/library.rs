@@ -121,6 +121,9 @@ pub struct MapSummary {
     pub plays: i64,
     /// Sum of all votes.
     pub score: i64,
+    /// Separate upvote and downvote counts.
+    pub upvotes: i64,
+    pub downvotes: i64,
     pub created: i64,
     pub updated: i64,
     pub description: String,
@@ -162,8 +165,10 @@ pub struct Listing {
 
 /// Columns read by `summary_row`, for a query over `MAP_FROM` aliased `m`/`a`.
 const SUMMARY: &str = "m.id, m.name, a.id, a.name, m.visibility, m.status, m.size, m.plays, \
-     (SELECT COALESCE(SUM(v.value), 0) FROM map_votes v WHERE v.map_id = m.id), m.created, m.updated, \
-     m.description, m.pick, m.reject_reason";
+     (SELECT COALESCE(SUM(v.value), 0) FROM map_votes v WHERE v.map_id = m.id), \
+     (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = 1), \
+     (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = -1), \
+     m.created, m.updated, m.description, m.pick, m.reject_reason";
 const MAP_FROM: &str = "maps m JOIN accounts a ON a.id = m.owner_id";
 pub(crate) const SCORE: &str = "(SELECT COALESCE(SUM(v.value), 0) FROM map_votes v WHERE v.map_id = m.id)";
 /// Public, approved maps: the ones anyone may list.
@@ -179,11 +184,13 @@ fn summary_row(r: &Row<'_>) -> rusqlite::Result<MapSummary> {
         size: r.get(6)?,
         plays: r.get(7)?,
         score: r.get(8)?,
-        created: r.get(9)?,
-        updated: r.get(10)?,
-        description: r.get(11)?,
-        pick: r.get(12)?,
-        reject_reason: r.get(13)?,
+        upvotes: r.get(9)?,
+        downvotes: r.get(10)?,
+        created: r.get(11)?,
+        updated: r.get(12)?,
+        description: r.get(13)?,
+        pick: r.get(14)?,
+        reject_reason: r.get(15)?,
     })
 }
 

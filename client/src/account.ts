@@ -123,6 +123,8 @@ export interface LibraryMap {
   name: string;
   author: string;
   votes: number;
+  upvotes?: number;
+  downvotes?: number;
   plays: number;
   created: string;
   visibility: Visibility;
