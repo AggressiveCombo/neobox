@@ -53,7 +53,6 @@ export function openLibraryPicker(
   let inflight: AbortController | null = null;
 
   const status = h("p", { class: "status", role: "status", "aria-live": "polite" });
-  const tabsHost = h("div", { class: "picker-tabs" });
   const searchInput = h("input", {
     type: "search",
     placeholder: "Search maps",
@@ -107,7 +106,21 @@ export function openLibraryPicker(
 
   const modal = openModal({
     title: "Pick a map",
-    body: [tabsHost, toolbar, status, grid, moreBtn],
+    body: [
+      tabBar(tab, (next) => {
+        if (next === tab) return;
+        tab = next;
+        maps = [];
+        hitboxMaps = [];
+        grid.replaceChildren();
+        syncToolbar();
+        reload();
+      }),
+      toolbar,
+      status,
+      grid,
+      moreBtn,
+    ],
     onclose: () => {
       clearTimeout(searchTimer);
       inflight?.abort();
@@ -223,23 +236,7 @@ export function openLibraryPicker(
     onPick({ id: null, name: map.name, code: map.code, map: null, origin: { id: map.id, name: map.name, author: map.author } });
   }
 
-  function paintTabs(): void {
-    tabsHost.replaceChildren(
-      tabBar(tab, (next) => {
-        if (next === tab) return;
-        tab = next;
-        maps = [];
-        hitboxMaps = [];
-        grid.replaceChildren();
-        paintTabs();
-        syncToolbar();
-        reload();
-      }),
-    );
-    syncToolbar();
-  }
-
-  paintTabs();
+  syncToolbar();
   reload();
   return modal.close;
 }

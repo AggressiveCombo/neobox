@@ -185,6 +185,32 @@ export function seg<T extends string>(
 }
 
 /**
+ * A tablist's keyboard: Left, Right, Home and End move to a tab and open it, and only the open tab is a Tab stop.
+ * Call it with the `[role=tab]` buttons already in `list`. The owner keeps their `aria-selected` current; a tab is
+ * opened by clicking it.
+ */
+export function tabKeys(list: HTMLElement): void {
+  const all = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]'));
+  const rove = (): void => {
+    for (const t of all) t.tabIndex = t.getAttribute("aria-selected") === "true" ? 0 : -1;
+  };
+  rove();
+  new MutationObserver(rove).observe(list, { subtree: true, attributeFilter: ["aria-selected"] });
+  list.addEventListener("keydown", (e) => {
+    const i = all.indexOf(e.target as HTMLElement);
+    if (i < 0) return;
+    const to = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : null;
+    if (to === null) return;
+    // consumed here: the editor and the match act on arrow keys that reach the window
+    e.preventDefault();
+    e.stopPropagation();
+    const next = all[(to + all.length) % all.length];
+    next.focus();
+    next.click();
+  });
+}
+
+/**
  * A square icon-only button (style.css button.icon, 44px). The label is both the
  * accessible name and the tooltip, so it is never missing.
  */

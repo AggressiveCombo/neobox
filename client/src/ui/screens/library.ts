@@ -135,7 +135,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
 
   const status = h("p", { class: "status", role: "status", "aria-live": "polite" });
   const emptyBox = h("div", { class: "library-empty", hidden: true });
-  const scopeHost = h("div");
+  const scope = tabBar(tab, selectTab);
   const gate = h("div", { hidden: true });
 
   const searchInput = h("input", {
@@ -231,7 +231,6 @@ export const libraryScreen: ScreenFactory = (ctx) => {
   }
 
   function paintChrome(): void {
-    scopeHost.replaceChildren(tabBar(tab, selectTab));
     const browse = tab === "browse";
     const hitbox = tab === "hitbox";
     const signedOut = !browse && !hitbox && store.state.account === null;
@@ -1050,7 +1049,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
   const el = page(
     "library-page",
     pageHead({ title: "Library", back: () => store.set({ screen: returnScreen(store.state) }) }),
-    scopeHost,
+    scope,
     toolbar,
     gate,
     status,

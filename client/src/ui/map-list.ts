@@ -17,6 +17,7 @@ import type { AppCtx } from "../ctx";
 import { drawMapPreview } from "../render/preview";
 import { h, type Child } from "./dom";
 import { icon, type IconName } from "./icons";
+import { tabKeys } from "./kit";
 
 export type LibraryTab = "browse" | "mine" | "favourites" | "hitbox";
 
@@ -174,31 +175,33 @@ export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
-/** A row of tabs (`.tabs`): one `tab` is selected. `label` names the tablist. */
+/** A row of tabs (`.tabs`), built once: a click or the arrow keys move the selection. `label` names the tablist. */
 export function tabStrip<T extends string>(
   label: string,
   items: readonly (readonly [T, string, IconName?])[],
   current: T,
   onSelect: (value: T) => void,
 ): HTMLElement {
-  return h(
-    "div",
-    { class: "tabs", role: "tablist", "aria-label": label },
-    items.map(([value, text, glyph]) =>
-      h(
-        "button",
-        {
-          type: "button",
-          class: "tab",
-          role: "tab",
-          "aria-selected": value === current ? "true" : "false",
-          onclick: () => onSelect(value),
+  const buttons = items.map(([value, text, glyph]) =>
+    h(
+      "button",
+      {
+        type: "button",
+        class: "tab",
+        role: "tab",
+        "aria-selected": value === current ? "true" : "false",
+        onclick: (e: Event) => {
+          for (const b of buttons) b.setAttribute("aria-selected", String(b === e.currentTarget));
+          onSelect(value);
         },
-        glyph ? icon(glyph, 16) : null,
-        text,
-      ),
+      },
+      glyph ? icon(glyph, 16) : null,
+      text,
     ),
   );
+  const list = h("div", { class: "tabs", role: "tablist", "aria-label": label }, buttons);
+  tabKeys(list);
+  return list;
 }
 
 /** The library's tab strip (browse, mine, favourites, hitbox.io). */
