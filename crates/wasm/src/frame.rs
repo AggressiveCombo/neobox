@@ -791,6 +791,8 @@ impl FrameBuilder {
 
     /// Draw body `id` of `cur` and record what goes with it: its parallax span, its part of the fixed extent and its
     /// damage bar.
+    // inlined into `build`: out of line, the whole frame build measured slower
+    #[inline(always)]
     fn place_body(&mut self, prev: &State, cur: &State, id: u32, t: f64, fixed: &mut [f32; 4]) {
         let b = cur.bodies.get(id).expect("body");
         let pb = prev.bodies.get(id);
