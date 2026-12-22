@@ -176,7 +176,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
   );
   const scale = rangeField("Render scale", 50, 100, 5, (v) => prefs.set({ renderScale: v / 100 }));
   const antialias = switchField("Anti-aliasing", "Smooths edges. Takes effect after a reload.", (on) => prefs.set({ antialias: on }));
-  const stageMap = switchField("Stage map when you are outside", "A small map of the whole stage while you are off it.", (on) =>
+  const stageMap = switchField("Stage map when you are outside", "A small map of the stage while you are off it.", (on) =>
     prefs.set({ stageMap: on }),
   );
   const stats = switchField("Show stats", "Ping, FPS and rollbacks. Same as F3.", (on) => {

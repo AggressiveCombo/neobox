@@ -115,6 +115,8 @@ const BUBBLE_EDGE = 8;
 const BUBBLE_POINTER = 9;
 const BUBBLE_SQUARE = 18;
 const BUBBLE_NAME_ALPHA = 0.6;
+/** Darker than the other chips: the bubble is drawn over opponents' edge chips and must stay readable there. */
+const BUBBLE_FILL = "rgba(10, 10, 10, 0.82)";
 /** A ghost's square in the bubble, as faint as its body in the arena. */
 const BUBBLE_GHOST_ALPHA = 0.35;
 /** Stage map: its frame, the arena outline and the radii of players, you and projectiles that can hit you. */
@@ -469,7 +471,7 @@ export class Overlay {
     ctx.moveTo(x + Math.cos(a) * (BUBBLE_R + BUBBLE_POINTER), y + Math.sin(a) * (BUBBLE_R + BUBBLE_POINTER));
     ctx.arc(x, y, BUBBLE_R, a + 0.45, a - 0.45 + 2 * Math.PI);
     ctx.closePath();
-    ctx.fillStyle = PANEL;
+    ctx.fillStyle = BUBBLE_FILL;
     ctx.fill();
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = colour;
