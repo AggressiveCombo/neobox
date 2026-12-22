@@ -36,11 +36,25 @@
   overflow-wrap: anywhere;
 }
 
+/* The pager (arrow, count, arrow) holds the left of the foot and Close the right, in one row on any phone. */
 .news-count {
+  align-self: center;
+  min-width: 4.5em;
   color: var(--muted);
   font-size: var(--step-small);
   font-variant-numeric: tabular-nums;
+  text-align: center;
   white-space: nowrap;
+}
+
+.modal-actions .news-turn {
+  width: var(--control);
+  min-width: var(--control);
+  padding: 0;
+}
+
+.modal-actions .news-done {
+  margin-left: auto;
 }
 
 /* Pages share one cell, so the body is as tall as the longest page and the modal does not jump when paging. */

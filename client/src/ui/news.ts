@@ -203,6 +203,9 @@ function writeSeen(count: number): void {
   }
 }
 
+// The entries' dates are calendar days, so they are written out in UTC: no zone moves them a day.
+const longDate = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+
 /** True while entries exist that the player has not opened the news for. */
 export function hasUnreadNews(): boolean {
   return readSeen() < NEWS.length;
@@ -217,15 +220,15 @@ export function openNews(): () => void {
     h(
       "div",
       { class: "news-page" },
-      h("time", { class: "news-date", datetime: entry.date }, entry.date),
+      h("time", { class: "news-date", datetime: entry.date }, longDate.format(new Date(entry.date))),
       h("ul", { class: "news-list boxed-list" }, entry.items.map((text) => h("li", null, text))),
     ),
   );
   list.replaceChildren(...pages);
   const counter = h("span", { class: "news-count", "aria-live": "polite" });
-  const prev = h("button", { type: "button", onclick: () => show(index - 1) }, icon("arrow-left", 18), "Previous");
-  const next = h("button", { type: "button", class: "primary", onclick: () => show(index + 1) }, icon("arrow-right", 18), "Next");
-  const done = h("button", { type: "button", onclick: () => close() }, icon("x", 18), "Close");
+  const prev = h("button", { type: "button", class: "news-turn", "aria-label": "Previous", title: "Previous", onclick: () => show(index - 1) }, icon("arrow-left", 18));
+  const next = h("button", { type: "button", class: "news-turn primary", "aria-label": "Next", title: "Next", onclick: () => show(index + 1) }, icon("arrow-right", 18));
+  const done = h("button", { type: "button", class: "news-done", onclick: () => close() }, icon("x", 18), "Close");
 
   // Every page sits in one grid cell; only the current one is visible. The body is as tall as the
   // tallest page, so the modal (and its buttons) keeps its place as the player pages through.
@@ -245,8 +248,8 @@ export function openNews(): () => void {
   show(0);
   const { close } = openModal({
     title: "Update news",
-    body: [list, counter],
-    actions: [prev, next, done],
+    body: [list],
+    actions: [prev, counter, next, done],
   });
   return () => close();
 }
