@@ -86,15 +86,16 @@ fn cookie_token(headers: &HeaderMap) -> Option<String> {
     raw.split(';').map(str::trim).find_map(|c| c.strip_prefix(&format!("{COOKIE}=")).map(str::to_string))
 }
 
-fn authorized(hub: &Hub, headers: &HeaderMap) -> bool {
+async fn authorized(hub: &Hub, headers: &HeaderMap) -> bool {
     if hub.cfg.admin_password.is_empty() {
         return false;
     }
     let Some(token) = cookie_token(headers) else { return false };
     // With a store, SQLite is the only session record: it enforces expiry, the
     // session cap and sliding renewal. A RAM copy would outlive all three.
-    if let Some(store) = hub.store() {
-        return store.check_admin_session(&token, &hub.cfg.admin_password).unwrap_or(false);
+    if hub.store().is_some() {
+        let password = hub.cfg.admin_password.clone();
+        return db(hub, move |s| s.check_admin_session(&token, &password)).await.unwrap_or(false);
     }
     let mut sessions = hub.admin_sessions.lock().unwrap();
     sessions.retain(|_, t| t.elapsed() < SESSION_TTL);
@@ -167,10 +168,11 @@ async fn login(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<Socke
         warn!(%ip, "admin login failed");
         return (StatusCode::UNAUTHORIZED, "wrong password").into_response();
     }
-    let token = if let Some(store) = hub.store() {
-        match store.create_admin_session(&hub.cfg.admin_password) {
+    let token = if hub.store().is_some() {
+        let password = hub.cfg.admin_password.clone();
+        match db(&hub, move |s| s.create_admin_session(&password)).await {
             Ok(t) => t,
-            Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "could not create session").into_response(),
+            Err(e) => return e.into_response(),
         }
     } else {
         let t: String = (0..32).map(|_| format!("{:02x}", rand::random::<u8>())).collect();
@@ -185,8 +187,11 @@ async fn login(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<Socke
 async fn logout(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> Response {
     if let Some(t) = cookie_token(&headers) {
         hub.admin_sessions.lock().unwrap().remove(&t);
-        if let Some(store) = hub.store() {
-            let _ = store.delete_admin_session(&t, &hub.cfg.admin_password);
+        if hub.store().is_some() {
+            let password = hub.cfg.admin_password.clone();
+            if let Err(e) = db(&hub, move |s| s.delete_admin_session(&t, &password)).await {
+                return e.into_response();
+            }
         }
     }
     let cookie = admin_cookie(&hub, peer, &headers, "", 0);
@@ -196,7 +201,7 @@ async fn logout(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<Sock
 /// Whether this browser holds an admin session; the page asks once on load.
 /// Refreshes the cookie's 30-day Max-Age when valid so active admins stay logged in.
 async fn session(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> Response {
-    let ok = authorized(&hub, &headers);
+    let ok = authorized(&hub, &headers).await;
     if ok {
         if let Some(token) = cookie_token(&headers) {
             let cookie = admin_cookie(&hub, peer, &headers, &token, ADMIN_SESSION_TTL);
@@ -224,7 +229,7 @@ async fn admin_counts(hub: &Hub) -> neobox_store::AdminCounts {
 }
 
 async fn state(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let mut rooms: Vec<(String, crate::room::RoomSummary)> =
@@ -335,7 +340,7 @@ struct LogQuery {
 }
 
 async fn logs(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query<LogQuery>) -> Response {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     Json(crate::logbuf::since(q.since.unwrap_or(0), 500)).into_response()
@@ -347,7 +352,7 @@ struct SayBody {
 }
 
 async fn broadcast(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes) -> Response {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let b: SayBody = match parse_body(&body) {
@@ -358,16 +363,22 @@ async fn broadcast(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes)
     for r in rooms {
         let _ = r.tx.send(RoomCmd::Admin(AdminCmd::Say { text: b.text.clone() }));
     }
+    let mut failed = Vec::new();
     for node in cluster::live_nodes(&hub) {
         for r in &node.rooms {
-            let _ = cluster::forward_admin(&hub, &node, &r.code, AdminCmd::Say { text: b.text.clone() }).await;
+            // a node that does not answer would cost its timeout once per room
+            if let Err(e) = cluster::forward_admin(&hub, &node, &r.code, AdminCmd::Say { text: b.text.clone() }).await {
+                warn!(region = %node.region, "admin message not delivered: {e}");
+                failed.push(format!("{}: {e}", node.region));
+                break;
+            }
         }
     }
-    "ok".into_response()
+    if failed.is_empty() { "ok".into_response() } else { (StatusCode::BAD_GATEWAY, failed.join("; ")).into_response() }
 }
 
 async fn room_cmd(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(code): Path<String>, body: Bytes) -> Response {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let cmd: AdminCmd = match parse_body(&body) {
@@ -396,7 +407,7 @@ async fn room_cmd(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(code): P
 }
 
 async fn room_view(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(code): Path<String>) -> Response {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let Some(r) = hub.room(&code) else { return StatusCode::NOT_FOUND.into_response() };
@@ -445,7 +456,7 @@ impl ReviewMapJson {
 }
 
 async fn pending_maps(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let maps = db(&hub, |s| s.pending()).await?;
@@ -470,7 +481,7 @@ struct LibraryJson {
 
 /// Every map, any status or visibility, newest first.
 async fn all_maps(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query<LibraryQuery>) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let search = q.q.unwrap_or_default();
@@ -492,7 +503,7 @@ async fn review_detail(hub: &Hub, id: i64, live: bool) -> Result<MapDetail, Fail
 
 /// The code of any map, whatever its status or visibility.
 async fn map_code(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let d = review_detail(&hub, id, false).await?;
@@ -506,7 +517,7 @@ async fn map_preview(
     Path(id): Path<i64>,
     Query(q): Query<VersionQuery>,
 ) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let d = review_detail(&hub, id, q.live).await?;
@@ -545,12 +556,31 @@ async fn map_inspect(
     Path(id): Path<i64>,
     Query(q): Query<VersionQuery>,
 ) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let d = review_detail(&hub, id, q.live).await?;
     let code_size = d.code.len();
-    let analysis = match neobox_sim::MapData::from_code(&d.code) {
+    // decoding a large map takes long enough to stall every room
+    let (analysis, d) = tokio::task::spawn_blocking(move || (analyse(&d.code), d))
+        .await
+        .map_err(|e| Error::Internal(e.to_string()))?;
+    let mut map = ReviewMapJson::new(&d.map);
+    if q.live {
+        d.map.name.clone_into(&mut map.map.name);
+    }
+    let detail = InspectJson { map, code: d.code };
+    Ok(Json(serde_json::json!({
+        "detail": detail,
+        "code_size": code_size,
+        "analysis": analysis,
+    }))
+    .into_response())
+}
+
+/// What the inspector says about a map's contents, or why it does not decode.
+fn analyse(code: &str) -> serde_json::Value {
+    match neobox_sim::MapData::from_code(code) {
         Ok(map) => {
             let bodies = map.bodies.len();
             let shapes: usize = map.bodies.iter().map(|(_, b)| b.def.shapes.len()).sum();
@@ -611,18 +641,7 @@ async fn map_inspect(
             })
         }
         Err(e) => serde_json::json!({ "ok": false, "error": e.to_string(), "warnings": ["Map failed to decode"] }),
-    };
-    let mut map = ReviewMapJson::new(&d.map);
-    if q.live {
-        d.map.name.clone_into(&mut map.map.name);
     }
-    let detail = InspectJson { map, code: d.code };
-    Ok(Json(serde_json::json!({
-        "detail": detail,
-        "code_size": code_size,
-        "analysis": analysis,
-    }))
-    .into_response())
 }
 
 /// Why an admin acts against a player, who is told (the statement of reasons).
@@ -640,7 +659,7 @@ struct ApproveBody {
 }
 
 async fn approve_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: ApproveBody = parse_body(&body)?;
@@ -656,7 +675,7 @@ struct RejectBody {
 }
 
 async fn reject_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: RejectBody = parse_body(&body)?;
@@ -667,7 +686,7 @@ async fn reject_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): P
 
 /// Hard-delete any map, approved or not.
 async fn remove_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let why: Reason = parse_body(&body)?;
@@ -682,7 +701,7 @@ struct PickBody {
 
 /// Staff picks lead the library's "picks" listing; unpicking clears the pick.
 async fn pick_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: PickBody = parse_body(&body)?;
@@ -707,7 +726,7 @@ struct ClipsQuery {
 
 /// Clips newest first, a page at a time; `before` is the last id seen.
 async fn admin_clips(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query<ClipsQuery>) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let clips = db(&hub, move |s| s.clips(q.before, ADMIN_PAGE_SIZE)).await?;
@@ -719,7 +738,7 @@ async fn admin_clips(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): 
 }
 
 async fn admin_delete_clip(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let why: Reason = parse_body(&body)?;
@@ -737,7 +756,7 @@ struct ReportsQuery {
 
 /// Reports newest first, a page at a time; `status` filters, `offset` skips that many.
 async fn reports(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query<ReportsQuery>) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let list = db(&hub, move |s| s.reports(q.status, q.offset.unwrap_or(0), ADMIN_PAGE_SIZE)).await?;
@@ -750,7 +769,7 @@ struct ReportStatusBody {
 }
 
 async fn report_status(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: ReportStatusBody = parse_body(&body)?;
@@ -759,7 +778,7 @@ async fn report_status(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id)
 }
 
 async fn report_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     db(&hub, move |s| s.delete_report(id)).await?;
@@ -775,7 +794,7 @@ struct FeedbackQuery {
 
 /// Player bug reports and suggestions, newest first, filtered by kind/status and paged by `before`.
 async fn feedback_list(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query<FeedbackQuery>) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let list = db(&hub, move |s| s.list_feedback(q.kind, q.status, q.before, ADMIN_PAGE_SIZE)).await?;
@@ -788,7 +807,7 @@ struct FeedbackStatusBody {
 }
 
 async fn feedback_status(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: FeedbackStatusBody = parse_body(&body)?;
@@ -797,7 +816,7 @@ async fn feedback_status(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(i
 }
 
 async fn feedback_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     db(&hub, move |s| s.delete_feedback(id)).await?;
@@ -812,7 +831,7 @@ struct NotifyBody {
 
 /// Send an in-game notification to the account with this name (any case).
 async fn send_notification(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: NotifyBody = parse_body(&body)?;
@@ -829,7 +848,7 @@ struct AccountsQuery {
 
 /// Accounts whose name contains `q`, newest first, for the admin search.
 async fn accounts(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query<AccountsQuery>) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let query = q.q.unwrap_or_default();
@@ -844,7 +863,7 @@ struct PasswordSetBody {
 
 /// Set an account's password without the old one; its sessions are signed out.
 async fn account_password(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: PasswordSetBody = parse_body(&body)?;
@@ -860,7 +879,7 @@ struct SuspendBody {
 
 /// Suspend an account for `days` days, or for good when `days` is absent.
 async fn account_suspend(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: SuspendBody = parse_body(&body)?;
@@ -869,7 +888,7 @@ async fn account_suspend(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(i
 }
 
 async fn account_unsuspend(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     db(&hub, move |s| s.lift_suspension(id)).await?;
@@ -885,7 +904,7 @@ struct RenameBody {
 
 /// Rename an account; the player is told why.
 async fn account_rename(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: RenameBody = parse_body(&body)?;
@@ -901,7 +920,7 @@ struct RoleSetBody {
 
 /// Set or clear an account's public profile role badge.
 async fn account_role(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: RoleSetBody = parse_body(&body)?;
@@ -911,7 +930,7 @@ async fn account_role(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id):
 
 /// Delete an account and what it owns, as the account's owner could.
 async fn account_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     db(&hub, move |s| s.admin_delete_account(id)).await?;
@@ -927,7 +946,7 @@ struct IpBanBody {
 
 /// Ban an IP address for `days` days, at most a year.
 async fn ip_ban(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: IpBanBody = parse_body(&body)?;
@@ -941,7 +960,7 @@ struct IpLiftBody {
 }
 
 async fn ip_ban_lift(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: IpLiftBody = parse_body(&body)?;
@@ -951,7 +970,7 @@ async fn ip_ban_lift(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Byte
 
 /// Suspensions and IP bans in force, for the admin page.
 async fn sanctions(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers) {
+    if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let list = db(&hub, move |s| s.sanctions()).await?;
