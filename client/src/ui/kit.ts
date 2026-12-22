@@ -354,6 +354,7 @@ export function openModal(opts: ModalOptions): { dialog: HTMLDialogElement; clos
     if (i >= 0) openStack.splice(i, 1);
     const u = unpushed.indexOf(entry);
     if (u >= 0) unpushed.splice(u, 1);
+    document.removeEventListener("keydown", trapTab, true);
     opts.onclose?.();
     if (reducedMotion()) {
       dialog.remove();
@@ -371,13 +372,8 @@ export function openModal(opts: ModalOptions): { dialog: HTMLDialogElement; clos
   else pushModalEntry(entry);
   dialog.showModal();
   // Native modal focus can leave the dialog (to BODY or browser chrome) on Tab past its ends, so the trap is explicit.
-  // It stops itself once the dialog is closed, so the close path needs no change.
   const trapTab = (e: KeyboardEvent): void => {
-    if (!dialog.open) {
-      document.removeEventListener("keydown", trapTab, true);
-      return;
-    }
-    if (e.key !== "Tab" || openStack[openStack.length - 1] !== entry) return;
+    if (!dialog.open || e.key !== "Tab" || openStack[openStack.length - 1] !== entry) return;
     const stops = [...dialog.querySelectorAll<HTMLElement>(TAB_STOPS)].filter((el) => el.getClientRects().length > 0);
     if (stops.length === 0) return;
     const first = stops[0];
