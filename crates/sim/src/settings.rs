@@ -10,6 +10,17 @@ pub mod mode {
     pub const ENDLESS_TEAMS: i32 = 4;
     pub const LIVES_TEAMS: i32 = 5;
     pub const ENDLESS: i32 = 6;
+
+    /// The score a room starts from when the host picks mode `m` (the original's mode dropdown).
+    pub fn default_limit(m: i32) -> f64 {
+        match m {
+            KILLS => 25.0,
+            ROUNDS => 3.0,
+            LIVES_TEAMS => 50.0,
+            ENDLESS => 99.0,
+            _ => 5.0,
+        }
+    }
 }
 
 /// Missing fields deserialise to their defaults, so `{}` is the default
@@ -321,6 +332,10 @@ impl GameSettings {
         if !(finite(self.player_width) && self.player_width >= 0.05 && self.player_width <= 20.0) {
             return Err("playerSize (must be between 0.05 and 20)");
         }
+        // 0 lives each leaves a match nobody can win
+        if !(finite(self.objective_limit) && self.objective_limit >= 1.0) {
+            return Err("objectiveLimit (at least 1)");
+        }
         let all = [
             ("gravityOffset", self.gravity_offset),
             ("pushRange", self.push_range),
@@ -371,7 +386,6 @@ impl GameSettings {
             ("egAimRate", self.egg_aim_rate),
             ("egShape", self.egg_shape),
             ("playerHeight", self.player_height),
-            ("objectiveLimit", self.objective_limit),
             ("ghostAfter", self.ghost_after),
             ("ghostDamping", self.ghost_damping),
             ("ghostForce", self.ghost_force),
@@ -399,38 +413,53 @@ impl GameSettings {
         Ok(())
     }
 
-    /// Apply a `/set <name> <value>` command like the original.
-    /// Returns the confirmation text, or an error message.
+    /// Apply a `/set <name> <value>` command: numbers are read as the original
+    /// reads them (a leading number, so `5s` is 5), booleans are `true`/`on`
+    /// or `false`/`off`. Returns the confirmation text, or what is wrong.
     pub fn set(&mut self, name: &str, value: &str) -> Result<String, String> {
         let n = name.to_ascii_lowercase();
         let f = parse_float(value);
         let i = parse_int(value);
-        let b = value == "true";
-        macro_rules! fl {
-            ($field:ident, $label:expr) => {{
-                self.$field = f;
+        let b = match value.to_ascii_lowercase().as_str() {
+            "true" | "on" => Some(true),
+            "false" | "off" => Some(false),
+            _ => None,
+        };
+        macro_rules! num {
+            ($field:ident, $label:expr, $v:expr) => {{
+                if $v.is_nan() {
+                    return Err(format!("{} needs a number", $label));
+                }
+                self.$field = $v;
                 Ok(format!("{}: {}", $label, js_num(self.$field)))
             }};
         }
+        macro_rules! fl {
+            ($field:ident, $label:expr) => {
+                num!($field, $label, f)
+            };
+        }
         macro_rules! it {
-            ($field:ident, $label:expr) => {{
-                self.$field = i;
-                Ok(format!("{}: {}", $label, js_num(self.$field)))
-            }};
+            ($field:ident, $label:expr) => {
+                num!($field, $label, i)
+            };
         }
         macro_rules! bo {
             ($field:ident, $label:expr) => {{
-                self.$field = b;
-                Ok(format!("{}: {}", $label, self.$field))
+                let Some(v) = b else { return Err(format!("{} takes true or false", $label)) };
+                self.$field = v;
+                Ok(format!("{}: {}", $label, v))
             }};
         }
         match n.as_str() {
             "timescale" => fl!(time_scale, "timeScale"),
             "gravityoffset" => fl!(gravity_offset, "gravityOffset"),
             "gamemode" => {
-                // parseInt; NaN behaves like an unknown mode (falls back to the base mode)
-                self.game_mode = if i.is_nan() { -1 } else { i as i32 };
-                Ok(format!("gameMode: {}", if i.is_nan() { "NaN".into() } else { self.game_mode.to_string() }))
+                if i.is_nan() {
+                    return Err("gameMode needs a number".into());
+                }
+                self.game_mode = i as i32;
+                Ok(format!("gameMode: {}", self.game_mode))
             }
             "pushplayers" => bo!(push_players, "pushPlayers"),
             "pushrange" => fl!(push_range, "pushRange"),
@@ -487,9 +516,9 @@ impl GameSettings {
             "egaimrate" => fl!(egg_aim_rate, "egAimRate"),
             "egshape" => it!(egg_shape, "egShape"),
             "playersize" => {
-                self.player_width = f;
-                self.player_height = f;
-                Ok(format!("playerSize: {}", js_num(f)))
+                let confirm = num!(player_width, "playerSize", f);
+                self.player_height = self.player_width;
+                confirm
             }
             "objectivelimit" => it!(objective_limit, "objectiveLimit"),
             // neobox: the original never offered recordMode in /set
@@ -595,7 +624,10 @@ mod tests {
         s.set("playerSize", "1").unwrap();
         assert_eq!((s.player_width, s.player_height), (1.0, 1.0));
         assert!(s.set("nope", "1").is_err());
-        s.set("bbEnabled", "yes").unwrap();
+        s.set("bbEnabled", "off").unwrap();
         assert!(!s.bat_enabled);
+        assert_eq!(s.set("bbEnabled", "yes").unwrap_err(), "bbEnabled takes true or false");
+        assert_eq!(s.set("pushRange", "far").unwrap_err(), "pushRange needs a number");
+        assert!(!s.bat_enabled && s.push_range == 12.5, "a refused value changes nothing");
     }
 }

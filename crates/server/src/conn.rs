@@ -44,6 +44,7 @@ fn cost(msg: &ClientMsg) -> f64 {
         | ClientMsg::QuickPlay { .. }
         | ClientMsg::SetMap { .. }
         | ClientMsg::SetLibraryMap { .. }
+        | ClientMsg::SuggestMap { .. }
         | ClientMsg::Start => 8.0,
         // every player's page asks for it whenever the host changes the map
         ClientMsg::GetMap => 4.0,

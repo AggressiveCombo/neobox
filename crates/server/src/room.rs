@@ -5,6 +5,7 @@ use crate::hub::{close, AccountRef, BuiltinMap, ConnInfo, Evict, Hub, Out, RoomH
 use crate::{award, emoji, moderation, qa_events, youtube};
 use base64::Engine;
 use neobox_net::*;
+use neobox_sim::settings::mode;
 use neobox_sim::start::Outcome;
 use neobox_sim::{GameSettings, MapData, State};
 use serde::{Deserialize, Serialize};
@@ -62,10 +63,21 @@ const RECORD_TICKS_PER_SECOND: f64 = 30.0;
 /// Appearance colours (the original's FFA palette) for players who have not picked one. Each joiner takes the first
 /// one no current player uses, so colours stay distinct in a room until more than six players are in it.
 const DEFAULT_COLORS: [u32; 6] = [0xf9fc91, 0x33658a, 0xe34a6f, 0x3acf60, 0xbc56d5, 0xeea210];
-const HELP: &str = "Commands: /set <key> <value>, /settings, /reset, /mode <n>, /start, /end, /lock, /unlock, \
-    /kick <name>, /ban <name>, /unban <name>, /mute <name>, /unmute <name>, /host <name>, \
-    /team <name> <ffa|red|blue|spec>, /join <ffa|red|blue|spec>, /play <youtube>, /pause, /resume, /stop, \
-    /upvote, /downvote, /fav, /unfav, /record";
+const HELP: &str = "Commands: /join <ffa|red|blue|spec>, /settings, /upvote, /downvote, /fav, /unfav, /record";
+/// The second `/help` line, for the host.
+const HOST_HELP: &str = "Host commands: /start, /end, /mode <name>, /set <key> <value>, /reset, /lock, /unlock, \
+    /team <name> <ffa|red|blue|spec>, /host <name>, /kick <name>, /ban <name>, /unban <name>, /mute <name>, \
+    /unmute <name>, /play <youtube>, /pause, /resume, /stop";
+const HOST_HINT: &str = "You are the host. Type /help for the host commands.";
+/// Every command word, for the typo hint.
+const COMMANDS: [&str; 26] = [
+    "help", "settings", "set", "reset", "mode", "start", "end", "lock", "unlock", "kick", "ban", "unban", "mute",
+    "unmute", "host", "team", "join", "play", "pause", "resume", "stop", "upvote", "downvote", "fav", "unfav", "record",
+];
+/// What `/mode` takes, by mode number.
+const MODE_NAMES: [&str; 7] = ["kills", "lives", "rounds", "teamrounds", "endlessteams", "livesteams", "endless"];
+/// Longest `/set` key or value (bytes); every real one is far shorter.
+const MAX_SETTING_LEN: usize = 64;
 
 /// (player id, resume token) on success, or (code, message).
 type JoinReply = Result<(u32, String), (String, String)>;
@@ -89,6 +101,8 @@ pub enum RoomCmd {
     Suggested { from: u32, name: String, video: String, title: String },
     /// The title of the jukebox video arrived.
     JukeboxTitle { video: String, title: String },
+    /// A map a player suggested was looked up (`result`: as anyone may see it).
+    MapSuggested { from: u32, name: String, result: Result<RoomMap, String> },
     /// An award's store answer arrived.
     XpGranted { player: u32, award: PendingAward, result: Result<XpGrant, String> },
     /// A map vote or favourite change was applied; `done` is the notice on success.
@@ -672,6 +686,28 @@ pub fn is_stale_token(token: &str) -> bool {
     !token.starts_with(boot_id())
 }
 
+/// Edit distance between `a` and `b`, ignoring ASCII case.
+fn distance(a: &str, b: &str) -> usize {
+    let b = b.as_bytes();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.bytes().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let changed = diagonal + usize::from(!x.eq_ignore_ascii_case(y));
+            diagonal = row[j + 1];
+            row[j + 1] = changed.min(row[j] + 1).min(diagonal + 1);
+        }
+    }
+    row[b.len()]
+}
+
+/// The word of `words` that `typed` is most likely a typo of.
+fn closest<'a>(typed: &str, words: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let near = words.into_iter().map(|w| (distance(typed, w), w)).filter(|&(d, w)| d <= 2.min(w.len() / 2));
+    near.min_by_key(|&(d, _)| d).map(|(_, w)| w)
+}
+
 /// Splits a leading player name off `text`: a quoted name, or else the
 /// longest of `names` that `text` starts with, followed by a space or the end.
 /// Returns the matched name and the rest of the text.
@@ -867,6 +903,16 @@ impl Room {
                     self.broadcast_jukebox();
                 }
             }
+            RoomCmd::MapSuggested { from, name, result } => match result {
+                Ok(m) => {
+                    let title = map_label(Some(&m.name));
+                    let line = json(&ServerMsg::MapSuggest { from, name, map: m.id, title, author: m.author });
+                    for p in &self.players {
+                        p.send(Out::Text(line.clone()));
+                    }
+                }
+                Err(_) => self.notice(from, "Only public maps can be suggested"),
+            },
         }
     }
 
@@ -1018,14 +1064,15 @@ impl Room {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let team = self.default_team();
+        // behind a team lock a newcomer watches: the host decides who plays
+        let team = if self.locked { TEAM_SPECTATOR } else { self.default_team() };
         // late join: a running match takes the player in at the current tick
         let in_match = match self.game.as_mut() {
-            Some(g) => {
+            Some(g) if team != TEAM_SPECTATOR => {
                 g.m.join(id, team as f64);
                 true
             }
-            None => false,
+            _ => false,
         };
         let token = new_token();
         info!(room = %self.code, player = id, name = %conn.name, ip = %conn.ip, "join");
@@ -1070,10 +1117,44 @@ impl Room {
         let i = self.players.len() - 1;
         self.catch_up(i);
         self.system_chat(&format!("{name} has joined the game"));
+        if self.is_host(id) {
+            self.notice(id, HOST_HINT);
+        } else if self.locked {
+            self.notice(id, "Teams are locked, so you are watching. The host can move you into the game.");
+        } else if in_match {
+            self.late_join_notice(id, team);
+        }
         self.room_changed();
         self.publish_players();
         self.quick_start();
         Ok((id, token))
+    }
+
+    /// Tells a player who joined the running match why they do not play yet, when the mode makes them wait.
+    fn late_join_notice(&self, id: u32, team: u8) {
+        let Some(g) = self.game.as_ref() else { return };
+        let round = &g.m.state.round;
+        let why = match g.m.start.settings.game_mode {
+            mode::ROUNDS | mode::TEAM_ROUNDS => "A round is under way: you play from the next one.",
+            mode::LIVES if round.intro <= -1.0 && round.min_lives < 2.0 => {
+                "Everyone is on their last life, so you play from the next match."
+            }
+            mode::LIVES_TEAMS if (if team == TEAM_RED { round.red } else { round.blue }) <= 0.0 => {
+                "Your team has no lives left, so you watch this match."
+            }
+            _ => return,
+        };
+        self.notice(id, why);
+    }
+
+    /// Hands the host role to `id`: everyone hears it, and the new host is told where the commands are.
+    fn make_host(&mut self, id: u32) {
+        let Some(name) = self.player(id).map(|p| p.name.clone()) else { return };
+        self.host = Some(id);
+        self.system_chat(&format!("{name} is now the host"));
+        self.notice(id, HOST_HINT);
+        self.room_changed();
+        self.publish_players();
     }
 
     /// Takes a held slot back on a new connection.
@@ -1180,15 +1261,16 @@ impl Room {
         }
         if self.host == Some(id) {
             // prefer a connected player as the new host
-            self.host = self
+            let next = self
                 .players
                 .iter()
                 .filter(|q| q.live().is_some())
                 .map(|q| q.id)
                 .min()
                 .or_else(|| self.players.iter().map(|q| q.id).min());
-            if let Some(name) = self.host.and_then(|h| self.player(h)).map(|q| q.name.clone()) {
-                self.system_chat(&format!("{name} is now the host"));
+            self.host = None;
+            if let Some(next) = next {
+                self.make_host(next);
             }
         }
         self.room_changed();
@@ -1273,25 +1355,37 @@ impl Room {
     fn command(&mut self, id: u32, cmd: &str) {
         let (word, rest) = cmd.split_once(' ').map_or((cmd, ""), |(w, r)| (w, r.trim()));
         let word = word.to_ascii_lowercase();
+        // the original's spellings of the teams
         let team_word = |w: &str| match w.to_ascii_lowercase().as_str() {
-            "ffa" => Some(TEAM_FFA),
-            "red" => Some(TEAM_RED),
-            "blue" => Some(TEAM_BLUE),
-            "spec" => Some(TEAM_SPECTATOR),
+            "spec" | "spectate" | "0" => Some(TEAM_SPECTATOR),
+            "ffa" | "free for all" | "1" => Some(TEAM_FFA),
+            "red" | "2" => Some(TEAM_RED),
+            "blue" | "3" => Some(TEAM_BLUE),
             _ => None,
         };
         let msg = match word.as_str() {
-            "help" => return self.notice(id, HELP),
+            "help" => {
+                self.notice(id, HELP);
+                if self.is_host(id) {
+                    self.notice(id, HOST_HELP);
+                }
+                return;
+            }
             "settings" => return self.notice(id, &self.settings.listing().join(", ")),
             "set" => match rest.split_once(' ') {
                 Some((key, value)) => ClientMsg::SetSetting { key: key.into(), value: value.trim().into() },
                 None => return self.notice(id, "Usage: /set <key> <value>"),
             },
             "reset" | "resetsettings" => ClientMsg::ResetSettings,
-            "mode" => match rest.parse() {
-                Ok(mode) => ClientMsg::SetMode { mode },
-                Err(_) => return self.notice(id, "Usage: /mode <number>"),
-            },
+            "mode" => {
+                let name = rest.split_whitespace().collect::<String>().to_ascii_lowercase();
+                let named = MODE_NAMES.iter().position(|m| *m == name).map(|m| m as i32);
+                match named.or_else(|| name.parse().ok()) {
+                    Some(mode) => ClientMsg::SetMode { mode },
+                    None => return self.notice(id, &format!("Usage: /mode <{}>", MODE_NAMES.join("|"))),
+                }
+            }
+            "start" if self.game.is_some() && self.is_host(id) => return self.notice(id, "A match is already running"),
             "start" => ClientMsg::Start,
             "end" => ClientMsg::EndMatch,
             "lock" => ClientMsg::SetLock { locked: true },
@@ -1304,19 +1398,22 @@ impl Room {
                 Some((player, _)) => ClientMsg::GiveHost { player },
                 None => return self.notice(id, "No player with that name"),
             },
-            "team" => {
-                let Some((player, tail)) = self.named_player(rest) else {
-                    return self.notice(id, "No player with that name");
-                };
-                match team_word(&tail) {
-                    Some(team) => ClientMsg::MovePlayer { player, team },
-                    None => return self.notice(id, "Usage: /team <name> <ffa|red|blue|spec>"),
+            // your own team (the original's /team and /join); `/team <name> <team>` moves another player (host)
+            "join" | "team" => {
+                if let Some(team) = team_word(rest) {
+                    ClientMsg::SetTeam { team }
+                } else if word == "join" || rest.is_empty() {
+                    return self.notice(id, "Usage: /join <ffa|red|blue|spec>");
+                } else {
+                    let Some((player, tail)) = self.named_player(rest) else {
+                        return self.notice(id, "No player with that name");
+                    };
+                    match team_word(&tail) {
+                        Some(team) => ClientMsg::MovePlayer { player, team },
+                        None => return self.notice(id, "Usage: /team <name> <ffa|red|blue|spec>"),
+                    }
                 }
             }
-            "join" => match team_word(rest) {
-                Some(team) => ClientMsg::SetTeam { team },
-                None => return self.notice(id, "Usage: /join <ffa|red|blue|spec>"),
-            },
             "unban" => {
                 let names: Vec<&str> = self.bans.iter().map(|b| b.name.as_str()).collect();
                 match take_name(rest, &names) {
@@ -1340,9 +1437,27 @@ impl Room {
             "upvote" | "downvote" | "fav" | "fave" | "unfav" | "unfave" => return self.map_command(id, &word),
             // clips are cut on the client from its own recording of the match
             "record" => return self.notice(id, "Type /record in a running match to send its last 15 seconds to the main menu"),
-            _ => return self.notice(id, "Unknown command, try /help"),
+            _ => {
+                return match closest(&word, COMMANDS) {
+                    Some(c) => self.notice(id, &format!("Unknown command /{word}. Did you mean /{c}?")),
+                    None => self.notice(id, "Unknown command, try /help"),
+                };
+            }
         };
         self.message(id, msg);
+    }
+
+    /// `error` from a refused `/set` of `key`, with the setting the player likely meant.
+    fn setting_hint(&self, key: &str, error: String) -> String {
+        let listing = self.settings.listing();
+        let names = || listing.iter().filter_map(|line| line.split_once(':')).map(|(name, _)| name);
+        if names().any(|n| n.eq_ignore_ascii_case(key)) {
+            return error;
+        }
+        match closest(key, names()) {
+            Some(n) => format!("{error}. Did you mean {n}?"),
+            None => error,
+        }
     }
 
     /// `/upvote`, `/downvote`, `/fav`, `/unfav` on the room's library map.
@@ -1390,7 +1505,9 @@ impl Room {
         let running = self.game.is_some();
         match msg {
             ClientMsg::Chat { text } => {
-                let cleaned: String = clean_text(&text).chars().take(MAX_CHAT_LEN).collect();
+                // cut a huge line before cleaning it: cleaning is paid for before the chat budget is checked
+                let raw = text.char_indices().nth(2 * MAX_CHAT_LEN).map_or(text.as_str(), |(end, _)| &text[..end]);
+                let cleaned: String = clean_text(raw).chars().take(MAX_CHAT_LEN).collect();
                 if cleaned.is_empty() {
                     return;
                 }
@@ -1460,6 +1577,13 @@ impl Room {
                 if !host {
                     return self.error(id, "not_host", "Only the host can change settings");
                 }
+                if key.len() > MAX_SETTING_LEN || value.len() > MAX_SETTING_LEN {
+                    return self.error(id, "bad_setting", "That value is too long");
+                }
+                // the running match keeps its mode, and its teams must keep matching it
+                if running && key.eq_ignore_ascii_case("gameMode") {
+                    return self.error(id, "in_match", "Wait for the match to end");
+                }
                 let mut s = self.settings.clone();
                 match s.set(&key, &value) {
                     Ok(confirm) => match s.validate() {
@@ -1477,7 +1601,7 @@ impl Room {
                         }
                         Err(what) => self.error(id, "bad_setting", &format!("Invalid value for {what}")),
                     },
-                    Err(e) => self.error(id, "bad_setting", &e),
+                    Err(e) => self.error(id, "bad_setting", &self.setting_hint(&key, e)),
                 }
             }
             ClientMsg::ResetSettings => {
@@ -1487,6 +1611,9 @@ impl Room {
                 let mode = self.settings.game_mode;
                 self.settings = GameSettings { game_mode: mode, ..GameSettings::default() };
                 self.system_chat("Settings reset");
+                if running {
+                    self.system_chat("Settings apply from the next match");
+                }
                 self.room_changed();
             }
             ClientMsg::SetMode { mode } => {
@@ -1496,9 +1623,15 @@ impl Room {
                 if !(0..=6).contains(&mode) {
                     return self.error(id, "bad_setting", "Unknown game mode");
                 }
-                self.settings.game_mode = mode;
-                self.fit_teams();
-                self.room_changed();
+                if running {
+                    return self.error(id, "in_match", "Wait for the match to end");
+                }
+                if mode != self.settings.game_mode {
+                    self.settings.game_mode = mode;
+                    self.settings.objective_limit = mode::default_limit(mode);
+                    self.fit_teams();
+                    self.room_changed();
+                }
             }
             ClientMsg::Start => {
                 if !host {
@@ -1584,15 +1717,19 @@ impl Room {
                 if !host {
                     return self.error(id, "not_host", "Only the host can stop the match");
                 }
-                if self.game.is_some() {
-                    let name = self.player(id).map_or_else(|| "The host".to_owned(), |p| p.name.clone());
-                    self.system_chat(&format!("{name} ended the match. No experience was awarded."));
-                    self.end_match("ended by the host");
+                if !running {
+                    return self.error(id, "no_match", "No match is running");
                 }
+                let name = self.player(id).map_or_else(|| "The host".to_owned(), |p| p.name.clone());
+                self.system_chat(&format!("{name} ended the match. No experience was awarded."));
+                self.end_match("ended by the host");
             }
             ClientMsg::Kick { player, ban } => {
-                if !host || player == id {
-                    return;
+                if !host {
+                    return self.error(id, "not_host", "Only the host can kick or ban players");
+                }
+                if player == id {
+                    return self.error(id, "bad_target", "You cannot kick or ban yourself");
                 }
                 self.kick(player, ban);
             }
@@ -1628,12 +1765,35 @@ impl Room {
                 if !host {
                     return self.error(id, "not_host", "Only the host can give the host role");
                 }
-                if let Some(name) = self.player(player).map(|p| p.name.clone()) {
-                    self.host = Some(player);
-                    self.system_chat(&format!("{name} is now the host"));
-                    self.room_changed();
-                    self.publish_players();
+                let Some(p) = self.player(player) else { return };
+                if p.live().is_none() {
+                    // a room whose host is away can change nothing until they are back
+                    return self.error(id, "bad_target", "That player is reconnecting");
                 }
+                if player != id {
+                    self.make_host(player);
+                }
+            }
+            ClientMsg::SuggestMap { id: map } => {
+                if self.quick.is_some() {
+                    return self.error(id, "no_host", "Quick play picks its own maps");
+                }
+                if self.player(id).is_some_and(|p| p.muted) {
+                    return self.error(id, "muted", "The host has muted you");
+                }
+                if !self.take_chat_token(id) {
+                    return self.error(id, "rate_limited", "You're doing that too much!");
+                }
+                if !self.repeats.allow(&id, &format!("suggest {map}"), Instant::now()) {
+                    return self.error(id, "repeat", "Don't repeat the same message.");
+                }
+                let Some(name) = self.player(id).map(|p| p.name.clone()) else { return };
+                let (hub, tx) = (self.hub.clone(), self.tx.clone());
+                tokio::spawn(async move {
+                    // no viewer: only a map anyone may load, so the host can load it too
+                    let result = hub.backend.room_map(map, None).await;
+                    let _ = tx.send(RoomCmd::MapSuggested { from: id, name, result });
+                });
             }
             ClientMsg::Resync => {
                 // the next tick sends it (see `send_batches`)
@@ -1753,6 +1913,7 @@ impl Room {
         let p = &mut self.players[i];
         let was = p.team;
         p.team = team;
+        let mut joined = false;
         if let Some(g) = self.game.as_mut() {
             if was != team {
                 if p.in_match {
@@ -1760,11 +1921,15 @@ impl Room {
                 }
                 if team != TEAM_SPECTATOR {
                     g.m.join(id, team as f64);
+                    joined = true;
                 }
                 p.in_match = team != TEAM_SPECTATOR;
                 // the client learns its seat from a snapshot (`you` is set only while playing), paced like any other
                 p.wants_snapshot = true;
             }
+        }
+        if joined {
+            self.late_join_notice(id, team);
         }
         self.room_changed();
         Ok(())
@@ -2255,13 +2420,7 @@ impl Room {
                 }
             }
             AdminCmd::Say { text } => self.system_chat(&format!("[admin] {}", text.chars().take(MAX_CHAT_LEN).collect::<String>())),
-            AdminCmd::SetHost { player } => {
-                if self.player(player).is_some() {
-                    self.host = Some(player);
-                    self.room_changed();
-                    self.publish_players();
-                }
-            }
+            AdminCmd::SetHost { player } => self.make_host(player),
             AdminCmd::SetMaxPlayers { max } => {
                 self.max_players = max.clamp(1, self.hub.cfg.max_players);
                 self.room_changed();
@@ -2694,7 +2853,7 @@ mod tests {
         say(&room, guest_id, &guest_out, "hello");
         settle(&room).await;
         let got = texts(&mut guest_rx);
-        assert!(got.iter().any(|t| t.contains("Commands: /set <key>")), "{got:?}");
+        assert!(got.iter().any(|t| t.contains("Commands: /join")) && !got.iter().any(|t| t.contains("Host commands")), "{got:?}");
         assert!(got.iter().any(|t| t.contains("The host has muted you")), "{got:?}");
         assert!(!texts(&mut host_rx).iter().any(|t| t.contains("\"text\":\"hello\"")));
     }
@@ -2840,5 +2999,132 @@ mod tests {
         say(&room, guest_id, &guest_out, "hello");
         settle(&room).await;
         assert!(msgs(&mut guest_rx).iter().any(|m| m["t"] == "error" && m["code"] == "muted"));
+    }
+
+    fn send(room: &RoomHandle, player: u32, info: &ConnInfo, msg: ClientMsg) {
+        let _ = room.tx.send(RoomCmd::Msg { player, msg, out: info.out.clone() });
+    }
+
+    /// The codes of the errors received so far.
+    async fn codes(room: &RoomHandle, rx: &mut mpsc::UnboundedReceiver<Out>) -> Vec<String> {
+        settle(room).await;
+        msgs(rx).iter().filter_map(|m| m["code"].as_str().map(String::from)).collect()
+    }
+
+    /// Whether a chat line or error containing `text` was received.
+    async fn told(room: &RoomHandle, rx: &mut mpsc::UnboundedReceiver<Out>, text: &str) -> bool {
+        settle(room).await;
+        msgs(rx).iter().any(|m| [&m["text"], &m["message"]].iter().any(|v| v.as_str().is_some_and(|t| t.contains(text))))
+    }
+
+    /// The last lobby state sent to the player, once the room has pushed every change.
+    async fn lobby(rx: &mut mpsc::UnboundedReceiver<Out>) -> serde_json::Value {
+        tokio::time::sleep(ROOM_GAP * 3).await;
+        msgs(rx).into_iter().rfind(|m| m["t"] == "room").expect("a lobby state")["room"].take()
+    }
+
+    fn team_of(lobby: &serde_json::Value, id: u32) -> u64 {
+        lobby["players"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["team"].as_u64().unwrap()
+    }
+
+    #[tokio::test]
+    async fn picking_a_mode_sets_its_score_and_waits_for_the_match_to_end() {
+        let (hub, _) = start().await;
+        let (room, id, host, mut rx) = running_match(hub).await;
+        send(&room, id, &host, ClientMsg::SetMode { mode: mode::TEAM_ROUNDS });
+        send(&room, id, &host, ClientMsg::SetSetting { key: "GameMode".into(), value: "3".into() });
+        assert_eq!(codes(&room, &mut rx).await, ["in_match", "in_match"]);
+        send(&room, id, &host, ClientMsg::EndMatch);
+        send(&room, id, &host, ClientMsg::SetMode { mode: mode::KILLS });
+        let settings = lobby(&mut rx).await["settings"].take();
+        assert_eq!((settings["game_mode"].as_i64(), settings["objective_limit"].as_f64()), (Some(0), Some(25.0)));
+        // picking the mode already set keeps the host's own score
+        send(&room, id, &host, ClientMsg::SetSetting { key: "objectiveLimit".into(), value: "7".into() });
+        send(&room, id, &host, ClientMsg::SetMode { mode: mode::KILLS });
+        assert_eq!(lobby(&mut rx).await["settings"]["objective_limit"].as_f64(), Some(7.0));
+        send(&room, id, &host, ClientMsg::EndMatch);
+        assert_eq!(codes(&room, &mut rx).await, ["no_match"]);
+    }
+
+    #[tokio::test]
+    async fn team_words_move_yourself_and_the_host_moves_others() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut rx) = conn("Host", "10.0.0.1");
+        let host_id = join(&room, host.clone()).await;
+        let (guest, _guest_rx) = conn("Big Guest", "10.0.0.2");
+        let guest_id = join(&room, guest.clone()).await;
+        send(&room, host_id, &host, ClientMsg::SetMode { mode: mode::TEAM_ROUNDS });
+        say(&room, guest_id, &guest.out, "/team spectate");
+        assert_eq!(team_of(&lobby(&mut rx).await, guest_id), u64::from(TEAM_SPECTATOR));
+        say(&room, host_id, &host.out, "/team Big Guest 3");
+        assert_eq!(team_of(&lobby(&mut rx).await, guest_id), u64::from(TEAM_BLUE));
+    }
+
+    #[tokio::test]
+    async fn refused_host_actions_say_why_and_a_new_host_is_told() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut host_rx) = conn("Host", "10.0.0.1");
+        let host_id = join(&room, host.clone()).await;
+        assert!(told(&room, &mut host_rx, HOST_HINT).await);
+        let (guest, mut guest_rx) = conn("Guest", "10.0.0.2");
+        let guest_id = join(&room, guest.clone()).await;
+        send(&room, guest_id, &guest, ClientMsg::Kick { player: host_id, ban: true });
+        assert_eq!(codes(&room, &mut guest_rx).await, ["not_host"]);
+        let (away, _away_rx) = conn("Away", "10.0.0.3");
+        let away_out = away.out.clone();
+        let away_id = join(&room, away).await;
+        let _ = room.tx.send(RoomCmd::Lost { player: away_id, out: away_out, leaving: false });
+        send(&room, host_id, &host, ClientMsg::Kick { player: host_id, ban: false });
+        send(&room, host_id, &host, ClientMsg::GiveHost { player: away_id });
+        assert_eq!(codes(&room, &mut host_rx).await, ["bad_target", "bad_target"]);
+        let _ = room.tx.send(RoomCmd::Leave { player: host_id, out: host.out.clone() });
+        assert!(told(&room, &mut guest_rx, HOST_HINT).await);
+    }
+
+    #[tokio::test]
+    async fn late_joiners_are_told_why_they_wait() {
+        let map: serde_json::Value = serde_json::from_str(MAP).unwrap();
+        let code = MapData::from_json(&map["map"]).unwrap().to_code();
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, _rx) = conn("Host", "10.0.0.1");
+        let host_id = join(&room, host.clone()).await;
+        for msg in [ClientMsg::SetMap { code, name: None }, ClientMsg::SetMode { mode: mode::ROUNDS }, ClientMsg::Start] {
+            send(&room, host_id, &host, msg);
+        }
+        let (second, mut second_rx) = conn("Second", "10.0.0.2");
+        join(&room, second).await;
+        assert!(told(&room, &mut second_rx, "you play from the next one").await);
+        say(&room, host_id, &host.out, "/lock");
+        let (third, mut third_rx) = conn("Third", "10.0.0.3");
+        let third_id = join(&room, third).await;
+        settle(&room).await;
+        let got = msgs(&mut third_rx);
+        assert!(got.iter().any(|m| m["text"].as_str().is_some_and(|t| t.starts_with("Teams are locked"))));
+        assert!(!got.iter().any(|m| m["text"].as_str().is_some_and(|t| t.contains("next one"))));
+        assert!(room.summary.lock().unwrap().players.iter().any(|p| p.id == third_id && p.team == TEAM_SPECTATOR && !p.in_match));
+    }
+
+    #[tokio::test]
+    async fn typos_and_oversized_values_are_answered() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut rx) = conn("Host", "10.0.0.1");
+        let id = join(&room, host.clone()).await;
+        say(&room, id, &host.out, "/strat");
+        assert!(told(&room, &mut rx, "Did you mean /start?").await);
+        say(&room, id, &host.out, "/mode Team Rounds");
+        assert_eq!(lobby(&mut rx).await["settings"]["game_mode"].as_i64(), Some(3));
+        send(&room, id, &host, ClientMsg::SetSetting { key: "pushRang".into(), value: "1".into() });
+        assert!(told(&room, &mut rx, "Did you mean pushRange?").await);
+        send(&room, id, &host, ClientMsg::SetSetting { key: "pushRange".into(), value: "9".repeat(65) });
+        assert!(told(&room, &mut rx, "That value is too long").await);
+        // a chat line far over the limit is cut, not refused
+        say(&room, id, &host.out, &"é".repeat(100_000));
+        settle(&room).await;
+        let line = msgs(&mut rx).into_iter().find(|m| m["t"] == "chat").expect("the cut line");
+        assert_eq!(line["text"].as_str().unwrap().chars().count(), MAX_CHAT_LEN);
     }
 }

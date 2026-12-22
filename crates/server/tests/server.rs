@@ -537,6 +537,48 @@ async fn race_finish_sets_a_fastest_time() {
     assert!(rows[0]["ticks"].as_i64().is_some_and(|t| t > 0), "{rows}");
 }
 
+/// A suggested map reaches everyone once anyone may load it; before that only the suggester hears why not.
+#[tokio::test]
+async fn map_suggestions_reach_the_room_for_loadable_maps_only() {
+    let server = Server::start_with_admin_password("admin-secret");
+    let alice = server.register("alice").await;
+    let code = neobox_sim::MapData::default().to_code();
+    let body = json!({ "name": "arena", "description": "", "code": code, "visibility": "public" });
+    let (status, _, made) = server.http("POST", "/api/library", Some(&alice), Some(body)).await;
+    assert_eq!(status, 201, "{made}");
+    let map = made["id"].as_i64().unwrap();
+
+    let url = server.ws();
+    let mut host = Client::connect(&url, "host").await;
+    let (h, _) = host.create(None).await.unwrap();
+    let mut guest = Client::connect(&url, "guest").await;
+    guest.join(&h.code, None, None).await.unwrap();
+    guest.send(&ClientMsg::SuggestMap { id: map }).await;
+    guest
+        .until("still in review", |m| match m {
+            ServerMsg::Chat { from: None, text, .. } if text == "Only public maps can be suggested" => Some(Ok(())),
+            _ => None,
+        })
+        .await
+        .unwrap();
+
+    let (_, admin, _) = server.http("POST", "/admin/api/login", None, Some(json!({ "password": "admin-secret" }))).await;
+    let admin = Some(admin.as_deref().expect("login sets the admin cookie"));
+    let (_, _, queue) = server.http("GET", "/admin/api/maps/pending", admin, None).await;
+    let (status, _, body) = server.http("POST", &format!("/admin/api/maps/{map}/approve"), admin, Some(json!({ "rev": queue[0]["rev"] }))).await;
+    assert_eq!(status, 204, "{body}");
+
+    guest.send(&ClientMsg::SuggestMap { id: map }).await;
+    let got = host
+        .until("suggestion", |m| match m {
+            ServerMsg::MapSuggest { name, map, title, author, .. } => Some(Ok((name.clone(), *map, title.clone(), author.clone()))),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(got, ("guest".into(), map, "arena".into(), "alice".into()));
+}
+
 /// An approved public map stays up while its update waits, a decision on a map
 /// that changed since the admin looked is refused, and every removal says why.
 #[tokio::test]
@@ -701,7 +743,7 @@ async fn chat_drops_invisible_characters() {
     for _ in 0..2 {
         lines.push(
             host.until("chat line", |m| match m {
-                ServerMsg::Chat { text, .. } if !text.ends_with("has joined the game") => Some(Ok(text.clone())),
+                ServerMsg::Chat { from: Some(_), text, .. } => Some(Ok(text.clone())),
                 _ => None,
             })
             .await

@@ -39,6 +39,29 @@ already holding its limit of connections) is accepted, sent `kicked` with the re
 connected. Messages that cost the server work (joining, listing, maps, team and setting changes) spend from a budget
 per connection; past it the server answers `error` with code `rate_limited` and drops the message.
 
+## Rooms
+
+A host message from anyone else is answered `error` `not_host`. The other refusals:
+
+| Code | When |
+| --- | --- |
+| `in_match` | changing the map or the game mode while a match runs |
+| `no_match` | `end_match` with no match running |
+| `bad_target` | kicking or banning yourself; giving the host role to a player who is reconnecting |
+| `bad_setting` | a refused `set_setting` (the client puts the real value back); `set_setting` keys and values are at most 64 bytes |
+| `muted`, `rate_limited`, `repeat` | chat lines and `suggest_map` |
+
+`set_mode` to another mode also sets that mode's usual `objective_limit` (kills 25, rounds 3, lives teams 50,
+endless 99, the others 5); `/set` changes it afterwards.
+
+`suggest_map {id}` proposes a library map in a hosted room and counts as a chat line. Everyone gets
+`map_suggest {from, name, map, title, author}` if anyone may load the map (approved, not private); otherwise only
+the sender is told. The host loads it with `set_library_map`.
+
+A player who joins while the teams are locked spectates. Chat lines starting with `/` are commands; `/help` lists
+the player's commands, and the host's on a second line. In a match the client cuts `/record` itself instead of
+sending it.
+
 ## WASM exports
 
 All pointers are offsets into the module's linear memory (`memory` export).

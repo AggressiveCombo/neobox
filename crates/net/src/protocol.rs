@@ -135,6 +135,8 @@ pub enum ClientMsg {
     SetMap { code: String, name: Option<String> },
     /// Host: load map `id` of the map library.
     SetLibraryMap { id: i64 },
+    /// Propose library map `id` to the host; everyone sees it (`map_suggest`).
+    SuggestMap { id: i64 },
     /// Host: `/set <key> <value>`.
     SetSetting { key: String, value: String },
     /// Host: reset settings to defaults (keeps the game mode).
@@ -362,6 +364,8 @@ pub enum ServerMsg {
     Xp(XpAward),
     /// A player pasted a YouTube link: the host can play it.
     Suggest { from: u32, name: String, video: String, title: String },
+    /// `name` proposes library map `map` (`title` by `author`): the host can load it (`set_library_map`).
+    MapSuggest { from: u32, name: String, map: i64, title: String, author: String },
     Jukebox { jukebox: Option<JukeboxState> },
     /// Answer to `get_map`.
     MapCode { code: String, name: String },
