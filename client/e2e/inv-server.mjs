@@ -423,15 +423,17 @@ async function connCap(s) {
     check(await c.opening, `socket ${i + 1} of 8 refused`);
     sockets.push(c);
   }
+  // a browser cannot read an HTTP refusal, so the 9th is let in to be told why, then closed
   const ninth = socket(base, { ip: "127.0.0.1" });
-  check((await ninth.opening) === false, "a 9th socket from one address opened");
+  const refused = await ninth.closed;
+  check(refused.code === 1008 && refused.reason === "too_many", `9th socket close: ${refused.code} ${refused.reason}`);
+  check(/Too many connections/.test(ninth.msgs[0]?.reason ?? ""), `9th socket got ${JSON.stringify(ninth.msgs)}`);
   sockets[0].shut();
   await sleep(500);
-  const again = socket(base, { ip: "127.0.0.1" });
-  check(await again.opening, "no socket slot back after one closed");
+  const again = await player(base, uniqueName("Again"), { ip: "127.0.0.1" });
   again.shut();
   for (const c of sockets.slice(1)) c.shut();
-  return "9th socket from one address refused at NEOBOX_MAX_CONNS_PER_IP=8; slot reusable";
+  return "9th socket from one address told why and closed at NEOBOX_MAX_CONNS_PER_IP=8; slot reusable";
 }
 
 const edgeCases = [

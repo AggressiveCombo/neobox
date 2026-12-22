@@ -2,6 +2,8 @@
 
 use crate::room::{RoomCmd, RoomSummary};
 use crate::rtc::RtcHub;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::net::{IpAddr, SocketAddr};
@@ -11,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use neobox_store::Store;
 use crate::backend::{Backend, Remote};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -63,6 +65,8 @@ pub struct Config {
     pub build_id: Option<String>,
     /// Base URL for the Hitbox.io map search proxy (`NEOBOX_HITBOX_URL`; defaults to `https://hitbox.io`, empty disables).
     pub hitbox_url: String,
+    /// The hash naming the static dir's `neobox.wasm`, as the client asks for it (`?v=`).
+    pub wasm_version: Option<String>,
 }
 
 /// Origins that may open the game socket and post to this server: the
@@ -90,6 +94,12 @@ fn trusted_proxies(list: &str) -> Vec<IpAddr> {
         .collect()
 }
 
+/// The hash `client/build.ts` puts in the engine's URL: the first 16 hex digits of the file's SHA-256.
+fn read_wasm_version(static_dir: &std::path::Path) -> Option<String> {
+    let wasm = std::fs::read(static_dir.join("neobox.wasm")).ok()?;
+    Some(Sha256::digest(wasm)[..8].iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// The build id the client build in `static_dir` was made with (its `build-id.txt`). `None` when the file is absent.
 fn read_build_id(static_dir: &std::path::Path) -> Option<String> {
     let id = std::fs::read_to_string(static_dir.join("build-id.txt")).ok()?;
@@ -105,6 +115,7 @@ impl Config {
         let allowed_origins = allowed_origins(&var("NEOBOX_ALLOWED_ORIGINS", ""), &public_url, main_url.as_deref());
         let static_dir = PathBuf::from(var("NEOBOX_STATIC", "client"));
         let build_id = read_build_id(&static_dir);
+        let wasm_version = read_wasm_version(&static_dir);
         Config {
             bind: var("NEOBOX_BIND", "127.0.0.1:8080"),
             static_dir,
@@ -113,7 +124,8 @@ impl Config {
             admin_password: var("NEOBOX_ADMIN_PASSWORD", ""),
             max_rooms: var("NEOBOX_MAX_ROOMS", "200").parse().unwrap_or(200),
             max_players: var("NEOBOX_MAX_PLAYERS", "32").parse().unwrap_or(32).clamp(1, 64),
-            max_conns_per_ip: var("NEOBOX_MAX_CONNS_PER_IP", "8").parse().unwrap_or(8),
+            // a household or a school shares one address; `room::MAX_ROOMS_PER_IP` and the message budgets bound abuse
+            max_conns_per_ip: var("NEOBOX_MAX_CONNS_PER_IP", "32").parse().unwrap_or(32),
             trust_proxy: var("NEOBOX_TRUST_PROXY", "false") == "true",
             trusted_proxies: trusted_proxies(&var("NEOBOX_TRUSTED_PROXIES", "")),
             default_tick_hz: 30.0,
@@ -147,6 +159,7 @@ impl Config {
             allowed_origins,
             build_id,
             hitbox_url: var("NEOBOX_HITBOX_URL", "https://hitbox.io").trim().trim_end_matches('/').to_string(),
+            wasm_version,
         }
     }
 }
@@ -166,6 +179,17 @@ pub enum Out {
     Close(Close),
 }
 
+impl Out {
+    /// Payload bytes waiting for the writer.
+    pub fn bytes(&self) -> usize {
+        match self {
+            Out::Text(t) => t.len(),
+            Out::Binary(b) | Out::WsBinary(b) => b.len(),
+            Out::DropUdp | Out::Close(_) => 0,
+        }
+    }
+}
+
 /// How a connection is closed: a WebSocket close code and the reason the
 /// client reads (machine-readable; the client picks its message from it).
 #[derive(Debug, Clone, Copy)]
@@ -182,6 +206,8 @@ pub mod close {
     /// Removed by the room's host (kick) or a ban.
     pub const KICKED: Close = Close { code: close_code::POLICY, reason: "kicked" };
     pub const BANNED: Close = Close { code: close_code::POLICY, reason: "banned" };
+    /// The address holds as many connections as it may.
+    pub const TOO_MANY: Close = Close { code: close_code::POLICY, reason: "too_many" };
     /// Sat idle past the room's limit.
     pub const IDLE: Close = Close { code: close_code::POLICY, reason: "idle" };
     /// Sent too many messages per second.
@@ -206,11 +232,22 @@ pub struct ConnStats {
     pub rtt_ms: AtomicU32,
     /// Binary frames travel over the WebRTC data channel.
     pub udp: AtomicBool,
+    /// Bytes handed to the writer and not yet taken by it: a client that stops reading lets them pile up.
+    pub queued: AtomicUsize,
 }
 
 impl ConnStats {
     pub fn rtt(&self) -> u32 {
         self.rtt_ms.load(Ordering::Relaxed)
+    }
+
+    /// Counts `o` in and hands it to the connection's writer `out`.
+    pub fn send(&self, out: &mpsc::UnboundedSender<Out>, o: Out) {
+        let n = o.bytes();
+        self.bytes_out.fetch_add(n as u64, Ordering::Relaxed);
+        self.msgs_out.fetch_add(1, Ordering::Relaxed);
+        self.queued.fetch_add(n, Ordering::Relaxed);
+        let _ = out.send(o);
     }
 }
 
@@ -240,14 +277,7 @@ pub struct AccountRef {
 
 impl ConnInfo {
     pub fn send(&self, o: Out) {
-        let n = match &o {
-            Out::Text(t) => t.len(),
-            Out::Binary(b) | Out::WsBinary(b) => b.len(),
-            Out::DropUdp | Out::Close(_) => 0,
-        };
-        self.stats.bytes_out.fetch_add(n as u64, Ordering::Relaxed);
-        self.stats.msgs_out.fetch_add(1, Ordering::Relaxed);
-        let _ = self.out.send(o);
+        self.stats.send(&self.out, o);
     }
 }
 
@@ -255,6 +285,47 @@ impl ConnInfo {
 pub struct RoomHandle {
     pub tx: mpsc::UnboundedSender<RoomCmd>,
     pub summary: Arc<Mutex<RoomSummary>>,
+    /// The address that opened the room: each may hold only so many.
+    pub owner: IpAddr,
+}
+
+/// Whom an eviction removes: a suspended or deleted account, or a banned address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Evict {
+    Account(i64),
+    Ip(IpAddr),
+}
+
+impl Evict {
+    pub fn matches(&self, ip: IpAddr, account: Option<i64>) -> bool {
+        match *self {
+            Evict::Account(id) => account == Some(id),
+            Evict::Ip(banned) => ip.to_canonical() == banned.to_canonical(),
+        }
+    }
+}
+
+/// An open game socket, as eviction finds it.
+struct Socket {
+    ip: IpAddr,
+    account: Option<i64>,
+    /// Tells the socket's task to close, with what to tell the player.
+    evict: mpsc::UnboundedSender<Option<String>>,
+}
+
+/// Untrusted maps decode one at a time: a small code grows to many times its size while it is parsed.
+static DECODE: Semaphore = Semaphore::const_new(1);
+
+/// Runs `f`, a map decode, on a blocking thread once no other one runs. `None` if it panicked.
+pub async fn decoding<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let permit = DECODE.acquire().await.expect("the semaphore is never closed");
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        f()
+    })
+    .await
+    .ok()
 }
 
 /// A built-in map shipped with the server.
@@ -286,6 +357,10 @@ pub struct Hub {
     pub reports: Limiter<IpAddr>,
     /// Bug reports and suggestions per address.
     pub feedback: Limiter<IpAddr>,
+    /// Counted plays per library map and address, so reopening rooms cannot farm a map's play count.
+    pub plays: Limiter<(i64, IpAddr)>,
+    /// Open game sockets by connection id.
+    sockets: Mutex<HashMap<u64, Socket>>,
     /// Admin dashboard summary counts, reused for a few seconds (see `admin::admin_counts`).
     pub counts: Mutex<Option<(Instant, neobox_store::AdminCounts)>>,
     /// Signed-in accounts with an open WebSocket, with the number of sockets.
@@ -333,6 +408,8 @@ impl Hub {
             uploads: Limiter::new(10, Duration::from_secs(3600)),
             reports: Limiter::new(10, Duration::from_secs(3600)),
             feedback: Limiter::new(12, Duration::from_secs(600)),
+            plays: Limiter::new(1, Duration::from_secs(3600)),
+            sockets: Mutex::new(HashMap::new()),
             counts: Mutex::new(None),
             online: Mutex::new(HashMap::new()),
             nodes: Mutex::new(HashMap::new()),
@@ -352,6 +429,33 @@ impl Hub {
 
     pub fn store(&self) -> Option<&Arc<Store>> {
         self.backend.store()
+    }
+
+    /// Lists socket `conn_id` for eviction; `evict` receives the reason. `forget_socket` removes it.
+    pub fn add_socket(&self, conn_id: u64, ip: IpAddr, account: Option<i64>, evict: mpsc::UnboundedSender<Option<String>>) {
+        self.sockets.lock().unwrap().insert(conn_id, Socket { ip, account, evict });
+    }
+
+    /// A hello names the account a game node's socket plays as.
+    pub fn set_socket_account(&self, conn_id: u64, account: Option<i64>) {
+        if let Some(s) = self.sockets.lock().unwrap().get_mut(&conn_id) {
+            s.account = account;
+        }
+    }
+
+    pub fn forget_socket(&self, conn_id: u64) {
+        self.sockets.lock().unwrap().remove(&conn_id);
+    }
+
+    /// Closes this server's sockets of `who`, telling them `reason` (`None`: the player did it, nothing to tell),
+    /// and frees the seats rooms hold for them.
+    pub fn evict(&self, who: Evict, reason: Option<&str>) {
+        for s in self.sockets.lock().unwrap().values().filter(|s| who.matches(s.ip, s.account)) {
+            let _ = s.evict.send(reason.map(str::to_string));
+        }
+        for room in self.rooms.lock().unwrap().values() {
+            let _ = room.tx.send(RoomCmd::Evict(who));
+        }
     }
 
     /// ISO 3166-1 alpha-2 country code of this server's region (explicit `NEOBOX_COUNTRY`, inferred from

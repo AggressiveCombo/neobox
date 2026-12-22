@@ -33,6 +33,12 @@ both ways → `match_end` → back to lobby (`room`).
 
 `hello` carries `build`: the client's build id (the `build-id.txt` written next to its files; `null` in dev runs). A server with a build id (its static dir's `build-id.txt`) refuses a hello whose `build` is missing or differs: it sends `error` with code `outdated` (message "A new version of neobox is out. Reload to play.") and closes the socket with reason `outdated`. Every other message needs a hello first, so no game connection of another build gets in, and a client never shares a room with another build. A server without `build-id.txt` (dev runs, tests) checks nothing.
 
+A browser cannot read an HTTP refusal of a WebSocket, so a connection that is not let in (a banned address, or one
+already holding its limit of connections) is accepted, sent `kicked` with the reason to show, and closed with reason
+`banned` or `too_many`. The same `kicked` and `banned` close reach a player who is suspended, deleted or banned while
+connected. Messages that cost the server work (joining, listing, maps, team and setting changes) spend from a budget
+per connection; past it the server answers `error` with code `rate_limited` and drops the message.
+
 ## WASM exports
 
 All pointers are offsets into the module's linear memory (`memory` export).
@@ -231,9 +237,10 @@ takes the widest free run between them, else it goes under them, centred.
 `nb_replay_export(names, len)` takes a JSON array of `[player id, name]` pairs
 and returns the whole recording as replay JSON text. `nb_replay_clip(names,
 len, max_secs, min_secs)` cuts the last `max_secs` of the recording the same
-way; it returns null when less than `min_secs` of play is recorded. The server
-stores the replay JSON text it is given, after checking it with the same
-parser the replay viewer uses.
+way; it returns null when less than `min_secs` of play is recorded. Before it
+stores an uploaded clip the server plays it through: settings, player ids, maps,
+snapshot and every tick must be within limits and finish in time. It stores the
+clip with every name but the recorder's replaced by `Player N`.
 
 `nb_replay_load(json, len)` parses replay JSON (rejects unknown versions),
 `nb_replay_frame(tick, follow)` builds the frame buffer for a tick and

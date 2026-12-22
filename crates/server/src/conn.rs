@@ -24,6 +24,66 @@ const MAX_MSG_RATE: u32 = 400;
 /// Close code a page sends when the user leaves it (tab closed or navigated away; client `leavePage`). It is the only
 /// close that is a deliberate leave: any other close, and any dropped socket, holds the player's slot for a reconnect.
 pub const LEAVE_CODE: u16 = 4000;
+/// Message tokens a connection may spend at once, and how many it gets back a second (see [`cost`]).
+const BUDGET_BURST: f64 = 40.0;
+const BUDGET_REFILL: f64 = 10.0;
+/// Bytes that may wait for a connection's writer; past this the client is not reading and is dropped.
+const MAX_QUEUED: usize = 16 * 1024 * 1024;
+/// Rooms one address may hold open. A dropped player's seat keeps a room for a minute, so without a cap one address
+/// could fill the server with rooms nobody is in.
+const MAX_ROOMS_PER_IP: usize = 8;
+
+/// What a message costs: more when the answer is large or the work heavy. Chat has its own budget in the room.
+fn cost(msg: &ClientMsg) -> f64 {
+    match msg {
+        ClientMsg::Hello { .. }
+        | ClientMsg::ListRooms
+        | ClientMsg::JoinRoom { .. }
+        | ClientMsg::CreateRoom { .. }
+        | ClientMsg::QuickPlay { .. }
+        | ClientMsg::GetMap
+        | ClientMsg::SetMap { .. }
+        | ClientMsg::SetLibraryMap { .. }
+        | ClientMsg::Start => 8.0,
+        ClientMsg::SetTeam { .. }
+        | ClientMsg::MovePlayer { .. }
+        | ClientMsg::SetLock { .. }
+        | ClientMsg::SetSetting { .. }
+        | ClientMsg::ResetSettings
+        | ClientMsg::SetMode { .. }
+        | ClientMsg::AbortStart
+        | ClientMsg::EndMatch
+        | ClientMsg::Kick { .. }
+        | ClientMsg::Mute { .. }
+        | ClientMsg::Unban { .. }
+        | ClientMsg::GiveHost { .. }
+        | ClientMsg::Jukebox { .. } => 2.0,
+        _ => 0.0,
+    }
+}
+
+/// The token bucket of one connection.
+struct Budget {
+    tokens: f64,
+    at: Instant,
+}
+
+impl Budget {
+    fn new() -> Budget {
+        Budget { tokens: BUDGET_BURST, at: Instant::now() }
+    }
+
+    /// Takes `cost` tokens at `now`; false, taking none, when too few are left.
+    fn spend(&mut self, cost: f64, now: Instant) -> bool {
+        self.tokens = (self.tokens + now.duration_since(self.at).as_secs_f64() * BUDGET_REFILL).min(BUDGET_BURST);
+        self.at = now;
+        if self.tokens < cost {
+            return false;
+        }
+        self.tokens -= cost;
+        true
+    }
+}
 
 /// One of an address's connection slots; released when dropped.
 pub struct IpSlot {
@@ -43,8 +103,7 @@ impl Drop for IpSlot {
     }
 }
 
-/// Claim one of `ip`'s slots, or `None` when it is at the cap. Called before
-/// the WebSocket upgrade so an over-cap client gets an HTTP 429.
+/// Claim one of `ip`'s slots, or `None` when it is at the cap.
 pub fn take_ip_slot(hub: &Arc<Hub>, ip: IpAddr) -> Option<IpSlot> {
     let mut per_ip = hub.ip_conns.lock().unwrap();
     if per_ip.get(&ip).copied().unwrap_or(0) >= hub.cfg.max_conns_per_ip {
@@ -52,6 +111,20 @@ pub fn take_ip_slot(hub: &Arc<Hub>, ip: IpAddr) -> Option<IpSlot> {
     }
     *per_ip.entry(ip).or_insert(0) += 1;
     Some(IpSlot { hub: hub.clone(), ip })
+}
+
+/// Answers a connection that is not let in: why, as a `kicked` message, then the close frame. A browser cannot read
+/// an HTTP refusal of the upgrade, so it is told on the socket.
+pub async fn refuse(mut socket: WebSocket, reason: String, close: Close) {
+    let kicked = Message::Text(json(&ServerMsg::Kicked { reason }).into());
+    if socket.send(kicked).await.is_ok() && socket.send(close_message(close)).await.is_ok() {
+        // as in `run`: dropping the socket before the client's answer can reset it and lose both frames
+        let _ = tokio::time::timeout(Duration::from_secs(2), async { while socket.next().await.is_some() {} }).await;
+    }
+}
+
+fn close_message(c: Close) -> Message {
+    Message::Close(Some(CloseFrame { code: c.code, reason: Utf8Bytes::from_static(c.reason) }))
 }
 
 /// Serve one WebSocket. `account`: the signed-in account of the request's
@@ -78,13 +151,12 @@ struct Session {
     rtc_in: mpsc::UnboundedSender<Vec<u8>>,
     /// When this connection last sent a WebRTC offer (offers are rate-limited).
     rtc_offered: Option<Instant>,
+    budget: Budget,
 }
 
 impl Session {
     fn send(&self, m: &ServerMsg) {
-        let t = json(m);
-        self.stats.bytes_out.fetch_add(t.len() as u64, Ordering::Relaxed);
-        let _ = self.out.send(Out::Text(t));
+        self.stats.send(&self.out, Out::Text(json(m)));
     }
 
     fn error(&self, code: &str, message: &str) {
@@ -122,14 +194,13 @@ impl Session {
 
     async fn create_room(&mut self, name: String, password: Option<String>, max_players: u8, public: bool) {
         let rotation = crate::rotation::current(&self.hub).await;
-        let setup = crate::room::RoomSetup::Custom { map: rotation.maps_of("custom").into_iter().next(), defaults: rotation.custom() };
+        let map = rotation.maps_of("custom").into_iter().next().or_else(|| self.hub.maps.first().cloned());
+        let map = crate::room::load(map.into_iter().collect()).await.pop();
+        let setup = crate::room::RoomSetup::Custom { map, defaults: rotation.custom() };
         self.open_room(name, password, max_players, public, setup).await;
     }
 
     async fn open_room(&mut self, name: String, password: Option<String>, max_players: u8, public: bool, setup: crate::room::RoomSetup) {
-        if self.hub.rooms.lock().unwrap().len() >= self.hub.cfg.max_rooms {
-            return self.error("server_full", "Too many rooms right now, try again later");
-        }
         let password = password.filter(|p| !p.is_empty());
         if password.as_ref().is_some_and(|p| p.chars().count() > crate::room::MAX_PASSWORD_LEN) {
             return self.error("bad_password", &format!("Passwords are at most {} characters", crate::room::MAX_PASSWORD_LEN));
@@ -137,8 +208,23 @@ impl Session {
         let name: String = clean_label(&name).trim().chars().take(MAX_ROOM_NAME_LEN).collect();
         let name = if name.is_empty() { format!("{}'s game", self.info.as_ref().unwrap().name) } else { name };
         let code = self.hub.new_code();
-        let room = crate::room::spawn(self.hub.clone(), code.clone(), name, password.clone(), max_players, public, setup);
-        self.hub.rooms.lock().unwrap().insert(code, room.clone());
+        // checked and inserted under one lock: connections of one address create rooms side by side
+        let opened = {
+            let mut rooms = self.hub.rooms.lock().unwrap();
+            if rooms.len() >= self.hub.cfg.max_rooms {
+                Err(("server_full", "Too many rooms right now, try again later"))
+            } else if rooms.values().filter(|r| r.owner == self.ip).count() >= MAX_ROOMS_PER_IP {
+                Err(("too_many_rooms", "Too many rooms are open from your network. Try again in a minute."))
+            } else {
+                let room = crate::room::spawn(self.hub.clone(), code.clone(), self.ip, name, password.clone(), max_players, public, setup);
+                rooms.insert(code, room.clone());
+                Ok(room)
+            }
+        };
+        let room = match opened {
+            Ok(room) => room,
+            Err((code, message)) => return self.error(code, message),
+        };
         // the creator knows the password
         self.enter(room, password, None).await;
         // tell the main server once the room has its host (players, host country)
@@ -146,10 +232,11 @@ impl Session {
     }
 
     /// Names of this account's friends by account id (empty for guests).
-    fn friend_names(&self) -> HashMap<i64, String> {
-        let Some(a) = &self.account else { return HashMap::new() };
-        let Some(store) = self.hub.store() else { return HashMap::new() };
-        match store.friends(a.id) {
+    async fn friend_names(&self) -> HashMap<i64, String> {
+        let (Some(a), Some(store)) = (&self.account, self.hub.store()) else { return HashMap::new() };
+        let (id, store) = (a.id, store.clone());
+        let friends = tokio::task::spawn_blocking(move || store.friends(id)).await;
+        match friends.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string())) {
             Ok(list) => {
                 list.into_iter().filter(|f| f.state == FriendState::Friend).map(|f| (f.account.id, f.account.name)).collect()
             }
@@ -209,7 +296,7 @@ impl Session {
                 self.send(&ServerMsg::Redirect { url: node.url, then: Box::new(then) });
             }
             Site::Local => {
-                let maps = rotation.maps_of(&mode.id);
+                let maps = crate::room::load(rotation.maps_of(&mode.id)).await;
                 let (title, max) = (mode.meta.title.clone(), mode.meta.max_players.max(1));
                 self.open_room(title, None, max, true, crate::room::RoomSetup::Quick { mode, maps }).await
             }
@@ -221,6 +308,9 @@ impl Session {
             Ok(m) => m,
             Err(_) => return self.error("bad_message", "Malformed message"),
         };
+        if !self.budget.spend(cost(&msg), Instant::now()) {
+            return self.error("rate_limited", "You're doing that too much!");
+        }
         match msg {
             ClientMsg::Hello { version, name, color, ticket, build } => {
                 if let Some(id) = &self.hub.cfg.build_id {
@@ -235,6 +325,7 @@ impl Session {
                     Err(()) => return self.error("bad_ticket", "Sign in again"),
                 };
                 self.account = account;
+                self.hub.set_socket_account(self.conn_id, self.account.as_ref().map(|a| a.id));
                 self.presence = self.account.as_ref().map(|a| self.hub.presence(a.id));
                 // signed in: the account name is the player name
                 let name = match &self.account {
@@ -267,7 +358,7 @@ impl Session {
             }
             _ if self.info.is_none() => self.error("no_hello", "Say hello first"),
             ClientMsg::ListRooms => {
-                let friends = self.friend_names();
+                let friends = self.friend_names().await;
                 let coords = self.viewer_coords();
                 let viewer = self.hub.geo.lookup(self.ip);
                 let local_distance = coords.zip(self.hub.cfg.location).map(|(a, b)| distance_km(a, b));
@@ -384,7 +475,7 @@ impl Session {
             // answered here, never by the room actor: a busy room must not make a healthy link look silent
             ClientFrame::Ping { client_time } => {
                 let pong = ServerFrame::Pong { client_time, server_tick: 0, tick_phase: 0.0 }.encode();
-                let _ = self.out.send(Out::WsBinary(pong));
+                self.stats.send(&self.out, Out::WsBinary(pong));
             }
             frame => {
                 if let Some((r, id)) = &self.room {
@@ -426,7 +517,22 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
     let stats = Arc::new(ConnStats::default());
     // friends see the account online while any of its sockets is open
     let presence = account.as_ref().map(|a| hub.presence(a.id));
-    let mut s = Session { hub: hub.clone(), info: None, room: None, out: out_tx, stats: stats.clone(), ip, conn_id, account, presence, rtc_in: rtc_tx, rtc_offered: None };
+    let (evict_tx, mut evicted) = mpsc::unbounded_channel::<Option<String>>();
+    hub.add_socket(conn_id, ip, account.as_ref().map(|a| a.id), evict_tx);
+    let mut s = Session {
+        hub: hub.clone(),
+        info: None,
+        room: None,
+        out: out_tx,
+        stats: stats.clone(),
+        ip,
+        conn_id,
+        account,
+        presence,
+        rtc_in: rtc_tx,
+        rtc_offered: None,
+        budget: Budget::new(),
+    };
     let started = Instant::now();
     let writer_stats = stats.clone();
     let writer_hub = hub.clone();
@@ -435,6 +541,9 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
         loop {
             tokio::select! {
                 o = out_rx.recv() => {
+                    if let Some(o) = &o {
+                        writer_stats.queued.fetch_sub(o.bytes(), Ordering::Relaxed);
+                    }
                     let msg = match o {
                         Some(Out::Text(t)) => Message::Text(Utf8Bytes::from(t)),
                         Some(Out::Binary(b)) => match &writer_hub.rtc {
@@ -454,8 +563,7 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
                             Message::Text(json(&stalled).into())
                         }
                         Some(Out::Close(c)) => {
-                            let frame = CloseFrame { code: c.code, reason: Utf8Bytes::from_static(c.reason) };
-                            let _ = sink.send(Message::Close(Some(frame))).await;
+                            let _ = sink.send(close_message(c)).await;
                             break;
                         }
                         None => {
@@ -488,6 +596,11 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
     // the writer sent a close frame, or the socket failed under it: nothing more goes out
     let mut writer_done = false;
     while closing.is_none() {
+        if stats.queued.load(Ordering::Relaxed) > MAX_QUEUED {
+            // no close frame: it would wait behind what the client does not read
+            info!(conn = conn_id, %ip, "client stopped reading: disconnecting");
+            break;
+        }
         let msg = tokio::select! {
             m = stream.next() => match m {
                 Some(Ok(m)) => m,
@@ -500,6 +613,14 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
                 None => break,
             },
             Some(b) = rtc_rx.recv() => Message::Binary(b.into()),
+            Some(reason) = evicted.recv() => {
+                if let Some(reason) = reason {
+                    s.send(&ServerMsg::Kicked { reason });
+                }
+                s.leave_room();
+                closing = Some(close::BANNED);
+                break;
+            }
             _ = &mut writer => {
                 writer_done = true;
                 break;
@@ -562,6 +683,7 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
             }
         }
     }
+    hub.forget_socket(conn_id);
     if let Some(rtc) = &hub.rtc {
         rtc.close(conn_id);
     }
@@ -650,6 +772,36 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn evicted_socket_is_told_why_and_closed() {
+        let (hub, url) = start().await;
+        let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        hub.evict(crate::hub::Evict::Ip("127.0.0.1".parse().unwrap()), Some("gone"));
+        let told = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(Ok(ClientMsg::Text(t))) = ws.next().await {
+                    return t.to_string();
+                }
+            }
+        });
+        assert_eq!(told.await.unwrap(), json(&ServerMsg::Kicked { reason: "gone".into() }));
+        assert_eq!(read_close(&mut ws).await, Some((close::BANNED.code, close::BANNED.reason.to_string())));
+    }
+
+    #[test]
+    fn message_budget_allows_a_burst_then_refills() {
+        let mut b = Budget::new();
+        let now = b.at;
+        for _ in 0..5 {
+            assert!(b.spend(8.0, now));
+        }
+        assert!(!b.spend(8.0, now));
+        // cheap messages still pass, and time brings the tokens back
+        assert!(b.spend(0.0, now));
+        assert!(b.spend(8.0, now + Duration::from_secs(1)));
+    }
+
+    #[tokio::test]
     async fn liveness_pong_goes_out_on_the_websocket() {
         // a pong must never travel the unreliable WebRTC channel: the client reads it on the socket it pinged on
         let (hub, _) = start().await;
@@ -667,6 +819,7 @@ pub(crate) mod tests {
             presence: None,
             rtc_in: rtc_tx,
             rtc_offered: None,
+            budget: Budget::new(),
         };
         s.binary(&ClientFrame::Ping { client_time: 1.5 }.encode());
         match out_rx.try_recv() {
@@ -684,7 +837,7 @@ pub(crate) mod tests {
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
         let (rtc_tx, _rtc_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let (room_tx, _room_rx) = mpsc::unbounded_channel::<RoomCmd>();
-        let room = RoomHandle { tx: room_tx, summary: Arc::new(Mutex::new(RoomSummary::default())) };
+        let room = RoomHandle { tx: room_tx, summary: Arc::new(Mutex::new(RoomSummary::default())), owner: "127.0.0.1".parse().unwrap() };
         let mut s = Session {
             hub,
             info: None,
@@ -697,6 +850,7 @@ pub(crate) mod tests {
             presence: None,
             rtc_in: rtc_tx,
             rtc_offered: None,
+            budget: Budget::new(),
         };
         s.binary(&ClientFrame::Ping { client_time: 2.5 }.encode());
         match out_rx.try_recv() {

@@ -1,8 +1,9 @@
 //! Link previews: a link to `/` or `/CODE` answers with the page's title and
 //! description filled in for that room, so chat and social cards show what
-//! the link opens. Only live public rooms without a password get a room card;
-//! everything else is the generic page. Every shell also gets an absolute
-//! `og:url` and `og:image`, which link scrapers require.
+//! the link opens. Only live public rooms without a password get a room card,
+//! and pages like `/terms` get their own; everything else is the generic page.
+//! Every shell also gets an absolute `og:url`, canonical link and `og:image`,
+//! which link scrapers require. Also the files search engines ask for.
 
 use crate::hub::{Hub, ROOM_CODE_CHARS};
 use crate::room::RoomSummary;
@@ -27,18 +28,22 @@ struct Card {
     description: String,
 }
 
-/// Serves the app shell with absolute preview links and, for a `/CODE` or
-/// `/?room=CODE` link to a live public room without a password, that room's
-/// title and description. Other requests go to the static files unchanged.
+/// Serves the app shell with absolute preview links and, for a page of its
+/// own or a `/CODE` or `/?room=CODE` link to a live public room without a
+/// password, that page's or room's title and description. Other requests go
+/// to the static files unchanged.
 pub async fn preview(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> Response {
-    let named = match *req.method() {
+    let shell = match *req.method() {
         Method::GET | Method::HEAD => shell_request(req.uri()),
         _ => None,
     };
-    let Some(named) = named else { return next.run(req).await };
-    let card = named.and_then(|code| find_room(&hub, &code)).and_then(|room| card_for(&room));
-    let proxied = req.extensions().get::<ConnectInfo<SocketAddr>>().is_some_and(|peer| admin::via_trusted_proxy(&hub, peer.0));
-    let origin = origin(&hub.cfg.public_url, req.headers(), proxied);
+    let card = match shell {
+        Some(Shell::Page(card)) => Some(card),
+        Some(Shell::Room(code)) => code.and_then(|code| find_room(&hub, &code)).and_then(|room| card_for(&room)),
+        None => return next.run(req).await,
+    };
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|peer| peer.0);
+    let origin = site_origin(&hub, peer, req.headers());
     let page = format!("{origin}{}", req.uri().path());
     let html = match tokio::fs::read_to_string(hub.cfg.static_dir.join("index.html")).await {
         Ok(template) => render(&template, card.as_ref(), &origin, &page),
@@ -48,6 +53,28 @@ pub async fn preview(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> R
         Some(html) => ([(header::CACHE_CONTROL, "no-cache")], Html(html)).into_response(),
         None => no_cache(next.run(req).await),
     }
+}
+
+fn site_origin(hub: &Hub, peer: Option<SocketAddr>, headers: &HeaderMap) -> String {
+    origin(&hub.cfg.public_url, headers, peer.is_some_and(|p| admin::via_trusted_proxy(hub, p)))
+}
+
+/// The pages search engines should list.
+const SITEMAP_PATHS: [&str; 4] = ["/", "/about", "/terms", "/privacy"];
+
+/// Crawlers may read the pages; the admin interface, the API and the game socket are none.
+pub async fn robots(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> String {
+    let origin = site_origin(&hub, Some(peer), &headers);
+    format!("User-agent: *\nDisallow: /admin\nDisallow: /api\nDisallow: /ws\n\nSitemap: {origin}/sitemap.xml\n")
+}
+
+pub async fn sitemap(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> Response {
+    let origin = escape(&site_origin(&hub, Some(peer), &headers));
+    let urls: String = SITEMAP_PATHS.iter().map(|path| format!("  <url><loc>{origin}{path}</loc></url>\n")).collect();
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n{urls}</urlset>\n"
+    );
+    ([(header::CONTENT_TYPE, "application/xml")], xml).into_response()
 }
 
 /// The site's origin for absolute links: `NEOBOX_PUBLIC_URL` when set, else the
@@ -69,27 +96,41 @@ fn origin(public_url: &str, headers: &HeaderMap, trust_proxy: bool) -> String {
     format!("{scheme}://{host}")
 }
 
-/// Whether `uri` asks for the app shell (`/`, `/CODE`, with any query) and, if
-/// so, the room code it names. Like the client, `?room=` wins over the path.
-/// `None` for every other path.
-fn shell_request(uri: &Uri) -> Option<Option<String>> {
+/// What a request for the app shell asks to see.
+#[derive(Debug, PartialEq)]
+enum Shell {
+    /// The game, maybe at a room's link (`/CODE` or `?room=`).
+    Room(Option<String>),
+    /// A screen of its own, with its preview.
+    Page(Card),
+}
+
+/// What `uri` asks the app shell for (`/`, `/CODE` or one of [`SHELL_PAGES`],
+/// with any query). Like the client, `?room=` wins over a room code in the
+/// path. `None` for every other path.
+fn shell_request(uri: &Uri) -> Option<Shell> {
     let path = uri.path().trim_matches('/').to_ascii_uppercase();
-    if SHELL_PAGES.contains(&path.as_str()) {
-        return Some(None);
+    if let Some((_, title, description)) = SHELL_PAGES.iter().find(|(page, _, _)| *page == path) {
+        return Some(Shell::Page(Card { title: (*title).into(), description: (*description).into() }));
     }
     if !path.is_empty() && !is_code(&path) {
         return None;
     }
     let query = uri.query().unwrap_or("").split('&').find_map(|kv| kv.strip_prefix("room="));
     let named = query.map(str::to_ascii_uppercase).or_else(|| (!path.is_empty()).then_some(path));
-    Some(named.filter(|code| is_code(code)))
+    Some(Shell::Room(named.filter(|code| is_code(code))))
 }
 
 /// Top-level 6-letter routes that happen to use only `ROOM_CODE_CHARS` and must not be treated as room invites.
 const RESERVED_CODES: &[&str] = &["STATUS"];
 
-/// Top-level routes the game shell serves as screens of its own (upper case): `/doctor`.
-const SHELL_PAGES: &[&str] = &["DOCTOR"];
+/// Top-level routes the game shell serves as screens of its own: path (upper case), title, description.
+const SHELL_PAGES: &[(&str, &str, &str)] = &[
+    ("ABOUT", "About · neobox", "neobox is an independent, open-source fan project inspired by Hitbox.io, not affiliated with its developer."),
+    ("TERMS", "Terms · neobox", "The rules for playing on neobox: accounts, chat, maps, clips and moderation."),
+    ("PRIVACY", "Privacy · neobox", "What neobox stores about you, why, for how long, and your rights."),
+    ("DOCTOR", "Doctor · neobox", "Check whether your browser and connection can run neobox."),
+];
 
 pub(crate) fn is_code(s: &str) -> bool {
     s.len() == 6 && !RESERVED_CODES.contains(&s) && s.bytes().all(|b| ROOM_CODE_CHARS.contains(&b))
@@ -114,13 +155,15 @@ fn card_for(room: &RoomSummary) -> Option<Card> {
     Some(Card { title: format!("{name} · neobox"), description })
 }
 
-/// `template` with an absolute `og:image` (`origin`), an `og:url` (`page`)
-/// and, given a `card`, the text between its preview markers replaced by it.
-/// Everything inserted is escaped. `None` if the markers are missing.
+/// `template` with an absolute `og:image` (`origin`), an `og:url` and canonical
+/// link (`page`) and, given a `card`, the text between its preview markers
+/// replaced by it. Everything inserted is escaped. `None` if the markers are
+/// missing.
 fn render(template: &str, card: Option<&Card>, origin: &str, page: &str) -> Option<String> {
     let start = template.find(START)? + START.len();
     let end = start + template[start..].find(END)?;
-    let url = format!("\n    <meta property=\"og:url\" content=\"{}\" />", escape(page));
+    let page = escape(page);
+    let url = format!("\n    <meta property=\"og:url\" content=\"{page}\" />\n    <link rel=\"canonical\" href=\"{page}\" />");
     let block = match card {
         Some(card) => {
             let title = escape(&card.title);
@@ -170,16 +213,17 @@ mod tests {
 
     #[test]
     fn shell_requests_name_rooms() {
-        assert_eq!(shell_request(&uri("/")), Some(None));
-        assert_eq!(shell_request(&uri("/abcdef")), Some(Some("ABCDEF".into())));
-        assert_eq!(shell_request(&uri("/?room=ab2cd3")), Some(Some("AB2CD3".into())));
-        assert_eq!(shell_request(&uri("/abcdef?room=zzzzz")), Some(None));
-        assert_eq!(shell_request(&uri("/?room=")), Some(None));
+        let room = |code: &str| Some(Shell::Room(Some(code.into())));
+        assert_eq!(shell_request(&uri("/")), Some(Shell::Room(None)));
+        assert_eq!(shell_request(&uri("/abcdef")), room("ABCDEF"));
+        assert_eq!(shell_request(&uri("/?room=ab2cd3")), room("AB2CD3"));
+        assert_eq!(shell_request(&uri("/abcdef?room=zzzzz")), Some(Shell::Room(None)));
+        assert_eq!(shell_request(&uri("/?room=")), Some(Shell::Room(None)));
         assert_eq!(shell_request(&uri("/ws")), None);
         assert_eq!(shell_request(&uri("/api/maps")), None);
         assert_eq!(shell_request(&uri("/status")), None);
-        assert_eq!(shell_request(&uri("/doctor")), Some(None));
-        assert_eq!(shell_request(&uri("/Doctor/")), Some(None));
+        assert!(matches!(shell_request(&uri("/Doctor/")), Some(Shell::Page(c)) if c.title == "Doctor · neobox"));
+        assert!(matches!(shell_request(&uri("/terms?room=abcdef")), Some(Shell::Page(c)) if c.title == "Terms · neobox"));
         assert_eq!(shell_request(&uri("/og.png")), None);
         assert_eq!(shell_request(&uri("/ABCDEFG")), None);
         assert_eq!(shell_request(&uri("/ABC0EF")), None);
@@ -213,6 +257,7 @@ mod tests {
         assert!(out.contains("content=\"d &quot;q&quot;\""));
         assert!(!out.contains("<title>x</title>"));
         assert!(out.contains("<meta property=\"og:url\" content=\"https://n.example/ABCDEF\" />"));
+        assert!(out.contains("<link rel=\"canonical\" href=\"https://n.example/ABCDEF\" />"));
         assert!(out.ends_with("<!-- share:end --><meta property=\"og:image\" content=\"https://n.example/og.png\"></head>"));
         assert_eq!(render("<head></head>", Some(&card), "o", "p"), None);
     }

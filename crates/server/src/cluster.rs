@@ -5,7 +5,7 @@
 
 use crate::backend::{Backend, MapCommandBody, RecordBody, StatsBody, XpBody};
 use crate::geo::distance_km;
-use crate::hub::Hub;
+use crate::hub::{Evict, Hub};
 use crate::room::{gather_evidence, AdminCmd, Evidence, RoomCmd, RoomSummary, Voter};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
@@ -59,6 +59,12 @@ struct AdminBody {
 #[derive(Deserialize)]
 struct ViewerQuery {
     viewer: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct EvictBody {
+    who: Evict,
+    reason: Option<String>,
 }
 
 /// Where a new room runs: this server or a live node.
@@ -138,6 +144,7 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/internal/maps/{id}", get(room_map))
         .route("/internal/maps/{id}/play", post(record_play))
         .route("/internal/admin", post(admin))
+        .route("/internal/evict", post(eviction))
         .route("/internal/evidence", post(evidence))
         .route("/internal/ip-ban", get(ip_ban))
 }
@@ -251,6 +258,34 @@ async fn admin(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<Ad
             done()
         }
         None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn eviction(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<EvictBody>) -> Response {
+    if !authorized(&hub, &headers) {
+        return denied();
+    }
+    hub.evict(b.who, b.reason.as_deref());
+    done()
+}
+
+/// Evicts `who` here and on every live game node: a suspended, deleted or banned player must not play on. The nodes
+/// are told in the background, so a hung one does not hold up the caller.
+pub fn evict(hub: &Hub, who: Evict, reason: Option<&str>) {
+    hub.evict(who, reason);
+    let body = serde_json::to_vec(&EvictBody { who, reason: reason.map(str::to_string) }).unwrap_or_default();
+    for node in live_nodes(hub) {
+        let request = node_http()
+            .post(format!("{}/internal/evict", node.url))
+            .bearer_auth(&hub.cfg.cluster_secret)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body.clone());
+        tokio::spawn(async move {
+            match request.send().await.and_then(reqwest::Response::error_for_status) {
+                Ok(_) => {}
+                Err(e) => warn!(node = %node.url, "could not evict on the game node: {e}"),
+            }
+        });
     }
 }
 

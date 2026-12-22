@@ -20,10 +20,11 @@ export interface CloseNotice {
 /** Map the close reason the server sends (see `hub::close`) to a notice. */
 export function closeNotice(reason: string, wasClean: boolean): CloseNotice {
   switch (reason) {
-    // the kick, ban or idle message already told the player why
+    // the kick, ban, idle or connection-limit message already told the player why
     case "kicked":
     case "banned":
     case "idle":
+    case "too_many":
       return { label: "", text: "", reconnect: false };
     case "replaced":
       return { label: "Opened in another window", text: "This game opened in another window.", reconnect: false };

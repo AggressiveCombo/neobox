@@ -22,6 +22,8 @@ Environment=RUST_LOG=info
 Restart=always
 RestartSec=2
 LimitNOFILE=65536
+# if memory runs away, the kernel ends this service (which restarts), not Caddy or ssh on the 2 GB host
+MemoryMax=1500M
 # hardening
 NoNewPrivileges=true
 ProtectSystem=strict

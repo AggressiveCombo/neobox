@@ -421,6 +421,7 @@ async fn delete_account(
     let id = acc.id;
     let ip = client_ip(&hub, &headers, peer);
     password_check(&hub, ip, &acc.name, move |s| s.delete_account(id, &b.password)).await?;
+    cluster::evict(&hub, crate::hub::Evict::Account(id), None);
     Ok(signed_out(&hub, &headers))
 }
 

@@ -30,16 +30,17 @@ mod ticket;
 mod youtube;
 
 use axum::extract::{ConnectInfo, Request, State, WebSocketUpgrade};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::{Json, Router};
-use hub::{Config, Hub};
+use hub::{close, Config, Hub};
 use neobox_store::Store;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
@@ -63,6 +64,22 @@ async fn no_store_entry(req: Request, next: middleware::Next) -> Response {
     let html = res.headers().get(header::CONTENT_TYPE).is_some_and(|ct| ct.as_bytes().starts_with(b"text/html"));
     if sw || html {
         res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    res
+}
+
+/// Cache headers of the static files. A content-hashed name never changes its bytes, so the browser keeps the bundles,
+/// and the engine asked for by its own hash, for a year. `Vary` tells caches that the precompressed copies differ.
+async fn static_headers(State(hub): State<Arc<Hub>>, req: Request, next: middleware::Next) -> Response {
+    let uri = req.uri();
+    let asked = uri.query().and_then(|q| q.strip_prefix("v="));
+    let hashed = uri.path().starts_with("/chunk-")
+        || (uri.path() == "/neobox.wasm" && asked.is_some() && asked == hub.cfg.wasm_version.as_deref());
+    let cacheable = matches!(*req.method(), Method::GET | Method::HEAD);
+    let mut res = next.run(req).await;
+    res.headers_mut().insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+    if hashed && cacheable && (res.status().is_success() || res.status() == StatusCode::NOT_MODIFIED) {
+        res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
     }
     res
 }
@@ -100,13 +117,17 @@ async fn api_not_found() -> Response {
 
 async fn ws(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
     let ip = admin::client_ip(&hub, &headers, peer);
+    // nothing is read from a refused socket but its close frame
+    let refuse = |upgrade: WebSocketUpgrade, why: String, close| {
+        upgrade.max_message_size(1024).on_upgrade(move |socket| conn::refuse(socket, why, close))
+    };
     match api::ip_ban_message(&hub, ip).await {
         Ok(None) => {}
-        Ok(Some(msg)) => return (StatusCode::FORBIDDEN, msg).into_response(),
+        Ok(Some(ban)) => return refuse(upgrade, ban, close::BANNED),
         Err(f) => return f.into_response(),
     }
     let Some(slot) = conn::take_ip_slot(&hub, ip) else {
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
+        return refuse(upgrade, "Too many connections from your network. Close some and try again.".into(), close::TOO_MANY);
     };
     let account = api::socket_account(&hub, &headers).await;
     upgrade.max_message_size(room::MAX_MAP_CODE + 8192).on_upgrade(move |socket| conn::serve(hub, socket, ip, slot, account))
@@ -160,7 +181,9 @@ async fn main() {
     // (the last segment has an extension) is a real 404: serving HTML in its place breaks the module load.
     let index = static_dir.join("index.html");
     let spa = Router::new().fallback(move |uri: Uri| spa_fallback(uri, index.clone()));
-    let files = ServeDir::new(&static_dir).fallback(spa);
+    // the build writes `.br` and `.gz` copies, so large files are not compressed again for every request
+    let files = ServeDir::new(&static_dir).precompressed_br().precompressed_gzip().fallback(spa);
+    let files = Router::new().fallback_service(files).layer(middleware::from_fn_with_state(hub.clone(), static_headers));
     // A regional node serves the game, `/healthz` and `/internal`; everything else goes to the main server.
     let routes = if hub.cfg.main_url.is_some() {
         Router::new()
@@ -173,6 +196,8 @@ async fn main() {
             .route("/ws", get(ws))
             .route("/api/maps", get(map_list))
             .route("/healthz", get(|| async { "ok" }))
+            .route("/robots.txt", get(share::robots))
+            .route("/sitemap.xml", get(share::sitemap))
             .merge(admin::router())
             .merge(status::router())
             .merge(api::router())
@@ -185,10 +210,14 @@ async fn main() {
     let shutdown_hub = hub.clone();
     let app = routes
         .layer(SetResponseHeaderLayer::if_not_present(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
-        .layer(SetResponseHeaderLayer::if_not_present(header::REFERRER_POLICY, HeaderValue::from_static("same-origin")))
+        // YouTube's player refuses to play without the origin as its referrer
+        .layer(SetResponseHeaderLayer::if_not_present(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin")))
         .layer(SetResponseHeaderLayer::if_not_present(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP)))
         .layer(middleware::from_fn(no_store_entry))
-        .layer(CompressionLayer::new())
+        // audio and fonts are compressed formats already
+        .layer(CompressionLayer::new().compress_when(
+            DefaultPredicate::new().and(NotForContentType::const_new("audio/")).and(NotForContentType::const_new("font/")),
+        ))
         .layer(middleware::from_fn_with_state(hub.clone(), origin::guard))
         .with_state(hub);
 
@@ -196,7 +225,7 @@ async fn main() {
     info!(%bind, static_dir = %static_dir.display(), "neobox server listening");
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
+            stop_signal().await;
             info!("shutting down");
             // open sockets send their close frame first; the listener stops after a moment
             shutdown_hub.shutdown.send_replace(true);
@@ -204,6 +233,21 @@ async fn main() {
         })
         .await
         .expect("server error");
+}
+
+/// Resolves on Ctrl-C, and on Unix on SIGTERM too: systemd stops the service with it on every deploy.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut terminate = signal(SignalKind::terminate()).expect("a SIGTERM handler can be installed");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = terminate.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// The WebRTC transport, unless disabled or the UDP port is unavailable
@@ -251,8 +295,10 @@ fn spawn_housekeeping(hub: Arc<Hub>) {
             hub.uploads.prune();
             hub.reports.prune();
             hub.feedback.prune();
+            hub.plays.prune();
             api::prune_limiters();
             clips::prune_limiters();
+            youtube::prune();
             // a monthly database update replaces the file; pick it up within a minute
             hub.geo.refresh();
             let Some(store) = hub.store().cloned() else { continue };

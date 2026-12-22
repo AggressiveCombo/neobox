@@ -883,7 +883,9 @@ async fn account_suspend(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(i
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: SuspendBody = parse_body(&body)?;
+    let notice = format!("Your account was suspended: {}", b.reason);
     db(&hub, move |s| s.suspend(id, b.days, &b.reason)).await?;
+    cluster::evict(&hub, crate::hub::Evict::Account(id), Some(&notice));
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -934,6 +936,7 @@ async fn account_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     db(&hub, move |s| s.admin_delete_account(id)).await?;
+    cluster::evict(&hub, crate::hub::Evict::Account(id), Some("Your account was deleted"));
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -950,7 +953,11 @@ async fn ip_ban(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes) ->
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: IpBanBody = parse_body(&body)?;
+    let (ip, notice) = (b.ip.trim().parse(), format!("This IP address is banned: {}", b.reason));
     db(&hub, move |s| s.ban_ip(&b.ip, b.days, &b.reason)).await?;
+    if let Ok(ip) = ip {
+        cluster::evict(&hub, crate::hub::Evict::Ip(ip), Some(&notice));
+    }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
