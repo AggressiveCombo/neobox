@@ -112,6 +112,8 @@ export interface Prefs {
   readableFont: boolean;
   /** Text captions for game sounds (jumps, impacts, spawns, deaths) shown on screen, for players who cannot hear them. */
   captions: boolean;
+  /** A corner map of the whole stage while your player is outside the arena. Off by default. */
+  stageMap: boolean;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -138,6 +140,7 @@ export const DEFAULT_PREFS: Prefs = {
   textScale: 1,
   readableFont: false,
   captions: false,
+  stageMap: false,
 };
 
 type PrefsListener = (next: Prefs, prev: Prefs) => void;
@@ -195,6 +198,7 @@ export function sanitizePrefs(raw: unknown): Prefs {
     textScale: clamp(o.textScale, 1, 1.5, DEFAULT_PREFS.textScale),
     readableFont: typeof o.readableFont === "boolean" ? o.readableFont : DEFAULT_PREFS.readableFont,
     captions: typeof o.captions === "boolean" ? o.captions : DEFAULT_PREFS.captions,
+    stageMap: typeof o.stageMap === "boolean" ? o.stageMap : DEFAULT_PREFS.stageMap,
   };
 }
 

@@ -5,7 +5,7 @@
 
 import type { PlayerRec, Scene } from "../frame";
 import { FLAG_BAT, FLAG_FROZEN, FLAG_GHOST, FLAG_LOCAL } from "../frame";
-import { backdropBounds, claimedSpawn, type Bounds, type Camera } from "../camera";
+import { backdropBounds, claimedSpawn, stageMap, type Bounds, type Camera, type StageMap } from "../camera";
 import { TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR } from "../protocol";
 import { prefs, type Palette } from "../prefs";
 import { BIT } from "../input";
@@ -22,6 +22,11 @@ const PLAYER_MAX_VERTICES = 126;
 
 /** Clip transform (sx, sy, ox, oy): clip = (x*sx + ox, y*sy + oy). */
 export type Xf = [number, number, number, number];
+
+/** The stage map's rect in a target of `width` x `height` (pixels), from the top left. */
+export function mapRect(map: StageMap, width: number, height: number): [number, number, number, number] {
+  return [Math.round(map.x * width), Math.round(map.y * height), Math.round(map.w * width), Math.round(map.h * height)];
+}
 
 /** Vertex range of one draw call. */
 export interface Span {
@@ -188,6 +193,11 @@ export class Geometry {
   readonly background: Span = { first: 0, count: 0 };
   readonly world: Span = { first: 0, count: 0 };
   readonly players: Span = { first: 0, count: 0 };
+  /** The stage map's backdrop; it shows the world and player spans again under its own camera. */
+  readonly mapBackground: Span = { first: 0, count: 0 };
+  /** The stage map of the current frame, or none. */
+  map: StageMap | null = null;
+
   /** Word view of the vertex store; the first `wordCount` words are the current frame. Valid until the next build(). */
   get words(): Uint32Array {
     return this.u32;
@@ -214,6 +224,11 @@ export class Geometry {
     this.copyWorld(scene);
     this.shiftParallax(scene, cam);
     this.putPlayers(scene);
+    this.map = stageMap(scene, cam);
+    if (this.map) {
+      const m = this.map.cam;
+      this.putBackground(this.mapBackground, scene, m, 0, { x0: m.cx - m.w / 2, y0: m.cy - m.h / 2, x1: m.cx + m.w / 2, y1: m.cy + m.h / 2 });
+    }
   }
 
   /**

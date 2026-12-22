@@ -131,7 +131,7 @@ order: the world vertices of a scenery body with a parallax factor (body key
 
 Projectiles: 4 words each, `x f32, y f32, owner i32, team u32`: the
 interpolated centre, the owner's player id (-1 none, 999 a turret) and the
-team (0 none).
+team (0 none). The corner stage map marks them.
 
 Players: 14 words each:
 `id u32, x f32, y f32, angle f32, team u32, stamina f32, flags u32,
@@ -206,6 +206,12 @@ Whom the camera follows (`camera.ts`; the HUD's spectate bar shows the name):
 * Your own body takes the view back as soon as it is there. A ghost is a body.
 * Replays, clips and local games follow the player they chose (the replay
   viewer's "Free view" frames everyone).
+
+While your own player is out of the view, the overlay draws it as a bubble at
+the nearest edge. With "Stage map when you are outside" on (off by default), a
+map of the whole arena shows in the bottom corner on the other side while you
+are outside the arena: the stage, every player and the projectiles that can hit
+you. The renderers draw the stage into the corner with a second camera.
 
 `present(names, hz, false)` (menu clips) draws names and damage bars only: no
 objective bar, feed, banners or intro. The objective bar sits in the view's top row

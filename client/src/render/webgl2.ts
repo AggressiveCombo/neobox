@@ -6,7 +6,7 @@ import { worldXf } from "../camera";
 import type { Scene } from "../frame";
 import type { Renderer } from "./index";
 import { prefs } from "../prefs";
-import { Geometry, VOID_RGB, VERTEX_BYTES, scaledSize, type Span, type Xf } from "./geometry";
+import { Geometry, VOID_RGB, VERTEX_BYTES, mapRect, scaledSize, type Span, type Xf } from "./geometry";
 
 const POS_LOCATION = 0;
 const COLOUR_LOCATION = 1;
@@ -100,6 +100,20 @@ class WebGl2Renderer implements Renderer {
     this.drawSpan(geo.background, xf);
     this.drawSpan(geo.world, xf);
     this.drawSpan(geo.players, xf);
+    if (geo.map) {
+      const { width, height } = this.canvas;
+      const [x, y, w, h] = mapRect(geo.map, width, height);
+      const mxf = worldXf(geo.map.cam);
+      // GL's window coordinates start at the bottom left
+      gl.viewport(x, height - y - h, w, h);
+      gl.scissor(x, height - y - h, w, h);
+      gl.enable(gl.SCISSOR_TEST);
+      this.drawSpan(geo.mapBackground, mxf);
+      this.drawSpan(geo.world, mxf);
+      this.drawSpan(geo.players, mxf);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.viewport(0, 0, width, height);
+    }
   }
 
   resize(widthPx: number, heightPx: number): void {

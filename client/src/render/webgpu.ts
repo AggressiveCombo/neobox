@@ -7,12 +7,13 @@ import { worldXf } from "../camera";
 import type { Scene } from "../frame";
 import type { Renderer } from "./index";
 import { prefs } from "../prefs";
-import { Geometry, VOID_RGB, VERTEX_BYTES, scaledSize, type Span } from "./geometry";
+import { Geometry, VOID_RGB, VERTEX_BYTES, mapRect, scaledSize, type Span } from "./geometry";
 
 const SLOT_BYTES = 256;
 const SLOT_FLOATS = SLOT_BYTES / 4;
-/** Slots: background, world, players. */
-const SLOTS = 3;
+/** Slots: background, world, players, stage map. */
+const SLOTS = 4;
+const MAP_SLOT = 3;
 const UNIFORM_BYTES = SLOTS * SLOT_BYTES;
 const UNIFORM_VEC4_BYTES = 16;
 const INITIAL_VERTEX_BYTES = 4096;
@@ -124,6 +125,8 @@ interface GpuRenderPass {
   setPipeline(pipeline: object): void;
   setVertexBuffer(slot: number, buffer: GpuBuffer): void;
   setBindGroup(index: number, group: object, dynamicOffsets: readonly number[]): void;
+  setViewport(x: number, y: number, width: number, height: number, minDepth: number, maxDepth: number): void;
+  setScissorRect(x: number, y: number, width: number, height: number): void;
   draw(vertexCount: number, instanceCount: number, firstVertex: number, firstInstance: number): void;
   end(): void;
 }
@@ -237,7 +240,7 @@ class WebGpuRenderer implements Renderer {
   readonly kind: "webgpu" = "webgpu";
   private readonly geo = new Geometry();
   private readonly xfData = new Float32Array(UNIFORM_BYTES / 4);
-  private readonly slotOffsets: number[][] = [0, 1, 2].map((slot) => [slot * SLOT_BYTES]);
+  private readonly slotOffsets: number[][] = [0, 1, 2, MAP_SLOT].map((slot) => [slot * SLOT_BYTES]);
   private vbo: GpuBuffer;
   private vboBytes = INITIAL_VERTEX_BYTES;
   private msaa: GpuTexture | null = null;
@@ -274,6 +277,7 @@ class WebGpuRenderer implements Renderer {
     this.xfData.set(xf, 0);
     this.xfData.set(xf, SLOT_FLOATS);
     this.xfData.set(xf, 2 * SLOT_FLOATS);
+    if (geo.map) this.xfData.set(worldXf(geo.map.cam), MAP_SLOT * SLOT_FLOATS);
     device.queue.writeBuffer(this.ubo, 0, this.xfData);
 
     const frame = this.ctx.getCurrentTexture().createView();
@@ -288,6 +292,14 @@ class WebGpuRenderer implements Renderer {
     this.drawSpan(pass, geo.background, 0);
     this.drawSpan(pass, geo.world, 1);
     this.drawSpan(pass, geo.players, 2);
+    if (geo.map) {
+      const [x, y, w, h] = mapRect(geo.map, this.canvas.width, this.canvas.height);
+      pass.setViewport(x, y, w, h, 0, 1);
+      pass.setScissorRect(x, y, w, h);
+      this.drawSpan(pass, geo.mapBackground, MAP_SLOT);
+      this.drawSpan(pass, geo.world, MAP_SLOT);
+      this.drawSpan(pass, geo.players, MAP_SLOT);
+    }
     pass.end();
     device.queue.submit([encoder.finish()]);
   }

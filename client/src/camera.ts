@@ -1,6 +1,7 @@
 // Camera rules from docs/CLIENT-API.md "Camera".
 
 import type { PlayerRec, ScoreRow, Scene } from "./frame";
+import { prefs } from "./prefs";
 import { TEAM_SPECTATOR } from "./protocol";
 
 /** PlayerRec.flags bit 2: a ghost body, not a live sprite (frame.rs). */
@@ -339,4 +340,49 @@ export function cycleSpectate(scene: Scene, step: number): void {
 /** Player id the camera follows; -1 none. */
 export function watchedId(): number {
   return watchId;
+}
+
+/** Your own player in a game you play: not spectating, not a replay or clip, and alive or a ghost. */
+export function ownPlayer(scene: Scene): PlayerRec | undefined {
+  if (scene.replay || scene.localId < 0) return undefined;
+  return scene.players.find((p) => p.id === scene.localId);
+}
+
+/** Size of the corner stage map and its gap from the view's edges, as fractions of the view. */
+const STAGE_MAP_SIZE = 0.26;
+const STAGE_MAP_GAP = 0.015;
+/** Room the stage map keeps around the arena, as a fraction of its larger side. */
+const STAGE_MAP_MARGIN = 0.08;
+
+/** The corner stage map: its rect as fractions of the view and the camera it is drawn with. */
+export interface StageMap {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cam: Camera;
+}
+
+/**
+ * The stage map of this frame, while its setting is on and your own player is outside the arena: the whole arena and
+ * you, in the view's shape, in the bottom corner away from your side.
+ */
+export function stageMap(scene: Scene, view: Camera): StageMap | null {
+  if (!prefs.value.stageMap) return null;
+  const p = ownPlayer(scene);
+  if (!p || (p.x >= 0 && p.x <= scene.arenaW && p.y >= 0 && p.y <= scene.arenaH)) return null;
+  const margin = STAGE_MAP_MARGIN * Math.max(scene.arenaW, scene.arenaH);
+  const x0 = Math.min(-margin, p.x - p.size);
+  const x1 = Math.max(scene.arenaW + margin, p.x + p.size);
+  const y0 = Math.min(-margin, p.y - p.size);
+  const y1 = Math.max(scene.arenaH + margin, p.y + p.size);
+  const aspect = view.w / view.h;
+  const w = Math.max(x1 - x0, (y1 - y0) * aspect);
+  return {
+    x: p.x < scene.arenaW / 2 ? 1 - STAGE_MAP_GAP - STAGE_MAP_SIZE : STAGE_MAP_GAP,
+    y: 1 - STAGE_MAP_GAP - STAGE_MAP_SIZE,
+    w: STAGE_MAP_SIZE,
+    h: STAGE_MAP_SIZE,
+    cam: { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w, h: w / aspect, away: [] },
+  };
 }

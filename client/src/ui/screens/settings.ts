@@ -78,7 +78,7 @@ const SECTION_PREFS: Record<SectionId, (keyof Prefs)[]> = {
   controls: ["keys"],
   touch: ["touchScale", "touchLeftHanded", "touchLayout"],
   sound: ["volume", "muted", "musicVolume", "musicMuted", "matchMusicMuted", "sfxVolume", "uiSounds", "jukeboxVolume"],
-  display: ["theme", "renderScale", "antialias", "showStats", "color"],
+  display: ["theme", "renderScale", "antialias", "stageMap", "showStats", "color"],
   access: ["motion", "textScale", "readableFont", "captions", "palette"],
   chat: ["filterProfanity"],
 };
@@ -176,6 +176,9 @@ export const settingsScreen: ScreenFactory = (ctx) => {
   );
   const scale = rangeField("Render scale", 50, 100, 5, (v) => prefs.set({ renderScale: v / 100 }));
   const antialias = switchField("Anti-aliasing", "Smooths edges. Takes effect after a reload.", (on) => prefs.set({ antialias: on }));
+  const stageMap = switchField("Stage map when you are outside", "A small map of the whole stage while you are off it.", (on) =>
+    prefs.set({ stageMap: on }),
+  );
   const stats = switchField("Show stats", "Ping, FPS and rollbacks. Same as F3.", (on) => {
     prefs.set({ showStats: on });
     store.set({ showStats: on });
@@ -547,6 +550,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     themeSeg.set(p.theme);
     scale.set(Math.round(p.renderScale * 100));
     antialias.set(p.antialias);
+    stageMap.set(p.stageMap);
     stats.set(store.state.showStats);
     for (const [name, radio] of paletteRadios) radio.checked = name === p.palette;
     motionSeg.set(p.motion);
@@ -667,6 +671,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
           scale.el,
           h("p", { class: "field-hint" }, "Lower renders fewer pixels."),
           antialias.el,
+          stageMap.el,
           stats.el,
           h("div", { class: "settings-group" }, h("span", { class: "field-label" }, "Your colour"), colorSwatch, chooseColor, autoColor),
           colorNote,

@@ -1,15 +1,15 @@
 // Canvas2D overlay above the renderer canvas: player names (each with its
-// stamina bar), intro countdown, round/match banners, the local player's
-// kill line, the kill feed and the objective bar. Drawn in CSS pixels; resize() takes
-// device pixels.
+// stamina bar), the out-of-view bubble and stage map markers, intro countdown,
+// round/match banners, the local player's kill line, the kill feed and the
+// objective bar. Drawn in CSS pixels; resize() takes device pixels.
 
 import type { Camera, ViewRect } from "../camera";
-import { findLocal, worldXf } from "../camera";
-import type { Scene } from "../frame";
-import { FLAG_AIR_JUMP, FLAG_FROZEN, FLAG_LOCAL, HIT_KIND_PLAYER } from "../frame";
+import { findLocal, ownPlayer, stageMap, worldXf } from "../camera";
+import type { PlayerRec, Scene } from "../frame";
+import { FLAG_AIR_JUMP, FLAG_FROZEN, FLAG_GHOST, FLAG_LOCAL, HIT_KIND_PLAYER } from "../frame";
 import { TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR, isTeamMode } from "../protocol";
 import { reducedMotion } from "../ui/a11y";
-import { AWAY_RING_BELOW_LUM, cssHex, playerRgb, relLuminance } from "./geometry";
+import { AWAY_RING_BELOW_LUM, cssHex, mapRect, playerRgb, relLuminance } from "./geometry";
 
 const NAME_FONT = "500 12px system-ui, sans-serif";
 const LOCAL_NAME_FONT = "700 13px system-ui, sans-serif";
@@ -109,6 +109,21 @@ function markerFill(flags: number): string {
   return (flags & FLAG_AIR_JUMP) !== 0 ? MARKER_READY_FILL : MARKER_SPENT_FILL;
 }
 const MARKER_OUTLINE = "#000222";
+/** Out-of-view bubble of your own player: radius, gap from the view edge, pointer length, square side and name opacity. */
+const BUBBLE_R = 22;
+const BUBBLE_EDGE = 8;
+const BUBBLE_POINTER = 9;
+const BUBBLE_SQUARE = 18;
+const BUBBLE_NAME_ALPHA = 0.6;
+/** A ghost's square in the bubble, as faint as its body in the arena. */
+const BUBBLE_GHOST_ALPHA = 0.35;
+/** Stage map: its frame, the arena outline and the radii of players, you and projectiles that can hit you. */
+const MAP_FRAME = "rgba(255, 255, 255, 0.45)";
+const MAP_ARENA = "rgba(255, 255, 255, 0.75)";
+const MAP_DOT = 3;
+const MAP_OWN_DOT = 4.5;
+const MAP_SHOT = 3.5;
+const MAP_SHOT_FILL = "#ff9f1c";
 /** A name label for this frame: anchor (box bottom-centre, CSS px) and its draw data. */
 interface NameLabel {
   player: Scene["players"][number];
@@ -223,10 +238,18 @@ export class Overlay {
     this.drawDamageBars(scene, cam, cssW, cssH);
     this.drawTurrets(scene, cam, cssW, cssH);
     if (chrome) this.drawIntro(scene, tickHz, cssW, cssH);
-    this.publishDraw(scene.tick, this.drawNames(scene, cam, names, cssW, cssH));
+    // your own player off screen is shown by the bubble instead of a nameplate clamped to the edge
+    const own = chrome ? ownPlayer(scene) : undefined;
+    const off =
+      own && (Math.abs(own.x - cam.cx) > (cam.w + own.size) / 2 || Math.abs(own.y - cam.cy) > (cam.h + own.size) / 2)
+        ? own
+        : undefined;
+    this.publishDraw(scene.tick, this.drawNames(scene, cam, names, cssW, cssH, off?.id ?? -1));
     if (chrome) this.drawHitFlashes(scene, cam, cssW, cssH);
     if (!chrome) return;
     this.publishAway(scene.tick, this.drawAway(scene, cam, names, cssW, cssH));
+    if (off) this.drawBubble(scene, cam, names, off, cssW, cssH);
+    this.drawStageMap(scene, cam, cssW, cssH);
     this.drawWinnerCard(scene, names, tickHz, cssW, cssH);
     this.drawBanner(scene, names, cssW, cssH);
     this.drawPersonal(scene, names, cssW);
@@ -322,7 +345,7 @@ export class Overlay {
     return s;
   }
 
-  private drawNames(scene: Scene, cam: Camera, names: ReadonlyMap<number, string>, cssW: number, cssH: number): DrawRect[] {
+  private drawNames(scene: Scene, cam: Camera, names: ReadonlyMap<number, string>, cssW: number, cssH: number, skip: number): DrawRect[] {
     const ctx = this.ctx;
     const [sx, sy, ox, oy] = worldXf(cam);
     const pxPerUnit = cssW / cam.w;
@@ -335,7 +358,7 @@ export class Overlay {
     const away = cam.away.length > 0 ? new Set(cam.away) : null;
     const labels: NameLabel[] = [];
     for (const p of scene.players) {
-      if (p.team === TEAM_SPECTATOR) continue;
+      if (p.team === TEAM_SPECTATOR || p.id === skip) continue;
       if (away !== null && away.has(p.id)) continue;
       const name = names.get(p.id);
       if (name === undefined) continue;
@@ -400,20 +423,134 @@ export class Overlay {
         const tipY = top - MARKER_GAP;
         const h = MARKER_HEIGHT * l.unit;
         const hw = MARKER_HALF_WIDTH * l.unit;
-        ctx.beginPath();
-        ctx.moveTo(l.x, tipY);
-        ctx.lineTo(l.x - hw, tipY - h);
-        ctx.lineTo(l.x + hw, tipY - h);
-        ctx.closePath();
-        ctx.fillStyle = markerFill(l.player.flags);
-        ctx.fill();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = MARKER_OUTLINE;
-        ctx.stroke();
+        this.drawMarker(l.x, tipY, h, hw, l.player.flags);
         drawn.push({ kind: "marker", id: l.player.id, z: 1, box: { left: l.x - hw, right: l.x + hw, top: tipY - h, bottom: tipY } });
       }
     }
     return drawn;
+  }
+
+  /** The jump emblem: a triangle `h` tall and 2 `hw` wide pointing down at (x, tipY), in the colour of the body state. */
+  private drawMarker(x: number, tipY: number, h: number, hw: number, flags: number): void {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.moveTo(x, tipY);
+    ctx.lineTo(x - hw, tipY - h);
+    ctx.lineTo(x + hw, tipY - h);
+    ctx.closePath();
+    ctx.fillStyle = markerFill(flags);
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = MARKER_OUTLINE;
+    ctx.stroke();
+  }
+
+  /**
+   * Your own player while it is out of the view, as a bubble at the edge nearest to it: your square with the jump emblem
+   * (it shows whether the air jump is left), a pointer towards you and your faint name with its stamina bar. It stays
+   * clear of the bars over the top of the view.
+   */
+  private drawBubble(scene: Scene, cam: Camera, names: ReadonlyMap<number, string>, p: PlayerRec, cssW: number, cssH: number): void {
+    const ctx = this.ctx;
+    const [sx, sy, ox, oy] = worldXf(cam);
+    const px = ((p.x * sx + ox) + 1) * cssW / 2;
+    const py = (1 - (p.y * sy + oy)) * cssH / 2;
+    let clear = 0;
+    for (const r of this.rects) {
+      if (r.top < this.view.y + this.view.h / 2) clear = Math.max(clear, r.bottom - this.view.y);
+    }
+    const margin = BUBBLE_EDGE + BUBBLE_R;
+    const x = Math.min(Math.max(px, margin), cssW - margin);
+    const y = Math.min(Math.max(py, clear + margin + NAME_BOX_H + NAME_BOX_GAP), cssH - margin);
+    const colour = this.colourCss(playerRgb(p.team, p.id));
+
+    const a = Math.atan2(py - y, px - x);
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(a) * (BUBBLE_R + BUBBLE_POINTER), y + Math.sin(a) * (BUBBLE_R + BUBBLE_POINTER));
+    ctx.arc(x, y, BUBBLE_R, a + 0.45, a - 0.45 + 2 * Math.PI);
+    ctx.closePath();
+    ctx.fillStyle = PANEL;
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = colour;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(x, y + 3);
+    ctx.rotate(p.angle);
+    ctx.globalAlpha = (p.flags & FLAG_GHOST) !== 0 ? BUBBLE_GHOST_ALPHA : 1;
+    ctx.fillStyle = colour;
+    ctx.fillRect(-BUBBLE_SQUARE / 2, -BUBBLE_SQUARE / 2, BUBBLE_SQUARE, BUBBLE_SQUARE);
+    ctx.restore();
+    this.drawMarker(x, y + 1 - BUBBLE_SQUARE / 2, BUBBLE_SQUARE * MARKER_HEIGHT, BUBBLE_SQUARE * MARKER_HALF_WIDTH, p.flags);
+
+    const name = names.get(p.id);
+    if (name === undefined) return;
+    const w = this.textSize(LOCAL_NAME_FONT, name).w + 2 * NAME_BOX_PAD;
+    const left = Math.min(Math.max(x - w / 2, 0), cssW - w);
+    const top = y - BUBBLE_R - NAME_BOX_GAP - NAME_BOX_H;
+    const s = this.labelSprite(LOCAL_NAME_FONT, name, window.devicePixelRatio || 1);
+    ctx.globalAlpha = BUBBLE_NAME_ALPHA;
+    ctx.fillStyle = NAME_BOX_FILL;
+    ctx.fillRect(left, top, w, NAME_BOX_H);
+    ctx.drawImage(s.canvas, left + w / 2 - s.ax, top + NAME_BOX_H / 2 - s.ay, s.w, s.h);
+    if (scene.maxStamina > 0) this.drawStamina(p.stamina / scene.maxStamina, left, w, top);
+    ctx.globalAlpha = 1;
+  }
+
+  /**
+   * The markers of the corner stage map (the renderer draws the stage itself): its frame, the arena's outline, every
+   * player, you ringed in white, and the projectiles that can hit you.
+   */
+  private drawStageMap(scene: Scene, cam: Camera, cssW: number, cssH: number): void {
+    const map = stageMap(scene, cam);
+    const own = ownPlayer(scene);
+    if (!map || !own) return;
+    const ctx = this.ctx;
+    const [left, top, w, h] = mapRect(map, cssW, cssH);
+    const scale = w / map.cam.w;
+    const toX = (x: number): number => left + w / 2 + (x - map.cam.cx) * scale;
+    const toY = (y: number): number => top + h / 2 + (y - map.cam.cy) * scale;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(left, top, w, h);
+    ctx.clip();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = MAP_ARENA;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(toX(0), toY(0), scene.arenaW * scale, scene.arenaH * scale);
+    ctx.setLineDash([]);
+    for (const p of scene.players) {
+      if (p.team === TEAM_SPECTATOR || p.id === own.id) continue;
+      ctx.beginPath();
+      ctx.arc(toX(p.x), toY(p.y), MAP_DOT, 0, 2 * Math.PI);
+      ctx.fillStyle = this.colourCss(playerRgb(p.team, p.id));
+      ctx.fill();
+    }
+    ctx.fillStyle = MAP_SHOT_FILL;
+    for (const s of scene.shots) {
+      // your own and your team's projectiles cannot hit you
+      if (s.owner === own.id || (s.team === own.team && own.team !== TEAM_FFA)) continue;
+      const x = toX(s.x);
+      const y = toY(s.y);
+      ctx.beginPath();
+      ctx.moveTo(x, y - MAP_SHOT);
+      ctx.lineTo(x + MAP_SHOT, y);
+      ctx.lineTo(x, y + MAP_SHOT);
+      ctx.lineTo(x - MAP_SHOT, y);
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(toX(own.x), toY(own.y), MAP_OWN_DOT, 0, 2 * Math.PI);
+    ctx.fillStyle = this.colourCss(playerRgb(own.team, own.id));
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = TEXT;
+    ctx.stroke();
+    ctx.restore();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = MAP_FRAME;
+    ctx.strokeRect(left + 0.5, top + 0.5, w - 1, h - 1);
   }
 
   /**
