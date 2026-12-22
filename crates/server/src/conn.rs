@@ -24,8 +24,9 @@ const MAX_MSG_RATE: u32 = 400;
 /// Close code a page sends when the user leaves it (tab closed or navigated away; client `leavePage`). It is the only
 /// close that is a deliberate leave: any other close, and any dropped socket, holds the player's slot for a reconnect.
 pub const LEAVE_CODE: u16 = 4000;
-/// Message tokens a connection may spend at once, and how many it gets back a second (see [`cost`]).
-const BUDGET_BURST: f64 = 40.0;
+/// Message tokens a connection may spend at once, and how many it gets back a second (see [`cost`]). Setting up a room
+/// (hello, list, create, map, start and the map previews) takes about 50 within seconds.
+const BUDGET_BURST: f64 = 80.0;
 const BUDGET_REFILL: f64 = 10.0;
 /// Bytes that may wait for a connection's writer; past this the client is not reading and is dropped.
 const MAX_QUEUED: usize = 16 * 1024 * 1024;
@@ -41,10 +42,11 @@ fn cost(msg: &ClientMsg) -> f64 {
         | ClientMsg::JoinRoom { .. }
         | ClientMsg::CreateRoom { .. }
         | ClientMsg::QuickPlay { .. }
-        | ClientMsg::GetMap
         | ClientMsg::SetMap { .. }
         | ClientMsg::SetLibraryMap { .. }
         | ClientMsg::Start => 8.0,
+        // every player's page asks for it whenever the host changes the map
+        ClientMsg::GetMap => 4.0,
         ClientMsg::SetTeam { .. }
         | ClientMsg::MovePlayer { .. }
         | ClientMsg::SetLock { .. }
@@ -792,9 +794,7 @@ pub(crate) mod tests {
     fn message_budget_allows_a_burst_then_refills() {
         let mut b = Budget::new();
         let now = b.at;
-        for _ in 0..5 {
-            assert!(b.spend(8.0, now));
-        }
+        assert!(b.spend(BUDGET_BURST, now));
         assert!(!b.spend(8.0, now));
         // cheap messages still pass, and time brings the tokens back
         assert!(b.spend(0.0, now));
