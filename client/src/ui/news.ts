@@ -22,12 +22,26 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-22",
     items: [
-      "Phones: neobox no longer shows an empty page when your browser is a bit behind, for example on an iPhone before iOS 17.4 (thanks for the report, ___).",
+      "Map editor: Save updates the map you opened instead of adding another copy to your library. Unsaved work is kept on your device, the last 10 versions of a saved map can be brought back, and leaving the room or losing the connection no longer closes the editor.",
+      "Map editor: a list of everything on the map, with search, names, locking, hiding, groups and draw order. Objects can be turned, resized, flipped, aligned and spaced evenly, and every setting explains itself.",
+      "Map editor: checkpoints and capture points go from A to Z (thanks for the suggestion, whaleice), and Can be grabbed decides whether players can hold on to a body (thanks, whaleice).",
+      "Map editor: sliders have a track with ends you can drag, and joints can be moved on the canvas.",
+      "Maps show their scenery again: mountains and other backdrops that had gone missing are back (thanks for the report, whaleice), and parallax moves as it does in Hitbox.io (thanks for the suggestion, Nitric_).",
+      "Library: open your maps in the editor, search them, rename them and delete several at once. A public map stays up while its update waits for approval.",
+    ],
+  },
+  {
+    date: "2026-12-22",
+    items: [
+      "Phones: neobox no longer shows an empty page when your browser is a bit behind, for example on an iPhone before iOS 17.4 (thanks for the report, ___). In a match nothing covers the arena any more, full screen is one tap away, and End match has its name.",
       "Matches no longer freeze when your connection hiccups. The game could stand still for seconds at a time, sometimes until the match ended, while everyone else played on; now it switches to another connection within about half a second.",
-      "Leaving a room and coming back no longer shows you twice in the player list (thanks for the report, ErolDede31).",
+      "After you die the view follows your next spawn, and spectators follow the players (thanks for the suggestion, ___). Off the stage, a bubble at the edge shows where you are, and Settings has a small stage map for it (thanks, Elemental).",
+      "More sounds: hits, grabs, dashes, throws, turrets, checkpoints, capture points, round results, your last life, players joining and leaving, and new messages (thanks for the suggestion, ErolDede31).",
+      "Jukebox: sound only, with nothing over the page or the game. Its controls open from the Jukebox button in the lobby or the match menu.",
       "Main menu: the next recording loads while the current one plays, so the picture no longer stands still between them (thanks for the report, Euzcom).",
-      "Practice: the map code field has its full width again, and maps can be picked from the Library too.",
-      "Team matches in quick play give the winners' experience to the winning team.",
+      "Leaving a room and coming back no longer shows you twice in the player list (thanks for the report, ErolDede31).",
+      "Practice: maps can be picked from the Library too. Team matches in quick play give the winners' experience to the winning team.",
+      "Terms and Privacy are rewritten in plain words. When something of yours is removed, you are told why and how to appeal. Recordings on the main menu name only the player who made them.",
     ],
   },
   {
