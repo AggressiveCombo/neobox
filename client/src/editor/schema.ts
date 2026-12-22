@@ -85,6 +85,12 @@ export const BODY = {
   /** Impact-sound limiter state. */
   impactLimiter: "64",
   projectilePass: "65",
+  /** Neobox key: `false` stops the grab from catching the body; absent means it can be grabbed. */
+  grab: "grab",
+  /** Neobox editor keys, kept in the map and ignored by the game: the object's name, its lock and its group number (1 up). */
+  editorName: "name",
+  editorLock: "lock",
+  editorGroup: "group",
   /** The body's shapes (array). */
   shapes: "s",
 } as const;
@@ -113,6 +119,8 @@ export const SHAPE = {
   textureScale: "13",
   noPhysics: "14",
   zIndex: "15",
+  /** Neobox key: true on the convex pieces of a split outline, so renderers skip the edges the pieces share. */
+  part: "part",
   /** Polygon vertices, local to the shape offset (flat array). */
   points: "p",
 } as const;
@@ -325,6 +333,9 @@ export const BODY_DEFAULTS: Obj = {
   [BODY.flag63]: true,
   [BODY.impactLimiter]: 1,
   [BODY.projectilePass]: 0,
+  [BODY.grab]: true,
+  [BODY.editorName]: "",
+  [BODY.editorLock]: false,
 };
 
 /** Shape defaults. Keys 4, 5, 6 (density, friction, restitution) inherit from the body when absent. */
@@ -349,8 +360,7 @@ export const JOINT_DEFAULTS: Obj = {
   [JOINT.anchorBY]: 0,
   [JOINT.kind]: 0,
   [JOINT.collideConnected]: true,
-  [JOINT.bodyA]: -1,
-  [JOINT.bodyB]: -1,
+  // Body A and body B have no default here, so both are always written: the sim reads a missing id as body 0, and the ground is -1.
   [JOINT.frequency]: 0.5,
   [JOINT.damping]: 0.5,
   [JOINT.length]: 0.5,
@@ -410,7 +420,7 @@ export const CAP_DEFAULTS: Obj = {
 /** Map settings defaults (sim MapSettings::default). */
 export const SETTINGS_DEFAULTS: Obj = {
   [SETTINGS.screenWidth]: 30,
-  [SETTINGS.snap]: 0.5,
+  [SETTINGS.snap]: 1,
   [SETTINGS.unused5]: 1,
   [SETTINGS.bgOffsetX]: 0,
   [SETTINGS.bgOffsetY]: 0,
@@ -437,8 +447,21 @@ export function emptyDoc(): Obj {
     [MAP.caps]: [],
     // A new map starts 16:9; maps without the key (every Hitbox map) are the classic 16:10. It gets the built-in maps'
     // arena: with none (0 x 0) a player dies as soon as they fall below y = 0, so every floor would be out of bounds.
-    [MAP.settings]: { [SETTINGS.aspect]: "wide", [SETTINGS.width]: 40, [SETTINGS.height]: 25 },
+    // Its background is the original editor's blue (the default is white), and its snap is half a unit.
+    [MAP.settings]: {
+      [SETTINGS.aspect]: "wide",
+      [SETTINGS.width]: 40,
+      [SETTINGS.height]: 25,
+      [SETTINGS.snap]: 0.5,
+      [SETTINGS.colorTop]: 0x384e72,
+      [SETTINGS.colorBottom]: 0x202c4c,
+    },
   };
+}
+
+/** The letter of a capture zone or spawn sequence number: 0 is A, 25 is Z. Imported maps can number further. */
+export function zoneLetter(n: number): string {
+  return n >= 0 && n < 26 && Number.isInteger(n) ? String.fromCharCode(65 + n) : String(n);
 }
 
 /** A new body or entity: the given fields, with default-equal ones dropped. */
