@@ -21,6 +21,8 @@ const qaClip = { tick: -1, dtMs: 0 };
 Object.assign(globalThis, { __qaClip: qaClip });
 /** Wait before trying the list again after a failed fetch or a full pass of failed loads. */
 const RETRY_MS = 15_000;
+/** A clip that has not arrived after this long is skipped: a stalled download would hold the last clip's frame on screen for good. */
+const FETCH_TIMEOUT_MS = 8_000;
 /** Cap how long one clip holds the menu showcase before sliding to the next, seconds. */
 const MAX_CLIP_SHOW_SECS = 11;
 
@@ -40,6 +42,12 @@ async function fetchDemo(url: string, signal: AbortSignal): Promise<string> {
   const res = await fetchPrecached(url, { signal });
   if (!res.ok) throw new HttpError(res.status);
   return res.text();
+}
+
+/** A clip's downloaded replay, not yet in the engine. */
+interface Fetched {
+  clip: ClipSummary;
+  text: string;
 }
 
 /** A clip that is loaded in the engine and playing. */
@@ -87,6 +95,8 @@ export function mountMenuClips(
   /** The clip last drawn while reduced motion held it: it is drawn once, not every frame. */
   let frozenFor: Playing | null = null;
   let loading = false;
+  /** The next clip's download, started while the current clip plays, so the handoff does not wait for the network. */
+  let upcoming: Promise<Fetched | null> | null = null;
   let state: ClipState = "loading";
   /** The arena shape last reported to onAspect. */
   let reportedAspect = 0;
@@ -116,12 +126,23 @@ export function mountMenuClips(
     }
   }
 
-  /** Fetch and load one clip into the engine; throws when it does not load. */
-  async function loadClip(clip: ClipSummary): Promise<Playing> {
-    const engine = await ctx.engine();
-    const demo = DEMO_CLIPS.find((d) => d.summary === clip);
-    const text = demo ? await fetchDemo(demo.url, net.signal) : await fetchClipReplay(clip.id, net.signal);
-    if (destroyed) throw new Error("the menu closed");
+  /** Download one clip; throws when it fails or takes longer than FETCH_TIMEOUT_MS. */
+  async function fetchClip(clip: ClipSummary): Promise<Fetched> {
+    const ctl = new AbortController();
+    const abort = (): void => ctl.abort();
+    net.signal.addEventListener("abort", abort, { once: true });
+    const timer = window.setTimeout(abort, FETCH_TIMEOUT_MS);
+    try {
+      const demo = DEMO_CLIPS.find((d) => d.summary === clip);
+      return { clip, text: demo ? await fetchDemo(demo.url, ctl.signal) : await fetchClipReplay(clip.id, ctl.signal) };
+    } finally {
+      window.clearTimeout(timer);
+      net.signal.removeEventListener("abort", abort);
+    }
+  }
+
+  /** Load a downloaded clip into the engine, replacing the one there; throws when it does not load. */
+  function loadClip(engine: Engine, { clip, text }: Fetched): Playing {
     engine.replayClose();
     const info = engine.replayLoad(text);
     if (info.end <= info.first) {
@@ -135,12 +156,29 @@ export function mountMenuClips(
     return { clip, info, names: new Map(info.names), follow, tick: info.first, stopTick, shown: false };
   }
 
-  /**
-   * The next clip that loads: fetches pages on demand and wraps infinitely to the start of the list.
-   * On wrap, checks the server again so newly uploaded clips join the rotation automatically.
-   * Null when nothing loads (no clips, or every loaded clip failed in this pass).
-   */
+  /** The next clip in the engine: the one already downloading, else a new download. Null when nothing loads. */
   async function loadNext(): Promise<Playing | null> {
+    const engine = await ctx.engine();
+    for (let failures = 0; failures <= clips.length; failures++) {
+      const ahead = upcoming;
+      upcoming = null;
+      const next = (await ahead) ?? (await fetchNext());
+      if (destroyed || next === null) return null;
+      try {
+        return loadClip(engine, next);
+      } catch {
+        // This clip does not play in this engine: the next one may.
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The next clip that downloads: fetches pages on demand and wraps infinitely to the start of the list.
+   * On wrap, checks the server again so newly uploaded clips join the rotation automatically.
+   * Null when nothing arrives (no clips, or every clip failed in this pass).
+   */
+  async function fetchNext(): Promise<Fetched | null> {
     let failures = 0;
     let wrapped = false;
     for (;;) {
@@ -170,7 +208,7 @@ export function mountMenuClips(
       cursor += 1;
       if (!clip) continue;
       try {
-        return await loadClip(clip);
+        return await fetchClip(clip);
       } catch {
         failures += 1;
       }
@@ -201,6 +239,8 @@ export function mountMenuClips(
       hasShownClip = true;
       setState("live");
       if (wasLive) transition?.onReady();
+      // A failed download ahead of time is tried again at the handoff.
+      upcoming ??= fetchNext().catch(() => null);
     }
     return true;
   }
