@@ -9,6 +9,7 @@ import {
   builtinMaps,
   createRoom,
   expectNoOverflow,
+  savedDraft,
   gotoApp,
   matchWithGuest,
   menuName,
@@ -48,6 +49,7 @@ import { serverInvScenarios } from "./inv-server.mjs";
 import { transitionScenarios } from "./transition.mjs";
 import { mapAspectScenarios } from "./mapaspect.mjs";
 import { versionScenarios } from "./version.mjs";
+import { editorScenarios } from "./editor.mjs";
 import { writeFileSync, mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1495,6 +1497,7 @@ async function editor(s) {
   await navTo(page, "Map editor");
   const canvas = page.locator("canvas.editor-canvas");
   await canvas.waitFor({ state: "visible" });
+  await page.locator(".editor-loading").waitFor({ state: "hidden" });
   // The screen transition moves the canvas for a few frames: measure once its rect stops changing.
   let box = await canvas.boundingBox();
   for (let settled = 0; settled < 3; ) {
@@ -1537,32 +1540,22 @@ async function editor(s) {
   await page.mouse.down();
   await page.mouse.move(cx + 40, cy, { steps: 6 });
   await page.mouse.up();
-  await page.waitForFunction(
-    () => (JSON.parse(localStorage.getItem("neobox.editor.draft") ?? "{}").b ?? []).some((b) => (b.s ?? []).length === 2),
-  );
+  await draftWhere(page, (d) => d.doc.b.some((b) => (b.s ?? []).length === 2), "with two shapes in one body");
   await page.keyboard.press("Escape");
   await page.locator(".editor-scope").waitFor({ state: "hidden" });
 
   // Drag-free routes (WCAG 2.5.7): two taps make a box, Enter drops one at the view centre, Shift+arrow moves the selection.
-  const draftBodies = () => page.evaluate(() => JSON.parse(localStorage.getItem("neobox.editor.draft") ?? "{}").b ?? []);
-  const bodyCount = async () => (await draftBodies()).length;
-  const bodiesBefore = await bodyCount();
+  const bodiesBefore = (await savedDraft(page)).doc.b.length;
   await button(page, "Box").click();
   await page.mouse.click(cx - box.width * 0.3, cy - box.height * 0.3);
   await page.waitForFunction(() => document.querySelector(".editor-hint")?.textContent.includes("opposite corner"));
   await page.mouse.click(cx - box.width * 0.1, cy - box.height * 0.1);
-  await page.waitForFunction((n) => (JSON.parse(localStorage.getItem("neobox.editor.draft") ?? "{}").b ?? []).length === n + 1, bodiesBefore);
+  await draftWhere(page, (d) => d.doc.b.length === bodiesBefore + 1, "with the two-tap box");
   await page.keyboard.press("Enter");
-  await page.waitForFunction((n) => (JSON.parse(localStorage.getItem("neobox.editor.draft") ?? "{}").b ?? []).length === n + 2, bodiesBefore);
-  const x0 = (await draftBodies()).at(-1)["2"];
+  const placed = await draftWhere(page, (d) => d.doc.b.length === bodiesBefore + 2, "with the box Enter placed");
+  const x0 = placed.doc.b.at(-1)["2"];
   await page.keyboard.press("Shift+ArrowRight");
-  await page.waitForFunction(
-    (x) => {
-      const v = (JSON.parse(localStorage.getItem("neobox.editor.draft") ?? "{}").b ?? []).at(-1)?.["2"];
-      return typeof v === "number" && Math.abs(v - (x + 10)) < 1e-3;
-    },
-    x0,
-  );
+  await draftWhere(page, (d) => Math.abs(d.doc.b.at(-1)["2"] - (x0 + 10)) < 1e-3, "with the box moved ten units");
 
   // Built-in maps from the menu (the map has content now: confirm replacing it).
   await button(page, "Menu").click();
@@ -1628,6 +1621,7 @@ async function editorPhone(s) {
   const canvas = page.locator("canvas.editor-canvas");
   await canvas.waitFor({ state: "visible" });
   await expectNoOverflow(page, "editor");
+  await page.locator(".editor-loading").waitFor({ state: "hidden" });
   // Test play needs a spawn: a new map has none.
   const box = await waitStable(canvas);
   await button(page, "Spawn").click();
@@ -1639,7 +1633,7 @@ async function editorPhone(s) {
   return "editor and test play fit the phone";
 }
 
-/** Back asks before leaving unsaved map edits; a reload does not ask, because the draft brings the edits back. */
+/** Back and a reload leave unsaved map edits without a question: the draft brings them back. */
 async function editorLeave(s) {
   const h = await s.open("editor-leave");
   const { page } = h;
@@ -1648,12 +1642,7 @@ async function editorLeave(s) {
   await navTo(page, "Map editor");
   const canvas = page.locator("canvas.editor-canvas");
   await canvas.waitFor({ state: "visible" });
-  await waitStable(canvas);
-  // No edits: Back leaves at once.
-  await back(page).click();
-  await menuName(page).waitFor();
-  await navTo(page, "Map editor");
-  await canvas.waitFor({ state: "visible" });
+  await page.locator(".editor-loading").waitFor({ state: "hidden" });
   const box = await waitStable(canvas);
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
@@ -1662,28 +1651,22 @@ async function editorLeave(s) {
   await page.mouse.down();
   await page.mouse.move(cx + 80, cy + 50, { steps: 8 });
   await page.mouse.up();
-  check(await button(page, "Undo").isEnabled(), "box drawn does not enable Undo");
-  // In-app Back asks: Cancel keeps the editor open.
-  const dialog = page.getByRole("alertdialog", { name: "Leave without saving?", exact: true });
+  // Leaving at once, before the draft's delayed write, still keeps the box.
   await back(page).click();
-  await dialog.waitFor();
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-  // A closed modal fades out for MODAL_CLOSE_MS before it leaves the DOM; role locators skip it at once, so wait on the element.
-  await page.locator("dialog.modal", { hasText: "Leave without saving?" }).waitFor({ state: "detached" });
-  await canvas.waitFor({ state: "visible" });
-  // A reload keeps the unsaved box: the draft is saved as the page goes, so the browser is not asked to confirm
-  // (an unexpected beforeunload dialog fails the scenario), and the editor opens on it again.
+  await menuName(page).waitFor();
+  await navTo(page, "Map editor");
+  await page.locator(".editor-loading").waitFor({ state: "hidden" });
+  await page.locator(".editor-empty").waitFor({ state: "hidden" });
+  // So does a reload; an unexpected beforeunload dialog fails the scenario.
   await page.reload();
   await menuName(page).waitFor();
   await navTo(page, "Map editor");
   await canvas.waitFor({ state: "visible" });
-  const kept = await page.evaluate(() => (JSON.parse(localStorage.getItem("neobox.editor.draft") ?? "{}").b ?? []).length);
-  check(kept === 1, `the draft holds ${kept} bodies after a reload, not the drawn box`);
-  check(await page.locator(".editor-empty").isHidden(), "the editor opened empty after a reload, not on the draft");
-  await back(page).click();
-  if (await dialog.waitFor({ timeout: 1500 }).then(() => true, () => false)) await dialog.getByRole("button", { name: "Leave", exact: true }).click();
-  await menuName(page).waitFor();
-  return "Back asks with unsaved edits and Cancel keeps the editor; a reload keeps the draft without a prompt";
+  await page.locator(".editor-loading").waitFor({ state: "hidden" });
+  await page.locator(".editor-empty").waitFor({ state: "hidden" });
+  const draft = await draftWhere(page, (d) => d.doc.b.length === 1, "with the drawn box");
+  check(draft.dirty, "the restored draft counts as saved");
+  return "Back and reload keep the unsaved box, without a prompt";
 }
 
 /** A guest name typed on the menu is kept for the next visit before any play action. */
@@ -2571,6 +2554,7 @@ export const scenarios = [
   { name: "webrtc match", run: rtcMatch, topology: rtcServer },
   { name: "resync keeps map", run: resyncKeepsMap, topology: rtcServer, webrtc: true },
   { name: "sounds", run: sounds },
+  ...editorScenarios,
   ...matchInvScenarios,
   ...accountsInvScenarios,
   ...roomsInvScenarios,

@@ -46,6 +46,7 @@ import {
   watchPage,
   writeIndex,
 } from "./lib-qa.mjs";
+import { savedDraft } from "../e2e/lib.mjs";
 
 // Rubric D12 bands at the 9 level (section 3); a case passes when every banded metric it covers
 // meets them. Worst run counts (rubric section 1 rule 8).
@@ -969,7 +970,7 @@ async function stressEditorActions(s, base, { cpu }) {
   });
   const start = points[0];
   // The saved draft, compared after the drag: the case fails unless the drag changed it, so the samples are a real drag.
-  const draft = () => page.evaluate((key) => localStorage.getItem(key) ?? "", DRAFT_KEY);
+  const draft = async () => JSON.stringify((await savedDraft(page))?.doc ?? null);
   // A press near a vertex of the selected body edits that vertex: clear the selection so the press starts a body move,
   // and wait past the double-click time (a second click on a body opens its shapes).
   await page.keyboard.press("Escape");

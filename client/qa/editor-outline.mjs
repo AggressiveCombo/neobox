@@ -114,7 +114,7 @@ for (const engine of engines) {
         await lib.button(page, "Edit").click();
         await canvas.waitFor({ state: "visible" });
 
-        const kept = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}"), DRAFT);
+        const kept = (await lib.savedDraft(page))?.doc ?? {};
         const shape = kept.b?.[0]?.s?.[0] ?? {};
         const keptOk = shape["11"] === c.outline && shape["12"] === RED;
 

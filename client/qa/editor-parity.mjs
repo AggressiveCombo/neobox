@@ -103,7 +103,7 @@ for (const engine of engines) {
         await canvas.waitFor({ state: "visible" });
         await sleep(800);
         const box = await canvas.boundingBox();
-        const draft = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}"), DRAFT);
+        const draft = async () => (await lib.savedDraft(page))?.doc ?? {};
         const bodies = async () => (await draft()).b ?? [];
 
         await page.getByRole("button", { name: c.panTool, exact: true }).click();
@@ -139,11 +139,7 @@ for (const engine of engines) {
           await page.mouse.down();
           await page.mouse.move(ex, ey, { steps: 6 });
           await page.mouse.up();
-          await page.waitForFunction(
-            ([key, want]) => (JSON.parse(localStorage.getItem(key) ?? "{}").b ?? []).length === want,
-            [DRAFT, n + 1],
-            { timeout: 5000 },
-          ).catch(() => {});
+          await lib.draftWhere(page, (saved) => saved.doc.b.length === n + 1, "with the new body").catch(() => {});
           const body = (await bodies()).at(-1);
           const got = measured(body, kind);
           const want = kind === "circle" ? { centre: d.centre, r: d.r } : d.rect;

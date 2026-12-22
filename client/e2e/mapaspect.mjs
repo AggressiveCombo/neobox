@@ -1,5 +1,5 @@
 import { PNG } from "pngjs";
-import { button, createRoom, menuName, navTo, sleep, signedIn, uniqueName } from "./lib.mjs";
+import { button, createRoom, draftWhere, menuName, navTo, sleep, signedIn, uniqueName } from "./lib.mjs";
 
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -73,7 +73,7 @@ async function mapAspectEditor(s) {
   await page.mouse.click(cx - box.width * 0.2, cy - box.height * 0.2);
   await page.waitForFunction(() => document.querySelector(".editor-hint")?.textContent.includes("opposite corner"));
   await page.mouse.click(cx - box.width * 0.1, cy - box.height * 0.1);
-  await page.waitForFunction(() => (JSON.parse(localStorage.getItem("neobox.editor.draft") ?? "{}").b ?? []).length > 0);
+  await draftWhere(page, (d) => d.doc.b.length > 0, "with the box");
   // And a spawn: test play refuses a map without one.
   await button(page, "Spawn").click();
   await page.mouse.click(cx - box.width * 0.15, cy - box.height * 0.3);
@@ -108,11 +108,8 @@ async function mapAspectEditor(s) {
   await viewSetting(page).selectOption("wide");
   const wideCode = await shareCode(page);
 
-  // Leave the editor (unsaved edits ask first), then make a room with each code.
-  const dialog = page.getByRole("alertdialog", { name: "Leave without saving?", exact: true });
+  // Leave the editor (the draft keeps the edits), then make a room with each code.
   await button(page, "Back").click();
-  await dialog.waitFor();
-  await dialog.getByRole("button", { name: "Leave", exact: true }).click();
   await menuName(page).waitFor();
 
   await createRoom(user, s.base, uniqueName("aspectroom"), { isPublic: false });

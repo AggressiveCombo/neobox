@@ -1084,3 +1084,44 @@ export function writeTemp(dir, name, bytes) {
   writeFileSync(file, bytes);
   return file;
 }
+
+/** A PATCH of a library map answers with the saved map; a server built before that answers 204, turned into the same here. */
+export async function patchAnswersSummary(h) {
+  await h.context.route(/\/api\/library\/\d+$/, async (route) => {
+    const request = route.request();
+    if (request.method() !== "PATCH") return route.fallback();
+    const response = await route.fetch();
+    if (response.status() !== 204) return route.fulfill({ response });
+    const { code: _code, ...map } = await (await h.context.request.get(request.url())).json();
+    return route.fulfill({ json: map });
+  });
+}
+
+/** The editor's newest draft record on this device (src/editor/drafts.ts), or null. */
+export function savedDraft(page) {
+  return page.evaluate(async () => {
+    const name = "neobox.editor.drafts";
+    // Opening a database that does not exist would create it without its store.
+    if (!(await indexedDB.databases()).some((d) => d.name === name)) return null;
+    const done = (request) =>
+      new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const db = await done(indexedDB.open(name));
+    const all = await done(db.transaction("drafts").objectStore("drafts").index("savedAt").getAll());
+    db.close();
+    return all.at(-1) ?? null;
+  });
+}
+
+/** Waits until the newest draft satisfies `ok` (drafts are written shortly after a change) and returns it. */
+export async function draftWhere(page, ok, what) {
+  const deadline = Date.now() + STEP_TIMEOUT;
+  for (;;) {
+    const draft = await savedDraft(page);
+    if (draft && ok(draft)) return draft;
+    if (Date.now() > deadline) throw new Error(`no draft ${what}: ${JSON.stringify(draft)?.slice(0, 300)}`);
+    await sleep(50);
+  }
+}

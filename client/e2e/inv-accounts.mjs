@@ -15,6 +15,7 @@ import {
   ipIn,
   menuName,
   navTo,
+  patchAnswersSummary,
   roomTitle,
   signedIn,
   signUp,
@@ -446,6 +447,7 @@ async function libraryFlow(s) {
   await guest.page.getByText("Sign in to see your favourite maps.", { exact: true }).waitFor();
 
   const user = await signedIn(s, "libmk");
+  await patchAnswersSummary(user);
   const { page } = user;
   const maps = await builtinMaps(s.base);
   const map = maps[0];

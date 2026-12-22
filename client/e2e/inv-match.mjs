@@ -1,7 +1,7 @@
 // Inventory rows for the match HUD, its menu, chat, input, offline, phone and editor screens. Each scenario names
 // the rows it proves in `inv`; every check asserts a row's "shows" column, with role/name locators where they exist.
 
-import { allowYouTube, answerInvite, builtinMaps, button, createRoom, dismissPhoneSplash, dismissRotateGate, joinByInvite, matchWithGuest, menuName, navTo, playFromMenu, probeChanges, roomTitle, signedIn, sleep, startMatch, uniqueName, waitForPixels, waitQuiet, waitStable } from "./lib.mjs";
+import { allowYouTube, answerInvite, builtinMaps, button, createRoom, dismissPhoneSplash, dismissRotateGate, joinByInvite, matchWithGuest, menuName, navTo, patchAnswersSummary, playFromMenu, probeChanges, roomTitle, signedIn, sleep, startMatch, uniqueName, waitForPixels, waitQuiet, waitStable } from "./lib.mjs";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1116,11 +1116,13 @@ async function drawEditorBox(page, box) {
 }
 
 /**
- * editor-draft-title: the title and the library link are kept beside the autosaved draft. The title shows after Save to
- * library; after a reload with unsaved edits the title is back, Save offers Overwrite, and no leave-page prompt was raised.
+ * editor-draft-title: the title and the library link are kept in the draft. The title shows after Save to library; after
+ * a reload with unsaved edits the title is back, Save updates the library map without asking, and no leave-page prompt
+ * was raised.
  */
 async function matchEditorDraftTitle(s) {
   const user = await signedIn(s, "eddraft");
+  await patchAnswersSummary(user);
   const { page } = user;
   const dialogs = [];
   page.on("dialog", (d) => {
@@ -1147,16 +1149,15 @@ async function matchEditorDraftTitle(s) {
   await menuName(page).waitFor();
   await navTo(page, "Map editor");
   await canvas.waitFor({ state: "visible" });
+  await page.locator(".editor-loading").waitFor({ state: "hidden" });
   const restored = page.getByRole("textbox", { name: "Editor map name", exact: true });
   check((await restored.inputValue()) === name, `title after reload is "${await restored.inputValue()}", not "${name}"`);
-  await button(page, "Menu").click();
-  await page.getByRole("button", { name: "Save to library", exact: true }).click();
-  await modal.waitFor({ state: "visible" });
-  check(await modal.getByRole("button", { name: "Overwrite", exact: true }).isVisible(), "save dialog offers no Overwrite after a reload");
-  await modal.getByRole("button", { name: "Cancel", exact: true }).click();
-  await modal.waitFor({ state: "hidden" });
+  await page.locator(".editor-state").filter({ hasText: /^Unsaved changes$/ }).waitFor();
+  await button(page, "Save").click();
+  await page.locator(".editor-state").filter({ hasText: /^Saved$/ }).waitFor();
+  check((await page.locator("dialog.modal[open]").count()) === 0, "saving a map that is in the library opened a dialog");
   check(!dialogs.includes("beforeunload"), "reloading the editor with unsaved edits asked to leave the page");
-  return `title "${name}" and the library link survive a reload; Save offers Overwrite; no leave prompt`;
+  return `title "${name}" and the library link survive a reload; Save updates it; no leave prompt`;
 }
 
 /**
@@ -1346,7 +1347,7 @@ export const matchInvScenarios = [
   { name: "inv match editor inspector", inv: ["editor-inspector-shape"], run: matchEditorInspector },
   { name: "inv match editor panel and mode", inv: ["editor-inspector-close", "editor-testplay-mode"], run: matchEditorPanelAndMode },
   { name: "inv match editor drawn map plays", inv: ["editor-testplay-drawn"], run: matchEditorDrawnPlays },
-  { name: "inv match editor draft title", inv: ["editor-draft-title", "editor-save-dialog (overwrite)"], run: matchEditorDraftTitle },
+  { name: "inv match editor draft title", inv: ["editor-draft-title", "editor-save-dialog (linked)"], run: matchEditorDraftTitle },
   { name: "inv match editor paste messages", inv: ["editor-paste-messages", "editor-file-refused"], run: matchEditorPasteMessages },
   { name: "inv match editor test play pending", inv: ["editor-testplay-pending"], run: matchEditorTestPlayPending },
   { name: "inv match postgame", inv: ["postgame"], run: matchPostgame },
