@@ -2530,7 +2530,8 @@ async function olderBrowser(s) {
     await createRoom(h, s.base, uniqueName("old"), { isPublic: true });
     await button(page, "Start").click();
     await page.getByRole("button", { name: "Play in portrait anyway" }).click();
-    await page.getByRole("button", { name: "End match" }).first().click();
+    await page.locator(".hud-menu-btn").click();
+    await page.locator("#hud-menu").getByRole("button", { name: "End match", exact: true }).click();
     const confirm = page.getByRole("alertdialog");
     await confirm.getByRole("button", { name: "End match" }).click();
     await button(page, "Start").waitFor();

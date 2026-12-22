@@ -250,7 +250,7 @@ async function editorRoomLost(s) {
   await page.locator(".reconnect-banner").waitFor({ state: "hidden", timeout: 30_000 });
   await stillThere(second.count, "after a server restart");
   // The sockets the restart closed are expected.
-  user.problems = user.problems.filter((p) => !/WebSocket|ERR_CONNECTION_REFUSED/.test(p));
+  user.problems = user.problems.filter((p) => !/WebSocket|wss?:\/\/|ERR_CONNECTION_REFUSED/.test(p));
   return "kick and restart keep the editor and its work";
 }
 

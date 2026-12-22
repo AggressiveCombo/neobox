@@ -223,7 +223,9 @@ async function editorCorners(s) {
   await b.page.evaluate((clip) => {
     const data = new DataTransfer();
     data.setData("text/plain", clip);
-    window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, cancelable: true }));
+    // Firefox ignores clipboardData in the constructor
+    const paste = Object.defineProperty(new ClipboardEvent("paste", { cancelable: true }), "clipboardData", { value: data });
+    window.dispatchEvent(paste);
   }, text);
   await bodiesAre(b.page, "with the pasted copy", (bodies) => bodies.length === 1 && near(bounds(bodies[0]).maxX - bounds(bodies[0]).minX, 1));
   return "corners are added and removed, small bodies move, and copies go by Alt+drag and to another tab";
@@ -274,5 +276,5 @@ export const editorCanvasScenarios = [
   { name: "editor arrange", run: editorArrange },
   { name: "editor undo while drawing", run: editorUndoDrawing },
   { name: "editor corners and copies", run: editorCorners },
-  { name: "editor touch", run: editorTouch },
+  { name: "editor touch", cdp: true, run: editorTouch },
 ];

@@ -128,6 +128,7 @@ for (const engine of engines) {
     if (scenario.webrtc && !browser.webrtc) reason = `${engine} has no RTCPeerConnection`;
     // Raw-socket and HTTP checks open no page: the first engine of the run covers them.
     if (scenario.wire && engine !== engines[0]) reason = `no browser page: ran on ${engines[0]}`;
+    if (scenario.cdp && engine !== "chromium") reason = "raw touch input needs Chromium's DevTools protocol";
     if (reason) {
       outcome.status = "skip";
       outcome.line = `skip ${label}: ${reason}`;
