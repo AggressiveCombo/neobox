@@ -305,7 +305,8 @@
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  z-index: 1;
+  /* Over the scoreboard, which "Show scores" in this menu leaves open. */
+  z-index: 2;
   display: flex;
   flex-direction: column;
   gap: 4px;
