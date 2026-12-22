@@ -108,29 +108,29 @@ async function quickPage(s) {
   await playFromMenu(page, null, { quick: true });
   await page.getByRole("heading", { name: "Quick play", exact: true }).waitFor();
   check(await quickName(page).isEditable(), "quick name field is read-only for a guest");
-  for (const title of ["Sweaty Bois", "Team Madness"]) {
+  for (const title of ["Last One Standing", "Team Battle"]) {
     await quickCard(page, title).waitFor({ state: "visible" });
   }
-  check((await page.locator(".quick-card h2").allTextContents()).join("|") === "Sweaty Bois|Team Madness", "quick play cards are not Sweaty Bois and Team Madness");
-  const playSweaty = quickCard(page, "Sweaty Bois").getByRole("button", { name: "Play Sweaty Bois", exact: true });
+  check((await page.locator(".quick-card h2").allTextContents()).join("|") === "Last One Standing|Team Battle", "quick play cards are not Last One Standing and Team Battle");
+  const playStanding = quickCard(page, "Last One Standing").getByRole("button", { name: "Play Last One Standing", exact: true });
   check((await quickName(page).inputValue()).trim() !== "", "quick name is not prefilled with the menu's suggested name");
-  check(!(await playSweaty.isDisabled()), "Play is disabled although the quick name is prefilled");
+  check(!(await playStanding.isDisabled()), "Play is disabled although the quick name is prefilled");
   await quickName(page).fill(uniqueName("quick"));
-  await playSweaty.waitFor({ state: "visible" });
+  await playStanding.waitFor({ state: "visible" });
 
   // quick-mode-card: the count line, the carousel arrows, the caption that steps, and the Play button.
-  const card = quickCard(page, "Sweaty Bois");
+  const card = quickCard(page, "Last One Standing");
   await card.getByText(/^\d+ playing$/).waitFor({ state: "visible" });
   const caption = card.locator(".quick-map-name");
   const first = (await caption.textContent())?.trim() ?? "";
-  check(first !== "", "the Sweaty Bois carousel has no map caption");
-  check(await card.getByRole("button", { name: "Previous Sweaty Bois map", exact: true }).count() === 1, "no Previous arrow on the Sweaty Bois card");
-  await card.getByRole("button", { name: "Next Sweaty Bois map", exact: true }).click();
+  check(first !== "", "the Last One Standing carousel has no map caption");
+  check(await card.getByRole("button", { name: "Previous Last One Standing map", exact: true }).count() === 1, "no Previous arrow on the Last One Standing card");
+  await card.getByRole("button", { name: "Next Last One Standing map", exact: true }).click();
   await card.locator(".quick-map-name").filter({ hasText: /\S/ }).waitFor();
   const next = (await caption.textContent())?.trim() ?? "";
   check(next !== first, `Next did not step the map caption ("${first}" -> "${next}")`);
-  check(await card.getByRole("button", { name: "Play Sweaty Bois", exact: true }).isEnabled(), "Play Sweaty Bois is disabled");
-  return `2 mode cards; Sweaty Bois caption steps "${first}" -> "${next}"; Play Sweaty Bois enabled`;
+  check(await card.getByRole("button", { name: "Play Last One Standing", exact: true }).isEnabled(), "Play Last One Standing is disabled");
+  return `2 mode cards; Last One Standing caption steps "${first}" -> "${next}"; Play Last One Standing enabled`;
 }
 
 /** quick-waiting: Play starts the matching wait ("Finding a room…") and the room's matching notice appears alone. */
@@ -148,7 +148,7 @@ async function quickWaiting(s) {
       if (document.body.textContent.includes("Finding a room…")) window.__sawMatching = true;
     }).observe(document.body, { childList: true, subtree: true, characterData: true });
   });
-  await quickCard(page, "Sweaty Bois").getByRole("button", { name: "Play Sweaty Bois", exact: true }).click();
+  await quickCard(page, "Last One Standing").getByRole("button", { name: "Play Last One Standing", exact: true }).click();
   // the match starts by itself: alone in it, the HUD carries the matching notice
   await page.locator(".hud-leave").waitFor({ state: "visible", timeout: 20_000 });
   check(await page.evaluate(() => window.__sawMatching), "the Finding a room… loader was never shown");

@@ -245,7 +245,7 @@ async fn rooms_reconnect_quick_play_and_host_commands() {
     let (q, room) = quick.seat("quick play").await.unwrap();
     assert_ne!(q.code, h.code, "quick play never lands in a custom room");
     assert_eq!(room.quick.as_deref(), Some("qp_1"));
-    assert_eq!((room.name.as_str(), room.max_players), ("Sweaty Bois", 4));
+    assert_eq!((room.name.as_str(), room.max_players), ("Last One Standing", 4));
     assert_eq!((room.settings.game_mode, room.settings.objective_limit), (2, 2.0), "rounds, two to win");
     assert!(room.players.iter().all(|p| !p.host), "quick-play rooms have no host");
     quick.until("quick match start", |m| matches!(m, ServerMsg::MatchStart { .. } | ServerMsg::Snapshot { .. }).then_some(Ok(()))).await.unwrap();
@@ -261,7 +261,7 @@ async fn rooms_reconnect_quick_play_and_host_commands() {
     let mut teams = Client::connect(&url, "teams").await;
     teams.send(&ClientMsg::QuickPlay { queue: Some("qp_2".into()), exclude: vec![] }).await;
     let (_, room) = teams.seat("team quick play").await.unwrap();
-    assert_eq!((room.name.as_str(), room.max_players, room.settings.game_mode), ("Team Madness", 8, 5));
+    assert_eq!((room.name.as_str(), room.max_players, room.settings.game_mode), ("Team Battle", 8, 5));
     assert!(room.players.iter().all(|p| p.team == 2 || p.team == 3), "team quick play puts players in teams");
     quick.send(&ClientMsg::LeaveRoom).await;
     quick.until("left", |m| matches!(m, ServerMsg::Left).then_some(Ok(()))).await.unwrap();

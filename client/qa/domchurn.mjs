@@ -144,12 +144,12 @@ try {
     await menuName(page).fill(uniqueName("qd"));
     await navTo(page, "Quick play");
     await page.getByRole("heading", { name: "Quick play", exact: true }).waitFor();
-    await page.locator(".quick-card", { hasText: "Sweaty Bois" }).getByText(/\d+ playing/).waitFor();
+    await page.locator(".quick-card", { hasText: "Last One Standing" }).getByText(/\d+ playing/).waitFor();
     results.quick = await idleWindow(page, "quick play", 35);
     results.quickCarouselFocus = await focusSurvives(
       page,
       "quick Next map",
-      page.locator(".quick-card", { hasText: "Sweaty Bois" }).getByRole("button", { name: "Next Sweaty Bois map" }),
+      page.locator(".quick-card", { hasText: "Last One Standing" }).getByRole("button", { name: "Next Last One Standing map" }),
     );
     await page.close();
   });

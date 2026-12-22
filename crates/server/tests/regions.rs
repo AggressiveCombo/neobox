@@ -528,7 +528,7 @@ async fn quick_play_from_new_york_goes_to_the_node() {
     node_viewer.hello("node", None).await.unwrap();
     node_viewer.send(&ClientMsg::QuickPlay { queue: Some("qp_1".into()), exclude: vec![] }).await;
     let (quick, room) = node_viewer.seat("node quick play").await.unwrap();
-    assert_eq!((room.name.as_str(), room.max_players), ("Sweaty Bois", 4));
+    assert_eq!((room.name.as_str(), room.max_players), ("Last One Standing", 4));
 
     let deadline = Instant::now() + WAIT;
     let (url, then) = loop {

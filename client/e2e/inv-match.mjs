@@ -608,28 +608,28 @@ async function matchQuickAlone(s) {
   return `quick play alone shows "${text}"`;
 }
 
-/** Opens the Sweaty Bois quick-play card from the menu and waits for the match HUD. */
-async function quickSweaty(page) {
+/** Opens the Last One Standing quick-play card from the menu and waits for the match HUD. */
+async function quickLastStanding(page) {
   await playFromMenu(page, null, { quick: true });
-  await page.locator(".quick-card", { hasText: "Sweaty Bois" }).locator(".quick-choose").click();
+  await page.locator(".quick-card", { hasText: "Last One Standing" }).locator(".quick-choose").click();
   await page.locator(".hud-leave").waitFor({ state: "visible", timeout: 30_000 });
 }
 
 /**
- * hud-xp and xp-quick: a signed-in player who wins a Sweaty Bois game (two round wins) gets the quick-play XP chip.
+ * hud-xp and xp-quick: a signed-in player who wins a Last One Standing game (two round wins) gets the quick-play XP chip.
  * A rival that joins a solo round ends it as a draw; once the next round starts both are alive, and the rival's leave
  * hands the round to the winner. Each rival stays about 12 s (round over plus intro) before it leaves.
  */
 async function matchQuickXp(s) {
   const winner = await signedIn(s, "xpwin", uniqueName("xpwin"));
-  await quickSweaty(winner.page);
+  await quickLastStanding(winner.page);
   const chip = winner.page.locator(".hud-xp");
   // the chip shows for three seconds, so the poll runs right after each rival leaves
   for (let attempt = 0; attempt < 6; attempt++) {
     const rival = await s.open(`xp-rival${attempt}`, { name: uniqueName("rival") });
     await rival.page.goto(s.base);
     await menuName(rival.page).waitFor();
-    await quickSweaty(rival.page);
+    await quickLastStanding(rival.page);
     await sleep(12_000);
     await rival.page.locator(".hud-leave").click();
     await rival.context.close();

@@ -529,11 +529,11 @@ async function quickPlay(s) {
   await playFromMenu(fresh.page, null, { quick: true });
   await fresh.page.getByRole("heading", { name: "Quick play", exact: true }).waitFor();
   // the original's cards: players online and a rotation carousel that steps through the maps
-  const card = fresh.page.locator(".quick-card", { hasText: "Sweaty Bois" });
+  const card = fresh.page.locator(".quick-card", { hasText: "Last One Standing" });
   await card.getByText(/\d+ playing/).waitFor();
   const mid = card.locator(".quick-thumb-mid");
   const first = await mid.getAttribute("title");
-  await card.getByRole("button", { name: "Next Sweaty Bois map" }).click();
+  await card.getByRole("button", { name: "Next Last One Standing map" }).click();
   check((await mid.getAttribute("title")) !== first, "the carousel did not move");
   await card.locator(".quick-choose").click();
   // quick-play rooms start by themselves: the match HUD comes up without a host

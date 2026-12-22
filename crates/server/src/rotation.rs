@@ -234,7 +234,7 @@ mod tests {
         let r = Rotation::load(&root);
         let modes = r.modes();
         assert_eq!(modes.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["qp_1", "qp_2"]);
-        assert_eq!(modes[0].meta.title, "Sweaty Bois");
+        assert_eq!(modes[0].meta.title, "Last One Standing");
         assert_eq!((modes[0].meta.max_players, modes[0].meta.game_mode, modes[0].meta.limit), (4, 2, 2.0));
         assert!(modes[1].meta.teams);
         assert_eq!(r.maps_of("qp_1").len(), 14);
