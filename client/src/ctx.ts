@@ -57,7 +57,7 @@ export interface AppCtx {
   maps(): Promise<BuiltinMap[]>;
   /** The current room's map code and name (asks the server; rejects outside a room or after 5 s). */
   roomMap(): Promise<{ code: string; name: string }>;
-  /** Change the room's map; resolves once the room has it, rejects with the server's refusal (or after 5 s). */
+  /** Change the room's map; resolves once the room has it, rejects with the server's refusal (or after 20 s). */
   changeRoomMap(msg: Extract<ClientMsg, { t: "set_map" | "set_library_map" }>): Promise<void>;
   /**
    * Keep the overlay's objective bar and kill line below `bar`, a control strip across

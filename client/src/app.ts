@@ -437,7 +437,8 @@ export function start(): Store<AppState> {
         reject(new Error("You are not in a room."));
         return promise;
       }
-      const timer = window.setTimeout(() => mapChange?.settle("The server did not answer."), 5000);
+      // Longer than for roomMap: a large map's code takes a while to upload on a slow link.
+      const timer = window.setTimeout(() => mapChange?.settle("The server did not answer."), 20_000);
       mapChange = {
         library: msg.t === "set_library_map" ? msg.id : null,
         code: msg.t === "set_map" ? msg.code : null,
