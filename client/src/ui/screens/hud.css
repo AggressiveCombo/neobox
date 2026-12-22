@@ -352,7 +352,7 @@
 }
 
 .hud-menu button[hidden],
-.hud-end-item {
+.hud-root .hud-end-item {
   display: none;
 }
 
@@ -1086,11 +1086,11 @@
   }
 
   /* A red flag without its name beside Leave is a trap: End match is in the menu here. */
-  .hud-end {
+  .hud-root .hud-end {
     display: none;
   }
 
-  .hud-end-item {
+  .hud-root .hud-end-item {
     display: inline-flex;
   }
 
