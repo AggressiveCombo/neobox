@@ -1244,7 +1244,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const settingsBody = h("div", { class: "room-settings-body" });
   let settingsOpen = false;
   const renderSettings = keyed(settingsBody, buildSettings);
-  const settingsPanel = h("section", { class: "panel room-panel room-settings-panel" }, h("h2", { class: "panel-title" }, "Match settings"), settingsBody);
+  const settingsPanel = h("section", { class: "panel room-panel room-settings-panel" }, settingsBody);
 
   const renderHeader = keyed(header, () => (st.room === null ? [] : buildHeader(st.room)));
   const renderStartNotice = keyed(startNotice, () => startNoticeNodes(isHost()));
@@ -1307,6 +1307,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const main = h(
     "div",
     { class: "room-main" },
+    // On phones the settings show under the Match tab (room.css), not with the players.
     h("div", { class: "room-col room-col-roster" }, playersPanel, settingsPanel, bansPanel),
     h("div", { class: "room-col room-col-match" }, modePanel, mapPanel, managePanel),
     h("div", { class: "room-col room-col-chat" }, chatPanel),
@@ -1462,7 +1463,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
           open: settingsOpen,
           ontoggle: (e: Event) => (settingsOpen = (e.currentTarget as HTMLDetailsElement).open),
         },
-        h("summary", null, icon("settings", 16), "More settings"),
+        h("summary", null, h("h2", { class: "panel-title" }, "Match settings"), icon("chevron-down", 18)),
         nodes,
       ),
     ];

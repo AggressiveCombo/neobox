@@ -701,14 +701,18 @@ button.room-menu-item[aria-checked="true"] {
 .room-all-settings summary {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   min-height: 40px;
   cursor: pointer;
   color: var(--ink);
-  font-weight: 500;
 }
 
-/* A closed "More settings" keeps no layout: its controls would otherwise overflow the column and sit under the chat. */
+.room-all-settings[open] summary > .icon {
+  rotate: 180deg;
+}
+
+/* Closed match settings keep no layout: their controls would otherwise overflow the column and sit under the chat. */
 .room-all-settings:not([open]) > :not(summary) {
   display: none;
 }
@@ -950,11 +954,21 @@ button.room-menu-item[aria-checked="true"] {
 
   .room-screen[data-tab="players"] .room-col-match,
   .room-screen[data-tab="players"] .room-col-chat,
-  .room-screen[data-tab="match"] .room-col-roster,
+  .room-screen[data-tab="players"] .room-settings-panel,
+  .room-screen[data-tab="match"] .room-players,
+  .room-screen[data-tab="match"] .room-bans-panel,
   .room-screen[data-tab="match"] .room-col-chat,
   .room-screen[data-tab="chat"] .room-col-roster,
   .room-screen[data-tab="chat"] .room-col-match {
     display: none;
+  }
+
+  /* The Match tab: the settings share the roster's column, which comes after the mode and the map here. */
+  .room-screen[data-tab="match"] .room-main {
+    grid-template-areas:
+      "match"
+      "roster"
+      "chat";
   }
 
   .room-chat-log {

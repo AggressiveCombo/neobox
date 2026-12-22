@@ -72,6 +72,8 @@ const SECTIONS = [
   { id: "chat", label: "Chat", icon: "message-square" },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]["id"];
+/** The sections as this device lists them: touch controls come before keys where a finger is the main pointer. */
+const LISTED = matchMedia("(pointer: coarse)").matches ? [SECTIONS[1], SECTIONS[0], ...SECTIONS.slice(2)] : SECTIONS;
 
 /** The settings each section owns; its "Reset" button puts exactly these back to their defaults. */
 const SECTION_PREFS: Record<SectionId, (keyof Prefs)[]> = {
@@ -597,7 +599,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
   const sectionNav = h(
     "nav",
     { class: "settings-nav", "aria-label": "Settings sections" },
-    SECTIONS.map(({ id, label, icon: name }, i) => {
+    LISTED.map(({ id, label, icon: name }, i) => {
       const item = h(
         "button",
         {
@@ -621,14 +623,33 @@ export const settingsScreen: ScreenFactory = (ctx) => {
   // The nav marks the section being read: the last one whose top has reached the top of the view, the first before any has.
   function markCurrentSection(): void {
     if (!el.isConnected) return;
-    let current: SectionId = SECTIONS[0].id;
-    for (const { id } of SECTIONS) if ((bodies.get(id)?.getBoundingClientRect().top ?? Infinity) <= 160) current = id;
+    let current: SectionId = LISTED[0].id;
+    for (const { id } of LISTED) if ((bodies.get(id)?.getBoundingClientRect().top ?? Infinity) <= 160) current = id;
     for (const [id, item] of navItems) {
       if (id === current) item.setAttribute("aria-current", "location");
       else item.removeAttribute("aria-current");
     }
   }
   window.addEventListener("scroll", markCurrentSection, { capture: true, passive: true });
+
+  const controlsSection = section(
+    "controls",
+    "Controls",
+    "Click a key to change it. Up to three keys per action.",
+    noticeEl,
+    bindList,
+    h("h3", { class: "settings-sub" }, icon("gamepad-2", 20), "Gamepad (fixed)"),
+    gamepad,
+  );
+  const touchSection = section(
+    "touch",
+    "Touch",
+    "The on-screen controls on phones and tablets.",
+    touchSize.el,
+    touchPreview,
+    leftHanded.el,
+    touchLayout,
+  );
 
   const el = page(
     "settings-page",
@@ -644,24 +665,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
       h(
         "div",
         { class: "settings-body" },
-        section(
-          "controls",
-          "Controls",
-          "Click a key to change it. Up to three keys per action.",
-          noticeEl,
-          bindList,
-          h("h3", { class: "settings-sub" }, icon("gamepad-2", 20), "Gamepad (fixed)"),
-          gamepad,
-        ),
-        section(
-          "touch",
-          "Touch",
-          "The on-screen controls on phones and tablets.",
-          touchSize.el,
-          touchPreview,
-          leftHanded.el,
-          touchLayout,
-        ),
+        LISTED[0].id === "touch" ? [touchSection, controlsSection] : [controlsSection, touchSection],
         section("sound", "Sound", null, soundSettingsSection()),
         section(
           "display",

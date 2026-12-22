@@ -161,12 +161,12 @@ document.addEventListener("fullscreenchange", () => {
 });
 
 /**
- * Portrait gate for game screens on touch devices: asks for landscape, offers
- * full screen, and can be dismissed for this screen. It comes back after the
- * phone has been landscape again.
+ * Portrait gate for game screens on phones: asks for landscape, offers full
+ * screen, and can be dismissed for this screen. It comes back after the phone
+ * has been landscape again. An upright tablet is wide enough to play on.
  */
 export function rotateGate(): { el: HTMLElement; destroy(): void } {
-  const portrait = matchMedia("(orientation: portrait)");
+  const portrait = matchMedia("(orientation: portrait) and (max-width: 699px)");
   const coarse = matchMedia("(pointer: coarse)");
   let dismissed = false;
   const sync = (): void => {

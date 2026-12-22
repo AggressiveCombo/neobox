@@ -76,17 +76,21 @@ export const practiceScreen: ScreenFactory = (ctx) => {
   let setup: SetupUi | null = null;
   let engineUi: EngineStatus | null = null;
   let closePicker: (() => void) | null = null;
-  // Phones and short landscape phones: Start is a footer under the scrolling setup, not over it (practice.css). Desktop keeps it in the rules column.
-  const phoneQuery = window.matchMedia("(max-width: 600px), (max-height: 500px) and (orientation: landscape)");
+  // Start is a footer under the scrolling setup on a narrow phone. A phone held sideways has no height for a footer:
+  // there it leads the right column. Desktop keeps it under the rules. practice.css styles all three.
+  const phoneQuery = window.matchMedia("(max-width: 600px)");
+  const shortQuery = window.matchMedia("(min-width: 601px) and (max-height: 500px)");
   function placeStart(): void {
     const bar = root.querySelector<HTMLElement>(".practice-actions");
     const grid = root.querySelector<HTMLElement>(".practice-grid");
     const pg = root.querySelector<HTMLElement>(".practice-page");
     if (!bar || !grid || !pg) return;
     if (phoneQuery.matches) pg.append(bar);
+    else if (shortQuery.matches) grid.prepend(bar);
     else grid.append(bar);
   }
   phoneQuery.addEventListener("change", placeStart);
+  shortQuery.addEventListener("change", placeStart);
 
   // Live game.
   let eng: Engine | null = null;
@@ -454,6 +458,7 @@ export const practiceScreen: ScreenFactory = (ctx) => {
       engineUi?.destroy();
       eng = null;
       phoneQuery.removeEventListener("change", placeStart);
+      shortQuery.removeEventListener("change", placeStart);
       root.remove();
     },
   } satisfies ScreenHandle;

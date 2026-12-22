@@ -462,22 +462,22 @@ async function roomScore(s) {
   return `Mode panel: Lives each 5; Kills sets Kills to win 25; 0 is refused and 25 returns; 7.9 is sent as 7; the guest reads 7; Endless has no score`;
 }
 
-/** room-settings: the Settings panel lists the room's settings behind More settings; the host can edit, a guest cannot. */
+/** room-settings: Match settings opens to the room's settings; the host can edit, a guest cannot. */
 async function roomSettings(s) {
   const { h, roomName, code } = await openHostRoomNamed(s);
   const { page } = h;
   const settings = panel(page, "room-settings-panel");
-  check(await settings.getByRole("heading", { name: "Match settings", exact: true }).isVisible(), "no Match settings heading");
-  await settings.getByText("More settings", { exact: true }).click();
+  check((await settings.locator(".room-setting").count()) === 0 || !(await settings.locator(".room-setting").first().isVisible()), "Match settings starts open");
+  await settings.getByText("Match settings", { exact: true }).click();
   const rows = settings.locator(".room-setting");
   await rows.first().waitFor({ state: "visible" });
   const count = await rows.count();
   check(count > 0, `Settings lists ${count} rows`);
   check(await rows.first().locator("input").isEnabled(), "the host cannot edit a setting");
   const { g } = await joinGuest(s, code, roomName);
-  await panel(g.page, "room-settings-panel").getByText("More settings", { exact: true }).click();
+  await panel(g.page, "room-settings-panel").getByText("Match settings", { exact: true }).click();
   check(await panel(g.page, "room-settings-panel").locator(".room-setting input").first().isDisabled(), "a guest can edit a setting");
-  return `Settings: More settings reveals ${count} rows; host inputs enabled; guest inputs disabled`;
+  return `Match settings opens to ${count} rows; host inputs enabled; guest inputs disabled`;
 }
 
 /** room-appearance: the Appearance palette button opens the colour dialog, Cancel closes it. */
