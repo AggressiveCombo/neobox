@@ -3,7 +3,7 @@
 //! equal finish leaves the stored row alone.
 
 use crate::library::{meta, viewable};
-use crate::{Error, Result, Store, now};
+use crate::{Error, Result, Store, is_constraint, now};
 use rusqlite::params;
 
 /// Most rows a map's Fastest Times list returns. The window shows a short
@@ -35,12 +35,15 @@ impl Store {
         if ticks <= 0 {
             return Err(Error::Invalid("A finish time must be positive"));
         }
-        let changed = self.db().execute(
-            "INSERT INTO records (map_id, account_id, ticks, at) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (map_id, account_id) DO UPDATE SET ticks = excluded.ticks, at = excluded.at
-             WHERE excluded.ticks < records.ticks",
-            params![map, account, ticks, at],
-        )?;
+        let changed = self
+            .db()
+            .execute(
+                "INSERT INTO records (map_id, account_id, ticks, at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (map_id, account_id) DO UPDATE SET ticks = excluded.ticks, at = excluded.at
+                 WHERE excluded.ticks < records.ticks",
+                params![map, account, ticks, at],
+            )
+            .map_err(|e| if is_constraint(&e) { Error::NotFound } else { e.into() })?;
         Ok(changed > 0)
     }
 

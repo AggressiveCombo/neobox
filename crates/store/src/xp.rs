@@ -2,7 +2,7 @@
 //! logged for a day so the hourly and daily caps can be checked; a grant is
 //! cut to what still fits under both.
 
-use crate::{Result, Store, now};
+use crate::{Error, Result, Store, is_constraint, now};
 use rusqlite::{OptionalExtension, params};
 
 /// Most experience an account gains in any rolling hour.
@@ -70,7 +70,8 @@ impl Store {
             Some(XpLimit::Short)
         };
         if granted > 0 {
-            tx.execute("INSERT INTO xp_grants (account_id, amount, at) VALUES (?1, ?2, ?3)", params![account, granted, at])?;
+            tx.execute("INSERT INTO xp_grants (account_id, amount, at) VALUES (?1, ?2, ?3)", params![account, granted, at])
+                .map_err(|e| if is_constraint(&e) { Error::NotFound } else { e.into() })?;
             tx.execute("UPDATE accounts SET xp = xp + ?2 WHERE id = ?1", params![account, granted])?;
         }
         let total: Option<i64> =

@@ -330,6 +330,12 @@ pub struct AdminCounts {
 }
 
 impl Store {
+    /// Lightweight liveness probe for health/status checks (`SELECT 1`).
+    pub fn ping(&self) -> Result<()> {
+        let _: i64 = self.db().query_row("SELECT 1", [], |r| r.get(0))?;
+        Ok(())
+    }
+
     /// Summary counts across accounts, maps, approvals, clips, reports and feedback.
     pub fn admin_counts(&self) -> Result<AdminCounts> {
         let db = self.db();

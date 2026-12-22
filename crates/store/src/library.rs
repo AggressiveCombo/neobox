@@ -124,6 +124,8 @@ pub struct MapSummary {
     /// Separate upvote and downvote counts.
     pub upvotes: i64,
     pub downvotes: i64,
+    /// Number of players who favourited (starred) the map.
+    pub favourites: i64,
     pub created: i64,
     pub updated: i64,
     pub description: String,
@@ -168,6 +170,7 @@ const SUMMARY: &str = "m.id, m.name, a.id, a.name, m.visibility, m.status, m.siz
      (SELECT COALESCE(SUM(v.value), 0) FROM map_votes v WHERE v.map_id = m.id), \
      (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = 1), \
      (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = -1), \
+     (SELECT COUNT(*) FROM favourites f WHERE f.map_id = m.id), \
      m.created, m.updated, m.description, m.pick, m.reject_reason";
 const MAP_FROM: &str = "maps m JOIN accounts a ON a.id = m.owner_id";
 pub(crate) const SCORE: &str = "(SELECT COALESCE(SUM(v.value), 0) FROM map_votes v WHERE v.map_id = m.id)";
@@ -186,11 +189,12 @@ fn summary_row(r: &Row<'_>) -> rusqlite::Result<MapSummary> {
         score: r.get(8)?,
         upvotes: r.get(9)?,
         downvotes: r.get(10)?,
-        created: r.get(11)?,
-        updated: r.get(12)?,
-        description: r.get(13)?,
-        pick: r.get(14)?,
-        reject_reason: r.get(15)?,
+        favourites: r.get(11)?,
+        created: r.get(12)?,
+        updated: r.get(13)?,
+        description: r.get(14)?,
+        pick: r.get(15)?,
+        reject_reason: r.get(16)?,
     })
 }
 

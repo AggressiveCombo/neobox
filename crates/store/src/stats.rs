@@ -123,13 +123,14 @@ impl Store {
                 Ok(ProfileMap { id: r.get(0)?, name: r.get(1)?, plays: r.get(2)?, score: r.get(3)? })
             })?
             .collect::<rusqlite::Result<Vec<ProfileMap>>>()?;
-        // the same order the map's Fastest Times list uses: time, then when it was set
+        // the same order the map's Fastest Times list uses: time, then when it was set, then account id
         p.records = db.query_row(
             &format!(
                 "SELECT COUNT(*) FROM records r JOIN maps m ON m.id = r.map_id \
                  WHERE r.account_id = ?1 AND {LISTED} AND NOT EXISTS (\
                  SELECT 1 FROM records o WHERE o.map_id = r.map_id \
-                 AND (o.ticks < r.ticks OR (o.ticks = r.ticks AND o.at < r.at)))"
+                 AND (o.ticks < r.ticks OR (o.ticks = r.ticks AND o.at < r.at) \
+                 OR (o.ticks = r.ticks AND o.at = r.at AND o.account_id < r.account_id)))"
             ),
             [p.id],
             |r| r.get(0),

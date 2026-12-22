@@ -91,9 +91,9 @@ fn to_option(until: i64) -> Option<i64> {
     (until != PERMANENT).then_some(until)
 }
 
-/// The canonical text of an IP address, so `2001:DB8::1` and `2001:db8::1` match.
+/// The canonical text of an IP address, so `2001:DB8::1`, `2001:db8::1`, and `::ffff:a.b.c.d` match.
 fn canonical_ip(ip: &str) -> Option<String> {
-    ip.trim().parse::<IpAddr>().ok().map(|a| a.to_string())
+    ip.trim().parse::<IpAddr>().ok().map(|a| a.to_canonical().to_string())
 }
 
 fn sanction_row(r: &Row<'_>) -> rusqlite::Result<Sanction> {
