@@ -127,7 +127,10 @@ in memory are R, G, B, A (i.e. `r | g << 8 | b << 16 | a << 24`, ready for a
 Positions are already interpolated, in world units (+y is down). Draw as a
 triangle list in buffer order (back to front): bodies by z-index, with the
 joint lines over the bodies below z 0 and under the rest. A shape with
-"closed" off is not drawn, except a scenery polygon, which is filled.
+"closed" off is not drawn, except a scenery polygon, which is filled. Pieces
+of one split outline (shape key `"part": true`, written by the editor) are not
+outlined along the edges they share with a piece of the same colour and
+outline.
 
 Parallax spans: 3 words each, `first u32, count u32, factor f32`, in buffer
 order: the world vertices of a scenery body with a parallax factor (body key

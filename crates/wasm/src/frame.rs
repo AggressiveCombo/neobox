@@ -6,7 +6,7 @@ use neobox_sim::map::{BodyDef, MapJoint, MapShape, BODY_STATIC, SHAPE_CIRCLE};
 use neobox_sim::state::{Body, Effect, Player, Projectile, Round, State, ATTACH_ON};
 use neobox_sim::step::kind;
 use neobox_sim::{GameSettings, JOINT_DISTANCE, JOINT_PRISMATIC};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub const LAYOUT_VERSION: u32 = 11;
 pub const HEADER_WORDS: usize = 51;
@@ -179,6 +179,55 @@ struct Mesh {
     /// the outline: a stroke centred on the shape's edge, drawn over the fill
     outline: Vec<[f32; 2]>,
     outline_color: u32,
+    /// set for a piece of a split outline: its look (see `part_look`)
+    part: Option<Look>,
+}
+
+/// What the pieces of one split outline have in common: colour, outline width and outline colour.
+type Look = [u64; 3];
+
+/// A corner of a shape, offset applied, to 1e-4: two pieces meeting along a seam name it the same way.
+type Corner = [i64; 2];
+
+/// The editor splits a concave outline into convex pieces and marks each with neobox's own shape key `"part": true`.
+/// The edges two pieces of one look share are seams inside the outline, not part of it.
+fn part_look(s: &MapShape) -> Option<Look> {
+    if s.extra.is_empty() || s.extra.to_map().get("part") != Some(&serde_json::Value::Bool(true)) {
+        return None;
+    }
+    Some([s.color.to_bits(), s.outline_width.to_bits(), s.outline_color.to_bits()])
+}
+
+/// The edges of polygon `s`, each from one corner to the next, in order.
+fn edges(s: &MapShape) -> impl Iterator<Item = (Corner, Corner)> + '_ {
+    let corner = |p: &[f64; 2]| [((p[0] + s.x) * 1e4).round() as i64, ((p[1] + s.y) * 1e4).round() as i64];
+    (0..s.points.len()).map(move |i| (corner(&s.points[i]), corner(&s.points[(i + 1) % s.points.len()])))
+}
+
+/// Whether the polygon `s` is drawn: three points or more, and closed or scenery (`scenery`: the whole body is).
+fn polygon_drawn(s: &MapShape, scenery: bool) -> bool {
+    s.kind != SHAPE_CIRCLE && s.points.len() > 2 && (s.closed || s.no_physics || scenery)
+}
+
+/// Stroke the ring `pts` without the edges marked in `hidden` (edge `i` runs from point `i` to the next): each run of
+/// edges left is an open polyline.
+fn stroke_ring(pts: &[[f32; 2]], hidden: &[bool], w: f32, out: &mut Vec<[f32; 2]>) {
+    let Some(first) = hidden.iter().position(|&h| h) else { return stroke_tris(pts, true, w, out) };
+    let n = pts.len();
+    let mut run = Vec::new();
+    // ends on the edge `first` again, which closes the last run
+    for k in 1..=n {
+        let i = (first + k) % n;
+        if !hidden[i] {
+            if run.is_empty() {
+                run.push(pts[i]);
+            }
+            run.push(pts[(i + 1) % n]);
+        } else if !run.is_empty() {
+            stroke_tris(&run, false, w, out);
+            run.clear();
+        }
+    }
 }
 
 /// Projectile bodies are drawn grey whatever their owner (the original's `beginFill(0xBBBBBB)`); the trail carries the owner's colour.
@@ -659,13 +708,14 @@ fn fill_ring(pts: &[[f64; 2]], out: &mut Vec<[f64; 2]>) {
 /// One shape's local geometry: its fill and its outline (`outline_width` reference pixels wide). As in the original, an
 /// open shape ("closed" off) is not drawn and a polygon needs three points; unlike it, open polygons that are scenery
 /// (`scenery`: the whole body is) are filled, so backdrops made untouchable that way stay visible (DEVIATIONS.md P7).
-fn shape_mesh(s: &MapShape, color: u32, px: f64, scenery: bool) -> Mesh {
+fn shape_mesh(s: &MapShape, color: u32, px: f64, scenery: bool, seams: &HashSet<(Look, Corner, Corner)>) -> Mesh {
     let mut m = Mesh {
         tris: Vec::new(),
         color,
         z: s.z_index,
         outline: Vec::new(),
         outline_color: s.outline_color as u32 & 0xffffff,
+        part: part_look(s),
     };
     let outline_w = (s.outline_width * px) as f32;
     if s.kind == SHAPE_CIRCLE {
@@ -675,11 +725,18 @@ fn shape_mesh(s: &MapShape, color: u32, px: f64, scenery: bool) -> Mesh {
             let rim: Vec<[f32; 2]> = (0..n).map(|i| circle_point(s.x, s.y, s.radius, n, i)).collect();
             stroke_tris(&rim, true, outline_w, &mut m.outline);
         }
-    } else if s.points.len() > 2 && (s.closed || s.no_physics || scenery) {
+    } else if polygon_drawn(s, scenery) {
         let pts: Vec<[f32; 2]> = s.points.iter().map(|p| [(p[0] + s.x) as f32, (p[1] + s.y) as f32]).collect();
         if pts.iter().all(|p| p[0].is_finite() && p[1].is_finite()) {
             triangulate(&pts, &mut m.tris);
-            stroke_tris(&pts, true, outline_w, &mut m.outline);
+            match m.part {
+                // a seam is an edge another piece runs the other way
+                Some(look) => {
+                    let hidden: Vec<bool> = edges(s).map(|(a, b)| seams.contains(&(look, b, a))).collect();
+                    stroke_ring(&pts, &hidden, outline_w, &mut m.outline);
+                }
+                None => stroke_tris(&pts, true, outline_w, &mut m.outline),
+            }
         }
     }
     m
@@ -714,15 +771,31 @@ impl FrameBuilder {
         }
         let px = self.px;
         let (_, meshes) = self.cache.entry(key).or_insert_with(|| {
+            let seams: HashSet<(Look, Corner, Corner)> = def
+                .shapes
+                .iter()
+                .filter(|s| polygon_drawn(s, def.no_physics))
+                .filter_map(|s| part_look(s).map(|look| edges(s).map(move |(a, b)| (look, a, b))))
+                .flatten()
+                .collect();
             let mut v: Vec<Mesh> = def
                 .shapes
                 .iter()
                 .map(|s| {
                     let c = if def.source_player > -1.0 { self.colours.of(def.source_player, s.color) } else { s.color as u32 & 0xffffff };
-                    shape_mesh(s, c, px, def.no_physics)
+                    shape_mesh(s, c, px, def.no_physics, &seams)
                 })
                 .collect();
             v.sort_by(|a, b| a.z.partial_cmp(&b.z).unwrap_or(std::cmp::Ordering::Equal));
+            // pieces of one outline drawn one after another are outlined after the last fill, so no fill covers the
+            // outline beside a seam
+            for i in 1..v.len() {
+                if v[i].part.is_some() && v[i].part == v[i - 1].part {
+                    let mut outline = std::mem::take(&mut v[i - 1].outline);
+                    outline.append(&mut v[i].outline);
+                    v[i].outline = outline;
+                }
+            }
             (def.clone(), v)
         });
         meshes
@@ -1528,7 +1601,7 @@ mod tests {
     fn circle_outline_reaches_half_its_width_past_the_rim() {
         // radius 1 outlined 2 wide: the stroke's outer edge is at radius 2, which the rim's round joins reach exactly
         let s = MapShape { kind: SHAPE_CIRCLE, radius: 1.0, outline_width: 2.0, outline_color: 16711680.0, ..MapShape::default() };
-        let m = shape_mesh(&s, 0, 1.0, false);
+        let m = shape_mesh(&s, 0, 1.0, false, &HashSet::new());
         assert_eq!(m.outline_color, 0xff0000);
         assert!((farthest(&m.outline) - 2.0).abs() < 1e-3);
     }
@@ -1538,7 +1611,7 @@ mod tests {
         // 3 reference pixels on a screen 30 metres wide: a 3 * 30 / 919 metre stroke, half of it outside the rim
         let px = 30.0 / REFERENCE_PX;
         let s = MapShape { kind: SHAPE_CIRCLE, radius: 5.0, outline_width: 3.0, ..MapShape::default() };
-        let m = shape_mesh(&s, 0, px, false);
+        let m = shape_mesh(&s, 0, px, false, &HashSet::new());
         assert!((f64::from(farthest(&m.outline)) - (5.0 + 1.5 * px)).abs() < 2e-3);
     }
 
@@ -1553,7 +1626,7 @@ mod tests {
             ..MapShape::default()
         };
         let drawn = |s: &MapShape, scenery: bool| {
-            let m = shape_mesh(s, 0, 0.5, scenery);
+            let m = shape_mesh(s, 0, 0.5, scenery, &HashSet::new());
             assert_eq!(m.tris.is_empty(), m.outline.is_empty(), "outlined exactly when filled");
             !m.tris.is_empty()
         };
@@ -1564,8 +1637,32 @@ mod tests {
         assert!(drawn(&polygon(false, false, &triangle), true), "or its body is");
         assert!(!drawn(&polygon(true, false, &triangle[..2]), false), "two points are no polygon");
         let circle = |closed: bool| MapShape { kind: SHAPE_CIRCLE, radius: 1.0, closed, ..MapShape::default() };
-        assert!(shape_mesh(&circle(false), 0, 0.5, true).tris.is_empty(), "an open circle is never drawn");
-        assert!(!shape_mesh(&circle(true), 0, 0.5, false).tris.is_empty());
+        assert!(shape_mesh(&circle(false), 0, 0.5, true, &HashSet::new()).tris.is_empty(), "an open circle is never drawn");
+        assert!(!shape_mesh(&circle(true), 0, 0.5, false, &HashSet::new()).tris.is_empty());
+    }
+
+    #[test]
+    fn pieces_of_a_split_outline_leave_their_seam_unstroked() {
+        // two unit squares side by side, meeting along x = 1
+        let square = |x: f64, part: bool| MapShape {
+            x,
+            points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            outline_width: 4.0,
+            extra: neobox_sim::map::Extra::from_map(serde_json::json!({ "part": part }).as_object().unwrap()),
+            ..MapShape::default()
+        };
+        let stroked = |part: bool, p: [f32; 2]| {
+            let mut def = BodyDef::default();
+            def.shapes = vec![square(0.0, part), square(1.0, part)];
+            let mut f = FrameBuilder { px: 0.01, ..FrameBuilder::default() };
+            let meshes = f.meshes(&std::sync::Arc::new(def));
+            meshes.iter().any(|m| m.outline.chunks(3).any(|t| area2(t) != 0.0 && inside_ring(t, p)))
+        };
+        // a point just off each edge's middle, inside its stroke
+        let (seam, top) = ([1.01, 0.5], [0.5, 0.01]);
+        assert!(stroked(false, seam), "separate shapes are outlined all round");
+        assert!(!stroked(true, seam), "a seam between two pieces is not");
+        assert!(stroked(true, top));
     }
 
     #[test]
