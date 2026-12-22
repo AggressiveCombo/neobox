@@ -129,9 +129,13 @@ button.look-banner {
   align-items: stretch;
 }
 
+/* a long title keeps its line and the level goes under it */
 button.look-option {
+  flex-wrap: wrap;
   justify-content: space-between;
-  padding: 0 12px;
+  column-gap: 8px;
+  row-gap: 0;
+  padding: 4px 12px;
 }
 
 .look-art .avatar {
@@ -153,6 +157,7 @@ button.look-option {
   color: var(--muted);
   font-size: var(--step-small);
   font-weight: 400;
+  white-space: nowrap;
 }
 
 .look [aria-disabled="true"] {

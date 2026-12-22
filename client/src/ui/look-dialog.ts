@@ -352,7 +352,7 @@ export function openLookDialog(ctx: AppCtx, roomColor: number | null = null): ()
         checked: ink === i,
         lock: null,
         cls: "look-swatch",
-        style: `background:${inkCss(i)};color:${i === 3 ? "#0a0a0a" : "#ffffff"}`,
+        style: `background:${inkCss(i)};color:${markColor(Number.parseInt(inkCss(i).slice(1), 16))}`,
         content: [icon("check", 18)],
         pick: () => (ink = i),
       })),
