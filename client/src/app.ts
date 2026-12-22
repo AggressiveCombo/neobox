@@ -227,6 +227,8 @@ export function start(): Store<AppState> {
   let switching = false;
   /** Callers of ctx.roomMap() waiting for the server's `map_code`. */
   const mapWaiters: ((map: { code: string; name: string }) => void)[] = [];
+  /** The map change ctx.changeRoomMap is waiting on: `library` is the map id for set_library_map, null for a code. */
+  let mapChange: { library: number | null; settle(refusal: string | null): void } | null = null;
   let reconnectTimer: number | null = null;
   let reconnectSince = 0;
   let reconnectAttempt = 0;
@@ -427,6 +429,28 @@ export function start(): Store<AppState> {
       }, 5000);
       mapWaiters.push(waiter);
       net.send({ t: "get_map" });
+      return promise;
+    },
+    changeRoomMap: (msg) => {
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      if (store.state.room === null || net.status !== "open") {
+        reject(new Error("You are not in a room."));
+        return promise;
+      }
+      const timer = window.setTimeout(() => mapChange?.settle("The server did not answer."), 5000);
+      mapChange = {
+        library: msg.t === "set_library_map" ? msg.id : null,
+        settle: (refusal) => {
+          mapChange = null;
+          window.clearTimeout(timer);
+          if (refusal === null) resolve();
+          else reject(new Error(refusal));
+        },
+      };
+      net.send(msg);
+      // A code is applied as it arrives, so the answer to get_map comes after any refusal. A library map is loaded
+      // first: the room broadcast that carries it says it is in.
+      if (msg.t === "set_map") net.send({ t: "get_map" });
       return promise;
     },
     maps: () => {
@@ -823,6 +847,17 @@ export function start(): Store<AppState> {
     }
   }
 
+  /** The host is in the editor on the room's map: when the room goes away, the editor stays with the work. */
+  function editingRoomMap(): boolean {
+    return store.state.screen === "editor" && store.state.editorForRoom;
+  }
+
+  /** A refusal or removal: on the browser until dismissed, or as a toast over the editor that stays. */
+  function tell(text: string): void {
+    if (store.state.screen === "editor") toast(text, "error");
+    else store.set({ notice: text });
+  }
+
   /** Back to `screen` (the main menu by default), forgetting the room and any reconnect in progress. */
   function resetToMenu(screen: Screen = "menu", pending: Pending = null): void {
     stopReconnect();
@@ -833,7 +868,7 @@ export function start(): Store<AppState> {
     pendingThen = null;
     saveSeat();
     store.set({
-      screen,
+      screen: editingRoomMap() ? "editor" : screen,
       pending,
       myId: null,
       serverName: "",
@@ -873,7 +908,7 @@ export function start(): Store<AppState> {
       xp: null,
       typing: {},
       editorForRoom: false,
-      screen: next,
+      screen: editingRoomMap() ? "editor" : next,
       pending: null,
     });
     if (server !== null) connectServer(null, null);
@@ -1024,6 +1059,10 @@ export function start(): Store<AppState> {
           versionRefused();
           return;
         }
+        if (mapChange !== null) {
+          mapChange.settle(msg.message);
+          return;
+        }
         // The invite's join has its answer: a name the server refuses goes back to the prompt, with the reason.
         const invited = inviteJoin;
         inviteJoin = null;
@@ -1038,8 +1077,8 @@ export function start(): Store<AppState> {
             serverGone(msg.code === "server_restarted" ? RESTARTED_TEXT : undefined);
           } else {
             leaveRoom();
-            if (msg.code === "server_restarted") store.set({ notice: RESTARTED_TEXT });
-            else if (msg.code === "room_not_found") store.set({ notice: "That room has closed, so you cannot rejoin it." });
+            if (msg.code === "server_restarted") tell(RESTARTED_TEXT);
+            else if (msg.code === "room_not_found") tell("That room has closed, so you cannot rejoin it.");
             else toast(`could not rejoin the room: ${msg.message}`, "error");
           }
           return;
@@ -1109,6 +1148,7 @@ export function start(): Store<AppState> {
           pending: null,
           screen: keep ? store.state.screen : "room",
         });
+        if (mapChange !== null && msg.room.map?.id === mapChange.library) mapChange.settle(null);
         return;
       }
       case "left":
@@ -1123,7 +1163,7 @@ export function start(): Store<AppState> {
         } finally {
           leavingInPlace = false;
         }
-        store.set({ notice: kickText(msg.reason) });
+        tell(kickText(msg.reason));
         return;
       case "chat":
         if (msg.from !== null && msg.from !== store.state.myId) sfx.chatPop();
@@ -1156,6 +1196,7 @@ export function start(): Store<AppState> {
       }
       case "map_code":
         for (const waiter of mapWaiters.splice(0)) waiter({ code: msg.code, name: msg.name });
+        if (mapChange !== null && mapChange.library === null) mapChange.settle(null);
         return;
       case "match_start":
         startMatch(msg.start, msg.you, null);
@@ -1231,7 +1272,8 @@ export function start(): Store<AppState> {
     if (!store.state.reconnecting) {
       reconnectSince = performance.now();
       reconnectAttempt = 0;
-      store.set({ reconnecting: true, inMatch: false, tickHz: 0, showScores: false, screen: "room" });
+      // The room editor stays up: it says it is reconnecting, and keeps the work if the room does not come back.
+      store.set({ reconnecting: true, inMatch: false, tickHz: 0, showScores: false, screen: editingRoomMap() ? "editor" : "room" });
     }
     scheduleReconnect();
   }
@@ -1490,6 +1532,11 @@ export function start(): Store<AppState> {
         // A join or list still pending is abandoned on Back: its answer must not land on the screen Back went to.
         if (s.pending !== null) {
           abandonJoin(target);
+        } else if (editingRoomMap() && roomCode !== null && !inRoomScreen(target, true)) {
+          // Back from the room's editor goes to the room, as its own Back button does; the draft keeps the work.
+          history.pushState({ screen: "room", prev: nav.screen }, "", `/${roomCode}`);
+          store.set({ screen: "room", editorForRoom: false });
+          return;
         } else if (roomCode !== null && !inRoomScreen(target, s.editorForRoom)) {
           // Back out of the room's screens leaves the room, as its Leave button does.
           net.send({ t: "leave_room" });
