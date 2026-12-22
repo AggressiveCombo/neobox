@@ -234,6 +234,11 @@ pub fn advance(sim: &mut Sim, state: &State, inputs: &[u8], events: Option<&Even
             for (_, r) in fresh.round.players.iter_mut() {
                 r.wins = 0.0;
             }
+            if gs.game_mode != crate::settings::mode::LIVES_TEAMS {
+                fresh.round.red = 0.0;
+                fresh.round.blue = 0.0;
+            }
+            fresh.round.objective_team = -1.0;
         }
         next = fresh;
         return (next, Outcome::NewRound);
