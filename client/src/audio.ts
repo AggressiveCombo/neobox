@@ -371,7 +371,7 @@ export function installUiSounds(): void {
     },
     true,
   );
-  new MutationObserver((records) => {
+  const added = new MutationObserver((records) => {
     for (const r of records) {
       for (const n of r.addedNodes) {
         if (!(n instanceof HTMLElement)) continue;
@@ -379,5 +379,9 @@ export function installUiSounds(): void {
         else if (n.matches(".toast-error")) sfx.ui("error");
       }
     }
-  }).observe(document.body, { childList: true });
+  });
+  // dialogs are appended to the body, toasts to their own host inside it
+  added.observe(document.body, { childList: true });
+  const toasts = document.getElementById("toasts");
+  if (toasts) added.observe(toasts, { childList: true });
 }
