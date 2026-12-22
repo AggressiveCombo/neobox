@@ -1166,6 +1166,48 @@ async function sounds(s) {
   return `${fetched.length} sound effects fetched, none missing`;
 }
 
+/**
+ * What used to pass in silence now asks audio.ts for a sound (its __qaSounds record): a player joining the lobby, the host
+ * starting, the end of the countdown, a dash, running out of push stamina (heard by that player only), a refused chat
+ * line and a player leaving. Kinds are the sound kinds of client/src/sfx-levels.ts.
+ */
+async function matchSounds(s) {
+  const [go, dash, pushEmpty] = [31, 26, 5];
+  const roomName = uniqueName("room");
+  const host = await s.open("host", { name: uniqueName("host") });
+  const code = await createRoom(host, s.base, roomName);
+  const guest = await s.open("guest", { name: uniqueName("guest") });
+  await joinByInvite(guest, s.base, code, roomName);
+  const asked = (h, record, value) => h.page.waitForFunction(([r, v]) => window.__qaSounds[r].has(v), [record, value]);
+  await asked(host, "ui", "join");
+  const lobbyChat = host.page.getByLabel("Chat message", { exact: true });
+  await lobbyChat.fill("/set dashEnabled true");
+  await lobbyChat.press("Enter");
+  await host.page.locator("div.room-chat-log").getByText("dashEnabled: true").waitFor();
+  await startMatch(host, [guest]);
+  await asked(guest, "ui", "starting");
+  await asked(guest, "emitted", go);
+  // with dash enabled the rocket key dashes; everyone hears it
+  await guest.page.keyboard.down("KeyZ");
+  await asked(host, "emitted", dash);
+  await guest.page.keyboard.up("KeyZ");
+  await guest.page.keyboard.down("KeyX");
+  await asked(guest, "emitted", pushEmpty);
+  await guest.page.keyboard.up("KeyX");
+  check(!(await host.page.evaluate((k) => window.__qaSounds.emitted.has(k), pushEmpty)), "the host heard the guest run out of stamina");
+  // the server takes the same line twice, not a third time: the refusal is a toast, and it sounds
+  const chat = guest.page.getByLabel("Chat message", { exact: true });
+  for (let i = 0; i < 3; i++) {
+    await guest.page.keyboard.press("Enter");
+    await chat.fill("same");
+    await chat.press("Enter");
+  }
+  await asked(guest, "ui", "error");
+  await guest.page.locator(".hud-leave").click();
+  await asked(host, "ui", "leave");
+  return "join, start, go, dash, out of stamina (own player only), refused chat line, leave";
+}
+
 async function replay(s) {
   const m = await matchWithGuest(s, { clipboard: false });
   const { host } = m;
@@ -2644,6 +2686,7 @@ export const scenarios = [
   { name: "webrtc match", run: rtcMatch, topology: rtcServer },
   { name: "resync keeps map", run: resyncKeepsMap, topology: rtcServer, webrtc: true },
   { name: "sounds", run: sounds },
+  { name: "sounds in a match", run: matchSounds },
   ...editorScenarios,
   ...editorCanvasScenarios,
   ...matchInvScenarios,
