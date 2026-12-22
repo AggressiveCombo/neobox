@@ -43,16 +43,18 @@
   margin-right: auto;
 }
 
+/* Bug and Suggest look like the tools across the row: the same box, ink, icon size and weight. */
 button.quiet.home-feedback-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-width: 44px;
+  min-width: 48px;
   min-height: 48px;
   padding: 0 8px;
-  color: var(--muted);
+  color: var(--ink);
   font-size: var(--step-small);
+  font-weight: 500;
 }
 
 .home-feedback-btn svg {
@@ -60,15 +62,8 @@ button.quiet.home-feedback-btn {
   height: 20px;
 }
 
-/* Narrow phones: the icons alone, so the row stays one line. */
-@media (max-width: 600px) {
-  .home-feedback-btn span {
-    display: none;
-  }
-}
-
-/* Square tool buttons: 48px, the touch floor, at every width. The selector beats button.icon
-   (style.css), whose width is --control, which only reaches 48 under a coarse pointer. */
+/* Square tool buttons: 48px, the touch floor. The selector beats button.icon (style.css), whose width is
+   --control, which only reaches 48 under a coarse pointer. */
 button.icon.home-tool {
   position: relative;
   display: inline-grid;
@@ -76,13 +71,6 @@ button.icon.home-tool {
   width: 48px;
   height: 48px;
   padding: 0;
-}
-
-/* Guests have no notifications, so the bell is hidden for them. Its slot stays, so the tool row does not
-   widen (and push the account button) when the account loads. visibility, not [hidden]: the global [hidden]
-   rule (style.css) sets display: none, which would drop the slot. */
-button.home-tool.home-bell.home-bell-guest {
-  visibility: hidden;
 }
 
 /* Account is one button: the avatar and "Level N", or a sign-in prompt for guests. Its width holds whichever label it
@@ -269,14 +257,63 @@ button.home-account {
   padding-inline: 12px;
 }
 
-/* Offline chip in the top bar: says what needs the connection; takes the spare width beside the tools. */
-.home-offline:not([hidden]) {
+/* Offline chip in the top bar, beside the tools; what it means is said under the name (menu.ts). */
+.home-offline {
+  display: flex;
   flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
   margin: 0 8px;
-  align-self: center;
   color: var(--muted);
   font-size: var(--step-small);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Phones: icons alone, 44px wide, in one row that bleeds past the margin so its glyphs line up with the page's edge. */
+@media (max-width: 600px) {
+  .home-top {
+    margin-inline: -10px;
+  }
+
+  .home-feedback,
+  .home-tools {
+    gap: 0;
+  }
+
+  .home-feedback-btn span {
+    display: none;
+  }
+
+  button.quiet.home-feedback-btn,
+  button.icon.home-tool {
+    width: 44px;
+    min-width: 44px;
+    padding: 0;
+  }
+
+  button.home-account {
+    min-width: 44px;
+    padding: 0 8px;
+    gap: 6px;
+  }
+
+  .home-offline {
+    margin: 0 8px 0 10px;
+  }
+
+  /* Offline nothing can be sent or fetched: the chip takes the place of Bug, Suggest and the bell. */
+  .home-top.is-offline :is(.home-feedback, .home-bell) {
+    display: none;
+  }
+}
+
+/* The narrowest phones: one button, and the form it opens also takes suggestions. */
+@media (max-width: 374px) {
+  button.quiet.home-feedback-btn + .home-feedback-btn {
+    display: none;
+  }
 }
 
 .home-copy .status {
@@ -619,14 +656,7 @@ button.quiet.home-privacy:active:not(:disabled) {
 
   .home-top {
     order: 0;
-    flex-wrap: wrap;
     padding-top: calc(8px + env(safe-area-inset-top));
-  }
-
-  /* On its own line above the tools. */
-  .home-offline:not([hidden]) {
-    order: -1;
-    flex-basis: 100%;
   }
 
   .home-copy {
@@ -731,5 +761,18 @@ button.quiet.home-privacy:active:not(:disabled) {
   .drum {
     --drum-pitch: 3rem;
     --drum-opt-h: 3rem;
+  }
+}
+
+/* Taller touch rows: the window grows so the rows at its edges stay whole. */
+@media (pointer: coarse) and (max-width: 860px) and (orientation: portrait) {
+  .drum {
+    height: 18.125rem;
+  }
+}
+
+@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  .drum {
+    height: min(14.75rem, 62dvh);
   }
 }

@@ -140,7 +140,12 @@ export const menuScreen: ScreenFactory = (ctx) => {
   const onlineText = h("span");
   const statsRetry = h("button", { type: "button", class: "quiet menu-retry", hidden: true, "aria-label": "Try again", onclick: () => retryConnection() }, icon("refresh-cw", 18), "Try again");
   const onlineLine = h("p", { class: "menu-online" }, onlineText, statsRetry);
-  const offlineChip = h("p", { class: "home-offline", role: "status", hidden: true }, "Offline: online play, accounts and the library need a connection");
+  const offlineChip = h(
+    "p",
+    { class: "home-offline", role: "status", title: "Online play, accounts and the library need a connection.", hidden: true },
+    icon("wifi-off", 20),
+    "Offline",
+  );
   const makersLine = h("p", { class: "menu-makers", hidden: true });
 
   // Signed-in accounts play under their account name, which cannot be edited here.
@@ -194,6 +199,21 @@ export const menuScreen: ScreenFactory = (ctx) => {
   const muteBtn = toolButton("volume-2", "Mute music", () => prefs.set({ musicMuted: !prefs.value.musicMuted }));
   const fullscreenBtn = toolButton("maximize", "Fullscreen", () => toggleFullscreen());
   fullscreenBtn.hidden = !document.fullscreenEnabled;
+
+  // One row at every width (menu.css): Bug and Suggest, the offline chip, the tools.
+  const homeTop = h(
+    "header",
+    { class: "home-top" },
+    // The menu's own place for Bug and Suggest: the work-in-progress line of other screens is not shown here.
+    h(
+      "div",
+      { class: "home-feedback" },
+      feedbackButton(ctx, "bug", "short", "quiet home-feedback-btn"),
+      feedbackButton(ctx, "suggestion", "short", "quiet home-feedback-btn"),
+    ),
+    offlineChip,
+    h("div", { class: "home-tools" }, bell.el, accountBtn, muteBtn, fullscreenBtn),
+  );
 
   /** Enable Browse rooms only when the name is valid; say why once the player has typed or left the field. */
   function sync(): void {
@@ -289,11 +309,14 @@ export const menuScreen: ScreenFactory = (ctx) => {
 
   /** The connection as the menu shows it: the top-bar chip, and the server lines that have no data. */
   function syncConnection(): void {
-    const down = !navigator.onLine || statsDown;
-    offlineChip.hidden = !down;
+    const offline = !navigator.onLine;
+    const down = offline || statsDown;
+    offlineChip.hidden = !offline;
+    // Offline on a phone the header drops what cannot work without a connection (menu.css).
+    homeTop.classList.toggle("is-offline", offline);
     onlineLine.classList.toggle("is-down", down);
     statsRetry.hidden = !down;
-    if (down) onlineText.textContent = "Server unavailable";
+    if (down) onlineText.textContent = offline ? "Online play needs a connection." : "Server unavailable";
     // Offline the account is unknown, not absent: the button says Account and its page says why.
     if (!shownAccount) setAccount(null);
     syncName();
@@ -543,19 +566,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
   const el = h(
     "main",
     { class: "page home" },
-    h(
-      "header",
-      { class: "home-top" },
-      // The menu's own place for Bug and Suggest: the work-in-progress line of other screens is not shown here.
-      h(
-        "div",
-        { class: "home-feedback" },
-        feedbackButton(ctx, "bug", "short", "quiet home-feedback-btn"),
-        feedbackButton(ctx, "suggestion", "short", "quiet home-feedback-btn"),
-      ),
-      offlineChip,
-      h("div", { class: "home-tools" }, bell.el, accountBtn, muteBtn, fullscreenBtn),
-    ),
+    homeTop,
     h(
       "div",
       { class: "home-copy enter" },

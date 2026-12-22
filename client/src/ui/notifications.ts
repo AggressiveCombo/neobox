@@ -56,7 +56,8 @@ export function notificationBell(ctx: AppCtx): { el: HTMLButtonElement; destroy(
     badge,
   );
   const sync = (): void => {
-    el.classList.toggle("home-bell-guest", ctx.store.state.account === null);
+    // Guests have no notifications. The tools are right-aligned, so the bell appearing moves nothing else.
+    el.hidden = ctx.store.state.account === null;
     badge.textContent = unread > 99 ? "99+" : String(unread);
     badge.hidden = unread === 0;
     el.setAttribute("aria-label", unread === 0 ? "Notifications" : `Notifications, ${unread} unread`);
@@ -102,6 +103,7 @@ async function openNotifications(ctx: AppCtx): Promise<void> {
 
 function notificationRow(n: NotificationItem): HTMLElement {
   const when = new Date(n.created * 1000);
+  const shown = when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   return h(
     "li",
     { class: n.read ? "notify-item" : "notify-item unread" },
@@ -109,7 +111,7 @@ function notificationRow(n: NotificationItem): HTMLElement {
       "div",
       { class: "notify-meta" },
       h("span", { class: "notify-from" }, "neobox team"),
-      h("time", { datetime: when.toISOString() }, when.toLocaleString()),
+      h("time", { datetime: when.toISOString() }, shown),
       n.read ? null : h("span", { class: "notify-new" }, "New"),
     ),
     h("p", { class: "notify-text" }, n.body),
