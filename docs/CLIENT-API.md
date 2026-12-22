@@ -198,6 +198,33 @@ Clips are uploaded with `POST /api/clips` `{replay, map_name}` and listed with
 returns the replay JSON text. The main menu hands a clip to the replay screen
 with `queueReplay(name, text)`; the screen opens it as soon as it mounts.
 
+## Map library
+
+JSON over HTTP; errors are `{"error": text}`. Signed-in calls use the session cookie.
+A map in an answer is `{id, name, author, votes, upvotes, downvotes, favourites, plays,
+created, visibility, status, description, pick}`, plus `my_vote` and `favourite` for
+signed-in viewers.
+
+An approved public map stays as it is while a newer name or code waits for review.
+Its author alone gets `update` (`"pending"`, or `"rejected"` with `reject_reason`) and sees
+their newest `name` (and `code`); everyone else, and rooms, get the approved version.
+
+| Endpoint | Body | Answer |
+| --- | --- | --- |
+| `GET /api/library?sort=&q=&page=` | | listed maps, 24 per page |
+| `GET /api/library/mine`, `GET /api/library/favourites` | | maps |
+| `POST /api/library` | `{name, description, code, visibility}` | 201 `{id}` |
+| `GET /api/library/{id}` | | a map with its `code` |
+| `PATCH /api/library/{id}` | any of `{name, description, code, visibility}` | the map (owner only) |
+| `DELETE /api/library/{id}` | | 204 (owner only) |
+| `POST /api/library/delete` | `{ids}`, at most 100 | `{deleted}`: the ids deleted; others are skipped |
+| `GET /api/library/{id}/versions` | | `[{id, size, created}]`, newest first (owner only) |
+| `GET /api/library/{id}/versions/{version}` | | `{id, size, created, code}` (owner only) |
+
+The server keeps the newest 10 earlier codes of a map, at most 4 MB per map. Changing a
+map's public code clears its fastest times. Each account may upload 10 new maps and save a
+map's code 60 times an hour; each address has its own limits (429).
+
 ## Local games
 
 `nb_local_start(json, len, player)` starts an offline match. The JSON is a

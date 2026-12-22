@@ -11,13 +11,15 @@ Terms screen (`client/src/terms.ts`); what is stored and for how long is the Pri
 | Chat | Words are not filtered on the server. The swear filter is per player and off by default: a player who turns it on in Settings sees rude words masked on their own screen only | `client/src/profanity.ts`, `client/src/prefs.ts` |
 | Chat | The same message 3 times in 30 s is refused; 3 messages burst, then 1 per 3 s | `room.rs` |
 | Room | 3 different players (distinct IP and account) reporting the same player within 10 minutes mute that player in the room | `room.rs` |
-| Public library maps | Wait for approval before they are listed | `crates/store/src/library.rs` |
+| Public library maps | New maps wait for approval before they are listed. A change to an approved map's name or code also waits, and the approved version stays up meanwhile | `crates/store/src/library.rs` |
 
 ## Daily routine (admin page, `/admin`)
 
 1. **Reports**, sorted with "Illegal content" first. Each report carries the room's last chat lines
    and both players' names, accounts and IP addresses.
-2. **Pending maps**: approve, or reject with a reason. The author sees "Removed: <reason>".
+2. **Map approvals**: new public maps and updates to public maps. For an update, the inspector
+   switches between the new and the public version. Approve, or reject with a reason. If the owner
+   saved again since you looked, the decision is refused: look again.
 3. **Feedback**.
 
 ## Actions and when to use them
@@ -26,12 +28,25 @@ Terms screen (`client/src/terms.ts`); what is stored and for how long is the Pri
 |---|---|
 | One offensive chat line | Mute, kick or ban the player by the host; suspend the account by the admin |
 | Offensive name | Rename the account |
+| A map or update that should not be public | Reject it |
+| A map that must go (copied without permission, illegal) | Delete it. Rejecting leaves it, and its history, with the owner |
 | Repeated harassment, hate or cheating | Suspend the account (days, with a reason); permanent for repeat offenders |
-| Ban evasion with new guest names | IP ban for a set time (IPs are shared by schools and mobile networks, so keep it short) |
-| Illegal content | Remove it at once (reject map, delete clip), suspend the account, then see below |
+| Ban evasion with new guest names | IP ban, at most 365 days (IPs are shared by schools and mobile networks, so keep it short) |
+| Illegal content | Remove it at once (delete the map or clip), suspend the account, then see below |
 
-Every removal or suspension needs a reason: it is shown to the player (DSA Art. 17 statement of
-reasons). Write it so the player understands which rule they broke.
+## Statements of reasons (DSA Art. 17)
+
+Every rejection, deletion of a map or clip, rename and suspension needs a reason. The admin page
+asks for it. The player gets it in a notification (a suspension: when they sign in or join a room),
+with how to appeal and whether it followed a report or your own check. In-game reports are
+recognised by themselves; tick "Someone reported it to us outside the game" for notices that came
+another way, such as email. Write the reason so the player understands which rule they broke.
+
+## Deleting accounts
+
+A deleted account cannot be told anything, and its maps and clips go with it. So deletion is not a
+sanction: to punish, suspend the account permanently. Delete an account only when its owner asks
+(for example a suspended player, who cannot sign in to do it) or when the law requires it.
 
 ## Illegal content
 

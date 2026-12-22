@@ -286,7 +286,7 @@ main server's room list, so update nodes when few people play.
 | Task | Command / place |
 | --- | --- |
 | Live rooms, players, tick rate, latency, bandwidth, logs, kick/ban, close rooms | `https://neobox.aggressivecombo.com/admin` |
-| Approve or reject maps uploaded to the public library; find and delete any map | `https://neobox.aggressivecombo.com/admin`, "Map approvals" and "Map library" |
+| Approve or reject new public maps and updates to them; find and delete any map (rejections and deletions need a reason, see docs/MODERATION.md) | `https://neobox.aggressivecombo.com/admin`, "Map approvals" and "Map library" |
 | Review player and map reports (open, resolve, dismiss, delete), search accounts and set a new password | `https://neobox.aggressivecombo.com/admin`, "Reports" and "Accounts" |
 | Server log | `journalctl -u neobox -f` |
 | Restart | `systemctl restart neobox` |
