@@ -173,6 +173,8 @@ pub mod body {
     pub const SHAPES: &str = "s";
     /// Push attribution: flat list of player id, weight pairs.
     pub const PUSH_FROM: &str = "pf";
+    /// Neobox's own key (not numeric): `false` makes the body ungrabbable. Kept as extra, not decoded into a field.
+    pub const GRAB: &str = "grab";
     /// Every key this module reads; any other key is kept as extra.
     pub const DECODED: &[&str] = &[
         ID,

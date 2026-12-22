@@ -246,11 +246,12 @@ pub const BODY_STATIC: f64 = 0.0;
 pub const BODY_KINEMATIC: f64 = 1.0;
 pub const BODY_DYNAMIC: f64 = 2.0;
 
-/// Box2D shapes of a [`BodyDef`]'s `shapes`, built on first use. Derived data: it takes no part in equality.
+/// Data derived from a [`BodyDef`]'s other fields, built on first use. It takes no part in equality or encoding,
+/// so a decoded definition (a snapshot) derives it again.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct PhysicsCache(pub(crate) OnceLock<Vec<Option<Shape>>>);
+pub(crate) struct Derived<T>(pub(crate) OnceLock<T>);
 
-impl PartialEq for PhysicsCache {
+impl<T> PartialEq for Derived<T> {
     fn eq(&self, _: &Self) -> bool {
         true
     }
@@ -333,9 +334,20 @@ pub struct BodyDef {
     pub race_progress: f64,
     pub shapes: Vec<MapShape>,
     pub extra: Extra,
-    /// Box2D shapes of `shapes`, built on first use.
+    /// Box2D shapes of `shapes`.
     #[serde(skip)]
-    pub(crate) physics: PhysicsCache,
+    pub(crate) physics: Derived<Vec<Option<Shape>>>,
+    /// See [`BodyDef::grabbable`].
+    #[serde(skip)]
+    pub(crate) grabbable: Derived<bool>,
+}
+
+impl BodyDef {
+    /// Whether the grab ray takes this body. False only with neobox's own `"grab": false` key (not numeric, so the
+    /// original never reads it). The key stays in `extra`, so map codes and snapshots carry it.
+    pub fn grabbable(&self) -> bool {
+        *self.grabbable.0.get_or_init(|| self.extra.to_map().get(crate::map_keys::body::GRAB) != Some(&Value::Bool(false)))
+    }
 }
 
 impl Default for BodyDef {
@@ -386,7 +398,8 @@ impl Default for BodyDef {
             race_progress: 0.0,
             shapes: Vec::new(),
             extra: Extra::default(),
-            physics: PhysicsCache::default(),
+            physics: Derived::default(),
+            grabbable: Derived::default(),
         }
     }
 }
@@ -869,7 +882,8 @@ fn decode_body(o: &Map<String, Value>) -> Result<(f64, MapBody), MapError> {
         race_progress: num(o, k::RACE_PROGRESS, d.race_progress),
         shapes,
         extra: extra_of(o, k::DECODED),
-        physics: PhysicsCache::default(),
+        physics: Derived::default(),
+        grabbable: Derived::default(),
     };
     let body = MapBody {
         x: num(o, k::X, 0.0),

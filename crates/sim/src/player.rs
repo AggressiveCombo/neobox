@@ -1031,7 +1031,7 @@ fn owner_teleported(ctx: &Ctx<'_>, k: u32, oi: usize) -> bool {
 }
 
 /// Ray from the centre through grab direction `dir`; nearest
-/// non-static, non-sensor map body (that the player collides with).
+/// non-static, non-sensor map body (that the player collides with and that can be grabbed).
 fn grab_ray(ctx: &Ctx<'_>, world: &World, i: usize, dir: usize) -> Option<(BodyId, Vec2)> {
     let p = &ctx.players[i];
     let body = p.body?;
@@ -1049,8 +1049,8 @@ fn grab_ray(ctx: &Ctx<'_>, world: &World, i: usize, dir: usize) -> Option<(BodyI
             if k != kind::BODY {
                 return 1.0;
             }
-            let pass = ctx.bodies[bi].row.def.player_pass;
-            if pass == 1.0 || pass == team {
+            let def = &ctx.bodies[bi].row.def;
+            if def.player_pass == 1.0 || def.player_pass == team || !def.grabbable() {
                 return 1.0;
             }
             if frac < best && store.body(b).get_type() != BodyType::Static {
