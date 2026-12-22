@@ -249,7 +249,9 @@ export const replayScreen: ScreenFactory = (ctx) => {
     let handled = true;
     switch (e.code) {
       case "Space":
-        togglePlay();
+        // On a button the keyboard focused, Space presses it instead.
+        if (ctx.input.onKeyboardControl()) handled = false;
+        else togglePlay();
         break;
       case "Comma":
         step(-1);

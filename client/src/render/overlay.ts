@@ -877,8 +877,11 @@ export class Overlay {
     const team = isTeamMode(scene.mode);
     const labelW = ctx.measureText(label).width;
     const roundW = roundText ? ctx.measureText(roundText).width : 0;
+    // The teams are named: red and blue alone do not tell them apart for every player.
+    const red = team ? `Red ${Math.round(scene.red)}` : "";
+    const blue = team ? `${Math.round(scene.blue)} Blue` : "";
     const desiredW = team
-      ? Math.max(labelW, roundW) * 2 + 84
+      ? (Math.max(labelW, roundW) + Math.max(ctx.measureText(red).width, ctx.measureText(blue).width) + 28) * 2
       : labelW + (roundW > 0 ? roundW + 16 : 0) + 18;
     const { left, width, top } = this.objectiveBox(cssW, desiredW);
     const height = OBJECTIVE_H;
@@ -905,13 +908,13 @@ export class Overlay {
       const cx = left + width / 2;
       ctx.textAlign = "right";
       ctx.fillStyle = this.colourCss(playerRgb(TEAM_RED, 0));
-      ctx.fillText(String(Math.round(scene.red)), cx - 10, mid);
+      ctx.fillText(red, cx - 10, mid);
       ctx.textAlign = "center";
       ctx.fillStyle = TEXT;
       ctx.fillText("-", cx, mid);
       ctx.textAlign = "left";
       ctx.fillStyle = this.colourCss(playerRgb(TEAM_BLUE, 0));
-      ctx.fillText(String(Math.round(scene.blue)), cx + 10, mid);
+      ctx.fillText(blue, cx + 10, mid);
     }
   }
 

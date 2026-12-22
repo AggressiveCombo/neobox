@@ -214,8 +214,15 @@ export class Input {
   private pending: ((code: string | null) => void) | null = null;
   /** Called for keys that are not movement (e.g. Tab, F3). */
   onKey: ((code: string, down: boolean) => void) | null = null;
+  /** The last input was a key, not a pointer: focus that moves now was moved from the keyboard. */
+  private fromKeys = true;
+  /** The element the keyboard last focused, if the focus since then came from the keyboard. */
+  private keyFocus: EventTarget | null = null;
 
   constructor() {
+    window.addEventListener("keydown", () => (this.fromKeys = true), { capture: true });
+    window.addEventListener("pointerdown", () => (this.fromKeys = false), { capture: true });
+    window.addEventListener("focusin", (e) => (this.keyFocus = this.fromKeys ? e.target : null));
     window.addEventListener("keydown", (e) => this.handle(e, true));
     window.addEventListener("keyup", (e) => this.handle(e, false));
     window.addEventListener("keydown", () => setProfile("keyboard"));
@@ -236,6 +243,15 @@ export class Input {
       this.codeBits = buildCodeBits(next.keys);
       this.recompute();
     });
+  }
+
+  /**
+   * The keyboard moved focus to a button or link: Space and Enter press it, and are not the game's. A clicked button
+   * keeps focus too, but Space stays Jump there.
+   */
+  onKeyboardControl(): boolean {
+    const el = document.activeElement;
+    return el !== null && el === this.keyFocus && el.matches("button, a[href]");
   }
 
   /**
@@ -273,6 +289,9 @@ export class Input {
     if (typingInField()) return;
     // Never swallow browser/OS shortcuts (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A, Cmd+...) as game inputs.
     if (down && (e.ctrlKey || e.metaKey || e.altKey) && !MODIFIER_CODES.has(e.code)) return;
+    // Press and release both stay the button's: a prevented keyup would swallow its click. A Space already held as Jump
+    // still releases.
+    if (e.code === "Space" && !this.held.has(e.code) && this.onKeyboardControl()) return;
     const bound = this.codeBits.has(e.code);
     if (bound) e.preventDefault();
     if (down) this.held.add(e.code);

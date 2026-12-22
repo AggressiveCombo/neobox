@@ -171,7 +171,12 @@ export function rotateGate(): { el: HTMLElement; destroy(): void } {
   let dismissed = false;
   const sync = (): void => {
     if (!portrait.matches) dismissed = false;
-    el.hidden = !(isTouchDevice() && portrait.matches && !dismissed);
+    const hide = !(isTouchDevice() && portrait.matches && !dismissed);
+    const opened = el.hidden && !hide;
+    el.hidden = hide;
+    // Shown over a running game: screen readers hear it, and it is where the keys go. Not yet in the page on the first
+    // call, so focus waits a task.
+    if (opened) queueMicrotask(() => el.querySelector<HTMLButtonElement>("button:not([hidden])")?.focus({ preventScroll: true }));
   };
   const full = h(
     "button",
@@ -193,7 +198,7 @@ export function rotateGate(): { el: HTMLElement; destroy(): void } {
   );
   const el: HTMLElement = h(
     "div",
-    { class: "hud-rotate", role: "dialog", "aria-label": "Turn your phone sideways", hidden: true },
+    { class: "hud-rotate", role: "dialog", "aria-modal": "true", "aria-label": "Turn your phone sideways", hidden: true },
     h("div", { class: "hud-rotate-icon", "aria-hidden": "true" }),
     h("h2", null, icon("smartphone", 20), "Turn your phone sideways"),
     h("p", null, "Matches play in landscape. Turn the phone, or go full screen to keep it locked there."),
@@ -478,7 +483,15 @@ export const hudScreen: HudFactory = (ctx) => {
     h("span", { class: "hud-chip-label" }, "Menu"),
   );
 
+  /** The keyboard opened the menu on its button, so closing returns there; otherwise focus goes back to the game. */
+  let menuFromButton = false;
+
   function setMenu(open: boolean): void {
+    if (open) menuFromButton = document.activeElement === menuBtn && ctx.input.onKeyboardControl();
+    else if (menuPanel.contains(document.activeElement)) {
+      if (menuFromButton) menuBtn.focus();
+      else (document.activeElement as HTMLElement).blur();
+    }
     menuPanel.hidden = !open;
     menuBtn.setAttribute("aria-expanded", String(open));
     if (open) {
@@ -492,7 +505,6 @@ export const hudScreen: HudFactory = (ctx) => {
     e.preventDefault();
     e.stopPropagation();
     setMenu(false);
-    menuBtn.focus();
   }
 
   function syncMenu(): void {
@@ -552,6 +564,7 @@ export const hudScreen: HudFactory = (ctx) => {
   const el = h(
     "main",
     { class: "hud-root" },
+    h("h1", { class: "hud-sr" }, "Match"),
     spectateLayer,
     touch.el,
     scoresEl,
@@ -655,9 +668,10 @@ export const hudScreen: HudFactory = (ctx) => {
         h(
           "span",
           { class: "hud-obj-score" },
-          h("span", { class: "hud-obj-red" }, String(red)),
+          // The teams are named: red and blue alone do not tell them apart for every player.
+          h("span", { class: "hud-obj-red" }, `Red ${red}`),
           " - ",
-          h("span", { class: "hud-obj-blue" }, String(blue)),
+          h("span", { class: "hud-obj-blue" }, `${blue} Blue`),
         ),
       ];
       if (round > 0) nodes.push(h("span", { class: "hud-obj-round" }, `R${round}`));
@@ -688,7 +702,7 @@ export const hudScreen: HudFactory = (ctx) => {
   }
 
   /** One chat line. Others' text is masked when the profanity filter pref is on; our own is not. */
-  function chatElement(line: ChatLine): HTMLElement {
+  function chatElement(line: ChatLine, host: boolean): HTMLElement {
     // the host loads a suggested map in the lobby, between matches: here it is only read
     if (line.map !== undefined) {
       return h("div", { class: "hud-chat-line" }, `${line.name} suggests ${line.map.title} by ${line.map.author}`);
@@ -699,7 +713,7 @@ export const hudScreen: HudFactory = (ctx) => {
         "div",
         { class: "hud-chat-line hud-chat-suggest" },
         h("span", null, `🎧 ${line.name} suggests ${sug.title}`),
-        isRoomHost()
+        host
           ? h(
               "button",
               {
@@ -744,16 +758,29 @@ export const hudScreen: HudFactory = (ctx) => {
     }, CHAT_FADE_MS);
   }
 
+  /** The shown lines' elements, and what they were built with. The log is a live region: a kept line stays in place, so
+   *  only new ones are read out. */
+  let chatEls = new Map<ChatLine, HTMLElement>();
+  let chatBuilt = "";
+
   function renderChat(lines: readonly ChatLine[]): void {
     const recent = lines.slice(-CHAT_SHOWN);
-    chatLog.replaceChildren(
-      ...recent.map((line, i) => {
-        const rank = recent.length - 1 - i;
-        const el = chatElement(line);
-        el.style.opacity = String(Math.max(0.25, 1 - rank * 0.12));
-        return el;
-      }),
-    );
+    const host = isRoomHost();
+    const built = `${host}|${prefs.value.filterProfanity}`;
+    if (built !== chatBuilt) {
+      chatBuilt = built;
+      chatEls.clear();
+      chatLog.replaceChildren();
+    }
+    chatEls = new Map(recent.map((line) => [line, chatEls.get(line) ?? chatElement(line, host)]));
+    const shown = new Set<Element>(chatEls.values());
+    for (const el of Array.from(chatLog.children)) if (!shown.has(el)) el.remove();
+    let rank = chatEls.size;
+    for (const el of chatEls.values()) {
+      rank--;
+      el.style.opacity = String(Math.max(0.25, 1 - rank * 0.12));
+      if (!el.isConnected) chatLog.append(el);
+    }
     if (recent.length > 0) scheduleChatFade();
   }
 
@@ -874,7 +901,11 @@ export const hudScreen: HudFactory = (ctx) => {
     const t = e.target;
     if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || e.isComposing) return;
     if (!chatOpen) {
-      if (e.key === "Enter" && !e.repeat) {
+      // Tab holds the scoreboard open. It moves focus only once the keyboard is in the HUD (through the menu), or a
+      // peek at the scores would leave a button focused to swallow the next Enter or Space.
+      if (e.key === "Tab") {
+        if (!ctx.input.onKeyboardControl()) e.preventDefault();
+      } else if (e.key === "Enter" && !e.repeat && !ctx.input.onKeyboardControl()) {
         e.preventDefault();
         openChat();
       } else if (e.key === "Escape" && !e.repeat) {

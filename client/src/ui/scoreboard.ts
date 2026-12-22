@@ -117,7 +117,8 @@ export function createScoreboard(): Scoreboard {
     if (lines.length === 0) return;
     list.append(
       ...lines.map((l) =>
-        h("li", { class: `hud-event hud-event-${l.kind}`, "data-tick": l.tick, "data-kind": l.kind }, l.text),
+        // Only knockouts are read out: every bat swing that touches the map would drown them.
+        h("li", { class: `hud-event hud-event-${l.kind}`, "data-tick": l.tick, "data-kind": l.kind, "aria-hidden": l.kind === "hit" ? "true" : null }, l.text),
       ),
     );
     while (list.childElementCount > EVENTS_MAX) list.firstElementChild?.remove();

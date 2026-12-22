@@ -110,7 +110,8 @@
   height: var(--hud-row);
   padding: 0 calc(var(--hud-safe-right) + var(--hud-inset)) 0 calc(var(--hud-safe-left) + var(--hud-inset));
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  /* The sides never shrink below their buttons: the objective between them gives way instead. */
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
   gap: 8px;
   background: rgb(10 10 10 / 0.9);
@@ -478,7 +479,8 @@
   pointer-events: none;
 }
 
-/* Kill and hit log: for screen readers and QA; nothing is drawn. */
+/* The heading, and the kill and hit log (for screen readers and QA): nothing is drawn. */
+.hud-sr,
 .hud-events {
   position: absolute;
   width: 1px;
@@ -560,7 +562,8 @@
 .hud-chat-line {
   max-width: 100%;
   padding: 2px 6px;
-  background: rgb(10 10 10 / 0.48);
+  /* Dark enough that amber system lines keep 4.5:1 over the whitest part of a map. */
+  background: rgb(10 10 10 / 0.72);
   overflow-wrap: anywhere;
   -webkit-user-select: text;
   user-select: text;
@@ -1083,8 +1086,8 @@
   .hud-root .hud-menu-btn,
   .hud-root .hud-chat-btn,
   .hud-root .hud-full,
-  .hud-leave {
-    min-width: 34px;
+  .hud-root .hud-leave {
+    min-width: 44px;
     padding: 0 6px;
     justify-content: center;
   }
@@ -1108,7 +1111,29 @@
   }
 }
 
-/* Portrait: the objective bar sits in the chip row, so the stats and scores drop below it. */
+/* Portrait phones: no room between the buttons for the objective, so it has a row of its own under them. The row
+   keeps its height while empty, so the arena below never moves. */
+@media (max-width: 600px) and (orientation: portrait) {
+  .hud-topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: var(--hud-row) 24px;
+    height: auto;
+  }
+
+  .hud-bar-left {
+    grid-area: 1 / 1;
+  }
+
+  .hud-bar-right {
+    grid-area: 1 / 2;
+  }
+
+  .hud-objective {
+    grid-area: 2 / 1 / 3 / 3;
+  }
+}
+
+/* Portrait: the objective sits under the chip row, so the stats and scores drop below it. */
 @media (max-aspect-ratio: 1/1) {
   .hud-topleft,
   .hud-scores {
