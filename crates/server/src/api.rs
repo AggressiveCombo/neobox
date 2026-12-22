@@ -24,6 +24,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
+use tokio::sync::Semaphore;
 use tracing::error;
 
 const COOKIE: &str = "nb_session";
@@ -33,11 +34,27 @@ const PAGE_SIZE: usize = 24;
 static PLAYER_LOOKUPS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(120, Duration::from_secs(60)));
 /// Hitbox.io map searches per address per minute.
 static HITBOX_LOOKUPS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(60, Duration::from_secs(60)));
+/// Wrong passwords per address and name per minute; `Hub::account_login` caps the address alone.
+static PASSWORD_GUESSES: LazyLock<Limiter<(IpAddr, String)>> = LazyLock::new(|| Limiter::new(5, Duration::from_secs(60)));
+/// New accounts per address per day: every account can vote and upload.
+static REGISTRATIONS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(10, Duration::from_secs(86_400)));
+/// New maps per address per hour, whatever the account.
+static UPLOADS_BY_IP: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(20, Duration::from_secs(3600)));
+/// Saves of a map's code per account and per address per hour. The editor saves often.
+static SAVES: LazyLock<Limiter<i64>> = LazyLock::new(|| Limiter::new(60, Duration::from_secs(3600)));
+static SAVES_BY_IP: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(120, Duration::from_secs(3600)));
+/// argon2 takes 19 MB and a core for tens of milliseconds, so only this many run at once.
+static HASHING: Semaphore = Semaphore::const_new(2);
 
-/// Prunes module-level IP rate limiters so they never grow without bound.
+/// Prunes module-level rate limiters so they never grow without bound.
 pub fn prune_limiters() {
     PLAYER_LOOKUPS.prune();
     HITBOX_LOOKUPS.prune();
+    PASSWORD_GUESSES.prune();
+    REGISTRATIONS.prune();
+    UPLOADS_BY_IP.prune();
+    SAVES.prune();
+    SAVES_BY_IP.prune();
 }
 
 pub fn router() -> Router<Arc<Hub>> {
@@ -167,17 +184,56 @@ pub(crate) async fn ip_ban_message(hub: &Hub, ip: IpAddr) -> Result<Option<Strin
     Ok(hub.backend.ip_ban(ip).await.map_err(Error::Internal)?)
 }
 
-/// Count a sign-in or registration attempt from this address; a banned address is refused.
-async fn attempt(hub: &Hub, headers: &HeaderMap, peer: SocketAddr) -> Result<(), Fail> {
-    let ip = client_ip(hub, headers, peer);
-    if let Some(msg) = ip_ban_message(hub, ip).await? {
-        return Err(Fail::new(StatusCode::FORBIDDEN, &msg));
+/// Refuse a banned address.
+async fn refuse_banned(hub: &Hub, ip: IpAddr) -> Result<(), Fail> {
+    match ip_ban_message(hub, ip).await? {
+        Some(msg) => Err(Fail::new(StatusCode::FORBIDDEN, &msg)),
+        None => Ok(()),
     }
-    if hub.account_login.allow(ip) {
-        Ok(())
-    } else {
-        Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many attempts, wait a minute"))
+}
+
+fn too_many_attempts() -> Fail {
+    Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many attempts, wait a minute")
+}
+
+/// `db` for a call that hashes a password. The permit moves to the blocking
+/// thread, so a dropped request does not let the next hash start early.
+pub(crate) async fn hashing<T: Send + 'static>(
+    hub: &Hub,
+    f: impl FnOnce(&Store) -> neobox_store::Result<T> + Send + 'static,
+) -> Result<T, Fail> {
+    let permit = HASHING.acquire().await.map_err(|e| Error::Internal(e.to_string()))?;
+    db(hub, move |s| {
+        let _permit = permit;
+        f(s)
+    })
+    .await
+}
+
+/// A store call that checks the password of the account `name`. Only a wrong one
+/// counts against the address and the name. Attempts still running count too,
+/// so parallel guesses cannot slip past.
+async fn password_check<T: Send + 'static>(
+    hub: &Hub,
+    ip: IpAddr,
+    name: &str,
+    f: impl FnOnce(&Store) -> neobox_store::Result<T> + Send + 'static,
+) -> Result<T, Fail> {
+    // names are at most 15 characters: cutting keeps the key small without merging real ones
+    let key = (ip, name.chars().take(16).collect::<String>().to_ascii_lowercase());
+    if !hub.account_login.allow(ip) {
+        return Err(too_many_attempts());
     }
+    if !PASSWORD_GUESSES.allow(key.clone()) {
+        hub.account_login.forgive(&ip);
+        return Err(too_many_attempts());
+    }
+    let result = hashing(hub, move |s| Ok(f(s))).await?;
+    if !matches!(result, Err(Error::BadLogin | Error::Forbidden(_))) {
+        hub.account_login.forgive(&ip);
+        PASSWORD_GUESSES.forgive(&key);
+    }
+    Ok(result?)
 }
 
 /// Start a session for `acc`; answers with its cookie and the account.
@@ -291,9 +347,20 @@ async fn register(
     headers: HeaderMap,
     Json(b): Json<Credentials>,
 ) -> Result<Response, Fail> {
-    attempt(&hub, &headers, peer).await?;
-    let acc = db(&hub, move |s| s.register(&b.name, &b.password)).await?;
-    sign_in(&hub, &headers, acc, b.remember).await
+    let ip = client_ip(&hub, &headers, peer);
+    refuse_banned(&hub, ip).await?;
+    // every try counts here: a taken name is only found after its password is hashed
+    if !hub.account_login.allow(ip) {
+        return Err(too_many_attempts());
+    }
+    if !REGISTRATIONS.allow(ip) {
+        return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many new accounts from this network, try again tomorrow"));
+    }
+    let made = hashing(&hub, move |s| s.register(&b.name, &b.password)).await;
+    if made.is_err() {
+        REGISTRATIONS.forgive(&ip);
+    }
+    sign_in(&hub, &headers, made?, b.remember).await
 }
 
 async fn login(
@@ -302,8 +369,10 @@ async fn login(
     headers: HeaderMap,
     Json(b): Json<Credentials>,
 ) -> Result<Response, Fail> {
-    attempt(&hub, &headers, peer).await?;
-    let acc = db(&hub, move |s| s.login(&b.name, &b.password)).await?;
+    let ip = client_ip(&hub, &headers, peer);
+    refuse_banned(&hub, ip).await?;
+    let name = b.name.clone();
+    let acc = password_check(&hub, ip, &name, move |s| s.login(&b.name, &b.password)).await?;
     sign_in(&hub, &headers, acc, b.remember).await
 }
 
@@ -324,10 +393,16 @@ struct PasswordBody {
 }
 
 /// Signing out every session on a password change, so this one is issued again.
-async fn change_password(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<PasswordBody>) -> Result<Response, Fail> {
+async fn change_password(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<PasswordBody>,
+) -> Result<Response, Fail> {
     let acc = signed_in(&hub, &headers).await?;
     let id = acc.id;
-    db(&hub, move |s| s.change_password(id, &b.old, &b.new)).await?;
+    let ip = client_ip(&hub, &headers, peer);
+    password_check(&hub, ip, &acc.name, move |s| s.change_password(id, &b.old, &b.new)).await?;
     sign_in(&hub, &headers, acc, b.remember).await
 }
 
@@ -336,9 +411,16 @@ struct PasswordOnly {
     password: String,
 }
 
-async fn delete_account(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<PasswordOnly>) -> Result<Response, Fail> {
-    let id = signed_in(&hub, &headers).await?.id;
-    db(&hub, move |s| s.delete_account(id, &b.password)).await?;
+async fn delete_account(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<PasswordOnly>,
+) -> Result<Response, Fail> {
+    let acc = signed_in(&hub, &headers).await?;
+    let id = acc.id;
+    let ip = client_ip(&hub, &headers, peer);
+    password_check(&hub, ip, &acc.name, move |s| s.delete_account(id, &b.password)).await?;
     Ok(signed_out(&hub, &headers))
 }
 
@@ -660,9 +742,14 @@ struct UploadBody {
     visibility: String,
 }
 
-async fn library_upload(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<UploadBody>) -> Result<Response, Fail> {
+async fn library_upload(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(b): Json<UploadBody>,
+) -> Result<Response, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    if !hub.uploads.allow(me) {
+    if !(hub.uploads.allow(me) && UPLOADS_BY_IP.allow(client_ip(&hub, &headers, peer))) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many uploads, try again later"));
     }
     let visibility = parse_visibility(&b.visibility)?;
@@ -694,11 +781,15 @@ struct PatchBody {
 /// Fields left out keep their current value. Answers with the map as it is now.
 async fn library_update(
     State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     Json(b): Json<PatchBody>,
 ) -> Result<Json<MapJson>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
+    if b.code.is_some() && !(SAVES.allow(me) && SAVES_BY_IP.allow(client_ip(&hub, &headers, peer))) {
+        return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many saves, try again later"));
+    }
     let visibility = b.visibility.as_deref().map(parse_visibility).transpose()?;
     let map = db(&hub, move |s| {
         let cur = s.get(id, Some(me), false)?.map;

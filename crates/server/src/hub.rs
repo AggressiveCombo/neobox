@@ -278,7 +278,7 @@ pub struct Hub {
     pub admin_sessions: Mutex<HashMap<String, Instant>>,
     /// Admin sign-in attempts per IP.
     pub admin_login: Limiter<IpAddr>,
-    /// Account sign-in and registration attempts per IP.
+    /// Per IP: registrations, and password attempts that did not turn out right.
     pub account_login: Limiter<IpAddr>,
     /// Map uploads per account.
     pub uploads: Limiter<i64>,
@@ -329,7 +329,7 @@ impl Hub {
             ip_conns: Mutex::new(HashMap::new()),
             admin_sessions: Mutex::new(HashMap::new()),
             admin_login: Limiter::new(5, Duration::from_secs(60)),
-            account_login: Limiter::new(5, Duration::from_secs(60)),
+            account_login: Limiter::new(30, Duration::from_secs(60)),
             uploads: Limiter::new(10, Duration::from_secs(3600)),
             reports: Limiter::new(10, Duration::from_secs(3600)),
             feedback: Limiter::new(12, Duration::from_secs(600)),
@@ -440,6 +440,13 @@ impl<K: Hash + Eq> Limiter<K> {
         }
         list.push(now);
         true
+    }
+
+    /// Take back the latest attempt recorded for `key`: it turned out not to count.
+    pub fn forgive(&self, key: &K) {
+        if let Some(list) = self.hits.lock().unwrap().get_mut(key) {
+            list.pop();
+        }
     }
 
     /// Forget keys with no attempt inside the window.

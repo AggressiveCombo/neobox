@@ -537,6 +537,99 @@ async fn race_finish_sets_a_fastest_time() {
     assert!(rows[0]["ticks"].as_i64().is_some_and(|t| t > 0), "{rows}");
 }
 
+/// An approved public map stays up while its update waits, a decision on a map
+/// that changed since the admin looked is refused, and every removal says why.
+#[tokio::test]
+async fn map_review_keeps_the_public_version_and_tells_the_owner() {
+    let server = Server::start_with_admin_password("admin-secret");
+    let alice = server.register("alice").await;
+    let (status, admin, body) = server.http("POST", "/admin/api/login", None, Some(json!({ "password": "admin-secret" }))).await;
+    assert_eq!(status, 200, "{body}");
+    let admin = admin.expect("login sets the admin cookie");
+    let admin = Some(admin.as_str());
+
+    let code = neobox_sim::MapData::default().to_code();
+    let edited = format!("{code} ");
+    let upload = |name: &str, visibility: &str| json!({ "name": name, "description": "", "code": code, "visibility": visibility });
+    let (status, _, made) = server.http("POST", "/api/library", Some(&alice), Some(upload("arena", "public"))).await;
+    assert_eq!(status, 201, "{made}");
+    let map = made["id"].as_i64().unwrap();
+    let (path, review) = (format!("/api/library/{map}"), format!("/admin/api/maps/{map}"));
+
+    let (_, _, queue) = server.http("GET", "/admin/api/maps/pending", admin, None).await;
+    let (status, _, body) = server.http("POST", &format!("{review}/approve"), admin, Some(json!({ "rev": queue[0]["rev"] }))).await;
+    assert_eq!(status, 204, "{body}");
+
+    let (status, _, saved) = server.http("PATCH", &path, Some(&alice), Some(json!({ "code": edited }))).await;
+    assert_eq!((status, saved["status"].as_str(), saved["update"].as_str()), (200, Some("approved"), Some("pending")), "{saved}");
+    let (_, _, seen_by_others) = server.http("GET", &path, None, None).await;
+    assert_eq!(seen_by_others["code"], code.as_str());
+    assert_eq!(seen_by_others.get("update"), None, "{seen_by_others}");
+
+    let (_, _, queue) = server.http("GET", "/admin/api/maps/pending", admin, None).await;
+    let seen = queue[0]["rev"].clone();
+    let newer = format!("{code}  ");
+    server.http("PATCH", &path, Some(&alice), Some(json!({ "code": newer }))).await;
+    let (status, _, body) = server.http("POST", &format!("{review}/approve"), admin, Some(json!({ "rev": seen }))).await;
+    assert_eq!(status, 409, "{body}");
+
+    let (_, _, queue) = server.http("GET", "/admin/api/maps/pending", admin, None).await;
+    let rev = queue[0]["rev"].clone();
+    let (status, _, _) = server.http("POST", &format!("{review}/reject"), admin, Some(json!({ "rev": rev }))).await;
+    assert_eq!(status, 400, "a rejection needs a reason");
+    let (status, _, body) =
+        server.http("POST", &format!("{review}/reject"), admin, Some(json!({ "rev": rev, "reason": "No way to win" }))).await;
+    assert_eq!(status, 204, "{body}");
+    let (_, _, mine) = server.http("GET", &path, Some(&alice), None).await;
+    assert_eq!((mine["update"].as_str(), mine["reject_reason"].as_str()), (Some("rejected"), Some("No way to win")), "{mine}");
+
+    let (_, _, versions) = server.http("GET", &format!("{path}/versions"), Some(&alice), None).await;
+    let newest = versions[0]["id"].as_i64().expect("the refused code is kept");
+    let (_, _, version) = server.http("GET", &format!("{path}/versions/{newest}"), Some(&alice), None).await;
+    assert_eq!(version["code"], newer.as_str(), "{version}");
+
+    let (status, _, _) = server.http("POST", &format!("{review}/delete"), admin, Some(json!({}))).await;
+    assert_eq!(status, 400, "a removal needs a reason");
+    let (status, _, body) = server.http("POST", &format!("{review}/delete"), admin, Some(json!({ "reason": "Copied map" }))).await;
+    assert_eq!(status, 204, "{body}");
+    let (_, _, told) = server.http("GET", "/api/notifications", Some(&alice), None).await;
+    assert_eq!(told["unread"], 2, "{told}");
+    let removal = told["items"][0]["body"].as_str().unwrap();
+    assert!(removal.starts_with("Your map \"arena\" was removed. Reason: Copied map."), "{removal}");
+
+    let mut own = Vec::new();
+    for name in ["one", "two"] {
+        let (_, _, made) = server.http("POST", "/api/library", Some(&alice), Some(upload(name, "private"))).await;
+        own.push(made["id"].as_i64().unwrap());
+    }
+    let (status, _, body) = server.http("POST", "/api/library/delete", Some(&alice), Some(json!({ "ids": [own[0], map, own[1]] }))).await;
+    assert_eq!((status, &body["deleted"]), (200, &json!([own[0], own[1]])), "{body}");
+}
+
+/// Wrong passwords are limited per name, whichever way they are tried; right ones do not count.
+#[tokio::test]
+async fn wrong_passwords_are_limited() {
+    let server = Server::start();
+    let alice = server.register("alice").await;
+    server.register("bob").await;
+    let change = json!({ "old": "wrong password", "new": "another password" });
+    for attempt in 0..5 {
+        let (status, _, body) = server.http("POST", "/api/account/password", Some(&alice), Some(change.clone())).await;
+        assert_eq!(status, 403, "attempt {attempt}: {body}");
+    }
+    let right = json!({ "password": "correct horse" });
+    let (status, _, body) = server.http("POST", "/api/account/delete", Some(&alice), Some(right)).await;
+    assert_eq!(status, 429, "{body}");
+    let (status, _, body) =
+        server.http("POST", "/api/account/login", None, Some(json!({ "name": "ALICE", "password": "correct horse" }))).await;
+    assert_eq!(status, 429, "{body}");
+    for attempt in 0..8 {
+        let sign_in = json!({ "name": "bob", "password": "correct horse" });
+        let (status, _, body) = server.http("POST", "/api/account/login", None, Some(sign_in)).await;
+        assert_eq!(status, 200, "attempt {attempt}: {body}");
+    }
+}
+
 /// A page on another site must not use the visitor's cookie; the server's own origin and requests without one still work.
 #[tokio::test]
 async fn cross_site_requests_are_refused() {

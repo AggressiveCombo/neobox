@@ -1,7 +1,7 @@
 //! Authenticated admin interface: live view and control of rooms, players,
 //! tick rate, latency, bandwidth, match state, logs and map review.
 
-use crate::api::{db, update_name, Fail, MapDetailJson, MapJson};
+use crate::api::{db, hashing, update_name, Fail, MapDetailJson, MapJson};
 use crate::cluster;
 use crate::hub::Hub;
 use crate::room::{AdminCmd, RoomCmd};
@@ -848,7 +848,7 @@ async fn account_password(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: PasswordSetBody = parse_body(&body)?;
-    db(&hub, move |s| s.admin_set_password(id, &b.password)).await?;
+    hashing(&hub, move |s| s.admin_set_password(id, &b.password)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
