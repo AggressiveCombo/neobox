@@ -286,6 +286,48 @@ async function editorVersions(s) {
   return `restored a ${restored} shape version and undid it`;
 }
 
+/** A save of a published map says the live version stays up, and a room gets the save, not the live version. */
+async function editorPendingUpdate(s) {
+  const user = await signedIn(s, "publisher");
+  const { page } = user;
+  const [first] = await builtinMaps(s.base);
+  const uploaded = await user.context.request.post(`${s.base}/api/library`, { data: { name: "Live", description: "", visibility: "public", code: first.code } });
+  check(uploaded.ok(), `upload: ${uploaded.status()}`);
+  const { id } = await uploaded.json();
+  // The server keeps the approved version up and marks the author's later save.
+  await user.context.route(`**/api/library/${id}`, async (route) => {
+    const request = route.request();
+    if (request.method() !== "PATCH") return route.fallback();
+    const map = await (await user.context.request.get(request.url())).json();
+    return route.fulfill({ json: { ...map, code: undefined, status: "approved", update: "pending" } });
+  });
+  await navTo(page, "Library");
+  await page.getByRole("tab", { name: "Mine", exact: true }).click();
+  await page.locator("ul[aria-label=maps] li").filter({ hasText: "Live" }).locator(".map-card").click();
+  await button(page.getByRole("dialog", { name: "Live", exact: true }), "Open in editor").click();
+  const box = await editorReady(page);
+  await drawBox(page, box, 0.3, 0.2);
+  await page.keyboard.press("Control+s");
+  await toast(page, "Saved. Live version stays up until the update is approved.");
+  const menu = await openMenu(page);
+  await menu.getByText("Update awaiting approval. Live version stays up", { exact: false }).waitFor();
+  await button(menu, "Close").click();
+
+  // In a room, a map with a save waiting goes as its code: by id the room would load the live version.
+  await createRoom(user, s.base, uniqueName("pend"), { isPublic: false });
+  await button(page, "Change map").click();
+  await button(page, "Editor").click();
+  await editorReady(page);
+  await openOwn(page, "Live");
+  const replace = page.getByRole("alertdialog", { name: "Replace the current map?", exact: true });
+  if (await replace.waitFor({ timeout: 1500 }).then(() => true, () => false)) await button(replace, "Replace map").click();
+  await page.locator(".editor-menu").waitFor({ state: "hidden" });
+  await button(page, "Use in room").click();
+  await page.locator("h1.room-title").waitFor();
+  await page.locator(".room-map-name").filter({ hasText: "Live" }).waitFor();
+  return "the author is told the live version stays up";
+}
+
 /** Importing from Hitbox.io credits the author in the description, starts private, and accepts a multi-line edit of it. */
 async function editorImport(s) {
   const user = await signedIn(s, "importer");
@@ -396,6 +438,7 @@ export const editorScenarios = [
   { name: "editor room save", run: editorRoomSave },
   { name: "editor room lost", run: editorRoomLost },
   { name: "editor versions", run: editorVersions },
+  { name: "editor pending update", run: editorPendingUpdate },
   { name: "editor hitbox import", run: editorImport },
   { name: "library clean up", run: libraryCleanUp },
   { name: "editor phone layout", run: editorPhoneLayout },
