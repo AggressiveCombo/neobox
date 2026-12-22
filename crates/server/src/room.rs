@@ -2345,6 +2345,8 @@ mod tests {
         // confirmed ticks move the feed to the data channel
         tokio::time::sleep(Duration::from_millis(300)).await;
         confirm(&room, id, &info, 3);
+        // a tick before the room reads that frame still goes to the socket
+        settle(&room).await;
         drain(&mut rx);
         tokio::time::sleep(Duration::from_millis(200)).await;
         let (dropped, _, udp, ws) = drain(&mut rx);
