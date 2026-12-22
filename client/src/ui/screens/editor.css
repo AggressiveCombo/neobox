@@ -269,9 +269,11 @@
   margin: 0;
   color: var(--muted);
   font-size: var(--step-small);
-  white-space: nowrap;
+  /* Wraps rather than cuts off: large text and narrow windows keep the whole instruction. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .editor-loading {

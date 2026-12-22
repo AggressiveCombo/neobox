@@ -9,7 +9,7 @@ import { fetchQuickModes, fetchStats, type QuickMode } from "../../api";
 import type { ScreenFactory } from "../../ctx";
 import { MAX_NAME_LEN } from "../../protocol";
 import type { AppState } from "../../state";
-import { h } from "../dom";
+import { h, setText } from "../dom";
 import { field, loading, page, pageHead, setFieldError } from "../kit";
 import { icon } from "../icons";
 import { previewCode } from "../map-list";
@@ -183,14 +183,14 @@ export const quickScreen: ScreenFactory = (ctx) => {
         );
         waitShown = true;
       }
-      status.textContent = "";
+      setText(status, "");
       return;
     }
     if (waitShown) {
       waitBox.replaceChildren();
       waitShown = false;
     }
-    status.textContent = attempted ? statusText(state ?? store.state) : "";
+    setText(status, attempted ? statusText(state ?? store.state) : "");
   }
 
   async function refresh(): Promise<void> {

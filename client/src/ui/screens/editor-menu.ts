@@ -132,11 +132,12 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
     e.preventDefault();
     e.stopPropagation();
     toggle(false);
-    button.focus();
   });
 
   function toggle(show = el.dataset.open !== "true"): void {
     if (show === (el.dataset.open === "true")) return;
+    // Focus in the menu would be lost with it (and a dialog opened from here would have nowhere to return to).
+    if (!show && el.contains(document.activeElement)) button.focus();
     el.dataset.open = String(show);
     button.setAttribute("aria-expanded", String(show));
     if (!show) return;

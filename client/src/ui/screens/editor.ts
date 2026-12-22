@@ -17,12 +17,12 @@ import { TEST_PLAY_DEFAULT_MODE, startTestPlay, type TestPlay } from "../../edit
 import { engineLoader } from "../../engine-loader";
 import { GAME_MODES, type RoomState } from "../../protocol";
 import type { Screen } from "../../state";
-import { h } from "../dom";
+import { h, setText } from "../dom";
 import { engineStatus, type EngineStatus } from "../engine-status";
 import { icon, type IconName } from "../icons";
 import { confirmDialog, iconButton, openModal, uid } from "../kit";
 import { openLibraryPicker, type PickedMap } from "../library-picker";
-import { canvasControls, setAttr, setDisabled, setText } from "./editor-controls";
+import { canvasControls, setAttr, setDisabled } from "./editor-controls";
 import { editorMenu } from "./editor-menu";
 import { librarySave, mapGone } from "./editor-save";
 
@@ -250,7 +250,6 @@ export const editorScreen: ScreenFactory = (ctx) => {
     for (const [tool, btn] of toolButtons) setAttr(btn, "aria-pressed", String(tool === ctrl.tool));
     setDisabled(undoBtn, !ctrl.canUndo);
     setDisabled(redoBtn, !ctrl.canRedo);
-    setDisabled(saveBtn, saver.busy);
     const scope = ctrl.scope;
     // The prompt asks for a drawing tool; once one is picked it would only sit under the taps that draw.
     const showEmpty = !scope && ctrl.tool === "select" && isEmptyDoc(ctrl.doc);

@@ -2,7 +2,7 @@
 // Room-derived sections rebuild only when the inputs they read change, so settings
 // inputs and draft text survive unrelated room updates.
 
-import { h, labelSwap, showLabel } from "../dom";
+import { h, labelSwap, setText, showLabel } from "../dom";
 import type { AppCtx, ScreenFactory } from "../../ctx";
 import { PLAYER_REPORT_REASONS, sendReport, type BuiltinMap } from "../../api";
 import type { AppState, ChatLine } from "../../state";
@@ -435,7 +435,10 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
         "aria-checked": opts.checked === undefined ? undefined : String(opts.checked),
         disabled: run === null,
         onclick: () => {
+          const id = menuFor;
           setMenu(null);
+          // Back on the row's button first, so a dialog this opens has somewhere to return focus to.
+          if (id !== null) triggerOf(id)?.focus();
           run?.();
         },
       },
@@ -836,8 +839,10 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
 
   // The original's map vote menu: Vote Up and Vote Down send the room's /upvote and /downvote commands.
   let voteMenu: HTMLElement | null = null;
+  let voteAnchor: HTMLElement | null = null;
 
   function closeVoteMenu(): void {
+    if (voteMenu?.contains(document.activeElement)) voteAnchor?.focus();
     voteMenu?.remove();
     voteMenu = null;
     window.removeEventListener("pointerdown", onVoteOutside, true);
@@ -883,7 +888,9 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     menu.style.left = `${rect.left}px`;
     menu.style.top = `${rect.bottom + 4}px`;
     voteMenu = menu;
+    voteAnchor = anchor;
     document.body.append(menu);
+    menu.querySelector("button")?.focus();
     window.addEventListener("pointerdown", onVoteOutside, true);
     window.addEventListener("keydown", onVoteKey);
   }
@@ -1252,7 +1259,8 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const renderMapList = keyed(mapList, buildMapList);
   const renderModeList = keyed(modeList, buildModeList);
 
-  const chatLog = h("div", { class: "room-chat-log", role: "log", "aria-live": "polite" });
+  // Focusable so the keyboard can scroll it back.
+  const chatLog = h("div", { class: "room-chat-log", role: "log", "aria-label": "Chat messages", "aria-live": "polite", tabindex: "0" });
   let stickChatToBottom = true;
   const scrollChatToBottom = (): void => {
     if (chatLog.clientHeight <= 0) return;
@@ -1319,8 +1327,8 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   // The reconnect banner floats over the top edge of the app. While it shows, the room's top padding starts below it (room.css), so no content scrolls under it.
   const banner = document.querySelector<HTMLElement>(".reconnect-banner");
   const bannerSpace = (): void => {
-    const bottom = banner && !banner.hidden ? banner.getBoundingClientRect().bottom : 0;
-    root.style.setProperty("--reconnect-space", `${bottom > 0 ? bottom + 8 : 0}px`);
+    const space = banner && !banner.hidden ? banner.getBoundingClientRect().bottom - root.getBoundingClientRect().top : 0;
+    root.style.setProperty("--reconnect-space", `${space > 0 ? space + 8 : 0}px`);
   };
   const bannerSize = new ResizeObserver(bannerSpace);
   if (banner) bannerSize.observe(banner);
@@ -1482,13 +1490,13 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     const inNotice = room !== null && room.in_match && !st.inMatch;
     const joinCode = st.pending?.kind === "room" ? st.pending.code : null;
     joining.hidden = joinCode === null;
-    joiningText.textContent = joinCode === null ? "" : `Joining room ${joinCode}…`;
+    setText(joiningText, joinCode === null ? "" : `Joining room ${joinCode}…`);
     tabBar.hidden = room === null;
     header.hidden = room === null;
     main.hidden = room === null;
     dock.hidden = room === null;
     notice.hidden = !inNotice;
-    notice.textContent = inNotice ? "match in progress" : "";
+    setText(notice, inNotice ? "match in progress" : "");
     startNotice.hidden = room === null || !room.starting;
     if (room === null) return;
 
@@ -1500,7 +1508,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     renderStartNotice(String(host));
     startButton.hidden = !host;
     startButton.disabled = room.in_match || room.starting || st.reconnecting;
-    dockStatus.textContent = dockText(room, host);
+    setText(dockStatus, dockText(room, host));
     refreshPlayers();
     renderMode(JSON.stringify([host, mode, room.settings["objective_limit"], room.in_match, st.settingRefusals]));
     mapName.textContent = room.map_name;

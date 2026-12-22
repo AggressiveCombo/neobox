@@ -4,14 +4,11 @@
 
 import type { EditorController } from "../../editor/controller";
 import { colorHex, hexColor } from "../../editor/schema";
-import { h } from "../dom";
+import { h, setText } from "../dom";
 import { icon, type IconName } from "../icons";
 import { iconButton, uid } from "../kit";
 
-/** Writes only a changed value: an unchanged write still dirties style and layout, and the chrome refreshes on every selection change. */
-export function setText(el: Element, text: string): void {
-  if (el.textContent !== text) el.textContent = text;
-}
+/** Writes only a changed value, as `setText` does: the chrome refreshes on every selection change. */
 export function setAttr(el: Element, name: string, value: string): void {
   if (el.getAttribute(name) !== value) el.setAttribute(name, value);
 }
@@ -32,6 +29,8 @@ function popup(toggle: HTMLButtonElement, panel: HTMLElement): () => void {
   const close = (): void => {
     open?.abort();
     open = null;
+    // Focus in the panel would be lost with it (and a dialog opened from here would have nowhere to return to).
+    if (panel.contains(document.activeElement)) toggle.focus();
     show(false);
   };
   show(false);
@@ -57,7 +56,6 @@ function popup(toggle: HTMLButtonElement, panel: HTMLElement): () => void {
         e.preventDefault();
         e.stopPropagation();
         close();
-        toggle.focus();
       },
       { capture: true, signal },
     );

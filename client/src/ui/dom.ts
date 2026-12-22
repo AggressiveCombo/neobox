@@ -48,6 +48,14 @@ function append(el: Node, children: readonly Child[]): void {
   }
 }
 
+/**
+ * Writes only a changed value. An unchanged write still dirties style and layout, and in a live region a screen reader
+ * reads it again.
+ */
+export function setText(el: Element, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+
 /** Remove all children of a node. */
 export function clear(el: Element): void {
   el.replaceChildren();

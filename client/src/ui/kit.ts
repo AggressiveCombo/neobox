@@ -1,7 +1,7 @@
 // Shared building blocks for screens, styled by style.css (see DESIGN.md).
 // Each returns plain elements built with `h`; screens keep their own state.
 
-import { h, type Child } from "./dom";
+import { h, setText, type Child } from "./dom";
 import { icon, type IconName } from "./icons";
 import { reducedMotion } from "./a11y";
 import { PALETTES } from "../render/geometry";
@@ -87,7 +87,8 @@ export function field(label: string, control: FormControl, hint?: string): HTMLE
 export function setFieldError(control: FormControl, message: string | null): void {
   const errorEl = fieldErrors.get(control);
   if (!errorEl) throw new Error("setFieldError: the control is not in a field()");
-  errorEl.textContent = message ?? "";
+  // Checked as the player types: the alert speaks when the message changes, not on every key.
+  setText(errorEl, message ?? "");
   if (message) control.setAttribute("aria-invalid", "true");
   else control.removeAttribute("aria-invalid");
 }

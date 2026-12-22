@@ -68,7 +68,7 @@ export function mountDrum(
   label: string,
   initial = 0,
   onStep?: () => void,
-  onOpen?: () => void,
+  onOpen?: (id: string) => void,
 ): Drum {
   const n = items.length;
   // `raw` is the travel the input has put the drum at: a wheel step adds to it, and only a discrete input (a key, a
@@ -89,9 +89,10 @@ export function mountDrum(
   let drag: { id: number; y: number; start: number; moved: boolean } | null = null;
   let suppressClick = false;
   let padLive = false;
-  let padUp = false;
-  let padDown = false;
-  let padA = false;
+  // A button still held from the screen before is not a press.
+  let padUp = true;
+  let padDown = true;
+  let padA = true;
   let stickDir = 0;
   let stickAt = 0;
 
@@ -100,7 +101,7 @@ export function mountDrum(
   /** Runs the front option, unless it is disabled. */
   function open(): void {
     if (blocked.has(front)) return;
-    onOpen?.();
+    onOpen?.(items[front].id);
     items[front].run();
   }
 
@@ -269,8 +270,8 @@ export function mountDrum(
   }
 
   function pollPad(now: number): void {
-    // Typing in the name field keeps its keys: the pad does nothing there.
-    if (document.activeElement instanceof HTMLInputElement) return;
+    // Typing in the name field keeps its keys, and an open dialog is over the drum: the pad does nothing to it then.
+    if (document.activeElement instanceof HTMLInputElement || document.querySelector("dialog[open]")) return;
     let up = false;
     let down = false;
     let a = false;

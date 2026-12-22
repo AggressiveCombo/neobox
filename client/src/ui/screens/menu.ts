@@ -11,7 +11,7 @@ import { prefs } from "../../prefs";
 import { type Account, type AppState, type Screen } from "../../state";
 import { local } from "../../storage";
 import { NAME_STORAGE_KEY, TRAINING_SEEN_KEY } from "../../storage-keys";
-import { h } from "../dom";
+import { h, setText } from "../dom";
 import { reducedMotion } from "../a11y";
 import { type IconName, icon } from "../icons";
 import { mountMenuClips } from "../menu-clips";
@@ -37,6 +37,9 @@ const DESTINATIONS: { label: string; screen: Screen; icon: IconName; desc: strin
   { label: "Settings", screen: "settings", icon: "settings", desc: "Controls, sound and display." },
   { label: "About", screen: "about", icon: "info", desc: "What neobox is, credits and the licence." },
 ];
+
+/** The destination last opened: a return to the menu selects it again. */
+let chosen = "quick";
 
 /** The rule every name follows (the server applies the same one). */
 const NAME_RULE = "Names are 1 to 15 letters, numbers, spaces or _.";
@@ -197,7 +200,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
     const problem = nameProblem(nameInput.value);
     const shown = nameTouched ? problem : null;
     drum.setDisabled("browse", problem !== null);
-    nameError.textContent = shown ?? "";
+    setText(nameError, shown ?? "");
     nameError.hidden = shown === null;
     nameInput.setAttribute("aria-invalid", String(shown !== null));
   }
@@ -505,16 +508,19 @@ export const menuScreen: ScreenFactory = (ctx) => {
   const drum = mountDrum(
     items,
     "Destinations",
-    items.findIndex((it) => it.id === "quick"),
+    items.findIndex((it) => it.id === chosen),
     () => {
       ctx.sfx.unlock();
       ctx.sfx.ui("scroll");
     },
-    () => {
+    (id) => {
+      chosen = id;
       ctx.sfx.unlock();
       ctx.sfx.ui("click");
     },
   );
+  // Where focus lands on a return to the menu (app.ts focusScreen).
+  drum.listbox.dataset.screenFocus = "";
 
   sync();
   syncMute();
@@ -587,7 +593,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
   return {
     el,
     update(state) {
-      status.textContent = attempted ? statusText(state) : "";
+      setText(status, attempted ? statusText(state) : "");
       if (state.account !== shownAccount) {
         shownAccount = state.account;
         syncConnection();

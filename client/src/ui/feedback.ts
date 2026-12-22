@@ -152,7 +152,8 @@ export function openFeedbackModal(ctx: AppCtx, initialKind: FeedbackKind): void 
 
 const BUTTONS: Record<FeedbackKind, { icon: IconName; short: string; label: string }> = {
   bug: { icon: "bug", short: "Bug", label: "Report a bug" },
-  suggestion: { icon: "lightbulb", short: "Suggest", label: "Send a suggestion" },
+  // Each label holds its short text, so voice control finds the button by what it shows.
+  suggestion: { icon: "lightbulb", short: "Suggest", label: "Suggest an idea" },
 };
 
 /** A button that opens the bug or suggestion form: in the work-in-progress line, on the main menu ("short" text) and in

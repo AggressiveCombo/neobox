@@ -11,7 +11,7 @@ import {
   ROOM_MIN_PLAYERS,
   type RoomInfo,
 } from "../../protocol";
-import { clear, h } from "../dom";
+import { clear, h, setText } from "../dom";
 import { countryName, flagUrl, formatDistance, sortRooms } from "../../rooms";
 import { field, openModal, page, pageHead, toggle, uid } from "../kit";
 import { icon } from "../icons";
@@ -428,7 +428,7 @@ export const browserScreen: ScreenFactory = (ctx) => {
     // Refresh and New room need the server: while the list loads (or has failed) they wait for it.
     refreshBtn.disabled = busy;
     newRoomBtn.disabled = busy;
-    total.textContent = busy ? "" : shown.length === rooms.length ? `${rooms.length} open` : `${shown.length} of ${rooms.length} open`;
+    setText(total, busy ? "" : shown.length === rooms.length ? `${rooms.length} open` : `${shown.length} of ${rooms.length} open`);
     const hint =
       rooms.length === 0
         ? "No open rooms right now. Create one and invite friends."
@@ -439,7 +439,7 @@ export const browserScreen: ScreenFactory = (ctx) => {
     const failure = store.state.pending?.kind === "list" ? store.state.pending.error : null;
     loadingBox.hidden = !busy || failure !== null;
     errorBox.hidden = failure === null;
-    errorText.textContent = failure ?? "";
+    setText(errorText, failure ?? "");
   }
 
   const refreshBtn = h("button", { type: "button", onclick: () => ctx.send({ t: "list_rooms" }) }, icon("refresh-cw", 18), "Refresh");

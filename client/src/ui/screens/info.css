@@ -40,6 +40,15 @@
   list-style: none;
 }
 
+@media (pointer: coarse) {
+  .info-links a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--control);
+  }
+}
+
 .info-actions {
   display: flex;
   flex-wrap: wrap;

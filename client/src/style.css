@@ -160,6 +160,8 @@
 /* Text size (Settings > Accessibility): rem-based type scales with the root size. */
 html {
   font-size: calc(100% * var(--text-scale, 1));
+  /* No double-tap zoom under a thumb on the match's letterbox; pinch zoom stays (WCAG 1.4.4). */
+  touch-action: manipulation;
 }
 
 html,
@@ -168,6 +170,8 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  /* A swipe down beside the touch controls must not reload the page mid-match. */
+  overscroll-behavior: none;
   background: var(--ground);
   color: var(--ink);
   font-family: var(--font);
@@ -233,6 +237,11 @@ a:hover {
 :focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
+}
+
+/* A screen's heading takes focus on arrival (app.ts focusScreen): it is read out, not operated, so it has no ring. */
+h1:focus {
+  outline: none;
 }
 
 /*
@@ -1387,7 +1396,8 @@ dialog.modal:focus {
 /* Shown over every screen while the connection to a room is being restored. */
 .reconnect-banner {
   position: fixed;
-  top: calc(12px + env(safe-area-inset-top));
+  /* Below the work-in-progress line, which would cover its buttons. */
+  top: calc(var(--wip-h) + 12px + env(safe-area-inset-top));
   left: 0;
   right: 0;
   margin-inline: auto;

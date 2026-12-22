@@ -10,7 +10,7 @@ import { engineLoader } from "./engine-loader";
 import { readScene } from "./frame";
 import { CLASSIC_ASPECT } from "./map-aspect";
 import { MatchLoop, type SnapshotBytes } from "./game";
-import { Input } from "./input";
+import { Input, padButton } from "./input";
 import { Net, type CloseNotice, type NetStatus } from "./net";
 import { NAME_RE, PROTOCOL_VERSION, type ClientMsg, type MatchStart, type RoomState, type ServerMsg } from "./protocol";
 import { createRenderer, type Renderer } from "./render";
@@ -44,10 +44,10 @@ import { showPostGame } from "./ui/postgame";
 import { prefs } from "./prefs";
 import { music } from "./music";
 import type { XpAward } from "./protocol";
-import { h } from "./ui/dom";
+import { h, setText } from "./ui/dom";
 import { buildId } from "./version";
 import { newVersionOut } from "./sw-update";
-import { closeModalsAbove, modalPopPending, openModal, pushDeferredModals, takeModalPop } from "./ui/kit";
+import { closeModalsAbove, confirmDialog, modalPopPending, openModal, pushDeferredModals, takeModalPop } from "./ui/kit";
 import { needsServer, offlinePage } from "./ui/offline-page";
 import { showToast } from "./ui/toast";
 import { playScreenTransition } from "./ui/transition";
@@ -69,6 +69,27 @@ const SCREEN_FACTORIES: Record<Exclude<Screen, "match">, ScreenFactory> = {
   friends: friendsScreen,
   library: libraryScreen,
   editor: editorScreen,
+};
+
+/** What the browser tab calls each screen (WCAG 2.4.2). A room is called by its name. */
+const TITLES: Record<Screen, string> = {
+  menu: "",
+  about: "About",
+  doctor: "Doctor",
+  privacy: "Privacy",
+  terms: "Terms",
+  browse: "Browse rooms",
+  quick: "Quick play",
+  room: "Room",
+  match: "Match",
+  replay: "Replay",
+  settings: "Settings",
+  practice: "Practice",
+  training: "Training hall",
+  account: "Account",
+  friends: "Friends",
+  library: "Library",
+  editor: "Map editor",
 };
 
 /** Screens without menu music. */
@@ -528,12 +549,50 @@ export function start(): Store<AppState> {
    * after the listeners the screen just added. A declaration: the first mount runs before this line.
    */
   function escapeBack(e: KeyboardEvent): void {
-    if (e.key !== "Escape" || e.defaultPrevented || e.repeat || document.querySelector("dialog[open]") || !current) return;
+    if (e.key !== "Escape" || e.defaultPrevented || e.repeat || document.querySelector("dialog[open]")) return;
+    if (stepBack()) e.preventDefault();
+  }
+
+  /** The page's one level back: the open question, else Back. False when the screen has neither. */
+  function stepBack(): boolean {
+    if (!current) return false;
     const answers = Array.from(current.el.querySelectorAll<HTMLButtonElement>("button[data-escape]")).filter((b) => !b.disabled && b.getClientRects().length > 0);
     const step = answers.at(-1) ?? current.el.querySelector<HTMLButtonElement>(".page-head .page-back");
-    if (!step || step.disabled) return;
-    e.preventDefault();
+    if (!step || step.disabled) return false;
     step.click();
+    return true;
+  }
+
+  // A pad's B is Escape on pages and dialogs: the menu drum opens pages with A, and a pad must be able to leave them.
+  // In a match, practice, training and test play B is the bat.
+  let padBackHeld = true;
+  function pollPadBack(): void {
+    requestAnimationFrame(pollPadBack);
+    if (mounted === "match" || current?.el.classList.contains("playing") === true) {
+      // A bat still held when the game ends is not a press.
+      padBackHeld = true;
+      return;
+    }
+    const held = padButton(1);
+    if (held && !padBackHeld) {
+      const dialog = Array.from(document.querySelectorAll("dialog[open]")).at(-1);
+      if (dialog) dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+      else stepBack();
+    }
+    padBackHeld = held;
+  }
+  window.addEventListener("gamepadconnected", pollPadBack, { once: true });
+
+  /**
+   * A screen change starts keyboard and screen reader users at the new screen (its heading, or the control it names),
+   * not at the top of an emptied page. The match has neither: its keys are the game's.
+   */
+  function focusScreen(el: HTMLElement): void {
+    if (el.contains(document.activeElement) || document.querySelector("dialog[open]")) return;
+    const target = el.querySelector<HTMLElement>("[data-screen-focus]") ?? el.querySelector("h1");
+    if (!target) return;
+    if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
   }
 
   /** No work-in-progress line (style.css, data-wip-off) where it would cost the game room: the map editor, the match and
@@ -571,7 +630,10 @@ export function start(): Store<AppState> {
     backdrop = screen === "menu";
     if (backdrop !== wasBackdrop) resizeAll();
     uiRoot.replaceChildren(handle.el);
-    if (from !== null) playScreenTransition(uiRoot, leaving, handle.el, scrollTop);
+    if (from !== null) {
+      playScreenTransition(uiRoot, leaving, handle.el, scrollTop);
+      focusScreen(handle.el);
+    }
     // The controls of a new screen (and the transition's motion) set the band the game view fits between.
     scheduleResize();
     handle.el.addEventListener("animationend", (e) => {
@@ -597,6 +659,13 @@ export function start(): Store<AppState> {
     if (state.screen !== mounted) mount(state.screen);
     current?.update(state, prev);
   });
+  const syncTitle = (state: AppState): void => {
+    const name = (state.screen === "room" && state.room?.name) || TITLES[state.screen];
+    const title = name === "" ? "neobox" : `${name} · neobox`;
+    if (document.title !== title) document.title = title;
+  };
+  syncTitle(store.state);
+  store.subscribe(syncTitle);
   // The open row's password field belongs to the browser: it closes when another screen shows or a room is entered.
   store.subscribe((state, prev) => {
     if (state.openRoom === null) return;
@@ -654,8 +723,8 @@ export function start(): Store<AppState> {
     const trying = store.state.connection === "connecting";
     const offline = !navigator.onLine;
     retry.disabled = trying || offline;
-    retry.textContent = trying ? "Retrying…" : "Try again now";
-    bannerText.textContent = offline ? "You are offline. Reconnecting when the network returns…" : "Connection lost. Reconnecting…";
+    setText(retry, trying ? "Retrying…" : "Try again now");
+    setText(bannerText, offline ? "You are offline. Reconnecting when the network returns…" : "Connection lost. Reconnecting…");
   };
   store.subscribe(syncBanner);
   window.addEventListener("online", syncBanner);
@@ -1552,6 +1621,11 @@ export function start(): Store<AppState> {
           history.pushState({ screen: "room", prev: nav.screen }, "", `/${roomCode}`);
           store.set({ screen: "room", editorForRoom: false });
           return;
+        } else if (s.screen === "match" && s.inMatch && roomCode !== null && !inRoomScreen(target, s.editorForRoom)) {
+          // Back mid-match, often an edge swipe beside the touch controls, asks first: the match stays up.
+          history.pushState({ screen: "match", prev: nav.screen }, "", `/${roomCode}`);
+          void confirmLeaveMatch();
+          return;
         } else if (roomCode !== null && !inRoomScreen(target, s.editorForRoom)) {
           // Back out of the room's screens leaves the room, as its Leave button does.
           net.send({ t: "leave_room" });
@@ -1565,6 +1639,11 @@ export function start(): Store<AppState> {
       navigating = false;
     }
   });
+
+  async function confirmLeaveMatch(): Promise<void> {
+    const leave = await confirmDialog({ title: "Leave the match?", message: "You leave the room.", action: "Leave" });
+    if (leave) net.send({ t: "leave_room" });
+  }
 
   /** A join named a room that is not open: say so, and offer the room list. */
   function roomNotFound(code: string): void {

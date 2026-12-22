@@ -496,6 +496,12 @@ button.home-account {
   .drum-opt[aria-selected="true"] svg {
     color: HighlightText;
   }
+
+  /* The focus ring's box-shadow is dropped here: an inner outline says it instead. */
+  .drum:focus-visible .drum-opt[aria-selected="true"] {
+    outline: 2px solid HighlightText;
+    outline-offset: -4px;
+  }
 }
 /* First visit only: a small chip after the Training label, gone once Training is opened. */
 .home-badge {
