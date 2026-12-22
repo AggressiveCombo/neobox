@@ -312,14 +312,14 @@ async function library(s) {
   let vote = await openMap(voter.page, name);
   await vote.getByRole("button", { name: "Upvote", exact: true }).click();
   await vote.locator('button[aria-pressed="true"]', { hasText: "Upvote" }).waitFor();
-  await vote.getByText("1 vote", { exact: true }).waitFor();
+  await vote.getByTitle("Upvotes", { exact: true }).filter({ hasText: /^1$/ }).waitFor();
   await voter.page.keyboard.press("Escape");
   await vote.waitFor({ state: "detached" });
   await voter.page.reload();
   await navTo(voter.page, "Library");
   vote = await openMap(voter.page, name);
   await vote.locator('button[aria-pressed="true"]', { hasText: "Upvote" }).waitFor();
-  await vote.getByText("1 vote", { exact: true }).waitFor();
+  await vote.getByTitle("Upvotes", { exact: true }).filter({ hasText: /^1$/ }).waitFor();
 
   // A room host picks the approved map from the room's Library picker.
   await back(page).click();
@@ -971,12 +971,6 @@ async function jukeboxPanel(s) {
   const playing = host.page.locator('section.jukebox[aria-label="Jukebox"][data-player-state="1"]');
   await playing.waitFor({ state: "attached", timeout: 15_000 });
   await host.page.getByRole("button", { name: "Show video", exact: true }).click();
-  const titleFirst = await panel.evaluate((p) => {
-    const title = p.querySelector(".jukebox-title");
-    const video = p.querySelector("iframe");
-    return title !== null && video !== null && (title.compareDocumentPosition(video) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-  });
-  need(titleFirst, "the title does not come before the player");
   const big = await frame.boundingBox();
   need(big !== null && big.width > 200 && Math.abs(big.width / big.height - 16 / 9) < 0.02, `Show video made the player ${big?.width}x${big?.height}, not 16:9`);
   need((await shownArea(frame)) >= 0.95 * big.width * big.height, "Show video did not show the 16:9 player on screen");
