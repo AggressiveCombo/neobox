@@ -26,6 +26,8 @@ const NAME_ERROR = "Names are 1 to 15 letters, numbers, spaces or _.";
 export const friendsScreen: ScreenFactory = (ctx) => {
   const { store } = ctx;
   let friends: Friend[] = [];
+  /** Set once the list has loaded: a request that shows up after that is new, and is announced. */
+  let listed = false;
   let signedAs: number | null | undefined;
   let seq = 0;
   let timer: number | undefined;
@@ -83,6 +85,8 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     try {
       const list = await listFriends();
       if (req !== seq) return;
+      if (listed && list.some((f) => f.state === "incoming" && !friends.some((old) => old.name === f.name && old.state === "incoming"))) ctx.sfx.ui("notify");
+      listed = true;
       friends = list;
       paint();
     } catch (err) {
@@ -206,6 +210,7 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     clearInterval(timer);
     timer = undefined;
     friends = [];
+    listed = false;
     built.clear();
     if (state.account === null) {
       body.replaceChildren(signInPrompt(ctx, "Friends need an account. Sign in to add friends and see when they are online."));

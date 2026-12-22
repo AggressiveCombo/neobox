@@ -11,6 +11,8 @@ import { openModal } from "./kit";
 const POLL_MS = 60_000;
 
 let unread = 0;
+/** Set once this account's first count is in: messages already waiting then are not announced. */
+let counted = false;
 const listeners = new Set<() => void>();
 
 function setUnread(n: number): void {
@@ -24,13 +26,17 @@ export function startNotifications(ctx: AppCtx): void {
   const refresh = async (): Promise<void> => {
     if (ctx.store.state.account === null) return;
     try {
-      setUnread((await fetchNotifications()).unread);
+      const count = (await fetchNotifications()).unread;
+      if (counted && count > unread) ctx.sfx.ui("notify");
+      counted = true;
+      setUnread(count);
     } catch {
       // Offline or the session ended: keep the last count; the next poll tries again.
     }
   };
   ctx.store.subscribe((state, prev) => {
     if (state.account?.id === prev.account?.id) return;
+    counted = false;
     if (state.account === null) setUnread(0);
     else void refresh();
   });
