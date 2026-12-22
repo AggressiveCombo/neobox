@@ -13,7 +13,7 @@ Game logic runs in Rust compiled to WASM (`neobox.wasm`, built from `crates/wasm
 - `src/net.ts`: WebSocket control channel and optional WebRTC data channel for gameplay.
 - `src/render/`: WebGPU and WebGL2 backends, shared geometry, debug overlay, map preview.
 - `src/ui/`: DOM screens (menu, browser, room, HUD, settings, account, friends, library, practice, replay, map editor, about) and toasts.
-- `src/editor/`: map editor model, view, tools, undo history and test play.
+- `src/editor/`: map editor model, view, tools, undo history, drafts (IndexedDB) and test play.
 - `src/input.ts`: keyboard, touch and gamepad to the input bitmask.
 - `src/audio.ts`: original procedural sound effects (WebAudio oscillators).
 - `e2e/`: browser end-to-end suite against the real server (headless, muted Chromium).
@@ -85,6 +85,9 @@ Concept to icon:
 | Fullscreen / sound on / sound off | `maximize` / `volume-2` / `volume-x` |
 | Keyboard, gamepad, mouse, phone | `keyboard`, `gamepad-2`, `mouse-pointer-2`, `smartphone` |
 | Move a floating panel | `move` |
+| Select more (touch) | `square-plus` |
+| Paint colours | `palette` |
+| Earlier versions, recent work | `history` |
 
 
 ## Commands
