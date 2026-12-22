@@ -15,7 +15,7 @@ import { Net, type CloseNotice, type NetStatus } from "./net";
 import { NAME_RE, PROTOCOL_VERSION, type ClientMsg, type MatchStart, type RoomState, type ServerMsg } from "./protocol";
 import { createRenderer, type Renderer } from "./render";
 import { Overlay } from "./render/overlay";
-import { CHAT_LIMIT, Store, initialState, type AppState, type ChatLine, type Pending, type Screen } from "./state";
+import { Store, appendChat, initialState, type AppState, type Pending, type Screen } from "./state";
 import { NAME_STORAGE_KEY, SEAT_STORAGE_KEY } from "./storage-keys";
 import { local, session } from "./storage";
 import { aboutScreen } from "./ui/screens/about";
@@ -105,11 +105,6 @@ function byId<T extends HTMLElement>(id: string): T {
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-function appendChat(chat: ChatLine[], line: ChatLine): ChatLine[] {
-  const next = [...chat, line];
-  return next.length > CHAT_LIMIT ? next.slice(next.length - CHAT_LIMIT) : next;
 }
 
 /** Decode the base64 snapshot state from a `snapshot` message. */
@@ -1120,6 +1115,7 @@ export function start(): Store<AppState> {
           store.set({ notice: full, screen: "browse" });
           return;
         }
+        if (msg.code === "bad_setting") store.set({ settingRefusals: store.state.settingRefusals + 1 });
         toast(msg.message, "error");
         return;
       }
@@ -1184,6 +1180,17 @@ export function start(): Store<AppState> {
             name: msg.name,
             text: msg.title,
             suggest: { video: msg.video, title: msg.title },
+          }),
+        });
+        return;
+      case "map_suggest":
+        if (msg.from !== store.state.myId) sfx.chatPop();
+        store.set({
+          chat: appendChat(store.state.chat, {
+            from: msg.from,
+            name: msg.name,
+            text: "",
+            map: { id: msg.map, title: msg.title, author: msg.author },
           }),
         });
         return;

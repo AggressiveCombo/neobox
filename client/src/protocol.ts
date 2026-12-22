@@ -34,6 +34,7 @@ export type ClientMsg =
   | { t: "set_team"; team: number }
   | { t: "set_map"; code: string; name: string | null }
   | { t: "set_library_map"; id: number }
+  | { t: "suggest_map"; id: number }
   | { t: "set_setting"; key: string; value: string }
   | { t: "reset_settings" }
   | { t: "set_mode"; mode: number }
@@ -184,6 +185,7 @@ export type ServerMsg =
   | { t: "typing"; player: number }
   | ({ t: "xp" } & XpAward)
   | { t: "suggest"; from: number; name: string; video: string; title: string }
+  | { t: "map_suggest"; from: number; name: string; map: number; title: string; author: string }
   | { t: "jukebox"; jukebox: JukeboxState | null }
   | { t: "map_code"; code: string; name: string };
 

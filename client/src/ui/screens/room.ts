@@ -13,11 +13,11 @@ import {
   TEAM_FFA,
   TEAM_RED,
   TEAM_SPECTATOR,
-  ROOM_MIN_PLAYERS,
   isTeamMode,
 } from "../../protocol";
 import type { PlayerInfo, RoomState } from "../../protocol";
 import { SETTINGS, formatValue, normalizeInput, readOnlyKeys, readOnlyLabel } from "../../settings";
+import { chatDraft, keepDraft, recallLine, sendLine } from "../chat";
 import type { SettingDef } from "../../settings";
 import { drawMapPreview } from "../../render/preview";
 import { openLibraryPicker } from "../library-picker";
@@ -53,9 +53,6 @@ const TEAM_ACTIONS_FFA: readonly TeamAction[] = [
   { label: "Join", team: TEAM_FFA },
   { label: "Spectate", team: TEAM_SPECTATOR },
 ];
-
-/** Chat lines remembered for Up/Down recall. */
-const SENT_LIMIT = 50;
 
 /** A player's typing signal shows in the roster for this long after the last one. */
 const TYPING_SHOW_MS = 3000;
@@ -99,6 +96,16 @@ const MODE_BLURBS: Record<number, string> = {
   6: "Score kills in an endless match.",
 };
 
+/** What the score to win counts in each mode; endless has none. */
+const LIMIT_NAMES: Record<number, string> = {
+  0: "Kills to win",
+  1: "Lives each",
+  2: "Rounds to win",
+  3: "Rounds to win",
+  4: "Objectives to win",
+  5: "Team lives",
+};
+
 /** Column a player is listed under: team modes use red/blue/spectators, others players/spectators. */
 function columnOf(p: PlayerInfo, teams: boolean): number {
   if (p.team === TEAM_SPECTATOR) return TEAM_SPECTATOR;
@@ -130,24 +137,32 @@ function ageText(unixSeconds: number): string {
   return "just now";
 }
 
-function chatLine(line: ChatLine, myId: number | null, text: string, onPlay: ((video: string) => void) | null): HTMLElement {
+/** What the host can do with a suggestion in the chat log. */
+interface HostActions {
+  play(video: string): void;
+  useMap(id: number): void;
+}
+
+function chatLine(line: ChatLine, myId: number | null, text: string, host: HostActions | null): HTMLElement {
   const display = text === " " ? "\u00A0" : text;
   if (line.from === null) return h("div", { class: "room-chat-line room-chat-system" }, display);
   const mine = line.from === myId ? "room-chat-line is-me" : "room-chat-line";
-  const suggest = line.suggest;
+  const { suggest, map } = line;
   return h(
     "div",
     { class: mine },
     h("span", { class: "room-chat-name" }, line.name),
-    ": ",
-    display,
+    map ? ` suggests ${map.title} by ${map.author}` : `: ${display}`,
     suggest
       ? h(
           "div",
           { class: "room-chat-suggest" },
           h("span", null, `suggests ${suggest.title}`),
-          onPlay ? h("button", { type: "button", class: "room-btn quiet", onclick: () => onPlay(suggest.video) }, icon("play", 16), "Play on jukebox") : null,
+          host ? h("button", { type: "button", class: "room-btn quiet", onclick: () => host.play(suggest.video) }, icon("play", 16), "Play on jukebox") : null,
         )
+      : null,
+    map && host
+      ? h("div", { class: "room-chat-suggest" }, h("button", { type: "button", class: "room-btn quiet", onclick: () => host.useMap(map.id) }, icon("map", 16), "Use map"))
       : null,
   );
 }
@@ -217,10 +232,6 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   /** The roster player whose action menu is open, if any. */
   let menuFor: number | null = null;
 
-  /** Chat messages sent from this screen, oldest first; `historyAt` is -1 when not recalling. */
-  const sentHistory: string[] = [];
-  let historyAt = -1;
-  let draft = "";
   let lastTypingSent = Number.NEGATIVE_INFINITY;
   /** What the chat log was last built from; it is rebuilt only when one of these changes. */
   let shownChat: { list: readonly ChatLine[]; count: number; last: ChatLine | null; myId: number | null; host: boolean; filter: boolean } | null = null;
@@ -260,11 +271,19 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const resetSettings = (): void => {
     if (isHost()) ctx.send({ t: "reset_settings" });
   };
-  const setSetting = (def: SettingDef, raw: string): void => {
-    if (isHost()) ctx.send({ t: "set_setting", key: def.label, value: normalizeInput(def.kind, raw) });
+  /** Sends the value and returns it as sent: an input shows what the server will store. */
+  const setSetting = (def: SettingDef, raw: string): string => {
+    const value = normalizeInput(def.kind, raw);
+    if (isHost()) ctx.send({ t: "set_setting", key: def.label, value });
+    return value;
   };
-  const playOnJukebox = (video: string): void => {
-    if (isHost()) ctx.send({ t: "jukebox", action: "play", video });
+  const hostActions: HostActions = {
+    play: (video) => {
+      if (isHost()) ctx.send({ t: "jukebox", action: "play", video });
+    },
+    useMap: (id) => {
+      if (isHost()) ctx.send({ t: "set_library_map", id });
+    },
   };
 
   const toastError = (err: unknown): void => ctx.toast(errorMessage(err), "error");
@@ -592,16 +611,32 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     const room = st.room;
     if (room === null) return [];
     const mode = roomMode(room);
+    const host = isHost();
     const name = h("span", { class: "room-mode-name" }, icon(MODE_ICONS[mode ?? -1] ?? "swords", 18), modeName(mode));
-    if (!isHost()) return [name];
-    return [
-      h(
-        "div",
-        { class: "room-mode-row" },
-        name,
-        h("button", { type: "button", class: "room-btn room-btn-small", onclick: openModePicker }, "Change mode"),
-      ),
-    ];
+    const nodes: Node[] = host
+      ? [
+          h(
+            "div",
+            { class: "room-mode-row" },
+            name,
+            h(
+              "button",
+              { type: "button", class: "room-btn room-btn-small", "data-focus-key": "mode", disabled: room.in_match, title: room.in_match ? "Wait for the match to end" : null, onclick: openModePicker },
+              "Change mode",
+            ),
+          ),
+        ]
+      : [name];
+    const limit = LIMIT_NAMES[mode ?? -1];
+    if (limit !== undefined) {
+      const value = room.settings["objective_limit"];
+      nodes.push(
+        host
+          ? settingRow({ label: "objectiveLimit", name: limit, field: "objective_limit", kind: "i", group: "Mode" }, value, true)
+          : h("dl", { class: "room-facts room-limits" }, fact(limit, show(value))),
+      );
+    }
+    return nodes;
   }
 
   /** Host-only room controls: team lock and ending the running match. */
@@ -781,12 +816,8 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     const raw = chatInput.value;
     if (raw.length === 0 || st.reconnecting) return;
     const trimmed = raw.trim();
-    const text = trimmed === "" ? " " : trimmed;
-    ctx.send({ t: "chat", text });
     stickChatToBottom = true;
-    sentHistory.push(text);
-    if (sentHistory.length > SENT_LIMIT) sentHistory.shift();
-    historyAt = -1;
+    sendLine(ctx, trimmed === "" ? " " : trimmed);
     chatInput.value = "";
     syncChatSend(st.reconnecting);
   };
@@ -796,24 +827,9 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     if (e.isComposing) return;
     if (e.key === "Enter") {
       sendChat();
-    } else if (e.key === "ArrowUp" && sentHistory.length > 0) {
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
-      if (historyAt === -1) {
-        draft = chatInput.value;
-        historyAt = sentHistory.length - 1;
-      } else {
-        historyAt = Math.max(0, historyAt - 1);
-      }
-      chatInput.value = sentHistory[historyAt] ?? "";
-    } else if (e.key === "ArrowDown" && historyAt !== -1) {
-      e.preventDefault();
-      if (historyAt < sentHistory.length - 1) {
-        historyAt += 1;
-        chatInput.value = sentHistory[historyAt] ?? "";
-      } else {
-        historyAt = -1;
-        chatInput.value = draft;
-      }
+      recallLine(chatInput, e.key === "ArrowUp" ? 1 : -1);
     }
     syncChatSend(st.reconnecting);
   }
@@ -870,6 +886,16 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     document.body.append(menu);
     window.addEventListener("pointerdown", onVoteOutside, true);
     window.addEventListener("keydown", onVoteKey);
+  }
+
+  /** Proposes a library map to the host; everyone sees the line in the chat. */
+  function suggestMap(): void {
+    closeLibrary?.();
+    closeLibrary = openLibraryPicker(ctx, (m) => {
+      closeLibrary = null;
+      if (m.id === null) ctx.toast("Only maps from the library can be suggested", "error");
+      else ctx.send({ t: "suggest_map", id: m.id });
+    });
   }
 
   // Map handling.
@@ -1068,13 +1094,22 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   }
 
   /**
-   * The library map's author, votes and age, plus Change map for the host.
-   * Signed-in viewers open the vote menu from the counts.
+   * The library map's author, votes and age, plus Change map for the host and Suggest a map for everyone else in a
+   * hosted room. Signed-in viewers open the vote menu from the counts.
    */
   function buildMapInfo(room: RoomState): Node[] {
     const m = room.map;
     const library = m !== null && m.id > 0;
-    const change = isHost() ? h("button", { type: "button", class: "room-btn room-btn-small", onclick: openMapPicker }, icon("map", 16), "Change map") : null;
+    const change = isHost()
+      ? h(
+          "button",
+          { type: "button", class: "room-btn room-btn-small", "data-focus-key": "map", disabled: room.in_match, title: room.in_match ? "Wait for the match to end" : null, onclick: openMapPicker },
+          icon("map", 16),
+          "Change map",
+        )
+      : room.quick === null
+        ? h("button", { type: "button", class: "room-btn room-btn-small", "data-focus-key": "suggest", onclick: suggestMap }, icon("lightbulb", 16), "Suggest a map")
+        : null;
     const actions = change !== null ? h("div", { class: "room-map-actions" }, change) : null;
     if (m === null) return actions !== null ? [actions] : [];
     const counts = `${m.up} up · ${m.down} down`;
@@ -1242,6 +1277,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     maxlength: MAX_CHAT_LEN,
     placeholder: "message",
     "aria-label": "Chat message",
+    value: chatDraft,
     onkeydown: (e) => {
       if (e instanceof KeyboardEvent) chatKey(e);
     },
@@ -1363,8 +1399,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       value: show(value),
       disabled: !host,
       onchange: () => {
-        if (num.value === "") num.value = show(value);
-        else setSetting(def, num.value);
+        num.value = num.value === "" ? show(value) : setSetting(def, num.value);
       },
     });
     return h("label", { class: "room-setting" }, h("span", { class: "room-setting-label" }, def.name), num);
@@ -1382,8 +1417,6 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     }
     const nodes: Node[] = [];
     for (const [group, defs] of groups) {
-      // Non-hosts already see the read-only Match limits above; don't repeat them inside More settings.
-      if (!host && group === "Match") continue;
       nodes.push(
         h(
           "fieldset",
@@ -1420,14 +1453,8 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
         ),
       );
     }
-    // The match limits are read at a glance; the full list (editable for the host) sits behind the disclosure.
-    const limits = SETTINGS.filter((d) => d.group === "Match");
+    // The score to win sits with the mode; everything else (editable for the host) is behind the disclosure.
     return [
-      h(
-        "dl",
-        { class: "room-facts room-limits" },
-        limits.map((def) => fact(def.name, show(room.settings[def.field]))),
-      ),
       h(
         "details",
         {
@@ -1441,14 +1468,12 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     ];
   }
 
-  /** The dock's status line: only shows actionable info (guests waiting, or missing players to start). */
+  /** The dock's status line: what the room is waiting for, if anything. */
   function dockText(room: RoomState, host: boolean): string {
     if (room.starting || room.in_match) return "";
+    if (room.quick !== null) return "The next match starts by itself";
     if (!host) return "Waiting for host to start";
-    const active = room.players.filter((p) => p.team !== TEAM_SPECTATOR).length;
-    const missing = ROOM_MIN_PLAYERS - active;
-    if (missing > 0) return `Waiting for ${missing} more ${missing === 1 ? "player" : "players"}`;
-    return "";
+    return room.players.every((p) => p.team === TEAM_SPECTATOR) ? "Everyone is spectating" : "";
   }
 
   function renderRoom(): void {
@@ -1476,9 +1501,9 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     startButton.disabled = room.in_match || room.starting || st.reconnecting;
     dockStatus.textContent = dockText(room, host);
     refreshPlayers();
-    renderMode(`${host}|${mode}`);
+    renderMode(JSON.stringify([host, mode, room.settings["objective_limit"], room.in_match, st.settingRefusals]));
     mapName.textContent = room.map_name;
-    renderMapInfo(JSON.stringify([room.map, host, st.account !== null, room.map === null ? null : ageText(room.map.created)]));
+    renderMapInfo(JSON.stringify([room.map, host, room.in_match, st.account !== null, room.map === null ? null : ageText(room.map.created)]));
     managePanel.hidden = !host;
     renderManage(JSON.stringify([host, room.locked, room.in_match, st.reconnecting]));
     // last in its column, so a first ban moves nothing the host is using
@@ -1487,7 +1512,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     // a picker's list is built when it opens; while open it follows builtins, the current map and the mode
     if (closeMapPicker !== null) refreshMapList();
     if (closeModePicker !== null) refreshModeList();
-    renderSettings(`${host}|${JSON.stringify(room.settings)}`);
+    renderSettings(`${host}|${st.settingRefusals}|${JSON.stringify(room.settings)}`);
   }
 
   /** The map picker's list: what it shows (the host's view, the load state, the built-ins and the current map). */
@@ -1509,7 +1534,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   function chatNode(line: ChatLine, host: boolean, filter: boolean): HTMLElement {
     // Other players' lines are masked when the viewer filters profanity; their own lines show as typed.
     const masked = line.from !== null && line.from !== st.myId && filter;
-    return chatLine(line, st.myId, masked ? filterProfanity(line.text) : line.text, host ? playOnJukebox : null);
+    return chatLine(line, st.myId, masked ? filterProfanity(line.text) : line.text, host ? hostActions : null);
   }
 
   /**
@@ -1576,6 +1601,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
         next.inMatch !== prev.inMatch ||
         next.replayReady !== prev.replayReady ||
         next.reconnecting !== prev.reconnecting ||
+        next.settingRefusals !== prev.settingRefusals ||
         next.account !== prev.account
       ) {
         renderRoom();
@@ -1588,6 +1614,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     },
     destroy() {
       alive = false;
+      keepDraft(chatInput.value);
       clearInterval(typingTimer);
       bannerSize.disconnect();
       chatSize.disconnect();

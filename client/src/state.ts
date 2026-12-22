@@ -29,6 +29,8 @@ export interface ChatLine {
   text: string;
   /** A YouTube link the player pasted: the host can play it on the jukebox. */
   suggest?: { video: string; title: string };
+  /** A library map the player proposes: the host can load it. */
+  map?: { id: number; title: string; author: string };
 }
 
 /** Live numbers for the F3 stats overlay (refreshed about 4 times a second). */
@@ -98,6 +100,8 @@ export interface AppState {
   editorForRoom: boolean;
   /** A refusal or removal from the server, shown on the browser until dismissed (e.g. kicked from a room). */
   notice: string | null;
+  /** Counts refused settings, so the room puts the real values back in its inputs. */
+  settingRefusals: number;
   /** What the screen shows until the server answers (see Pending). */
   pending: Pending;
   /** Browse row whose password field is open. Kept when its join is refused, so the field stays for another try. */
@@ -123,7 +127,13 @@ export class Store<T extends object> {
   }
 }
 
-export const CHAT_LIMIT = 200;
+const CHAT_LIMIT = 200;
+
+/** `chat` with `line` added, without its oldest lines past the limit. */
+export function appendChat(chat: ChatLine[], line: ChatLine): ChatLine[] {
+  const next = [...chat, line];
+  return next.length > CHAT_LIMIT ? next.slice(next.length - CHAT_LIMIT) : next;
+}
 
 export function initialState(): AppState {
   return {
@@ -151,6 +161,7 @@ export function initialState(): AppState {
     typing: {},
     editorForRoom: false,
     notice: null,
+    settingRefusals: 0,
     pending: null,
     openRoom: null,
   };

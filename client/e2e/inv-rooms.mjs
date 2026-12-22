@@ -408,7 +408,7 @@ async function roomMap(s) {
   return `Choose a map buttons incl. Use code/Library/Editor; bad code: alert toast, dialog stays; built-in "${firstName}" becomes the room map`;
 }
 
-/** room-manage: Lock teams toggles, End match is disabled with no match, no ban list without bans. Hidden from guests. */
+/** room-manage: Lock teams toggles, a player who joins a locked room watches and is told so, End match is disabled with no match, no ban list without bans. Hidden from guests. */
 async function roomManage(s) {
   const { h, roomName, code } = await openHostRoomNamed(s);
   const { page } = h;
@@ -422,11 +422,44 @@ async function roomManage(s) {
   await lock.click();
   await manage.getByRole("button", { name: "Unlock teams", exact: true }).waitFor({ state: "visible" });
   check(await manage.getByText("Players cannot change team.", { exact: true }).isVisible(), "no Players cannot change team line after lock");
+  const { g, name: guestName } = await joinGuest(s, code, roomName);
+  await chatLine(g.page, "Teams are locked, so you are watching. The host can move you into the game.").waitFor({ state: "attached" });
+  await rosterGroup(page, /^Spectating \(/).locator("li.room-player").filter({ hasText: guestName }).waitFor({ state: "visible" });
   await manage.getByRole("button", { name: "Unlock teams", exact: true }).click();
   await manage.getByRole("button", { name: "Lock teams", exact: true }).waitFor({ state: "visible" });
-  const { g } = await joinGuest(s, code, roomName);
   check(await guestHasNoManage(g.page), "the Manage panel shows host controls to a guest");
-  return `Manage: Lock teams toggles to Unlock teams and back; End match disabled; no Bans panel without bans; hidden for guest`;
+  return `Manage: Lock teams toggles to Unlock teams and back; a player joining a locked room spectates and is told; End match disabled; no Bans panel without bans; hidden for guest`;
+}
+
+/** room-score: the score to win sits in the Mode panel, named for the mode; picking a mode sets its usual score, a refused value returns to the field, and a guest reads it. */
+async function roomScore(s) {
+  const { h, roomName, code } = await openHostRoomNamed(s);
+  const { page } = h;
+  const modePanel = panel(page, "room-mode-panel");
+  const score = (label) => modePanel.getByLabel(label, { exact: true });
+  const pickMode = async (name) => {
+    await modePanel.getByRole("button", { name: "Change mode", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Game mode", exact: true });
+    await dialog.locator("button").filter({ has: page.locator(".room-mode-option-name", { hasText: new RegExp(`^${name}$`) }) }).click();
+    await dialog.waitFor({ state: "hidden" });
+  };
+  await score("Lives each").waitFor({ state: "visible" });
+  check((await score("Lives each").inputValue()) === "5", "a new room is not at 5 lives each");
+  await pickMode("Kills");
+  await score("Kills to win").waitFor({ state: "visible" });
+  check((await score("Kills to win").inputValue()) === "25", "picking Kills did not set 25 kills");
+  await score("Kills to win").fill("0");
+  await score("Kills to win").press("Enter");
+  await page.locator('.toast[role="alert"]').filter({ hasText: "objectiveLimit (at least 1)" }).first().waitFor({ state: "visible" });
+  await page.waitForFunction(() => document.querySelector('.room-mode-panel input')?.value === "25");
+  await score("Kills to win").fill("7.9");
+  await score("Kills to win").press("Enter");
+  check((await score("Kills to win").inputValue()) === "7", "a fraction is not shown as the whole number sent");
+  const { g } = await joinGuest(s, code, roomName);
+  await panel(g.page, "room-mode-panel").locator("div.room-fact").filter({ hasText: "Kills to win" }).locator("dd").filter({ hasText: /^7$/ }).waitFor({ state: "attached" });
+  await pickMode("Endless");
+  await modePanel.locator("input").waitFor({ state: "detached" });
+  return `Mode panel: Lives each 5; Kills sets Kills to win 25; 0 is refused and 25 returns; 7.9 is sent as 7; the guest reads 7; Endless has no score`;
 }
 
 /** room-settings: the Settings panel lists the room's settings behind More settings; the host can edit, a guest cannot. */
@@ -526,17 +559,21 @@ async function chatNotices(s) {
   const { page } = h;
   await sendChat(page, "hello from host");
   await chatLine(page, `${name}: hello from host`).waitFor({ state: "visible" });
+  await chatLine(page, "You are the host. Type /help for the host commands.").waitFor({ state: "visible" });
   await sendChat(page, "/help");
-  await chatLine(page, "Commands: /set <key> <value>, /settings, /reset, /mode <n>, /start, /end, /lock, /unlock, /kick <name>, /ban <name>, /unban <name>, /mute <name>, /unmute <name>, /host <name>, /team <name> <ffa|red|blue|spec>, /join <ffa|red|blue|spec>, /play <youtube>, /pause, /resume, /stop, /upvote, /downvote, /fav, /unfav, /record").waitFor({ state: "visible" });
+  await chatLine(page, "Commands: /join <ffa|red|blue|spec>, /settings, /upvote, /downvote, /fav, /unfav, /record").waitFor({ state: "visible" });
+  await chatLine(page, "Host commands: /start, /end, /mode <name>, /set <key> <value>, /reset, /lock, /unlock, /team <name> <ffa|red|blue|spec>, /host <name>, /kick <name>, /ban <name>, /unban <name>, /mute <name>, /unmute <name>, /play <youtube>, /pause, /resume, /stop").waitFor({ state: "visible" });
   await sendChat(page, "/nosuch");
   await chatLine(page, "Unknown command, try /help").waitFor({ state: "visible" });
+  await sendChat(page, "/strat");
+  await chatLine(page, "Unknown command /strat. Did you mean /start?").waitFor({ state: "visible" });
   await sendChat(page, "/set");
   await chatLine(page, "Usage: /set <key> <value>").waitFor({ state: "visible" });
   await sendChat(page, "/kick nobody");
   await chatLine(page, "No player with that name").waitFor({ state: "visible" });
   await sendChat(page, "/record");
   await chatLine(page, "Type /record in a running match to send its last 15 seconds to the main menu").waitFor({ state: "visible" });
-  return `chat echoes "${name}: hello from host"; /help, /nosuch, /set, /kick nobody, /record answer with their notices in the room chat`;
+  return `chat echoes "${name}: hello from host"; the host hint; /help, /nosuch, /strat, /set, /kick nobody, /record answer with their notices in the room chat`;
 }
 
 /** cmd-settings, cmd-set, sys-settings, cmd-reset, cmd-mode, sys-map: /settings lists the settings, /set echoes the one it changed, /reset restores the defaults, /mode 3 picks Team rounds, Change map announces the new map. */
@@ -589,6 +626,7 @@ async function chatTeams(s) {
   await rosterGroup(page, /^Spectating \(/).locator("li.room-player").filter({ hasText: hostName }).waitFor({ state: "visible" });
   await sendChat(page, `/team ${guestName} spec`);
   await rosterGroup(page, /^Spectating \(/).locator("li.room-player").filter({ hasText: guestName }).waitFor({ state: "visible" });
+  await page.locator("footer.room-dock").getByText("Everyone is spectating", { exact: true }).waitFor({ state: "visible" });
   await sendChat(page, "/start");
   await chatLine(page, "Nobody to play: everyone is spectating").waitFor({ state: "visible" });
   await sendChat(page, `/team ${hostName} red`);
@@ -936,6 +974,75 @@ async function mapCommands(s) {
   return `guest /upvote -> "Sign in to vote for maps and keep favourites"; signed-in host /upvote, /downvote, /fav, /unfav, /fave, /unfave -> "This map is not in the map library"`;
 }
 
+/** chat-draft, chat-recall, match-locked: text typed in the lobby waits in the match chat, Up recalls lines sent in the lobby, and the lobby of a running match cannot change mode or map. */
+async function chatCarries(s) {
+  const { h } = await openHostRoomNamed(s);
+  const { page } = h;
+  await sendChat(page, "sent from the lobby");
+  await chatLine(page, "sent from the lobby").waitFor({ state: "visible" });
+  await page.getByLabel("Chat message", { exact: true }).fill("half typed");
+  await startMatch(h);
+  await page.keyboard.press("Enter");
+  const input = page.locator(".hud-chat-input");
+  await input.waitFor({ state: "visible" });
+  check((await input.inputValue()) === "half typed", `the match chat opens with "${await input.inputValue()}", not the lobby draft`);
+  await input.press("ArrowUp");
+  check((await input.inputValue()) === "sent from the lobby", "Up does not recall the line sent in the lobby");
+  await input.press("ArrowDown");
+  check((await input.inputValue()) === "half typed", "Down does not return to the draft");
+  await input.press("Escape");
+  await page.locator(".hud-menu-btn").click();
+  await page.locator(".hud-menu").getByRole("button", { name: "Show lobby", exact: true }).click();
+  await panel(page, "room-mode-panel").getByRole("button", { name: "Change mode", exact: true }).waitFor({ state: "visible" });
+  check(await panel(page, "room-mode-panel").getByRole("button", { name: "Change mode", exact: true }).isDisabled(), "Change mode is enabled in a running match");
+  check(await panel(page, "room-map-panel").getByRole("button", { name: "Change map", exact: true }).isDisabled(), "Change map is enabled in a running match");
+  return `the lobby draft opens in the match chat; Up/Down recall the lobby line and return to it; Change mode and Change map are disabled mid-match`;
+}
+
+/** hud-scores: Menu > Show scores opens the scoreboard without a keyboard, and a tap on it hides it. */
+async function touchScores(s) {
+  const { h, code, roomName } = await openHostRoomNamed(s);
+  const g = await s.open("guest", { name: uniqueName("guest"), phone: true });
+  await joinByInvite(g, s.base, code, roomName);
+  await startMatch(h, [g]);
+  const { page } = g;
+  const board = page.locator(".hud-scores");
+  const menu = async (item) => {
+    await page.locator(".hud-menu-btn").tap();
+    await page.locator(".hud-menu").getByRole("button", { name: item, exact: true }).tap();
+  };
+  await menu("Show scores");
+  await board.waitFor({ state: "visible" });
+  await board.tap();
+  await board.waitFor({ state: "hidden" });
+  await menu("Show scores");
+  await board.waitFor({ state: "visible" });
+  await menu("Hide scores");
+  await board.waitFor({ state: "hidden" });
+  return `phone: Menu > Show scores opens the scoreboard; a tap on it and Menu > Hide scores close it`;
+}
+
+/** map-suggest: a guest suggests a library map, everyone reads the line, the host loads it from the line. */
+async function mapSuggest(s) {
+  const author = uniqueName("author");
+  const uploader = await signedIn(s, "uploader", author);
+  const mapName = uniqueName("suggested");
+  await uploadApprovedMap(s, uploader, mapCode({ b: [FLOOR], j: [], s: [{ 1: 15, 2: 19.5 }], p: [], tu: [], tc: [], gp: [], c: [], set: SETTINGS }), mapName);
+  const { h, code, roomName } = await openHostRoomNamed(s);
+  const { g, name: guestName } = await joinGuest(s, code, roomName);
+  await panel(g.page, "room-map-panel").getByRole("button", { name: "Suggest a map", exact: true }).click();
+  const picker = g.page.getByRole("dialog", { name: "Pick a map", exact: true });
+  await picker.getByRole("searchbox", { name: "Search maps", exact: true }).fill(mapName);
+  await picker.locator(".map-card").filter({ hasText: mapName }).first().click();
+  const line = `${guestName} suggests ${mapName} by ${author}`;
+  await chatLine(g.page, line).waitFor({ state: "visible" });
+  check((await chatLine(g.page, line).getByRole("button").count()) === 0, "the guest can load their own suggestion");
+  await chatLine(h.page, line).getByRole("button", { name: "Use map", exact: true }).click();
+  await chatLine(h.page, `Map changed to ${mapName}`).waitFor({ state: "visible" });
+  await g.page.locator(".room-map-name").filter({ hasText: mapName }).waitFor({ state: "visible" });
+  return `guest Suggest a map -> "${line}" for both; the host's Use map loads it`;
+}
+
 // ---------------------------------------------------------------- group 8: library maps, Fastest Times, race records, complexity
 
 /** A map code as the room reads it: zlib-deflated JSON, base64, encodeURIComponent (sim map.rs decode_code). */
@@ -1125,6 +1232,10 @@ export const roomsInvScenarios = [
   { name: "inv rooms room map", inv: ["room-map-modal", "room-map-panel", "room-map-errors"], run: roomMap },
   { name: "inv rooms room manage", inv: ["room-manage"], run: roomManage },
   { name: "inv rooms room settings", inv: ["room-settings"], run: roomSettings },
+  { name: "inv rooms room score", inv: ["room-score"], run: roomScore },
+  { name: "inv rooms chat carries", inv: ["chat-draft", "chat-recall", "match-locked"], run: chatCarries },
+  { name: "inv rooms touch scores", inv: ["hud-scores"], run: touchScores },
+  { name: "inv rooms map suggest", inv: ["map-suggest"], run: mapSuggest },
   { name: "inv rooms room appearance", inv: ["room-appearance"], run: roomAppearance },
   { name: "inv rooms room dock", inv: ["room-dock", "room-starting"], run: roomDock },
   { name: "inv rooms chat notices", inv: ["room-chat", "cmd-help", "notice-help", "notice-unknown", "notice-usage", "notice-no-player", "notice-record"], run: chatNotices },

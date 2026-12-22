@@ -70,12 +70,12 @@ export const SETTINGS: SettingDef[] = [
   { label: "egAimRate", name: "Egg aim rate", field: "egg_aim_rate", kind: "f", group: "Egg" },
   { label: "egShape", name: "Egg shape", field: "egg_shape", kind: "i", group: "Egg" },
   { label: "playerSize", name: "Player width", field: "player_width", kind: "f", group: "Player" },
-  { label: "objectiveLimit", name: "Score to win", field: "objective_limit", kind: "i", group: "Match" },
 ];
 
-/** Keys handled elsewhere (game mode control) or covered by a label above. */
+/** Keys handled elsewhere (the game mode and its score to win) or covered by a label above. */
 const COVERED = new Set<string>([
   "game_mode",
+  "objective_limit",
   "player_height",
   ...SETTINGS.map((s) => s.field),
 ]);
@@ -98,9 +98,10 @@ export function formatValue(v: unknown): string {
   return String(v);
 }
 
-/** Parse a user-typed value the way the server does (booleans are "true" only). */
+/** A user-typed value as the server stores it: booleans are "true" or "false", whole numbers lose their fraction. */
 export function normalizeInput(kind: SettingKind, raw: string): string {
   const s = raw.trim();
   if (kind === "b") return s === "true" ? "true" : "false";
+  if (kind === "i") return String(Math.trunc(Number(s)));
   return s;
 }

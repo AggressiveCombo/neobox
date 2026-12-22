@@ -351,6 +351,7 @@
   background: var(--surface-2);
 }
 
+/* `.hud-root button` sets a display, so hiding a button by class needs the same weight. */
 .hud-menu button[hidden],
 .hud-root .hud-end-item {
   display: none;
@@ -390,6 +391,9 @@
   width: min(560px, calc(100% - 2 * var(--hud-inset)));
   padding: 10px 12px;
   background: var(--hud-solid);
+  /* over the chat log where a narrow screen makes them meet; a tap hides it */
+  z-index: 1;
+  pointer-events: auto;
 }
 
 .hud-table {

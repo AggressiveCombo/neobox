@@ -5,7 +5,6 @@
 import { applyAccount, errorText, signOutAccount } from "../../account";
 import type { AppCtx, HudFactory } from "../../ctx";
 import { cycleSpectate, watchedId } from "../../camera";
-import { recordClip } from "../../clips";
 import type { Scene } from "../../frame";
 import { BIT } from "../../input";
 import { filterProfanity } from "../../profanity";
@@ -13,8 +12,8 @@ import { TOUCH_SLOTS, prefs, type TouchAction, type TouchSlot } from "../../pref
 import { MAX_CHAT_LEN, TEAM_BLUE, TEAM_RED, TEAM_SPECTATOR, isTeamMode, type PlayerInfo, type XpAward } from "../../protocol";
 import { cssHex, mixRgb, playerRgb, setPlayerColors } from "../../render/geometry";
 import { objectiveLabel, objectiveProgress } from "../../render/overlay";
-import { CHAT_LIMIT, type AppState, type ChatLine, type Stats } from "../../state";
-import { chatPlaceholder } from "../chat-hint";
+import type { AppState, ChatLine, Stats } from "../../state";
+import { chatDraft, chatPlaceholder, endRecall, keepDraft, recallLine, sendLine } from "../chat";
 import { h } from "../dom";
 import { icon, type IconName } from "../icons";
 import { openJukebox } from "../jukebox";
@@ -43,9 +42,6 @@ function nameText(rgb: number): number {
   return mixRgb(rgb, 0xffffff, Math.min(t, 1));
 }
 
-/** Own chat lines (most recent last), recalled with Up/Down. Kept for the session only. */
-const SENT_HISTORY_MAX = 50;
-const sentChat: string[] = [];
 
 /** What each touch action looks like and feeds the engine. Settings draws the same icons. */
 export const TOUCH_BUTTONS: Record<TouchAction, { bit: number; label: string; icon: IconName }> = {
@@ -281,7 +277,6 @@ export const hudScreen: HudFactory = (ctx) => {
   let latestScene: Scene | null = null;
   let lastScoresAt = -Infinity;
   let chatOpen = false;
-  let recall = -1;
   let roomPlayers = new Map<number, PlayerInfo>();
   let roomNames: ReadonlyMap<number, string> = new Map();
   let lastTypingSent = -Infinity;
@@ -337,6 +332,7 @@ export const hudScreen: HudFactory = (ctx) => {
   // Scoreboard and kill/hit log (shared with the replay viewer).
   const board = createScoreboard();
   const scoresEl = board.el;
+  scoresEl.addEventListener("click", () => ctx.store.set({ showScores: false }));
 
   // Chat.
   const chatLog = h("div", { class: "hud-chat-log", "aria-live": "polite" });
@@ -348,6 +344,7 @@ export const hudScreen: HudFactory = (ctx) => {
     autocomplete: "off",
     placeholder: chatPlaceholder(),
     "aria-label": "Chat message",
+    value: chatDraft,
   });
   const chatForm = h("div", { class: "hud-chat-form", hidden: true }, chatInput);
   const topLeftEl = h("div", { class: "hud-topleft" }, statsEl, board.events, chatLog, typingEl, chatForm);
@@ -445,10 +442,25 @@ export const hudScreen: HudFactory = (ctx) => {
     h("span", null, "End match"),
   );
   const signOutItem = h("button", { type: "button", onclick: () => void signOut() }, icon("log-out", 18), h("span", null, "Sign out"));
+  // Tab holds the scoreboard open on a keyboard; here it stays until hidden, and a tap on it hides it.
+  const scoresLabel = h("span", null);
+  const scoresItem = h(
+    "button",
+    {
+      type: "button",
+      onclick: () => {
+        setMenu(false);
+        ctx.store.set({ showScores: !ctx.store.state.showScores });
+      },
+    },
+    icon("trophy", 18),
+    scoresLabel,
+  );
   const menuPanel = h(
     "div",
     { class: "hud-menu", id: "hud-menu", hidden: true },
     h("button", { type: "button", onclick: () => ctx.store.set({ screen: "room" }) }, icon("users", 18), h("span", null, "Show lobby")),
+    scoresItem,
     jukeboxItem,
     fullscreenItem,
     h("label", { class: "hud-menu-volume" }, icon("volume-2", 18), h("span", null, "Volume"), volumeInput),
@@ -484,6 +496,7 @@ export const hudScreen: HudFactory = (ctx) => {
   }
 
   function syncMenu(): void {
+    scoresLabel.textContent = ctx.store.state.showScores ? "Hide scores" : "Show scores";
     const full = document.fullscreenElement !== null;
     fullscreenLabel.textContent = full ? "Exit fullscreen" : "Fullscreen";
     fullBtn.hidden = full || !isTouchDevice() || !document.fullscreenEnabled;
@@ -676,6 +689,10 @@ export const hudScreen: HudFactory = (ctx) => {
 
   /** One chat line. Others' text is masked when the profanity filter pref is on; our own is not. */
   function chatElement(line: ChatLine): HTMLElement {
+    // the host loads a suggested map in the lobby, between matches: here it is only read
+    if (line.map !== undefined) {
+      return h("div", { class: "hud-chat-line" }, `${line.name} suggests ${line.map.title} by ${line.map.author}`);
+    }
     if (line.suggest !== undefined) {
       const sug = line.suggest;
       return h(
@@ -809,7 +826,7 @@ export const hudScreen: HudFactory = (ctx) => {
 
   function closeChat(): void {
     chatOpen = false;
-    recall = -1;
+    endRecall();
     chatInput.value = "";
     chatInput.blur();
     chatForm.hidden = true;
@@ -821,25 +838,8 @@ export const hudScreen: HudFactory = (ctx) => {
     const raw = Array.from(chatInput.value).slice(0, MAX_CHAT_LEN).join("");
     const trimmed = raw.trim();
     const text = raw.length > 0 && trimmed === "" ? " " : trimmed;
-    if (text === "/record") {
-      // the clip is cut from this client's own recording; its outcome is a local line
-      void recordClip(ctx).then((notice) => {
-        const chat = [...ctx.store.state.chat, { from: null, name: "", text: notice }];
-        ctx.store.set({ chat: chat.length > CHAT_LIMIT ? chat.slice(chat.length - CHAT_LIMIT) : chat });
-      });
-    } else if (text !== "") {
-      ctx.send({ t: "chat", text });
-      sentChat.push(text);
-      if (sentChat.length > SENT_HISTORY_MAX) sentChat.shift();
-    }
+    if (text !== "") sendLine(ctx, text);
     closeChat();
-  }
-
-  /** Up/Down: step back (1) or forward (-1) through own lines; past the newest line the input clears. */
-  function recallChat(step: 1 | -1): void {
-    if (sentChat.length === 0) return;
-    recall = Math.min(Math.max(recall + step, -1), sentChat.length - 1);
-    chatInput.value = recall === -1 ? "" : sentChat[sentChat.length - 1 - recall];
   }
 
   /** Tell the room we are typing, at most once per TYPING_SEND_MS. */
@@ -904,8 +904,8 @@ export const hudScreen: HudFactory = (ctx) => {
     if (e.isComposing) return;
     if (e.key === "Enter") sendChat();
     else if (e.key === "Escape") closeChat();
-    else if (e.key === "ArrowUp") recallChat(1);
-    else if (e.key === "ArrowDown") recallChat(-1);
+    else if (e.key === "ArrowUp") recallLine(chatInput, 1);
+    else if (e.key === "ArrowDown") recallLine(chatInput, -1);
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -981,6 +981,7 @@ export const hudScreen: HudFactory = (ctx) => {
       clearTimeout(chatFadeTimer);
       touch.destroy();
       rotate.destroy();
+      keepDraft(chatInput.value);
       chatInput.blur();
       latestScene = null;
       setPlayerColors(new Map());
