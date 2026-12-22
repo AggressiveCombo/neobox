@@ -78,6 +78,7 @@
 
 .room-total {
   margin: 0 0 0 auto;
+  line-height: var(--control);
   white-space: nowrap;
 }
 
@@ -111,6 +112,11 @@ button.room-row {
   color: var(--muted);
   font-size: var(--step-small);
   border-bottom: 1px solid var(--line-strong);
+}
+
+/* Over the player counts, which end the row. */
+.room-head > :last-child {
+  text-align: right;
 }
 
 .room-item {
@@ -216,18 +222,19 @@ button.room-row {
   font-variant-numeric: tabular-nums;
 }
 
-.room-count {
+.room-row-count {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
+  color: var(--muted);
   font-size: var(--step-small);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-.room-players {
+.room-row-players {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -366,7 +373,7 @@ button.room-row {
     grid-area: where;
   }
 
-  .room-count {
+  .room-row-count {
     grid-area: count;
   }
 

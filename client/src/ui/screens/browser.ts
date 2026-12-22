@@ -355,8 +355,8 @@ export const browserScreen: ScreenFactory = (ctx) => {
       ),
       h(
         "span",
-        { class: "room-count" },
-        h("span", { class: "room-players" }, icon("users", 14), `${room.players}/${room.max_players}`),
+        { class: "room-row-count" },
+        h("span", { class: "room-row-players" }, icon("users", 14), `${room.players}/${room.max_players}`),
         room.in_match ? h("span", { class: "chip ink" }, "In match") : null,
       ),
     );

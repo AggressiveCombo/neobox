@@ -323,7 +323,7 @@
   text-underline-offset: 3px;
 }
 
-.room-profile-link:hover:not(:disabled) {
+button.room-profile-link:hover:not(:disabled) {
   background: transparent;
 }
 

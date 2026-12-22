@@ -483,7 +483,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
         { class: "room-player-line" },
         // only accounts have titles
         p.account
-          ? h("button", { type: "button", class: "room-profile-link", title: "View profile", onclick: () => showProfile(ctx, p.name) }, nameEl, titleEl(p.look.title))
+          ? h("button", { type: "button", class: "quiet room-profile-link", title: "View profile", onclick: () => showProfile(ctx, p.name) }, nameEl, titleEl(p.look.title))
           : nameEl,
         p.host ? h("span", { class: "room-host-mark", role: "img", title: "Room host", "aria-label": "Room host" }, icon("crown", 14)) : null,
         p.account ? h("span", { class: "room-verified", role: "img", title: "Verified account", "aria-label": "Verified account" }, icon("badge-check", 14)) : null,
