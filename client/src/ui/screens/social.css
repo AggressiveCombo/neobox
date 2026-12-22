@@ -29,7 +29,7 @@
 
 /* ------------------------------------------------------------- friends */
 
-/* Add a friend: one slim row above the list (heading, name, send), its hint on a line below. */
+/* Add a friend: its heading, then name and send in one row, the hint below. */
 .friend-add {
   display: flex;
   flex-wrap: wrap;
@@ -40,13 +40,14 @@
 
 .friend-add > h2 {
   display: flex;
+  flex: 1 0 100%;
   align-items: center;
   gap: 8px;
   margin: 0;
 }
 
 .friend-add input {
-  flex: 1 1 220px;
+  flex: 1 1 200px;
   min-width: 0;
   max-width: 320px;
 }
@@ -106,6 +107,15 @@
   background: var(--surface-2);
 }
 
+/* A name of the full 15 letters keeps one line: the actions move under it first. */
+.friend-row > .row-main {
+  flex-basis: 14rem;
+}
+
+.friend-row > .row-actions {
+  margin-left: auto;
+}
+
 .friend-row.online {
   box-shadow: inset 3px 0 0 var(--good);
 }
@@ -133,22 +143,29 @@
   box-shadow: 0 0 0 2px var(--ground);
 }
 
-/* A friend's name opens their profile: plain text, underlined on hover. */
-.friend-name {
+/* A friend's name opens their profile: plain text, underlined on hover, on the same left edge and line as the others. */
+.friend-who button.friend-name {
+  justify-content: flex-start;
+  min-height: 0;
   padding: 0;
-  border: 0;
   background: none;
   color: var(--ink);
-  font: inherit;
-  font-weight: 500;
+  font-weight: 700;
   text-align: left;
-  cursor: pointer;
   overflow-wrap: anywhere;
 }
 
-.friend-name:hover {
+.friend-who button.friend-name:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+/* A finger-tall target from padding the rows do not grow by. */
+@media (pointer: coarse) {
+  .friend-who button.friend-name {
+    padding-block: 12px;
+    margin-block: -12px;
+  }
 }
 
 .friend-who {
