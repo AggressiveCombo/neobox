@@ -1,10 +1,13 @@
 // Map library: browse public maps (hot, top rated, new, most played, staff picks), your own
-// maps (upload, edit, delete) and favourites. A map opens in a dialog with its Fastest Times,
-// where it can be voted on, starred, copied, reported, or played in a room. Browsing works
-// signed out; the other tabs and voting need an account.
+// maps (upload, search, rename, replace, delete one or many) and favourites. A map opens in a
+// dialog with its Fastest Times, where it can be voted on, starred, copied, reported, opened
+// in the editor, or played in a room. Browsing works signed out; the other tabs and voting need
+// an account.
 
 import {
+  ApiError,
   deleteMap,
+  deleteMaps,
   errorText,
   favouriteMap,
   getMap,
@@ -22,6 +25,7 @@ import {
 } from "../../account";
 import { fetchHitboxMaps, MAP_REPORT_REASONS, sendReport, type HitboxMap, type HitboxSearchBy, type HitboxSort } from "../../api";
 import type { AppCtx, ScreenFactory } from "../../ctx";
+import type { ClientMsg } from "../../protocol";
 import type { AppState } from "../../state";
 import { h, type Child } from "../dom";
 import { icon } from "../icons";
@@ -33,10 +37,14 @@ import {
   SORT_LABELS,
   VISIBILITY_LABELS,
   hitboxMapCard,
+  UPDATE_PENDING_NOTE,
+  descriptionInput,
+  forgetMapCode,
   loadTab,
   mapCard,
   mapCode,
   mapState,
+  oneLine,
   plural,
   previewCode,
   previewCodeThumb,
@@ -117,6 +125,9 @@ export const libraryScreen: ScreenFactory = (ctx) => {
   let hitboxMaps: HitboxMap[] = [];
   let seq = 0;
   let busy = false;
+  /** Picking your maps to delete (the Mine tab): the ids picked so far. */
+  let selecting = false;
+  const selected = new Set<number>();
   let detail: Detail | null = null;
   let hitboxDetail: { map: HitboxMap; info: HTMLElement; close(): void } | null = null;
   let searchTimer: number | undefined;
@@ -165,7 +176,13 @@ export const libraryScreen: ScreenFactory = (ctx) => {
   );
   const hitboxByWrap = h("div", { class: "library-sort", hidden: true }, icon("sliders-horizontal", 18), hitboxBySelect);
   const uploadBtn = h("button", { type: "button", class: "primary", onclick: () => openUpload() }, icon("upload", 18), "Upload a map");
-  const toolbar = h("div", { class: "library-toolbar" }, searchWrap, sortWrap, hitboxSortWrap, hitboxByWrap, uploadBtn);
+  // Clearing out your own maps: pick several, delete them in one go.
+  const selectBtn = h("button", { type: "button", onclick: () => setSelecting(true) }, icon("check", 18), "Select");
+  const selectAllBtn = h("button", { type: "button", onclick: () => selectShown() }, icon("check", 18), "Select all");
+  const deleteSelectedBtn = h("button", { type: "button", class: "danger", onclick: () => void deleteSelected() });
+  const cancelSelectBtn = h("button", { type: "button", class: "quiet", "data-escape": true, onclick: () => setSelecting(false) }, icon("x", 18), "Cancel");
+  const selectBar = h("div", { class: "library-select" }, selectAllBtn, deleteSelectedBtn, cancelSelectBtn);
+  const toolbar = h("div", { class: "library-toolbar" }, searchWrap, sortWrap, hitboxSortWrap, hitboxByWrap, selectBtn, selectBar, uploadBtn);
 
   const grid = h("ul", { class: "map-grid", "aria-label": "maps" });
   const moreBtn = h(
@@ -219,13 +236,14 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     const browse = tab === "browse";
     const hitbox = tab === "hitbox";
     const signedOut = !browse && !hitbox && store.state.account === null;
+    const mine = tab === "mine" && !signedOut;
     sortSelect.value = sort;
-    searchInput.placeholder = hitbox ? "Search Hitbox.io maps" : "Search maps";
-    searchWrap.hidden = !browse && !hitbox;
+    searchInput.placeholder = hitbox ? "Search Hitbox.io maps" : mine ? "Search your maps" : "Search maps";
+    searchWrap.hidden = !browse && !hitbox && !mine;
     sortWrap.hidden = !browse;
     hitboxSortWrap.hidden = !hitbox;
     syncHitboxSortOptions();
-    uploadBtn.hidden = tab !== "mine" || signedOut;
+    paintSelection();
     toolbar.hidden = searchWrap.hidden && uploadBtn.hidden;
     makers.hidden = !browse;
     grid.hidden = signedOut;
@@ -238,9 +256,87 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     }
   }
 
+  /** The maps on screen: your own are searched here, the other tabs by the server. */
+  function shownMaps(): LibraryMap[] {
+    const wanted = q.toLowerCase();
+    return tab === "mine" && wanted !== "" ? maps.filter((m) => m.name.toLowerCase().includes(wanted)) : maps;
+  }
+
+  function paintSelection(): void {
+    const mine = tab === "mine" && store.state.account !== null;
+    uploadBtn.hidden = !mine || selecting;
+    selectBtn.hidden = !mine || selecting || maps.length === 0;
+    selectBar.hidden = !selecting;
+    deleteSelectedBtn.disabled = selected.size === 0;
+    deleteSelectedBtn.replaceChildren(icon("trash-2", 18), selected.size === 0 ? "Delete" : `Delete ${plural(selected.size, "map")}`);
+    grid.classList.toggle("is-selecting", selecting);
+    for (const [id, { el }] of cards) {
+      const card = el.querySelector(".map-card");
+      if (selecting) card?.setAttribute("aria-pressed", String(selected.has(id)));
+      else card?.removeAttribute("aria-pressed");
+    }
+  }
+
+  function setSelecting(on: boolean): void {
+    selecting = on;
+    selected.clear();
+    paintSelection();
+  }
+
+  function toggleSelected(id: number): void {
+    if (!selected.delete(id)) selected.add(id);
+    paintSelection();
+  }
+
+  function selectShown(): void {
+    for (const m of shownMaps()) selected.add(m.id);
+    paintSelection();
+  }
+
+  function forget(ids: readonly number[]): void {
+    for (const id of ids) {
+      forgetMapCode(id);
+      cards.delete(id);
+      selected.delete(id);
+    }
+    maps = maps.filter((m) => !ids.includes(m.id));
+    paintList();
+  }
+
+  async function deleteSelected(): Promise<void> {
+    const ids = [...selected];
+    const ok = await confirmDialog({
+      title: `Delete ${plural(ids.length, "map")}?`,
+      message: "They are removed from your library and this cannot be undone.",
+      action: "Delete",
+    });
+    if (!ok) return;
+    deleteSelectedBtn.disabled = true;
+    const deleted: number[] = [];
+    try {
+      try {
+        deleted.push(...(await deleteMaps(ids)));
+      } catch (err) {
+        // A server without bulk delete (it answers "not found" or "not allowed"): one at a time.
+        if (!(err instanceof ApiError && (err.status === 404 || err.status === 405))) throw err;
+        for (const id of ids) {
+          await deleteMap(id);
+          deleted.push(id);
+        }
+      }
+      ctx.toast(`${plural(deleted.length, "map")} deleted.`);
+      selecting = false;
+    } catch (err) {
+      ctx.toast(errorText(err), "error");
+    }
+    forget(deleted);
+  }
+
   function selectTab(next: LibraryTab): void {
     if (next === tab) return;
     tab = next;
+    selecting = false;
+    selected.clear();
     maps = [];
     hitboxMaps = [];
     grid.replaceChildren();
@@ -261,7 +357,8 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       searchTimer = undefined;
       q = searchInput.value.trim();
       if (tab === "hitbox") syncHitboxSortOptions();
-      reload();
+      if (tab === "mine") paintList();
+      else reload();
     }, SEARCH_DELAY_MS);
   }
 
@@ -351,6 +448,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
   }
 
   function emptyText(): string {
+    if (tab === "mine" && maps.length > 0) return `None of your maps match "${q}".`;
     if (tab === "mine") return "No maps yet. Upload one; it shows in Browse once an admin approves it.";
     if (tab === "favourites") return "No favourites yet. Star a map to keep it here.";
     if (tab === "hitbox") return q === "" ? "No maps found on Hitbox.io." : `No Hitbox.io maps match "${q}".`;
@@ -378,25 +476,27 @@ export const libraryScreen: ScreenFactory = (ctx) => {
   /** Paint the cards. `fresh` (a new list, not a refresh) lets the cards rise in once. */
   function paintList(fresh = false): void {
     grid.classList.toggle("enter", fresh);
-    const els = maps.map((m) => {
+    const list = shownMaps();
+    const els = list.map((m) => {
       const key = `${tab}|${JSON.stringify(m)}`;
       const cached = cards.get(m.id);
       if (cached?.key === key) return cached.el;
       const onDel = tab === "mine" ? () => void confirmAndDelete(m) : undefined;
-      const el = mapCard(ctx, m, () => openDetail(m), tab === "mine", onDel);
+      const el = mapCard(ctx, m, () => (selecting ? toggleSelected(m.id) : openDetail(m)), tab === "mine", onDel);
       cards.set(m.id, { key, el });
       return el;
     });
-    const shown = new Set(maps.map((m) => m.id));
-    for (const id of cards.keys()) if (!shown.has(id)) cards.delete(id);
+    const kept = new Set(maps.map((m) => m.id));
+    for (const id of cards.keys()) if (!kept.has(id)) cards.delete(id);
     const have = Array.from(grid.children);
     if (!fresh && have.every((el, i) => el === els[i])) grid.append(...els.slice(have.length));
     else grid.replaceChildren(...els);
     status.textContent = "";
-    const empty = maps.length === 0;
-    emptyBox.replaceChildren(...(empty ? [icon(tab === "browse" && q !== "" ? "search-x" : "inbox", 40), h("p", null, emptyText())] : []));
+    const empty = list.length === 0;
+    emptyBox.replaceChildren(...(empty ? [icon(q !== "" && (tab === "browse" || maps.length > 0) ? "search-x" : "inbox", 40), h("p", null, emptyText())] : []));
     emptyBox.hidden = !empty;
     moreBtn.hidden = !more;
+    paintSelection();
   }
 
   /** Reload one map's counts and flags. On the favourites tab an un-starred map leaves the list. */
@@ -474,26 +574,50 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     if (room !== null) {
       const host = room.quick === null && room.players.some((p) => p.id === myId && p.host);
       if (!host) return h("p", { class: "status" }, "Only the room's host can change the room's map.");
-      return h("button", { type: "button", class: "primary", onclick: () => useInRoom(map) }, icon("play", 18), "Use in my room");
+      return h("button", { type: "button", class: "primary", onclick: () => void useInRoom(map) }, icon("play", 18), "Use in my room");
     }
-    return h("button", { type: "button", class: "primary", onclick: () => playInNewRoom(map) }, icon("play", 18), "Play in a new room");
+    return h("button", { type: "button", class: "primary", onclick: () => void playInNewRoom(map) }, icon("play", 18), "Play in a new room");
   }
 
-  function useInRoom(map: LibraryMap): void {
-    ctx.send({ t: "set_library_map", id: map.id });
+  /**
+   * The message that makes `map` the room's map. A room loads a library map's public version, so your own map with a
+   * newer save waiting for review is sent as its code instead.
+   */
+  async function roomMapMessage(map: LibraryMap): Promise<ClientMsg> {
+    if (!map.update) return { t: "set_library_map", id: map.id };
+    const latest = await getMap(map.id);
+    return { t: "set_map", code: latest.code, name: latest.name };
+  }
+
+  async function useInRoom(map: LibraryMap): Promise<void> {
+    let message: ClientMsg;
+    try {
+      message = await roomMapMessage(map);
+    } catch (err) {
+      ctx.toast(errorText(err), "error");
+      return;
+    }
+    ctx.send(message);
     detail?.close();
     ctx.toast(`${map.name} is the room's map.`);
     store.set({ screen: returnScreen(store.state) });
   }
 
-  function playInNewRoom(map: LibraryMap): void {
+  async function playInNewRoom(map: LibraryMap): Promise<void> {
+    let message: ClientMsg;
+    try {
+      message = await roomMapMessage(map);
+    } catch (err) {
+      ctx.toast(errorText(err), "error");
+      return;
+    }
     // The server answers with the new room's state, which moves the app to the room screen;
     // the map is set then. Give up waiting if the room never arrives.
     const unsubscribe = store.subscribe((s) => {
       if (s.room === null) return;
       clearTimeout(timer);
       unsubscribe();
-      ctx.send({ t: "set_library_map", id: map.id });
+      ctx.send(message);
     });
     const timer = setTimeout(unsubscribe, ROOM_WAIT_MS);
     ctx.send({ t: "create_room", name: roomName(map.name), password: null, max_players: ROOM_MAX_PLAYERS, public: true });
@@ -563,7 +687,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
           {
             type: "button",
             onclick: () => {
-              queueEditorMap(map.name, map.code);
+              queueEditorMap({ name: map.name, code: map.code, origin: { id: map.id, name: map.name, author: map.author } });
               hitboxDetail?.close();
               store.set({ screen: "editor", editorForRoom: false });
             },
@@ -592,8 +716,20 @@ export const libraryScreen: ScreenFactory = (ctx) => {
 
   function openDetail(map: LibraryMap): void {
     const info = h("div", { class: "map-info" });
-    const body: Child[] = [previewThumb(ctx, map.id, "detail-thumb"), info];
-    if (store.state.account?.name === map.author) body.push(ownSection(map));
+    let thumb = previewThumb(ctx, map.id, "detail-thumb");
+    const body: Child[] = [thumb, info];
+    let heading: Element | null = null;
+    if (store.state.account?.name === map.author) {
+      body.push(
+        ownSection(map, (saved, newCode) => {
+          if (heading) heading.textContent = saved.name;
+          if (!newCode) return;
+          const redrawn = previewThumb(ctx, map.id, "detail-thumb");
+          thumb.replaceWith(redrawn);
+          thumb = redrawn;
+        }),
+      );
+    }
     body.push(recordsSection(map.id));
     const modal = openModal({
       title: map.name,
@@ -602,9 +738,22 @@ export const libraryScreen: ScreenFactory = (ctx) => {
         detail = null;
       },
     });
+    heading = modal.dialog.querySelector(".modal-head h2");
     modal.dialog.classList.add("map-dialog");
     detail = { id: map.id, map, info, close: modal.close };
     paintInfo();
+  }
+
+  /** Open one of your maps in the editor, linked, so Save updates it. */
+  async function openInEditor(map: LibraryMap): Promise<void> {
+    try {
+      const { code, ...link } = await getMap(map.id);
+      queueEditorMap({ name: link.name, code, link });
+      detail?.close();
+      store.set({ screen: "editor", editorForRoom: false });
+    } catch (err) {
+      ctx.toast(errorText(err), "error");
+    }
   }
 
   /** The counts, description, actions and report link of the open map. Repainted after every change. */
@@ -621,6 +770,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     info.replaceChildren(
       h("p", { class: "map-byline" }, `by ${map.author}`, map.pick ? h("span", { class: "chip" }, icon("award", 14), "Staff pick") : null),
       ...(own ? [h("p", { class: "map-state" }, mapState(map))] : []),
+      ...(map.update === "pending" ? [h("p", { class: "field-hint" }, UPDATE_PENDING_NOTE)] : []),
       h("p", { class: "map-desc" }, map.description !== "" ? map.description : "No description."),
       h(
         "p",
@@ -663,7 +813,12 @@ export const libraryScreen: ScreenFactory = (ctx) => {
           starred ? "Starred" : "Star",
         ),
         h("button", { type: "button", onclick: () => void copyCode(map) }, icon("copy", 18), "Copy code"),
-        ...(own ? [h("button", { type: "button", class: "danger", onclick: () => void confirmAndDelete(map) }, icon("trash-2", 18), "Delete map")] : []),
+        ...(own
+          ? [
+              h("button", { type: "button", onclick: () => void openInEditor(map) }, icon("pencil-ruler", 18), "Open in editor"),
+              h("button", { type: "button", class: "danger", onclick: () => void confirmAndDelete(map) }, icon("trash-2", 18), "Delete map"),
+            ]
+          : []),
       ),
       h("div", { class: "map-play" }, roomAction(map)),
       ...(own ? [] : [h("button", { type: "button", class: "quiet map-report", onclick: () => openReport(map) }, icon("flag", 18), "Report map")]),
@@ -679,9 +834,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     if (!ok) return;
     try {
       await deleteMap(map.id);
-      maps = maps.filter((m) => m.id !== map.id);
-      cards.delete(map.id);
-      paintList();
+      forget([map.id]);
       if (detail?.id === map.id) detail.close();
       ctx.toast("Map deleted.");
     } catch (err) {
@@ -689,17 +842,36 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     }
   }
 
-  /** Owner's controls, folded away: description, visibility, save and delete. */
-  function ownSection(map: LibraryMap): HTMLElement {
-    let visibility = map.visibility;
-    const desc = h("textarea", {
-      rows: 3,
-      maxlength: 300,
-      placeholder: "What is the map about? (optional)",
-      autocomplete: "off",
-      spellcheck: "false",
+  /** A map code field with a preview of what is in it; `check` tells whether it holds a map. */
+  function codeField(label: string, placeholder: string): { input: HTMLTextAreaElement; nodes: HTMLElement[]; check(): Promise<boolean> } {
+    const input = h("textarea", { rows: 4, placeholder, "aria-label": "map code", autocomplete: "off", spellcheck: "false" });
+    const canvas = h("canvas", { "aria-hidden": "true" });
+    const preview = h("div", { class: "map-preview", hidden: true }, canvas);
+    const nodes = [field(label, input), preview];
+    const check = async (): Promise<boolean> => {
+      const code = input.value.trim();
+      preview.hidden = code === "";
+      const problem = code === "" ? null : await previewCode(ctx, canvas, code);
+      setFieldError(input, problem);
+      return problem === null;
+    };
+    input.addEventListener("input", () => {
+      clearTimeout(previewTimer);
+      previewTimer = window.setTimeout(() => {
+        previewTimer = undefined;
+        void check();
+      }, PREVIEW_DELAY_MS);
     });
-    desc.value = map.description;
+    return { input, nodes, check };
+  }
+
+  /** Owner's controls, folded away: name, description, visibility and the map itself. */
+  function ownSection(map: LibraryMap, onSaved: (saved: LibraryMap, newCode: boolean) => void): HTMLElement {
+    let visibility = map.visibility;
+    const name = h("input", { type: "text", maxlength: 40, autocomplete: "off" });
+    name.value = map.name;
+    const desc = descriptionInput(map.description);
+    const replacement = codeField("Replace the map (optional)", "Paste a map code");
     const visSeg = seg("Visibility", VISIBILITY_OPTIONS, map.visibility, (v) => {
       visibility = v;
     });
@@ -709,15 +881,33 @@ export const libraryScreen: ScreenFactory = (ctx) => {
         type: "button",
         onclick: async () => {
           const cur = detail?.id === map.id ? detail.map : map;
-          const patch: { description?: string; visibility?: Visibility } = {};
-          const text = desc.value.trim();
+          const patch: { name?: string; description?: string; visibility?: Visibility; code?: string } = {};
+          const title = name.value.trim();
+          const text = oneLine(desc.value);
+          const code = replacement.input.value.trim();
+          setFieldError(name, title === "" ? "Give the map a name." : null);
+          if (title === "" || !(await replacement.check())) return;
+          if (title !== cur.name) patch.name = title;
           if (text !== cur.description) patch.description = text;
           if (visibility !== cur.visibility) patch.visibility = visibility;
+          if (code !== "") patch.code = code;
           if (Object.keys(patch).length === 0) {
             ctx.toast("No changes to save.");
             return;
           }
-          if (await act(() => updateMap(map.id, patch), map.id)) ctx.toast("Map saved.");
+          let saved: LibraryMap | undefined;
+          const update = async (): Promise<void> => {
+            saved = await updateMap(map.id, patch);
+            if (patch.code !== undefined) {
+              forgetMapCode(map.id);
+              cards.delete(map.id);
+            }
+          };
+          if (!(await act(update, map.id)) || !saved) return;
+          replacement.input.value = "";
+          void replacement.check();
+          onSaved(saved, patch.code !== undefined);
+          ctx.toast(saved.update === "pending" ? `Map saved. ${UPDATE_PENDING_NOTE}` : "Map saved.");
         },
       },
       icon("save", 18),
@@ -730,9 +920,11 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       h(
         "div",
         { class: "map-owner-body" },
+        field("Name", name),
         field("Description", desc),
         h("div", { class: "field" }, h("span", { class: "field-label" }, "Visibility"), visSeg.el),
         h("p", { class: "field-hint" }, "Public maps show in Browse once an admin approves them."),
+        ...replacement.nodes,
         h("div", { class: "actions" }, save),
       ),
     );
@@ -792,47 +984,16 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       type: "text",
       placeholder: "Map name",
       "aria-label": "map name",
+      maxlength: 40,
       autocomplete: "off",
       spellcheck: "false",
     });
-    const descInput = h("textarea", {
-      rows: 2,
-      maxlength: 300,
-      placeholder: "What is the map about? (optional)",
-      autocomplete: "off",
-      spellcheck: "false",
-    });
-    const codeInput = h("textarea", {
-      rows: 4,
-      placeholder: "Paste a map code",
-      "aria-label": "map code",
-      autocomplete: "off",
-      spellcheck: "false",
-      oninput: onCodeInput,
-    });
-    const previewCanvas = h("canvas", { "aria-hidden": "true" });
-    const previewBox = h("div", { class: "map-preview", hidden: true }, previewCanvas);
+    const descInput = descriptionInput();
+    const codes = codeField("Map code", "Paste a map code");
+    const codeInput = codes.input;
     const formError = h("p", { class: "field-error", role: "alert" });
     const submit = h("button", { type: "submit", class: "primary", form: formId }, icon("upload", 18), "Upload map");
     const cancel = h("button", { type: "button", onclick: () => modal?.close() }, icon("x", 18), "Cancel");
-
-    function onCodeInput(): void {
-      clearTimeout(previewTimer);
-      previewTimer = window.setTimeout(() => {
-        previewTimer = undefined;
-        void showPreview();
-      }, PREVIEW_DELAY_MS);
-    }
-
-    async function showPreview(): Promise<void> {
-      const code = codeInput.value.trim();
-      previewBox.hidden = code === "";
-      if (code === "") {
-        setFieldError(codeInput, null);
-        return;
-      }
-      setFieldError(codeInput, (await previewCode(ctx, previewCanvas, code)) ?? null);
-    }
 
     async function onUpload(e: Event): Promise<void> {
       e.preventDefault();
@@ -848,7 +1009,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       submit.disabled = true;
       formError.textContent = "";
       try {
-        await uploadMap({ name, description: descInput.value.trim(), code, visibility });
+        await uploadMap({ name, description: oneLine(descInput.value), code, visibility });
         modal?.close();
         ctx.toast(visibility === "public" ? "Map uploaded. It shows once an admin approves it." : "Map uploaded.");
         if (tab === "mine") reload();
@@ -865,8 +1026,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       { id: formId, class: "modal-form", onsubmit: onUpload },
       field("Name", nameInput),
       field("Description", descInput),
-      field("Map code", codeInput),
-      previewBox,
+      ...codes.nodes,
       h("div", { class: "field" }, h("span", { class: "field-label" }, "Visibility"), seg("Visibility", VISIBILITY_OPTIONS, visibility, (v) => {
         visibility = v;
       }).el),

@@ -142,6 +142,48 @@
   opacity: 1;
 }
 
+/* Picking several of your maps to delete: the whole card toggles, and a box in its corner shows the choice. */
+.library-select {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.map-grid.is-selecting .map-card-delete {
+  display: none;
+}
+
+.map-grid.is-selecting .map-card {
+  position: relative;
+}
+
+.map-grid.is-selecting .map-card::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--ink);
+  background: var(--surface);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.map-grid.is-selecting .map-card[aria-pressed="true"] {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.map-grid.is-selecting .map-card[aria-pressed="true"]::after {
+  content: "\2713";
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
 .map-card {
   display: flex;
   flex-direction: column;
