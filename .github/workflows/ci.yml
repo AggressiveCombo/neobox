@@ -55,4 +55,6 @@ jobs:
         run: bunx playwright-core install --with-deps chromium
       - name: End-to-end tests
         working-directory: client
+        env:
+          NEOBOX_DIST: ../dist-server
         run: bun run e2e
