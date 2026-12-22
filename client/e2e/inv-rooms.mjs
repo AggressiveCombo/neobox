@@ -408,12 +408,13 @@ async function roomMap(s) {
   return `Choose a map buttons incl. Use code/Library/Editor; bad code: alert toast, dialog stays; built-in "${firstName}" becomes the room map`;
 }
 
-/** room-manage: Lock teams toggles, End match is disabled with no match, the ban list is empty. Hidden from guests. */
+/** room-manage: Lock teams toggles, End match is disabled with no match, no ban list without bans. Hidden from guests. */
 async function roomManage(s) {
   const { h, roomName, code } = await openHostRoomNamed(s);
   const { page } = h;
   const manage = panel(page, "room-manage");
-  await panel(page, "room-bans-panel").getByText("No one is banned.", { exact: true }).waitFor({ state: "visible" });
+  await manage.waitFor({ state: "visible" });
+  check(!(await panel(page, "room-bans-panel").isVisible()), "the Bans panel shows with nobody banned");
   check(await manage.getByRole("button", { name: "End match", exact: true }).isDisabled(), "End match is enabled with no match running");
   const lock = manage.getByRole("button", { name: "Lock teams", exact: true });
   check(await lock.isEnabled(), "Lock teams is disabled");
@@ -425,7 +426,7 @@ async function roomManage(s) {
   await manage.getByRole("button", { name: "Lock teams", exact: true }).waitFor({ state: "visible" });
   const { g } = await joinGuest(s, code, roomName);
   check(await guestHasNoManage(g.page), "the Manage panel shows host controls to a guest");
-  return `Manage: Lock teams toggles to Unlock teams and back; End match disabled; "No one is banned."; hidden for guest`;
+  return `Manage: Lock teams toggles to Unlock teams and back; End match disabled; no Bans panel without bans; hidden for guest`;
 }
 
 /** room-settings: the Settings panel lists the room's settings behind More settings; the host can edit, a guest cannot. */
@@ -433,7 +434,7 @@ async function roomSettings(s) {
   const { h, roomName, code } = await openHostRoomNamed(s);
   const { page } = h;
   const settings = panel(page, "room-settings-panel");
-  check(await settings.getByRole("heading", { name: "Settings", exact: true }).isVisible(), "no Settings heading");
+  check(await settings.getByRole("heading", { name: "Match settings", exact: true }).isVisible(), "no Match settings heading");
   await settings.getByText("More settings", { exact: true }).click();
   const rows = settings.locator(".room-setting");
   await rows.first().waitFor({ state: "visible" });
@@ -832,7 +833,7 @@ async function kickBanLeave(s) {
   await bans.waitFor({ state: "visible" });
   await sayPaced(h.page, `/unban ${guestName}`);
   await chatLine(h.page, `${guestName} was unbanned`).waitFor({ state: "visible" });
-  await bansPanel.getByText("No one is banned.", { exact: true }).waitFor({ state: "visible" });
+  await bansPanel.waitFor({ state: "hidden" });
   await joinByInvite(g, s.base, code, roomName);
   await inRoom();
 

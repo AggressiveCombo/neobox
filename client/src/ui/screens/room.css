@@ -894,6 +894,30 @@ button.room-menu-item[aria-checked="true"] {
 }
 
 @media (max-width: 599px) {
+  /* The room's actions share one row: each takes an equal part, its icon above its label. */
+  .room-header-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    width: 100%;
+    gap: 8px;
+  }
+
+  .room-screen .room-header-actions > .room-btn {
+    flex: 1 1 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 8px 4px;
+    font-size: var(--step-small);
+    text-align: center;
+  }
+
+  .room-header-actions .label-swap-state {
+    flex-direction: column;
+    gap: 4px;
+  }
+
   .room-main {
     grid-template-areas:
       "roster"
@@ -976,6 +1000,36 @@ button.room-menu-item[aria-checked="true"] {
   .room-more {
     min-width: 48px;
     min-height: 48px;
+  }
+}
+
+/* Phones held sideways: the name and code share the actions' row, and the dock is only as tall as its button. Not on
+   narrow windows (a page zoomed to 400 %), where the actions already fill a row. */
+@media (min-width: 600px) and (max-height: 500px) and (orientation: landscape) {
+  .room-header {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+
+  .room-heading {
+    flex: 1;
+    gap: 0;
+  }
+
+  .room-title {
+    font-size: var(--step-lead);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .room-header-actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+
+  .room-dock {
+    padding-block: 6px calc(6px + env(safe-area-inset-bottom));
   }
 }
 

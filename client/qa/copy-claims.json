@@ -303,17 +303,6 @@
       }
     },
     {
-      "id": "room-no-one-banned",
-      "text": "No one is banned.",
-      "basis": "code",
-      "source": { "file": "client/src/ui/screens/room.ts" },
-      "truth": {
-        "check": "The text is shown when the ban list is empty (room.bans.length === 0).",
-        "value": true,
-        "evidence": [{ "file": "client/src/ui/screens/room.ts", "contains": "room.bans.length === 0" }]
-      }
-    },
-    {
       "id": "room-waiting-more",
       "text": "Waiting for {} more {}",
       "basis": "code",
@@ -1541,6 +1530,46 @@
         "check": "qa/shift.mjs compares every hub page's anchors (title, Back, first content box) with the first hub page's, at five sizes on three engines; 45/45 cases passed on bff8de4.",
         "value": true,
         "evidence": [{ "file": "client/qa/shift.mjs", "contains": "// A hub page's anchors must match the first hub page's" }]
+      }
+    },
+    {
+      "id": "news-older-phones",
+      "text": "neobox no longer shows an empty page when your browser is a bit behind",
+      "basis": "measurement",
+      "source": { "file": "client/src/ui/news.ts" },
+      "truth": {
+        "check": "e2e 'phone older browser' runs the app without Promise.withResolvers (missing before Safari 17.4): the previous build never drew the menu, this one plays a match on Chromium, Firefox and WebKit.",
+        "value": true,
+        "evidence": [
+          { "file": "client/src/compat.ts", "contains": "typeof Promise.withResolvers !== \"function\"" },
+          { "file": "client/e2e/scenarios.mjs", "contains": "delete Promise.withResolvers;" }
+        ]
+      }
+    },
+    {
+      "id": "news-held-seat",
+      "text": "no longer shows you twice in the player list",
+      "basis": "code",
+      "source": { "file": "client/src/ui/news.ts" },
+      "truth": {
+        "check": "A guest who joins again under the same name from the same address takes the held seat; room test returning_guest_takes_the_held_seat_back.",
+        "value": true,
+        "evidence": [
+          { "file": "crates/server/src/room.rs", "contains": "async fn returning_guest_takes_the_held_seat_back()" }
+        ]
+      }
+    },
+    {
+      "id": "news-clip-prefetch",
+      "text": "the next recording loads while the current one plays",
+      "basis": "code",
+      "source": { "file": "client/src/ui/news.ts" },
+      "truth": {
+        "check": "menu-clips.ts starts the next download when a clip's first frame is drawn and skips one that takes longer than FETCH_TIMEOUT_MS.",
+        "value": true,
+        "evidence": [
+          { "file": "client/src/ui/menu-clips.ts", "contains": "upcoming ??= fetchNext().catch(() => null);" }
+        ]
       }
     }
   ]

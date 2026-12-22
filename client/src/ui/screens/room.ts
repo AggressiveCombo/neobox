@@ -627,8 +627,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   /** Host-only ban list; each banned player can be unbanned. */
   function buildBans(): Node[] {
     const room = st.room;
-    if (room === null || !isHost()) return [];
-    if (room.bans.length === 0) return [h("p", { class: "room-muted" }, "No one is banned.")];
+    if (room === null) return [];
     return [
       h(
         "ul",
@@ -1209,7 +1208,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const settingsBody = h("div", { class: "room-settings-body" });
   let settingsOpen = false;
   const renderSettings = keyed(settingsBody, buildSettings);
-  const settingsPanel = h("section", { class: "panel room-panel room-settings-panel" }, h("h2", { class: "panel-title" }, "Settings"), settingsBody);
+  const settingsPanel = h("section", { class: "panel room-panel room-settings-panel" }, h("h2", { class: "panel-title" }, "Match settings"), settingsBody);
 
   const renderHeader = keyed(header, () => (st.room === null ? [] : buildHeader(st.room)));
   const renderStartNotice = keyed(startNotice, () => startNoticeNodes(isHost()));
@@ -1271,7 +1270,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const main = h(
     "div",
     { class: "room-main" },
-    h("div", { class: "room-col room-col-roster" }, playersPanel, bansPanel, settingsPanel),
+    h("div", { class: "room-col room-col-roster" }, playersPanel, settingsPanel, bansPanel),
     h("div", { class: "room-col room-col-match" }, modePanel, mapPanel, managePanel),
     h("div", { class: "room-col room-col-chat" }, chatPanel),
   );
@@ -1481,7 +1480,8 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     renderMapInfo(JSON.stringify([room.map, host, st.account !== null, room.map === null ? null : ageText(room.map.created)]));
     managePanel.hidden = !host;
     renderManage(JSON.stringify([host, room.locked, room.in_match, st.reconnecting]));
-    bansPanel.hidden = !host;
+    // last in its column, so a first ban moves nothing the host is using
+    bansPanel.hidden = !host || room.bans.length === 0;
     renderBans(JSON.stringify([host, room.bans]));
     // a picker's list is built when it opens; while open it follows builtins, the current map and the mode
     if (closeMapPicker !== null) refreshMapList();
