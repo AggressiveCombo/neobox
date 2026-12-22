@@ -20,6 +20,17 @@ interface NewsEntry {
  */
 const NEWS: NewsEntry[] = [
   {
+    date: "2026-12-22",
+    items: [
+      "Phones: neobox no longer shows an empty page when your browser is a bit behind, for example on an iPhone before iOS 17.4 (thanks for the report, ___).",
+      "Matches no longer freeze when your connection hiccups. The game could stand still for seconds at a time, sometimes until the match ended, while everyone else played on; now it switches to another connection within about half a second.",
+      "Leaving a room and coming back no longer shows you twice in the player list (thanks for the report, ErolDede31).",
+      "Main menu: the next recording loads while the current one plays, so the picture no longer stands still between them (thanks for the report, Euzcom).",
+      "Practice: the map code field has its full width again, and maps can be picked from the Library too.",
+      "Team matches in quick play give the winners' experience to the winning team.",
+    ],
+  },
+  {
     date: "2026-12-04",
     items: [
       "Shape outlines: a shape can have an outline with its own colour and width, drawn in matches, replays and the map editor. Hitbox.io maps that use outlines now show them (thanks for the suggestion, Elemental).",
