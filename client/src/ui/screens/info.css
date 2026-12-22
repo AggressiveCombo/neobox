@@ -10,6 +10,7 @@
 /* Long unbroken runs (URLs, pasted strings, translated filler) wrap instead of widening the column. */
 .info-main,
 .info-credits,
+.legal-top,
 .doc {
   overflow-wrap: anywhere;
 }
@@ -83,6 +84,13 @@
   margin-inline: auto;
   font-size: var(--step-body);
   line-height: 1.6;
+}
+
+/* The date and contact line above the text, on the text's column. */
+.legal-top {
+  width: 100%;
+  max-width: 44rem;
+  margin-inline: auto;
 }
 
 .doc-section {

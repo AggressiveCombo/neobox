@@ -158,8 +158,8 @@ export const aboutScreen: ScreenFactory = (ctx) => {
             ),
           ),
           h("li", null, h("a", { href: sourceUrl, target: "_blank", rel: "noopener" }, "Source code", icon("external-link", 16))),
-          h("li", null, h("a", { href: "/licenses/AGPL-3.0.txt", target: "_blank" }, "AGPL-3.0-or-later licence text", icon("book-open", 16))),
-          h("li", null, h("a", { href: "/licenses/THIRD-PARTY-NOTICES.txt", target: "_blank" }, "Third-party software notices", icon("book-open", 16))),
+          h("li", null, h("a", { href: "/licenses/AGPL-3.0.txt", target: "_blank" }, "AGPL-3.0-or-later licence text", icon("external-link", 16))),
+          h("li", null, h("a", { href: "/licenses/THIRD-PARTY-NOTICES.txt", target: "_blank" }, "Third-party software notices", icon("external-link", 16))),
         ),
         h(
           "div",
