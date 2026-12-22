@@ -934,7 +934,8 @@ async function modalCloseThenNavigate(s) {
     await page.getByRole("radiogroup", { name: "Main colour", exact: true }).waitFor();
     await throttle(50);
     await page.keyboard.press("Escape");
-    await page.goto(s.base, { waitUntil: "commit" });
+    // Throttled this far, the navigation alone takes 5 to 9 s on an idle machine.
+    await page.goto(s.base, { waitUntil: "commit", timeout: 45_000 });
     await throttle(1);
     await menuName(page).waitFor();
     await navTo(page, "Settings");
@@ -998,6 +999,6 @@ export const accountsInvScenarios = [
   { name: "inv accounts platform", inv: ["plat-dark", "plat-reduced-motion", "plat-touch-capable", "plat-coarse-buttons", "plat-css-coarse"], run: platform },
   { name: "inv accounts platform matrix", inv: ["plat-css-600", "plat-css-900", "plat-css-landscape"], run: platformMatrix },
   { name: "inv accounts about and privacy", inv: ["about-page", "about-news-link", "privacy-page"], run: aboutAndPrivacy },
-  { name: "inv accounts modal escape then navigate", inv: ["colour-modal-escape-then-navigate"], run: modalCloseThenNavigate },
+  { name: "inv accounts modal escape then navigate", inv: ["colour-modal-escape-then-navigate"], run: modalCloseThenNavigate, timeoutMs: 360_000 },
   { name: "inv accounts notifications", inv: ["notify-bell", "notify-badge", "notify-modal", "notify-guest-hidden"], run: notifications },
 ];
