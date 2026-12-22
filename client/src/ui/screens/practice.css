@@ -102,6 +102,17 @@
   color: var(--ground);
 }
 
+/* Where else a map can come from: two buttons sharing the row. */
+.practice-sources {
+  display: flex;
+  gap: 8px;
+}
+
+.practice-sources > button {
+  flex: 1;
+  min-height: var(--control);
+}
+
 /* Paste field and its button, on one row. */
 .practice-code {
   display: flex;

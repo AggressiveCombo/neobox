@@ -273,7 +273,7 @@ export const practiceScreen: ScreenFactory = (ctx) => {
   }
 
   /** Open the Hitbox.io map picker; clicking a map validates and selects it for practice. */
-  function openHitboxSearch(): void {
+  function openPicker(tab: "browse" | "hitbox"): void {
     closePicker?.();
     closePicker = openLibraryPicker(
       ctx,
@@ -281,7 +281,7 @@ export const practiceScreen: ScreenFactory = (ctx) => {
         closePicker = null;
         void pickExternalMap(picked.name, picked.code, picked.id === null ? "Hitbox.io" : "Library");
       },
-      "hitbox",
+      tab,
     );
   }
 
@@ -374,16 +374,18 @@ export const practiceScreen: ScreenFactory = (ctx) => {
         h(
           "div",
           { class: "panel practice-side" },
+          h("h2", null, icon("map", 20), "More maps"),
+          h(
+            "div",
+            { class: "practice-sources" },
+            h("button", { type: "button", onclick: () => openPicker("browse") }, icon("library-big", 18), "Library"),
+            h("button", { type: "button", onclick: () => openPicker("hitbox") }, icon("globe", 18), "Hitbox.io"),
+          ),
           h(
             "div",
             { class: "practice-code" },
-            field("Map code", code, "Or paste a map code to play it."),
-            h(
-              "div",
-              { class: "actions" },
-              h("button", { type: "button", onclick: () => void useCode() }, icon("clipboard", 18), "Use code"),
-              h("button", { type: "button", onclick: () => openHitboxSearch() }, icon("globe", 18), "Search Hitbox.io"),
-            ),
+            field("Map code", code),
+            h("button", { type: "button", onclick: () => void useCode() }, icon("clipboard", 18), "Use code"),
           ),
           h("h2", null, icon("book-open", 20), "Rules"),
           rulesSeg.el,
