@@ -552,9 +552,9 @@ pub extern "C" fn nb_frame(now_ms: f64, mask: u32) -> u32 {
         // interpolates towards: a key press moves the player in the same
         // display frame instead of one tick later. Rollback redoes that one
         // tick when the input changes mid-tick.
-        if target > a.input_tick {
-            // the finished tick kept its taps; they end with it
-            if a.latch & !mask != 0 {
+        if target != a.input_tick {
+            if target > a.input_tick && a.latch & !mask != 0 {
+                // the finished tick kept its taps; they end with it
                 s.local_input(a.input_tick + 1, mask);
             }
             a.latch = 0;
