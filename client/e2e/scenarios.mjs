@@ -50,6 +50,7 @@ import { transitionScenarios } from "./transition.mjs";
 import { mapAspectScenarios } from "./mapaspect.mjs";
 import { versionScenarios } from "./version.mjs";
 import { editorScenarios } from "./editor.mjs";
+import { editorCanvasScenarios } from "./editor-canvas.mjs";
 import { writeFileSync, mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -2555,6 +2556,7 @@ export const scenarios = [
   { name: "resync keeps map", run: resyncKeepsMap, topology: rtcServer, webrtc: true },
   { name: "sounds", run: sounds },
   ...editorScenarios,
+  ...editorCanvasScenarios,
   ...matchInvScenarios,
   ...accountsInvScenarios,
   ...roomsInvScenarios,
