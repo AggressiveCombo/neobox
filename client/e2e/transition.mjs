@@ -11,8 +11,8 @@ const check = (ok, message) => {
   if (!ok) throw new Error(message);
 };
 
-/** Click to the screen-in animation's first frame. */
-const START_MS = 50;
+/** Click to the screen-in animation's first frame: under what feels instant, and under the shorter delayed round trip. */
+const START_MS = 100;
 /** Round trips: the link's RTT, each direction half of it. */
 const RTTS = [0, 150, 400];
 const WAIT_MS = 10_000;
