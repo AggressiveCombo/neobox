@@ -92,12 +92,21 @@ export function drawMapPreview(canvas: HTMLCanvasElement, fb: FrameView): void {
   // between neighbours; a hairline stroke in the fill colour closes them.
   ctx.lineWidth = 1 / scale;
   ctx.lineJoin = "round";
+  // Scenery with parallax is drawn as a match first shows it: moved by the arena centre (where the camera starts)
+  // times its factor. The spans come in draw order.
+  const spans = scene.parallax;
+  let next = 0;
   for (let t = 0; t < triangles; t++) {
     const v = scene.worldOffset + t * WORDS_PER_TRIANGLE;
+    while (next < spans.length && spans[next].first + spans[next].count <= t * 3) next++;
+    const span = spans[next];
+    const p = span && span.first <= t * 3 ? span.p : 0;
+    const dx = (scene.arenaW / 2) * p;
+    const dy = (scene.arenaH / 2) * p;
     ctx.beginPath();
-    ctx.moveTo(f32[v], f32[v + 1]);
-    ctx.lineTo(f32[v + 3], f32[v + 4]);
-    ctx.lineTo(f32[v + 6], f32[v + 7]);
+    ctx.moveTo(f32[v] + dx, f32[v + 1] + dy);
+    ctx.lineTo(f32[v + 3] + dx, f32[v + 4] + dy);
+    ctx.lineTo(f32[v + 6] + dx, f32[v + 7] + dy);
     ctx.closePath();
     const colour = averageCss(u32[v + 2], u32[v + 5], u32[v + 8]);
     ctx.fillStyle = colour;

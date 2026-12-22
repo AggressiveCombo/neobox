@@ -818,7 +818,7 @@ pub extern "C" fn nb_replay_frame(tick_f: f64, follow: i32) -> i32 {
         let alpha = if p.tick() == base + 1 { t - base as f64 } else { 1.0 };
         a.replay_feed_tick = p.tick();
         let (prev, cur) = p.states();
-        let meta = Meta { tick: p.tick(), local: follow, tick_hz: p.replay.start.tick_hz, ..Meta::default() };
+        let meta = Meta { tick: p.tick(), local: follow, tick_hz: p.replay.start.tick_hz, watching: true, ..Meta::default() };
         a.frame.build(prev, cur, alpha, p.settings(), meta, &a.feed);
         base as i32
     })

@@ -1,7 +1,8 @@
 // Decodes the frame buffer header and records (docs/CLIENT-API.md "Frame buffer").
-// Layout: little-endian words; header words 0..44; world verts (3 words), players
-// (14 words), sounds (5 words), score rows (15 words), kill pairs (2 words), damage bars (4 words), turrets (5 words),
-// bat hits (3 words, predicted: hit visuals), bat hits (3 words, confirmed: event log).
+// Layout: little-endian words; header words 0..50; world verts (3 words), players
+// (14 words), sounds (5 words), score rows (15 words), kill triples (3 words), damage bars (4 words), turrets (5 words),
+// bat hits (3 words, predicted: hit visuals), bat hits (4 words, confirmed: event log), parallax spans (3 words),
+// projectiles (4 words).
 
 import type { FrameView } from "./engine";
 
@@ -97,6 +98,21 @@ export interface TurretRec {
   colour: number;
 }
 
+/** World vertices of scenery drawn with parallax `p`: they are moved by the camera centre times `p`. */
+export interface ParallaxSpan {
+  first: number;
+  count: number;
+  p: number;
+}
+
+/** A projectile: centre (world units), owner player id (-1 none; 999 a turret) and team (0 none). */
+export interface ShotRec {
+  x: number;
+  y: number;
+  owner: number;
+  team: number;
+}
+
 export interface SoundRec {
   kind: number;
   x: number;
@@ -130,6 +146,12 @@ export interface Scene {
   wraps: boolean;
   /** True when the map contains objective bodies (e.g. flags), header word 27 bit 1. */
   hasObjectives: boolean;
+  /** `localId` is a player being watched (a replay or clip), not yours; header word 27 bit 2. */
+  replay: boolean;
+  /** The map's background parallax (0 the gradient covers the arena, 1 it stays on screen). */
+  bgParallax: number;
+  /** Side of a player's square, world units. */
+  playerSize: number;
   predictionDepth: number;
   rollbacksPerSec: number;
   worldOffset: number;
@@ -147,6 +169,8 @@ export interface Scene {
   kills: KillRec[];
   bars: BarRec[];
   turrets: TurretRec[];
+  parallax: ParallaxSpan[];
+  shots: ShotRec[];
   hits: HitRec[];
   /** Bat hits of confirmed ticks: the event log. `hits` are the predicted hit visuals. */
   logHits: LogHitRec[];
@@ -258,6 +282,22 @@ export function readScene(fb: FrameView): Scene {
     turrets.push({ x: f32[o] ?? 0, y: f32[o + 1] ?? 0, range: f32[o + 2] ?? 0, fraction: f32[o + 3] ?? 0, colour: u32[o + 4] ?? 0 });
   }
 
+  const parallaxCount = u32[45] ?? 0;
+  const parallaxOff = u32[46] ?? 0;
+  const parallax: ParallaxSpan[] = [];
+  for (let i = 0; i < parallaxCount; i++) {
+    const o = parallaxOff + i * 3;
+    parallax.push({ first: u32[o] ?? 0, count: u32[o + 1] ?? 0, p: f32[o + 2] ?? 0 });
+  }
+
+  const shotCount = u32[49] ?? 0;
+  const shotOff = u32[50] ?? 0;
+  const shots: ShotRec[] = [];
+  for (let i = 0; i < shotCount; i++) {
+    const o = shotOff + i * 4;
+    shots.push({ x: f32[o] ?? 0, y: f32[o + 1] ?? 0, owner: i32[o + 2] ?? -1, team: u32[o + 3] ?? 0 });
+  }
+
   return {
     version: u32[0] ?? 0,
     viewWidth: f32[9] ?? 0,
@@ -281,6 +321,9 @@ export function readScene(fb: FrameView): Scene {
     round: f32[26] ?? 0,
     wraps: ((u32[27] ?? 0) & 1) !== 0,
     hasObjectives: ((u32[27] ?? 0) & 2) !== 0,
+    replay: ((u32[27] ?? 0) & 4) !== 0,
+    bgParallax: f32[47] ?? 0,
+    playerSize: f32[48] ?? 0,
     predictionDepth: f32[28] ?? 0,
     rollbacksPerSec: f32[29] ?? 0,
     worldOffset: u32[2] ?? 0,
@@ -296,6 +339,8 @@ export function readScene(fb: FrameView): Scene {
     kills,
     bars,
     turrets,
+    parallax,
+    shots,
     hits,
     logHits,
     view: fb,

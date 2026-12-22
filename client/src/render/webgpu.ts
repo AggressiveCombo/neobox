@@ -6,7 +6,8 @@ import type { Camera } from "../camera";
 import { worldXf } from "../camera";
 import type { Scene } from "../frame";
 import type { Renderer } from "./index";
-import { Geometry, VOID_RGB, VERTEX_BYTES, type Span } from "./geometry";
+import { prefs } from "../prefs";
+import { Geometry, VOID_RGB, VERTEX_BYTES, scaledSize, type Span } from "./geometry";
 
 const SLOT_BYTES = 256;
 const SLOT_FLOATS = SLOT_BYTES / 4;
@@ -241,6 +242,9 @@ class WebGpuRenderer implements Renderer {
   private vboBytes = INITIAL_VERTEX_BYTES;
   private msaa: GpuTexture | null = null;
   private alive = true;
+  /** Last requested device-pixel size (before the renderScale pref). */
+  private size: [number, number] = [1, 1];
+  private readonly unsubPrefs: () => void;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -258,11 +262,12 @@ class WebGpuRenderer implements Renderer {
     device.lost.then((info) => {
       if (this.alive && info.reason !== "destroyed") this.onLost();
     });
+    this.unsubPrefs = prefs.subscribe(() => this.applySize());
   }
 
   draw(scene: Scene, cam: Camera): void {
     const { device, geo } = this;
-    geo.build(scene, cam.fill);
+    geo.build(scene, cam);
     this.uploadVertices();
 
     const xf = worldXf(cam);
@@ -288,8 +293,13 @@ class WebGpuRenderer implements Renderer {
   }
 
   resize(widthPx: number, heightPx: number): void {
-    const w = Math.max(1, Math.round(widthPx));
-    const h = Math.max(1, Math.round(heightPx));
+    this.size = [widthPx, heightPx];
+    this.applySize();
+  }
+
+  /** Apply the requested size scaled by renderScale; re-applied live when that pref changes. */
+  private applySize(): void {
+    const [w, h] = scaledSize(this.size[0], this.size[1]);
     if (w === this.canvas.width && h === this.canvas.height) return;
     this.canvas.width = w;
     this.canvas.height = h;
@@ -298,6 +308,7 @@ class WebGpuRenderer implements Renderer {
 
   destroy(): void {
     this.alive = false;
+    this.unsubPrefs();
     this.ctx.unconfigure();
     this.msaa?.destroy();
     this.vbo.destroy();

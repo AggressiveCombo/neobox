@@ -4,9 +4,8 @@
 // - rocket-charge: while charging, the frame may add vertices only in the launcher's own colours (rail and hub grey,
 //   hub red; geometry.ts putLauncher). A player-coloured vertex added while charging is the solid aim line that the
 //   original never draws (removed in 5d330c8): the check fails on it.
-// - rocket-flight: a fired rocket's nose is drawn grey (0xbbbbbb, opaque) and its body and trail in the owner's colour (body
-//   at alpha 0.8, measured from the original's pixels); the grey nose must appear over the idle frame and the owner's colour
-//   must grow over the first frames after the release.
+// - rocket-flight: a fired rocket is drawn grey (0xbbbbbb, opaque) with its trail in the owner's colour; the grey rocket
+//   must appear over the idle frame and the owner's colour must grow over the first frames after the release.
 // - push-charge: while push runs the body keeps its playerRgb colour (the original draws no push lift). The body's exact pixel
 //   count in a screenshot must not fall when X is held; a lifted body colour fails it.
 // - corpse-colour: a player who falls out of the arena leaves debris (wasm frame.rs, source_player). Its colour must be
@@ -94,7 +93,7 @@ const rocketAdded = rocketGrew.filter((row) => !LAUNCHER_RGB.has(Number(row.rgb)
 const charging = !!held && held.players.some((p) => p.rocket > 0);
 const rocketPass = idle !== null && held !== null && charging && rocketAdded.length === 0;
 
-// --- rocket-flight: a fired rocket draws its nose grey and its body and trail in the owner's colour, which grows as the rocket
+// --- rocket-flight: a fired rocket is drawn grey with its trail in the owner's colour, which grows as the rocket
 // flies. Samples the frames for 480 ms after the release of a 1 s charge. The rocket-charge row just fired a rocket, so this
 // row first waits until that rocket has left the frame and the launcher charges again (a press during the cooldown charges
 // nothing): without that wait the row sampled the old rocket (nose and trail flat from the first sample) or no rocket at all. ---

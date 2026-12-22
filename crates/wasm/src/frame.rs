@@ -3,19 +3,23 @@
 
 use neobox_net::FedKeys;
 use neobox_sim::map::{BodyDef, MapJoint, MapShape, BODY_STATIC, SHAPE_CIRCLE};
-use neobox_sim::state::{Body, Effect, Player, Projectile, State, ATTACH_ON};
+use neobox_sim::state::{Body, Effect, Player, Projectile, Round, State, ATTACH_ON};
 use neobox_sim::step::kind;
 use neobox_sim::{GameSettings, JOINT_DISTANCE, JOINT_PRISMATIC};
 use std::collections::HashMap;
 
-pub const LAYOUT_VERSION: u32 = 10;
-pub const HEADER_WORDS: usize = 45;
+pub const LAYOUT_VERSION: u32 = 11;
+pub const HEADER_WORDS: usize = 51;
 pub const PLAYER_WORDS: usize = 14;
 pub const SOUND_WORDS: usize = 5;
 pub const SCORE_WORDS: usize = 15;
 pub const BAR_WORDS: usize = 4;
 /// Turret records: x, y, range, health fraction, colour (TURRET_WORDS each).
 pub const TURRET_WORDS: usize = 5;
+/// Parallax spans of the world block: first vertex, vertex count, factor.
+pub const PARALLAX_WORDS: usize = 3;
+/// Projectile records: x, y, owner id, team.
+pub const SHOT_WORDS: usize = 4;
 /// Client-only sound cues (the sim emits kinds 1-4 and 6-19): push stamina ran out, game over.
 pub const SOUND_PUSH_CLICK: u32 = 5;
 pub const SOUND_FANFARE: u32 = 20;
@@ -126,6 +130,8 @@ pub struct Meta {
     pub tick_hz: f64,
     /// the map thumbnail being drawn: outlines are left out, as the original draws none on thumbnails
     pub thumbnail: bool,
+    /// `local` is a player being watched (a replay or clip), not the viewer's own
+    pub watching: bool,
 }
 
 #[derive(Default)]
@@ -145,6 +151,10 @@ pub struct FrameBuilder {
     bars: Vec<u32>,
     /// Turret records of the built frame: x, y, range, health fraction, colour (TURRET_WORDS each).
     turrets: Vec<u32>,
+    /// Parallax spans of the built frame (PARALLAX_WORDS each): the client moves their vertices with its camera.
+    parallax: Vec<u32>,
+    /// Projectile records of the built frame (SHOT_WORDS each).
+    shots: Vec<u32>,
     /// Player colours the frames are drawn with (set by `nb_set_colours`).
     colours: PlayerColours,
     /// Recent positions of each projectile, oldest first: `(tick, x, y)`. Its trail is drawn from them.
@@ -169,16 +179,13 @@ struct Mesh {
     /// the outline: a stroke centred on the shape's edge, drawn over the fill
     outline: Vec<[f32; 2]>,
     outline_color: u32,
-    /// an open polygon's white line, drawn in place of a fill
-    line: Vec<[f32; 2]>,
 }
 
 /// Projectile bodies are drawn grey whatever their owner (the original's `beginFill(0xBBBBBB)`); the trail carries the owner's colour.
 const PROJECTILE_RGB: u32 = 0xbbbbbb;
-/// The original's line of an open polygon, in reference pixels.
-const LINE_PX: f64 = 1.0;
-const WHITE: u32 = 0xffffff;
-/// Joint lines: 1.5 px, grey for a spring and a slider's axis, red at half alpha for a pivot and a slider's line to anchor B.
+/// Joint lines: 1.5 px, grey for a spring and a slider's axis, red at half alpha for a pivot and, 1 px wide, a slider's
+/// line to anchor B.
+const SLIDER_LINE_PX: f64 = 1.0;
 const JOINT_LINE_PX: f64 = 1.5;
 const JOINT_GREY: u32 = 0xaaaaaa;
 const JOINT_RED: u32 = 0xcc1111;
@@ -252,6 +259,15 @@ fn stroke_tris(pts: &[[f32; 2]], closed: bool, w: f32, out: &mut Vec<[f32; 2]>) 
     for v in pts {
         circle_points(f64::from(v[0]), f64::from(v[1]), f64::from(w) * 0.5, out);
     }
+}
+
+/// The colour of a capture point's owner or capturer: team modes hold points by team, the other modes by player id,
+/// drawn in that player's colour. None: nobody.
+fn cap_colour(colours: &PlayerColours, team_mode: bool, round: &Round, id: f64) -> Option<u32> {
+    if team_mode {
+        return colours.team(id);
+    }
+    (id >= 0.0 && round.players.contains(id as u32)).then(|| colours.of(id, 1.0))
 }
 
 /// Triangulates a ring exactly as PIXI fills it (legacy-654's triangulate): reverse to earcut's winding, then
@@ -640,32 +656,30 @@ fn fill_ring(pts: &[[f64; 2]], out: &mut Vec<[f64; 2]>) {
     }
 }
 
-/// One shape's local geometry: its fill, its outline (`outline_width` reference pixels wide) and, for an open polygon
-/// (which has no fill), the 1 px line the original draws instead.
-fn shape_mesh(s: &MapShape, color: u32, px: f64) -> Mesh {
+/// One shape's local geometry: its fill and its outline (`outline_width` reference pixels wide). As in the original, an
+/// open shape ("closed" off) is not drawn and a polygon needs three points; unlike it, open polygons that are scenery
+/// (`scenery`: the whole body is) are filled, so backdrops made untouchable that way stay visible (DEVIATIONS.md P7).
+fn shape_mesh(s: &MapShape, color: u32, px: f64, scenery: bool) -> Mesh {
     let mut m = Mesh {
         tris: Vec::new(),
         color,
         z: s.z_index,
         outline: Vec::new(),
         outline_color: s.outline_color as u32 & 0xffffff,
-        line: Vec::new(),
     };
     let outline_w = (s.outline_width * px) as f32;
     if s.kind == SHAPE_CIRCLE {
-        circle_points(s.x, s.y, s.radius, &mut m.tris);
-        let n = circle_segments(s.radius);
-        let rim: Vec<[f32; 2]> = (0..n).map(|i| circle_point(s.x, s.y, s.radius, n, i)).collect();
-        stroke_tris(&rim, true, outline_w, &mut m.outline);
-    } else {
+        if s.closed {
+            circle_points(s.x, s.y, s.radius, &mut m.tris);
+            let n = circle_segments(s.radius);
+            let rim: Vec<[f32; 2]> = (0..n).map(|i| circle_point(s.x, s.y, s.radius, n, i)).collect();
+            stroke_tris(&rim, true, outline_w, &mut m.outline);
+        }
+    } else if s.points.len() > 2 && (s.closed || s.no_physics || scenery) {
         let pts: Vec<[f32; 2]> = s.points.iter().map(|p| [(p[0] + s.x) as f32, (p[1] + s.y) as f32]).collect();
         if pts.iter().all(|p| p[0].is_finite() && p[1].is_finite()) {
-            if s.closed {
-                triangulate(&pts, &mut m.tris);
-                stroke_tris(&pts, true, outline_w, &mut m.outline);
-            } else {
-                stroke_tris(&pts, false, (LINE_PX * px) as f32, &mut m.line);
-            }
+            triangulate(&pts, &mut m.tris);
+            stroke_tris(&pts, true, outline_w, &mut m.outline);
         }
     }
     m
@@ -705,7 +719,7 @@ impl FrameBuilder {
                 .iter()
                 .map(|s| {
                     let c = if def.source_player > -1.0 { self.colours.of(def.source_player, s.color) } else { s.color as u32 & 0xffffff };
-                    shape_mesh(s, c, px)
+                    shape_mesh(s, c, px, def.no_physics)
                 })
                 .collect();
             v.sort_by(|a, b| a.z.partial_cmp(&b.z).unwrap_or(std::cmp::Ordering::Equal));
@@ -772,13 +786,38 @@ impl FrameBuilder {
             if !self.thumbnail {
                 push_tris(&mut self.verts, &m.outline, x, y, a, rgba(m.outline_color, 1.0));
             }
-            push_tris(&mut self.verts, &m.line, x, y, a, rgba(WHITE, 1.0));
         }
     }
 
-    /// The original's joint line, drawn under the bodies when the joint has `draw_line`: a spring or pivot joins its
-    /// anchors, grey for a spring, red at half alpha for a pivot. A slider draws its axis in grey and a thin red line from
-    /// anchor B to the nearest point of the axis, clamped to its ends. Thumbnails have none.
+    /// Draw body `id` of `cur` and record what goes with it: its parallax span, its part of the fixed extent and its
+    /// damage bar.
+    fn place_body(&mut self, prev: &State, cur: &State, id: u32, t: f64, fixed: &mut [f32; 4]) {
+        let b = cur.bodies.get(id).expect("body");
+        let pb = prev.bodies.get(id);
+        let from = self.verts.len();
+        self.body(pb, b, t);
+        let p = b.def.parallax;
+        // scenery with a parallax factor moves with the camera, so it is no part of the fixed geometry
+        if b.def.no_physics && p != 0.0 {
+            if self.verts.len() > from {
+                self.parallax.extend([(from / 3) as u32, ((self.verts.len() - from) / 3) as u32, (p as f32).to_bits()]);
+            }
+        } else if b.def.motion == BODY_STATIC {
+            for v in self.verts[from..].chunks_exact(3) {
+                let (x, y) = (f32::from_bits(v[0]), f32::from_bits(v[1]));
+                *fixed = [fixed[0].min(x), fixed[1].min(y), fixed[2].max(x), fixed[3].max(y)];
+            }
+        }
+        let bar = if b.def.invisible { None } else { damage_bar(b.damage, b.def.dynamic_threshold, b.def.removal_threshold) };
+        if let Some((frac, colour)) = bar {
+            let (x, y, _) = body_pose(pb, b, t);
+            self.bars.extend([(x as f32).to_bits(), (y as f32).to_bits(), (frac as f32).to_bits(), colour]);
+        }
+    }
+
+    /// The original's joint line, drawn when the joint has `draw_line`, over the bodies below z 0 and under the others:
+    /// a spring or pivot joins its anchors, grey for a spring, red at half alpha for a pivot. A slider draws its axis in
+    /// grey and a thin red line from anchor B to the nearest point of the axis, clamped to its ends. Thumbnails have none.
     fn joint_line(&mut self, prev: &State, cur: &State, t: f64, j: &MapJoint) {
         if j.kind == JOINT_PRISMATIC {
             let (ax, ay, ex, ey) = (j.ax, j.ay, j.axis_x, j.axis_y);
@@ -788,7 +827,7 @@ impl FrameBuilder {
             let len2 = dx * dx + dy * dy;
             if len2 > 0.0 {
                 let s = (((bx - ax) * dx + (by - ay) * dy) / len2).clamp(0.0, 1.0);
-                self.quad_line(bx, by, ax + s * dx, ay + s * dy, LINE_PX * self.px, rgba(JOINT_RED, 0.5));
+                self.quad_line(bx, by, ax + s * dx, ay + s * dy, SLIDER_LINE_PX * self.px, rgba(JOINT_RED, 0.5));
             }
             return;
         }
@@ -827,29 +866,31 @@ impl FrameBuilder {
             None => (q.x, q.y),
         };
         self.trail(id, q, (x, y), meta);
-        let angle = if q.align { q.vy.atan2(q.vx) } else { q.angle };
+        self.shots.extend([(x as f32).to_bits(), (y as f32).to_bits(), q.owner as i32 as u32, q.team.max(0.0) as u32]);
+        let angle = if q.align { q.vy.atan2(q.vx) } else { prev.map_or(q.angle, |p| lerp_angle(p.angle, q.angle, t)) };
         let u = q.size;
-        if q.shape == 1.0 {
-            // a rocket, as measured from the original's pixels (1366x768, u = 3px): 11.6u long; its rear 7u in the
-            // owner's colour at alpha 0.8 over the background, its nose 4.6u in grey and opaque
-            let (x0, x1, x2, h) = ((-5.8 * u) as f32, (1.2 * u) as f32, (5.8 * u) as f32, u as f32);
-            let body = [[x0, -h], [x1, -h], [x1, h], [x0, -h], [x1, h], [x0, h]];
-            let nose = [[x1, -h], [x2, -h], [x2, h], [x1, -h], [x2, h], [x1, h]];
-            self.push_tri_list(&body, x, y, angle, rgba(self.colours.of(q.owner, q.team), 0.8));
-            self.push_tri_list(&nose, x, y, angle, rgba(PROJECTILE_RGB, 1.0));
-            return;
-        }
-        let color = rgba(match q.team { 2.0 => self.colours.red, 3.0 => self.colours.blue, _ => 0xf2f2f2 }, 1.0);
+        // the original's rocket is grey all over, whoever fired it: the owner's colour is in the trail alone
+        let color = match q.team {
+            _ if q.shape == 1.0 => PROJECTILE_RGB,
+            2.0 => self.colours.red,
+            3.0 => self.colours.blue,
+            _ => 0xf2f2f2,
+        };
         let mut tris = Vec::new();
         if q.shape == 0.0 {
             circle_points(0.0, 0.0, u, &mut tris);
+        } else if q.shape == 1.0 {
+            // the original's rocket: a body from 2.5u behind the centre to 1.5u ahead and a round nose of radius u
+            let (x0, x1, h) = ((-2.5 * u) as f32, (1.5 * u) as f32, u as f32);
+            tris.extend([[x0, -h], [x1, -h], [x1, h], [x0, -h], [x1, h], [x0, h]]);
+            circle_points(1.5 * u, 0.0, u, &mut tris);
         } else {
             let (w, h) = ((1.5 * u) as f32, u as f32);
             tris.extend([[-w, -h], [w, -h], [w, h], [-w, -h], [w, h], [-w, h]]);
             circle_points(-1.5 * u, 0.0, u, &mut tris);
             circle_points(1.5 * u, 0.0, u, &mut tris);
         }
-        self.push_tri_list(&tris, x, y, angle, color);
+        self.push_tri_list(&tris, x, y, angle, rgba(color, 1.0));
     }
 
     fn effect(&mut self, e: &Effect) {
@@ -864,10 +905,8 @@ impl FrameBuilder {
                 self.ring(e.x, e.y, r, 0.08, rgba(self.colours.of(e.player, e.team), 0.5 * fade));
             }
             18 => self.ring(e.x, e.y, 0.25 + (15.0 - e.ttl).max(0.0) * 0.03, 0.06, rgba(0xffffff, 0.6 * fade)),
-            0 => {
-                let r = e.volume.max(0.2);
-                self.disc(e.x, e.y, r * (1.0 - e.ttl / 10.0).max(0.3), rgba(0xffb347, 0.45 * fade));
-            }
+            // an explosion, at its full radius from the first frame
+            0 => self.disc(e.x, e.y, e.volume, rgba(0xffb347, 0.45 * fade)),
             _ => {}
         }
     }
@@ -923,7 +962,15 @@ impl FrameBuilder {
         let mut fixed = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
         self.bars.clear();
         self.turrets.clear();
-        // joint lines, under the bodies (none on thumbnails)
+        self.parallax.clear();
+        self.shots.clear();
+        // bodies, back to front by z-index (stable); joint lines go over the bodies below z 0 and under the rest
+        let mut order: Vec<(f64, u32)> = cur.bodies.iter().map(|(k, b)| (b.def.z_index, k)).collect();
+        order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let (below, above) = order.split_at(order.partition_point(|&(z, _)| z < 0.0));
+        for &(_, id) in below {
+            self.place_body(prev, cur, id, t, &mut fixed);
+        }
         if !self.thumbnail {
             for (_, j) in cur.joints.iter() {
                 if j.draw_line {
@@ -931,25 +978,8 @@ impl FrameBuilder {
                 }
             }
         }
-        // bodies, back to front by z-index (stable)
-        let mut order: Vec<(f64, u32)> = cur.bodies.iter().map(|(k, b)| (b.def.z_index, k)).collect();
-        order.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        for (_, id) in order {
-            let b = cur.bodies.get(id).expect("body");
-            let pb = prev.bodies.get(id);
-            let from = self.verts.len();
-            self.body(pb, b, t);
-            if b.def.motion == BODY_STATIC {
-                for v in self.verts[from..].chunks_exact(3) {
-                    let (x, y) = (f32::from_bits(v[0]), f32::from_bits(v[1]));
-                    fixed = [fixed[0].min(x), fixed[1].min(y), fixed[2].max(x), fixed[3].max(y)];
-                }
-            }
-            let bar = if b.def.invisible { None } else { damage_bar(b.damage, b.def.dynamic_threshold, b.def.removal_threshold) };
-            if let Some((frac, colour)) = bar {
-                let (x, y, _) = body_pose(pb, b, t);
-                self.bars.extend([(x as f32).to_bits(), (y as f32).to_bits(), (frac as f32).to_bits(), colour]);
-            }
+        for &(_, id) in above {
+            self.place_body(prev, cur, id, t, &mut fixed);
         }
         // capture points
         for c in &cur.caps {
@@ -957,11 +987,12 @@ impl FrameBuilder {
             let pts = [[-h - 0.5, 0.0], [-h, -0.5], [h, -0.5], [h + 0.5, 0.0]];
             let mut tris = Vec::new();
             triangulate(&pts.map(|p| [p[0] as f32, p[1] as f32]), &mut tris);
-            let owner = tint(0xbbbbbb, self.colours.team(c.owner).unwrap_or(0xffffff));
+            let team_mode = gs.is_team_mode();
+            let owner = tint(0xbbbbbb, cap_colour(&self.colours, team_mode, &cur.round, c.owner).unwrap_or(0xffffff));
             self.push_tri_list(&tris, c.x, c.y, 0.0, rgba(owner, 0.9));
             if c.progress > 0.0 && c.capture_time > 0.0 {
                 let f = (c.progress / c.capture_time).clamp(0.0, 1.0);
-                let col = self.colours.team(c.capturer).unwrap_or(0xffffff);
+                let col = cap_colour(&self.colours, team_mode, &cur.round, c.capturer).unwrap_or(0xffffff);
                 self.quad_line(c.x - h, c.y - 0.9, c.x - h + 2.0 * h * f, c.y - 0.9, 0.18, rgba(col, 0.9));
             }
         }
@@ -991,9 +1022,14 @@ impl FrameBuilder {
                 let h = 0.5 * gs.player_height / 2.0;
                 let tris = [[-w, -h], [w, -h], [w, h], [-w, -h], [w, h], [-w, h]].map(|v| [v[0] as f32, v[1] as f32]);
                 let col = rgba(self.colours.of(p.id, p.team), 0.85);
-                self.push_tri_list(&tris, c.x, c.y, c.angle, col);
-                self.quad_line(px, py, c.x - w * c.angle.cos(), c.y - w * c.angle.sin(), 0.04, rgba(0xdddddd, 0.7));
-                self.quad_line(px, py, c.x + w * c.angle.cos(), c.y + w * c.angle.sin(), 0.04, rgba(0xdddddd, 0.7));
+                // interpolated like its player; a teleport snaps both
+                let (cx, cy, ca) = match pp.and_then(|pp| pp.parachute.as_ref()) {
+                    Some(a) if !p.teleported => (lerp(a.x, c.x, t), lerp(a.y, c.y, t), lerp_angle(a.angle, c.angle, t)),
+                    _ => (c.x, c.y, c.angle),
+                };
+                self.push_tri_list(&tris, cx, cy, ca, col);
+                self.quad_line(px, py, cx - w * ca.cos(), cy - w * ca.sin(), 0.04, rgba(0xdddddd, 0.7));
+                self.quad_line(px, py, cx + w * ca.cos(), cy + w * ca.sin(), 0.04, rgba(0xdddddd, 0.7));
             }
             // grab lines (the original's grab-line routine): from each held grab point on the player to the
             // grabbed body's anchor
@@ -1147,7 +1183,15 @@ impl FrameBuilder {
         w[43] = (self.turrets.len() / TURRET_WORDS) as u32;
         w[44] = w.len() as u32;
         w.extend_from_slice(&self.turrets);
+        w[45] = (self.parallax.len() / PARALLAX_WORDS) as u32;
+        w[46] = w.len() as u32;
+        w.extend_from_slice(&self.parallax);
+        w[49] = (self.shots.len() / SHOT_WORDS) as u32;
+        w[50] = w.len() as u32;
+        w.extend_from_slice(&self.shots);
         let st = &cur.settings;
+        w[47] = f(st.parallax);
+        w[48] = f(gs.player_width);
         w[9] = f(st.screen_width);
         w[10] = f(st.width);
         w[11] = f(st.height);
@@ -1168,7 +1212,7 @@ impl FrameBuilder {
         w[25] = f(gs.max_stamina);
         w[26] = f(cur.round.round_number);
         let has_objectives = cur.bodies.values().any(|b| b.def.objective != 0.0);
-        w[27] = (st.wrap as u32) | ((has_objectives as u32) << 1);
+        w[27] = (st.wrap as u32) | ((has_objectives as u32) << 1) | ((meta.watching as u32) << 2);
         w[28] = meta.prediction.to_bits();
         w[29] = meta.rollbacks_per_s.to_bits();
         // static geometry extent (all infinite when the map has no visible static body)
@@ -1482,10 +1526,9 @@ mod tests {
     fn circle_outline_reaches_half_its_width_past_the_rim() {
         // radius 1 outlined 2 wide: the stroke's outer edge is at radius 2, which the rim's round joins reach exactly
         let s = MapShape { kind: SHAPE_CIRCLE, radius: 1.0, outline_width: 2.0, outline_color: 16711680.0, ..MapShape::default() };
-        let m = shape_mesh(&s, 0, 1.0);
+        let m = shape_mesh(&s, 0, 1.0, false);
         assert_eq!(m.outline_color, 0xff0000);
         assert!((farthest(&m.outline) - 2.0).abs() < 1e-3);
-        assert!(m.line.is_empty());
     }
 
     #[test]
@@ -1493,26 +1536,88 @@ mod tests {
         // 3 reference pixels on a screen 30 metres wide: a 3 * 30 / 919 metre stroke, half of it outside the rim
         let px = 30.0 / REFERENCE_PX;
         let s = MapShape { kind: SHAPE_CIRCLE, radius: 5.0, outline_width: 3.0, ..MapShape::default() };
-        let m = shape_mesh(&s, 0, px);
+        let m = shape_mesh(&s, 0, px, false);
         assert!((f64::from(farthest(&m.outline)) - (5.0 + 1.5 * px)).abs() < 2e-3);
     }
 
     #[test]
-    fn open_polygon_has_no_fill_and_a_white_line_instead() {
-        // an open polygon gets no aa outline either, only the 1 px line
-        let s = MapShape {
+    fn open_shapes_are_drawn_only_as_scenery_polygons() {
+        let polygon = |closed: bool, no_physics: bool, points: &[[f64; 2]]| MapShape {
             kind: 0.0,
-            closed: false,
-            points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+            closed,
+            no_physics,
+            points: points.to_vec(),
             outline_width: 4.0,
-            outline_color: 16711680.0,
             ..MapShape::default()
         };
-        let m = shape_mesh(&s, 0, 0.5);
-        assert!(m.tris.is_empty() && m.outline.is_empty());
-        // the line is 0.5 wide: half of it sticks out past the first vertex at x = 0
-        let min_x = m.line.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
-        assert!((min_x + 0.25).abs() < 1e-4, "line reaches {min_x}");
+        let drawn = |s: &MapShape, scenery: bool| {
+            let m = shape_mesh(s, 0, 0.5, scenery);
+            assert_eq!(m.tris.is_empty(), m.outline.is_empty(), "outlined exactly when filled");
+            !m.tris.is_empty()
+        };
+        let triangle = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
+        assert!(drawn(&polygon(true, false, &triangle), false));
+        assert!(!drawn(&polygon(false, false, &triangle), false), "an open polygon is not drawn");
+        assert!(drawn(&polygon(false, true, &triangle), false), "unless the shape is scenery");
+        assert!(drawn(&polygon(false, false, &triangle), true), "or its body is");
+        assert!(!drawn(&polygon(true, false, &triangle[..2]), false), "two points are no polygon");
+        let circle = |closed: bool| MapShape { kind: SHAPE_CIRCLE, radius: 1.0, closed, ..MapShape::default() };
+        assert!(shape_mesh(&circle(false), 0, 0.5, true).tris.is_empty(), "an open circle is never drawn");
+        assert!(!shape_mesh(&circle(true), 0, 0.5, false).tris.is_empty());
+    }
+
+    #[test]
+    fn scenery_with_parallax_is_a_span_outside_the_fixed_extent() {
+        let body = |x: f64, no_physics: bool, parallax: f64| {
+            let mut def = square_def().as_ref().clone();
+            def.no_physics = no_physics;
+            def.parallax = parallax;
+            Body {
+                x,
+                y: 0.0,
+                angle: 0.0,
+                angular_velocity: 0.0,
+                vx: 0.0,
+                vy: 0.0,
+                teleported: false,
+                damage: 0.0,
+                lifetime: -1.0,
+                sound_limiter: 1.0,
+                push_from: Default::default(),
+                def: std::sync::Arc::new(def),
+            }
+        };
+        let mut s = State::default();
+        // a solid body with the factor, scenery without one, scenery with one
+        s.bodies.insert(0, body(0.0, false, 0.5));
+        s.bodies.insert(1, body(10.0, true, 0.0));
+        s.bodies.insert(2, body(100.0, true, 0.5));
+        let mut f = FrameBuilder::default();
+        f.build(&s, &s, 0.0, &GameSettings::default(), Meta::default(), &Feed::default());
+        let w = &f.words;
+        assert_eq!(w[45], 1);
+        let span = &w[w[46] as usize..][..PARALLAX_WORDS];
+        let (first, count, factor) = (span[0] as usize, span[1] as usize, f32::from_bits(span[2]));
+        assert_eq!(factor, 0.5);
+        let verts = w[w[2] as usize..][..w[1] as usize * 3].chunks(3);
+        let spanned: Vec<f32> = verts.skip(first).take(count).map(|v| f32::from_bits(v[0])).collect();
+        assert!(!spanned.is_empty() && spanned.iter().all(|&x| x >= 100.0), "the span is body 2's vertices");
+        assert_eq!(f32::from_bits(w[40]), 11.0, "the fixed extent stops at body 1");
+    }
+
+    #[test]
+    fn capture_points_outside_team_modes_take_the_owners_player_colour() {
+        use neobox_sim::map::MapCap;
+        use neobox_sim::state::PlayerRecord;
+        // player 3 owns the point; its id is also the blue team's number
+        let mut s = State::default();
+        s.round.players.insert(3, PlayerRecord::default());
+        s.caps.push(MapCap { owner: 3.0, width: 4.0, ..MapCap::default() });
+        let gs = GameSettings { game_mode: 0, ..GameSettings::default() };
+        let mut f = FrameBuilder::default();
+        f.build(&s, &s, 0.5, &gs, Meta::default(), &Feed::default());
+        let owner = rgba(tint(0xbbbbbb, PlayerColours::default().of(3.0, 1.0)), 0.9);
+        assert!(f.verts.chunks(3).any(|v| v[2] == owner));
     }
 
     #[test]
@@ -1611,7 +1716,8 @@ mod tests {
         s.caps.push(MapCap { owner: 2.0, capturer: 3.0, progress: 60.0, capture_time: 120.0, width: 4.0, ..MapCap::default() });
         s.turrets.insert(1, MapTurret { team: -1.0, ..MapTurret::default() });
         let mut f = FrameBuilder::default();
-        f.build(&s, &s, 0.5, &GameSettings::default(), Meta::default(), &Feed::default());
+        let gs = GameSettings { game_mode: 3, ..GameSettings::default() };
+        f.build(&s, &s, 0.5, &gs, Meta::default(), &Feed::default());
         let has = |rgb: u32| f.verts.chunks(3).any(|v| v[2] & 0xffffff == rgba(rgb, 1.0) & 0xffffff);
         assert!(has(0xbbbbbb));
         assert!(has(0x9b3026));

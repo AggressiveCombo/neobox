@@ -63,11 +63,11 @@ Little-endian. Word = 4 bytes. View it as both `Uint32Array` and
 `Float32Array` over `memory.buffer` at `nb_frame_ptr()` (re-create the views
 if `memory.buffer` changed).
 
-Header (words 0..44):
+Header (words 0..50):
 
 | Word | Type | Field |
 | --- | --- | --- |
-| 0 | u32 | layout version (10) |
+| 0 | u32 | layout version (11) |
 | 1 | u32 | world vertex count |
 | 2 | u32 | world vertex offset (words) |
 | 3 | u32 | player count |
@@ -94,7 +94,7 @@ Header (words 0..44):
 | 24 | f32 | objective limit |
 | 25 | f32 | max stamina |
 | 26 | f32 | round number |
-| 27 | u32 | flags: bit0 map wraps, bit1 map has objective bodies |
+| 27 | u32 | flags: bit0 map wraps, bit1 map has objective bodies, bit2 the local player id is a player being watched (replay or clip), not the viewer's |
 | 28 | f32 | network: confirmed ticks behind head (prediction depth) |
 | 29 | f32 | network: rollbacks per second |
 | 30 | u32 | kill count (kills since the previous frame) |
@@ -105,15 +105,33 @@ Header (words 0..44):
 | 35 | u32 | predicted bat hit offset (words) |
 | 36 | u32 | confirmed bat hit count (event log) |
 | 37 | u32 | confirmed bat hit offset (words) |
-| 38-41 | f32 | static geometry extent: min x, min y, max x, max y of the static bodies' drawn triangles (world units; all infinite when there is none). Moving bodies, projectiles, effects and aim lines are not in it. The camera frames the arena (as the original); the backdrop covers the arena united with this extent, so static ground in view past the arena edge never sits on page colour. |
+| 38-41 | f32 | static geometry extent: min x, min y, max x, max y of the static bodies' drawn triangles (world units; all infinite when there is none). Moving bodies, parallax scenery, projectiles, effects and aim lines are not in it. The camera frames the arena (as the original); the backdrop covers the arena united with this extent, so static ground in view past the arena edge never sits on page colour. |
+| 42 | f32 | view aspect (see "Camera") |
 | 43 | u32 | turret count |
 | 44 | u32 | turret offset (words) |
+| 45 | u32 | parallax span count |
+| 46 | u32 | parallax span offset (words) |
+| 47 | f32 | background parallax (map settings key 11) |
+| 48 | f32 | side of a player's square (world units) |
+| 49 | u32 | projectile count |
+| 50 | u32 | projectile offset (words) |
 
 World vertices: 3 words each `x f32, y f32, colour u32`; the colour's bytes
 in memory are R, G, B, A (i.e. `r | g << 8 | b << 16 | a << 24`, ready for a
 `unorm8x4` / normalized `UNSIGNED_BYTE` attribute), not premultiplied.
 Positions are already interpolated, in world units (+y is down). Draw as a
-triangle list in buffer order (back to front).
+triangle list in buffer order (back to front): bodies by z-index, with the
+joint lines over the bodies below z 0 and under the rest. A shape with
+"closed" off is not drawn, except a scenery polygon, which is filled.
+
+Parallax spans: 3 words each, `first u32, count u32, factor f32`, in buffer
+order: the world vertices of a scenery body with a parallax factor (body key
+55). Before drawing, add the camera centre times the factor to their x and y
+(a preview, with no camera, uses the arena centre).
+
+Projectiles: 4 words each, `x f32, y f32, owner i32, team u32`: the
+interpolated centre, the owner's player id (-1 none, 999 a turret) and the
+team (0 none).
 
 Players: 14 words each:
 `id u32, x f32, y f32, angle f32, team u32, stamina f32, flags u32,

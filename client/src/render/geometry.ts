@@ -5,7 +5,7 @@
 
 import type { PlayerRec, Scene } from "../frame";
 import { FLAG_BAT, FLAG_FROZEN, FLAG_GHOST, FLAG_LOCAL } from "../frame";
-import { backdropBounds, findLocal, type Bounds } from "../camera";
+import { backdropBounds, findLocal, type Bounds, type Camera } from "../camera";
 import { TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR } from "../protocol";
 import { prefs, type Palette } from "../prefs";
 import { BIT } from "../input";
@@ -188,7 +188,6 @@ export class Geometry {
   readonly background: Span = { first: 0, count: 0 };
   readonly world: Span = { first: 0, count: 0 };
   readonly players: Span = { first: 0, count: 0 };
-
   /** Word view of the vertex store; the first `wordCount` words are the current frame. Valid until the next build(). */
   get words(): Uint32Array {
     return this.u32;
@@ -199,32 +198,58 @@ export class Geometry {
     return this.used * WORDS_PER_VERTEX;
   }
 
-  /** Rebuild every vertex for `scene`. Reads scene.view fresh; keeps no views of the frame buffer. `fill` widens the backdrop past the arena. */
-  build(scene: Scene, fill?: Bounds): void {
+  /** Rebuild every vertex for `scene` seen by `cam`. Reads scene.view fresh; keeps no views of the frame buffer. */
+  build(scene: Scene, cam: Camera): void {
     this.used = 0;
-    this.putBackground(scene, fill);
-    this.copyWorld(scene);
-    this.putPlayers(scene);
-  }
-
-  /** The backdrop covers the playable bounds (arena united with the map geometry and `fill`): gradient over the arena's height, edge colours beyond it. */
-  private putBackground(scene: Scene, fill: Bounds | undefined): void {
-    this.reserve(BACKGROUND_VERTICES);
-    const top = packRgba(scene.bgTop, 1);
-    const bottom = packRgba(scene.bgBottom, 1);
+    // The backdrop covers the arena united with the map geometry, and past it what `cam.fill` asks for.
     const b = backdropBounds(scene);
+    const fill = cam.fill;
     if (fill) {
       b.x0 = Math.min(b.x0, fill.x0);
       b.y0 = Math.min(b.y0, fill.y0);
       b.x1 = Math.max(b.x1, fill.x1);
       b.y1 = Math.max(b.y1, fill.y1);
     }
-    const h = Math.max(0, scene.arenaH);
-    this.background.first = this.used;
-    this.putBand(b.x0, b.y0, b.x1, 0, top, top);
-    this.putBand(b.x0, 0, b.x1, h, top, bottom);
-    this.putBand(b.x0, h, b.x1, b.y1, bottom, bottom);
-    this.background.count = BACKGROUND_VERTICES;
+    this.putBackground(this.background, scene, cam, scene.bgParallax, b);
+    this.copyWorld(scene);
+    this.shiftParallax(scene, cam);
+    this.putPlayers(scene);
+  }
+
+  /**
+   * The original's backdrop into `span`: a gradient the size of view + (1 - p) x (arena - view), placed at p times the
+   * view's top left (background parallax p: 0 covers the arena, 1 stays on screen), with its edge colours over the rest
+   * of `b`.
+   */
+  private putBackground(span: Span, scene: Scene, cam: Camera, p: number, b: Bounds): void {
+    this.reserve(BACKGROUND_VERTICES);
+    const top = packRgba(scene.bgTop, 1);
+    const bottom = packRgba(scene.bgBottom, 1);
+    const x0 = p * (cam.cx - cam.w / 2);
+    const y0 = p * (cam.cy - cam.h / 2);
+    const x1 = x0 + cam.w + (1 - p) * (scene.arenaW - cam.w);
+    const y1 = y0 + cam.h + (1 - p) * (scene.arenaH - cam.h);
+    const left = Math.min(b.x0, x0);
+    const right = Math.max(b.x1, x1);
+    span.first = this.used;
+    this.putBand(left, Math.min(b.y0, y0), right, y0, top, top);
+    this.putBand(left, y0, right, y1, top, bottom);
+    this.putBand(left, y1, right, Math.max(b.y1, y1), bottom, bottom);
+    span.count = BACKGROUND_VERTICES;
+  }
+
+  /** Scenery with parallax `p` moves with the view: each vertex of its spans by the camera centre times `p`. */
+  private shiftParallax(scene: Scene, cam: Camera): void {
+    const f = this.f32;
+    for (const span of scene.parallax) {
+      const dx = cam.cx * span.p;
+      const dy = cam.cy * span.p;
+      const end = (this.world.first + Math.min(span.first + span.count, this.world.count)) * WORDS_PER_VERTEX;
+      for (let w = (this.world.first + span.first) * WORDS_PER_VERTEX; w < end; w += WORDS_PER_VERTEX) {
+        f[w] += dx;
+        f[w + 1] += dy;
+      }
+    }
   }
 
   /** Quad over x0..x1 and y0..y1: colour c0 along the y0 edge, c1 along the y1 edge. */
