@@ -28,9 +28,9 @@ Third-party assets shipped with neobox, with their authors, licences and source 
 - Packs: Interface Sounds 1.0, Impact Sounds, Sci-fi Sounds, Digital Audio, Music Jingles
 - Licence: CC0 1.0 Universal (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/
 - Source: https://kenney.nl/assets/interface-sounds, https://kenney.nl/assets/impact-sounds, https://kenney.nl/assets/sci-fi-sounds, https://kenney.nl/assets/digital-audio, https://kenney.nl/assets/music-jingles
-- Changes: selected clips transcoded to MP3 and trimmed; the file-to-event map is in `client/src/audio.ts`.
+- Changes: selected clips transcoded to MP3 and trimmed; the file-to-event map is in `client/src/sfx-levels.ts`.
 
-### Interface and movement sounds: `client/public/sfx/es_*.mp3`
+### Interface, movement and match sounds: `client/public/sfx/es_*.mp3`
 
 - Made for neobox with earshot (MIT), https://github.com/Leonxlnx/earshot.
 

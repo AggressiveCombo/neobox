@@ -3,6 +3,7 @@
 // clip's mastering gain (CLIP_GAIN_DB in client/src/sfx-levels.ts). Music: each track's integrated file loudness (ffmpeg
 // ebur128) x the master x the music volume x the track level (MUSIC_LEVEL). Each usage and track must sit within its class
 // tolerance of the class target; no sound effect may peak above the mastered ceiling (no clipping).
+// A clip key without a usage below fails too, so no sound ships unmeasured.
 // Run: cd client && bun qa/sfx-loudness.mjs   (needs ffmpeg on PATH; exit 1 on any failure)
 //
 // Loudness is short-term: energy over the clip, its window floored at 400 ms (a one-shot is shorter than a gating
@@ -69,6 +70,27 @@ const USAGES = [
   game("fanfare (game over)", 20, 1.0, "jingle", "frame.rs SOUND_FANFARE"),
   game("level up", 20, 0.5, "game", "postgame.ts LEVEL_SOUND, a one-shot cue"),
   game("post-game tally tick", 10, 0.4, "tick", "postgame.ts TICK_SOUND, one per XP step"),
+  game("out of stamina", 5, 0.6, "subtle", "frame.rs SOUND_PUSH_CLICK"),
+  game("you were hit", 21, 1.0, "game", "frame.rs SOUND_HURT"),
+  game("grab", 22, 1.0, "subtle", "frame.rs SOUND_GRAB"),
+  game("egg throw", 23, 1.0, "subtle", "frame.rs SOUND_THROW"),
+  game("turret shot", 24, 1.0, "subtle", "frame.rs SOUND_TURRET"),
+  game("bounce", 25, 1.0, "subtle", "frame.rs SOUND_BOUNCE"),
+  game("dash", 26, 1.0, "subtle", "frame.rs SOUND_DASH"),
+  game("checkpoint", 27, 1.0, "game", "frame.rs SOUND_CHECKPOINT"),
+  game("race finish", 28, 1.0, "jingle", "frame.rs SOUND_FINISH"),
+  game("capture progress", 29, 1.0, "subtle", "frame.rs SOUND_CAPTURE"),
+  game("point taken", 30, 1.0, "game", "frame.rs SOUND_CAPTURED"),
+  game("go", 31, 1.0, "game", "audio.ts scene()"),
+  game("kill", 32, 1.0, "game", "audio.ts scene()"),
+  game("round won", 33, 1.0, "game", "audio.ts scene()"),
+  game("round lost", 34, 1.0, "game", "audio.ts scene()"),
+  game("round drawn", 35, 1.0, "game", "audio.ts scene()"),
+  game("last life", 36, 1.0, "game", "audio.ts scene()"),
+  game("player joined", "join", UI_LEVEL, "interface", "audio.ts room()"),
+  game("player left", "leave", UI_LEVEL, "interface", "audio.ts room()"),
+  game("match starting", "starting", UI_LEVEL, "interface", "audio.ts room()"),
+  game("notification", "notify", UI_LEVEL, "interface", "notifications.ts, friends.ts"),
   ui("hover", "hover", UI_LEVEL * HOVER_LEVEL, "tick"),
   ui("scroll", "scroll", UI_LEVEL * HOVER_LEVEL, "tick"),
   ui("slider", "slider", UI_LEVEL * HOVER_LEVEL, "tick"),
@@ -180,7 +202,10 @@ export function evaluateMusic() {
 
 if (import.meta.main) {
   const sfx = evaluate();
-  const rows = [...sfx, ...evaluateMusic()];
+  const unmeasured = Object.keys(CLIPS)
+    .filter((key) => !sfx.some((r) => String(r.key) === key))
+    .map((key) => ({ name: "no usage", key, cls: "-", failed: "no usage lists this clip" }));
+  const rows = [...sfx, ...unmeasured, ...evaluateMusic()];
   const fmt = (n, w = 7) => (Number.isFinite(n) ? n.toFixed(1) : "-").padStart(w);
   console.log(["usage".padEnd(28), "key".padEnd(8), "clip".padEnd(26), "class".padEnd(10), "file".padStart(7), "game".padStart(7), "target".padStart(7), "dev".padStart(7), "peak".padStart(7)].join(" "));
   for (const r of rows) {

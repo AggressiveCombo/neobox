@@ -50,7 +50,7 @@ export const THIRD_PARTY: AssetCredit[] = [
   },
   {
     asset: "Sound effects made for neobox",
-    title: "Interface and movement sounds (es_*.mp3)",
+    title: "Interface, movement and match sounds (es_*.mp3)",
     author: "neobox, with earshot",
     licence: "MIT",
     licenceUrl: "https://github.com/Leonxlnx/earshot/blob/main/LICENSE",

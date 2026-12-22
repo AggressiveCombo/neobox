@@ -1,8 +1,8 @@
 // Sound-caption instrument (RUBRIC D08: a visible text cue for each audio cue).
 //
 // Cases (per engine, desktop 1280x800, inside a practice match):
-//   caption.everyKindMuted   captions on, mute switch on: every engine sound kind (1-20 except kind 5, which the
-//                            simulation never emits) and the win/lose jingles shows its caption when played through
+//   caption.everyKindMuted   captions on, mute switch on: every game sound kind (1-36) and every interface sound with
+//                            a caption (match-end jingles, lobby and message cues) shows its caption when played through
 //                            the game's own Sfx.play / Sfx.ui path. Captions do not depend on audio output.
 //   caption.everyEmittedKind captions on, mute off: every sound kind the match actually emits reaches the caption
 //                            path (recorded by the __qaSounds hook in audio.ts).
@@ -11,8 +11,8 @@
 
 import { Results, launchEngine, runCleanups, selectedEngines, startPractice, startServer } from "./lib-qa.mjs";
 
-/** Engine sound kinds that can be played. Kind 5 (push, nothing hit) is never emitted, so it has no caption to check. */
-const KINDS = Array.from({ length: 20 }, (_, i) => i + 1).filter((k) => k !== 5);
+/** Game sound kinds: the sim's and the client's own cues (client/src/sfx-levels.ts SOUND). */
+const KINDS = Array.from({ length: 36 }, (_, i) => i + 1);
 const PREFS_KEY = "neobox.prefs";
 
 /** Opens a practice match in a scenario handle. Prefs are written before the app script runs. */
@@ -47,10 +47,10 @@ async function main() {
               __qaSfx.play(k, 1);
               out[k] = line();
             }
-            __qaSfx.ui("win");
-            out.win = line();
-            __qaSfx.ui("lose");
-            out.lose = line();
+            for (const name of ["win", "lose", "join", "leave", "starting", "notify"]) {
+              __qaSfx.ui(name);
+              out[name] = line();
+            }
             return out;
           }, KINDS);
           const missing = Object.keys(shown).filter((k) => !shown[k]);

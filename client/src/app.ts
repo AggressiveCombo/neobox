@@ -328,8 +328,9 @@ export function start(): Store<AppState> {
     for (const s of scene.sounds) {
       // Global cues (countdown tick, fanfare) and origin-anchored (0, 0) sounds always play centered.
       const pan = s.kind === 10 || s.kind === 20 || (s.x === 0 && s.y === 0) ? 0 : (s.x - cam.cx) / (cam.w / 2);
-      sfx.play(s.kind, s.volume, pan);
+      sfx.play(s.kind, s.volume, pan, s.player === scene.localId);
     }
+    sfx.scene(scene);
     // Continuous rocket-charge hum while any live player holds rocket aim (sim emits kind 15 only once on frame 4).
     let charger: { x: number; dist: number; local: boolean } | null = null;
     for (const p of scene.players) {
@@ -1146,6 +1147,7 @@ export function start(): Store<AppState> {
           !entering ||
           store.state.screen === "settings" ||
           (store.state.editorForRoom && store.state.screen === "editor");
+        sfx.room(store.state.room, msg.room, store.state.myId);
         store.set({
           room: msg.room,
           chat,
