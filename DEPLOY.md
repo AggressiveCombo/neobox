@@ -128,6 +128,12 @@ bash deploy/build.sh
 This produces `dist-server/` with the server binary, the web client and the
 built-in maps.
 
+As the AGPL asks, the About screen and the main menu link the source of the
+commit the client was built from, in the public repository. So push a commit
+before you deploy it. Built without a git checkout (a tarball or
+`git archive`), set `NEOBOX_COMMIT=<sha>` for the build; if you run a changed
+copy, set `NEOBOX_SOURCE_URL` to where your source is published.
+
 ## 5. Install
 
 ```sh

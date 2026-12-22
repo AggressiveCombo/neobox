@@ -1,6 +1,6 @@
 # neobox client
 
-Browser client for neobox, a fan-made spiritual successor to Hitbox.io, created by Chaz. Not affiliated.
+Browser client for neobox. neobox is an independent fan project inspired by Hitbox.io. It is not made by, affiliated with or endorsed by Chaz, the developer of Hitbox.io.
 
 Game logic runs in Rust compiled to WASM (`neobox.wasm`, built from `crates/wasm`). This directory is the TypeScript shell: screens, input, rendering (WebGPU with WebGL2 fallback), audio and networking.
 
@@ -84,6 +84,7 @@ Concept to icon:
 | Empty search result | `search-x` |
 | Fullscreen / sound on / sound off | `maximize` / `volume-2` / `volume-x` |
 | Keyboard, gamepad, mouse, phone | `keyboard`, `gamepad-2`, `mouse-pointer-2`, `smartphone` |
+| Move a floating panel | `move` |
 
 
 ## Commands
@@ -93,6 +94,7 @@ bun install
 bun run build        # bundles to client/dist
 bunx tsc --noEmit    # type check
 bun run e2e          # end-to-end suite; needs `bash deploy/build.sh` first
+bun ../tools/licenses/generate.mjs  # after changing Rust dependencies; commit the notices it writes
 ```
 
 To develop, run the real server against the build: `bash deploy/build.sh` once, then after client changes
@@ -105,6 +107,7 @@ or an installed Chrome/Edge/Chromium. Screenshots of failures go to `e2e/shots/`
 
 ## Credits
 
-The name neobox and the logo are original. No Hitbox.io assets, fonts, images, sounds, texts or styles are used.
+The name neobox and the logo are original. No Hitbox.io assets, fonts, images, sounds, texts or styles are used; the
+quick-play maps are credited to their makers in `CREDITS.md`.
 
 Source: https://github.com/AggressiveCombo/neobox. License: AGPL-3.0-or-later.

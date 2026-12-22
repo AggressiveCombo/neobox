@@ -2,34 +2,25 @@
   <img src="client/public/logo.svg" width="50" alt="neobox logo" style="vertical-align: middle;"> neobox
 </h1>
 
-neobox is an experimental, fully open-source alternative to hitbox.io.
+neobox is a free, open-source physics platform-fighter that runs in the browser: rooms, quick play, a map editor, a map
+library and replays. Play it at https://neobox.aggressivecombo.com.
 
-## Why?
+neobox is an independent fan project inspired by Hitbox.io. It is not made by, affiliated with or endorsed by Chaz, the
+developer of Hitbox.io.
 
-Hitbox.io has many issues.  
-These include bugs, memory leaks, and exploits (see [Hitbox.io Wiki - Glitches](https://hitbox.fandom.com/wiki/Glitches) for an example).  
-This results in an unpleasant experience, especially for competitive players in longer sessions.
+## Goals
 
-I believe in open source, and a project such as this is an immensely useful learning exercise.  
-It's also a way to fix a game I enjoy.
+- **Fast.** It should stay smooth on older computers and phones, with many players in a room.
+- **Room for more.** Rooms hold up to 32 players, so free-for-all maps can fill up.
+- **Open.** Anyone can read the code, fix problems and run their own server.
 
-## Goals / Motivation
+## Running it
 
-For there to be a useful alternative, it needs to be better than the original.  
-This is why I have set up some goals that I believe will make the project an improvement over the original.
+See [DEPLOY.md](DEPLOY.md) to run a server, and [client/README.md](client/README.md) for the browser client.
+[DEVIATIONS.md](DEVIATIONS.md) lists where neobox deliberately differs from Hitbox.io, and [CREDITS.md](CREDITS.md) the
+third-party work it uses.
 
-### Highly Performant
+## Licence
 
-- Even small maps on hitbox.io (with a low number of physics objects) can get very laggy on older systems with more than a couple of players.  
-  Improving performance would make playing more accessible to more players.
-
-### Scalable
-
-- Hitbox.io only allows up to 10 players per lobby. This is fine for simpler maps, but for FFA maps, this is inadequate.
-
-### Maintainable
-
-- Chaz, the developer of hitbox.io, has not updated their game in more than a year. The fact that their game is closed-source means that no one else can contribute to the game.  
-  This means that a serious bug or vulnerability won't get fixed nearly as fast as one found on an open-source project will.
-
-More will be added later
+Copyright (C) 2026 aggressivecombo. neobox is free software under the
+[GNU Affero General Public License](LICENSE), version 3 or later. It comes with no warranty.
