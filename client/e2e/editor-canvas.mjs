@@ -72,7 +72,7 @@ async function editorSlider(s) {
   // Drawn from the body to empty space: the ground is stored as body A.
   await draftWhere(page, (d) => d.doc.j?.length === 1 && d.doc.j[0]["7"] === -1 && d.doc.j[0]["8"] === d.doc.b[0]["1"], "with a ground pivot");
   await page.keyboard.press("q");
-  await page.locator('[data-key="joint-kind"]').selectOption({ label: "Slider" });
+  await page.locator(".editor-side").getByLabel("Kind", { exact: true }).selectOption({ label: "Slider" });
   const slider = await draftWhere(page, (d) => d.doc.j[0]["5"] === 2, "with a slider");
   const [j, body] = [slider.doc.j[0], slider.doc.b[0]];
   check(j["7"] === -1 && j["1"] === 12 && j["2"] === 12.5 && j["18"] === 28 && j["19"] === 12.5, `the new track is ${JSON.stringify(j)}`);
