@@ -1173,7 +1173,10 @@ export function start(): Store<AppState> {
         // A refusal from a game server we only visited (not in a room there): back to the list on home.
         if (server !== null && roomCode === null) leaveRoom();
         if (msg.code === "room_not_found" && roomCode === null && joinAttempt !== null) {
-          roomNotFound(joinAttempt);
+          // From the browser the screen goes back through history, which would close a modal opened now: say it there.
+          if (waiting?.kind === "room" && joinFrom === "browse") {
+            store.set({ notice: `No open room has the code ${joinAttempt.toUpperCase()}. It may have closed, or the code has a typo.` });
+          } else roomNotFound(joinAttempt);
           return;
         }
         // A join from the list was refused: the browser keeps the cause on screen until it is dismissed.
