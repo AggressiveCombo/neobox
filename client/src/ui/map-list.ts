@@ -58,8 +58,12 @@ export const VISIBILITY_LABELS: Record<Visibility, string> = {
   private: "Private",
 };
 
-/** Map codes by id, fetched once per page load (a map's code never changes). */
+/** Map codes by id, so lists and thumbnails fetch each once. `forgetMapCode` drops one that was saved over or deleted. */
 const codes = new Map<number, Promise<string>>();
+
+export function forgetMapCode(id: number): void {
+  codes.delete(id);
+}
 
 export function mapCode(id: number): Promise<string> {
   let code = codes.get(id);
@@ -83,8 +87,7 @@ export function loadTab(tab: Exclude<LibraryTab, "hitbox">, query: LibraryQuery)
 
 interface Pending {
   ctx: AppCtx;
-  id?: number;
-  code?: string;
+  code: () => Promise<string>;
 }
 
 const waiting = new WeakMap<Element, Pending>();
@@ -105,7 +108,7 @@ async function drawThumb(box: Element, job: Pending): Promise<void> {
   const canvas = box.querySelector("canvas");
   if (!canvas) return;
   try {
-    const code = job.code ?? (await mapCode(job.id!));
+    const code = await job.code();
     await job.ctx.engine();
     drawMapPreview(canvas, job.ctx.wasm.mapPreview(code));
   } catch {
@@ -114,24 +117,25 @@ async function drawThumb(box: Element, job: Pending): Promise<void> {
 }
 
 /**
- * A preview thumbnail for map `id`. The code is fetched and drawn only once the
- * thumbnail scrolls near the viewport, so long lists stay cheap.
+ * A preview thumbnail of the map `code` loads. The code is fetched and drawn only
+ * once the thumbnail scrolls near the viewport, so long lists stay cheap.
  */
-export function previewThumb(ctx: AppCtx, id: number, class_ = "map-thumb"): HTMLElement {
-  const box = h("span", { class: class_ }, h("canvas", { "aria-hidden": "true" }));
-  waiting.set(box, { ctx, id });
-  observer ??= new IntersectionObserver(onVisible, { rootMargin: "200px" });
-  observer.observe(box);
-  return box;
-}
-
-/** A preview thumbnail for a map whose code is already loaded (e.g. Hitbox.io search results). */
-export function previewCodeThumb(ctx: AppCtx, code: string, class_ = "map-thumb"): HTMLElement {
+export function lazyThumb(ctx: AppCtx, code: () => Promise<string>, class_ = "map-thumb"): HTMLElement {
   const box = h("span", { class: class_ }, h("canvas", { "aria-hidden": "true" }));
   waiting.set(box, { ctx, code });
   observer ??= new IntersectionObserver(onVisible, { rootMargin: "200px" });
   observer.observe(box);
   return box;
+}
+
+/** A preview thumbnail for library map `id`. */
+export function previewThumb(ctx: AppCtx, id: number, class_ = "map-thumb"): HTMLElement {
+  return lazyThumb(ctx, () => mapCode(id), class_);
+}
+
+/** A preview thumbnail for a map whose code is already loaded (e.g. Hitbox.io search results). */
+export function previewCodeThumb(ctx: AppCtx, code: string, class_ = "map-thumb"): HTMLElement {
+  return lazyThumb(ctx, () => Promise.resolve(code), class_);
 }
 
 /** Draw a preview of a code the player is typing; resolves with an error message when it is not a valid map. */
@@ -145,12 +149,29 @@ export async function previewCode(ctx: AppCtx, canvas: HTMLCanvasElement, code: 
   }
 }
 
+/** Shown to an author whose public map has a save the public does not see yet. */
+export const UPDATE_PENDING_NOTE = "Live version stays up until the update is approved.";
+
 /** Visibility and approval state of one of your own maps, e.g. "Public · Awaiting approval". */
 export function mapState(map: LibraryMap): string {
   if (map.status === "rejected" && map.reject_reason) return `Removed: ${map.reject_reason}`;
   const parts = [VISIBILITY_LABELS[map.visibility]];
   if (map.visibility === "public") parts.push(STATUS_LABELS[map.status]);
+  if (map.update === "pending") parts.push("Update awaiting approval");
+  if (map.update === "rejected") parts.push(map.reject_reason ? `Update refused: ${map.reject_reason}` : "Update refused");
   return parts.join(" · ");
+}
+
+/** A description as the server takes it: it refuses line breaks. */
+export function oneLine(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, " ").trim();
+}
+
+/** The description field of the map dialogs, at the server's length limit. */
+export function descriptionInput(value = ""): HTMLTextAreaElement {
+  const input = h("textarea", { rows: 3, maxlength: 300, placeholder: "What is the map about? (optional)", autocomplete: "off" });
+  input.value = value;
+  return input;
 }
 
 /** "1 vote", "2 plays": a count with its word. */

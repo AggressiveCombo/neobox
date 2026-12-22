@@ -134,8 +134,13 @@ export interface LibraryMap {
   pick: boolean;
   my_vote?: number | null;
   favourite?: boolean;
-  /** Why an author's map was removed; shown to the author only. */
+  /** Why an author's map was removed or its update refused; shown to the author only. */
   reject_reason?: string | null;
+  /**
+   * A public map's latest save that the public does not see: waiting for review, or refused. The public keeps the
+   * approved version; the author gets the latest name and code. Sent to the author only.
+   */
+  update?: "pending" | "rejected";
 }
 
 /** GET /api/library/{id}: the list entry plus the map code. */
@@ -179,14 +184,42 @@ export const uploadMap = (body: {
   description: string;
   code: string;
   visibility: Visibility;
-}): Promise<void> => request<void>("POST", "/api/library", body);
+}): Promise<{ id: number }> => request<{ id: number }>("POST", "/api/library", body);
 
+/** Fields left out keep their value. Resolves with the map as its author now sees it. */
 export const updateMap = (
   id: number,
   patch: { name?: string; description?: string; visibility?: Visibility; code?: string },
-): Promise<void> => request<void>("PATCH", `/api/library/${id}`, patch);
+): Promise<LibraryMap> => request<LibraryMap>("PATCH", `/api/library/${id}`, patch);
 
 export const deleteMap = (id: number): Promise<void> => request<void>("DELETE", `/api/library/${id}`);
+
+/** Most ids one bulk delete takes. */
+const DELETE_BATCH = 100;
+
+/** Delete several of your own maps; returns the ids that are gone. */
+export async function deleteMaps(ids: readonly number[]): Promise<number[]> {
+  const deleted: number[] = [];
+  for (let i = 0; i < ids.length; i += DELETE_BATCH) {
+    const reply = await request<{ deleted: number[] }>("POST", "/api/library/delete", { ids: ids.slice(i, i + DELETE_BATCH) });
+    deleted.push(...reply.deleted);
+  }
+  return deleted;
+}
+
+/** An earlier version of your own map's code, as it was before a save replaced it. */
+export interface MapVersion {
+  id: number;
+  size: number;
+  /** ISO 8601. */
+  created: string;
+}
+
+/** Newest first. */
+export const listVersions = (map: number): Promise<MapVersion[]> => request<MapVersion[]>("GET", `/api/library/${map}/versions`);
+
+export const getVersion = (map: number, version: number): Promise<MapVersion & { code: string }> =>
+  request<MapVersion & { code: string }>("GET", `/api/library/${map}/versions/${version}`);
 
 export const voteMap = (id: number, v: -1 | 0 | 1): Promise<void> => request<void>("POST", `/api/library/${id}/vote`, { v });
 
