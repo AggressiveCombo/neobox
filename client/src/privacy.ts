@@ -56,7 +56,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
     heading: "Data kept in your browser",
     paragraphs: [
       `localStorage on your device holds ${describe("local")}. Signed-in settings are also synced to the server.`,
-      "IndexedDB on your device holds your last 10 pieces of work in the map editor, including unsaved changes.",
+      `IndexedDB on your device holds ${describe("indexedDB")}.`,
       `sessionStorage holds ${describe("session")}. Each tab has its own. It is cleared when the tab closes. Clearing site data removes everything listed here.`,
       "The browser also keeps an offline copy of the game's files. It holds no personal data and is replaced with each update.",
     ],
