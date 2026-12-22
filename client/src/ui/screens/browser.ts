@@ -13,7 +13,7 @@ import {
 } from "../../protocol";
 import { clear, h, setText } from "../dom";
 import { countryName, flagUrl, formatDistance, sortRooms } from "../../rooms";
-import { field, openModal, page, pageHead, toggle, uid } from "../kit";
+import { field, openModal, page, pageHead, setFieldError, toggle, uid } from "../kit";
 import { icon } from "../icons";
 import { youtubeAllowed } from "../../youtube-consent";
 
@@ -21,6 +21,8 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const DEFAULT_MAX_PLAYERS = 32;
 /** Room codes: 6 characters from the server's alphabet (no I, O, 0 or 1). */
 const ROOM_CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
+/** Characters a player may type that no code contains. */
+const NEVER_IN_CODE_RE = /[IO01]/;
 /** YouTube video ids: 11 characters from the URL-safe alphabet (anything else gets no thumbnail). */
 const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
@@ -47,13 +49,12 @@ function lockIcon(): SVGSVGElement {
   return svg;
 }
 
-/** The playing video's thumbnail and title in a room's map cell; nothing when no jukebox is playing. */
+/** The playing video's title in a room's map cell, with its thumbnail once YouTube is allowed. */
 function jukeboxCell(box: { video: string; title: string }): HTMLElement {
-  const thumb = YT_ID_RE.test(box.video)
-    ? youtubeAllowed()
+  const thumb =
+    YT_ID_RE.test(box.video) && youtubeAllowed()
       ? h("img", { class: "room-thumb", src: `https://i.ytimg.com/vi/${box.video}/default.jpg`, alt: "", loading: "lazy" })
-      : h("span", { class: "room-thumb", "aria-hidden": "true" })
-    : null;
+      : null;
   return h("span", { class: "room-jukebox", title: box.title }, thumb, h("span", { class: "chip" }, "YouTube"), h("span", { class: "room-track" }, box.title));
 }
 
@@ -107,7 +108,8 @@ export const browserScreen: ScreenFactory = (ctx) => {
 
   const codeInput = h("input", {
     type: "text",
-    placeholder: "K7QF2M",
+    // Not an example code: it read as one already typed in.
+    placeholder: "6 characters",
     maxlength: 6,
     autocapitalize: "characters",
     autocomplete: "off",
@@ -115,6 +117,7 @@ export const browserScreen: ScreenFactory = (ctx) => {
     oninput: () => {
       codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
       codeJoin.disabled = !ROOM_CODE_RE.test(codeInput.value);
+      setFieldError(codeInput, NEVER_IN_CODE_RE.test(codeInput.value) ? "Codes never use I, O, 0 or 1." : null);
     },
   });
   const codeJoin = h("button", { type: "submit", class: "primary", disabled: true }, icon("door-open", 18), "Join");
@@ -140,7 +143,6 @@ export const browserScreen: ScreenFactory = (ctx) => {
     const roomName = h("input", {
       type: "text",
       maxlength: MAX_ROOM_NAME_LEN,
-      placeholder: "Optional",
       autocomplete: "off",
       "aria-label": "room name",
       value: createDraft.name,
@@ -150,7 +152,6 @@ export const browserScreen: ScreenFactory = (ctx) => {
     });
     const roomPassword = h("input", {
       type: "password",
-      placeholder: "Optional",
       autocomplete: "new-password",
       value: createDraft.password,
       oninput: () => {
@@ -335,8 +336,7 @@ export const browserScreen: ScreenFactory = (ctx) => {
         "span",
         { class: "room-name" },
         icon("door-open", 18),
-        room.name,
-        room.password ? lockIcon() : null,
+        h("span", { class: "room-title" }, room.name, room.password ? lockIcon() : null),
         room.quick !== null ? h("span", { class: "chip" }, "Quick") : null,
       ),
       h("span", { class: "room-mode" }, GAME_MODES.find((m) => m.id === room.mode)?.name ?? "Unknown"),

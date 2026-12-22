@@ -21,9 +21,10 @@
 }
 
 /* Join by code: the field and the Join button in one row. */
+/* Top-aligned, and the button set down by the label and its gap, so a message under the field leaves it level. */
 .code-join {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 8px;
   max-width: 420px;
 }
@@ -32,8 +33,16 @@
   flex: 1 1 auto;
 }
 
+.code-join button {
+  margin-top: calc(var(--step-small) * 1.45 + 6px);
+}
+
 .code-join input {
   text-transform: uppercase;
+}
+
+.code-join input::placeholder {
+  text-transform: none;
 }
 
 .code-join button:disabled {
@@ -156,20 +165,29 @@ button.room-row {
   outline-offset: -2px;
 }
 
+/* Icon, name, chip: a long name wraps inside its own column, with the lock after its last word. */
 .room-name {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 8px;
   min-width: 0;
   font-weight: 500;
+}
+
+.room-name > :not(.room-title) {
+  flex: none;
+}
+
+.room-title {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .room-lock {
-  flex: none;
   width: 14px;
   height: 14px;
+  margin-left: 6px;
+  vertical-align: -2px;
   color: var(--ink);
 }
 
@@ -347,12 +365,13 @@ button.room-row {
     display: none;
   }
 
+  /* Name and players, the map across the width (long names and song titles), then mode and place. */
   .room-browser button.room-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
-      "name name"
-      "mode map"
-      "where count";
+      "name name count"
+      "map map map"
+      "mode where where";
     gap: 8px 12px;
     padding: 12px 8px;
   }
