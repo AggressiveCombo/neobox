@@ -157,6 +157,7 @@ async function runTask(scenario, browser, label, outcome) {
         world = scenario.topology ? await scenario.topology() : await startServer();
         s.env.base = world.base;
         s.env.output = world.output;
+        s.env.db = world.db;
         s.env.nodeBase = world.nodeBase ?? null;
         return scenario.run(s);
       })(),

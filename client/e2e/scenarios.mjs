@@ -42,6 +42,7 @@ import {
   rtcServer,
 } from "./lib.mjs";
 import { livenessScenarios } from "./liveness.mjs";
+import { looksScenarios } from "./looks.mjs";
 import { matchInvScenarios } from "./inv-match.mjs";
 import { accountsInvScenarios } from "./inv-accounts.mjs";
 import { roomsInvScenarios } from "./inv-rooms.mjs";
@@ -2777,4 +2778,5 @@ export const scenarios = [
   ...mapAspectScenarios,
   ...livenessScenarios,
   ...versionScenarios,
+  ...looksScenarios,
 ];

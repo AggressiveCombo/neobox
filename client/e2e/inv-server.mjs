@@ -90,7 +90,7 @@ function socket(base, { ip, cookie } = {}) {
 }
 
 /** A connected socket with a hello done. */
-async function player(base, name, opts) {
+export async function player(base, name, opts) {
   const c = socket(base, opts);
   check(await c.opening, `could not open ${name}'s socket`);
   await c.hello(name);

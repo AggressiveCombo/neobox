@@ -367,7 +367,7 @@ export async function startServer({ port: wantPort, extraEnv = {}, staticDir = p
     if (Date.now() > deadline) throw new Error(`server did not answer /healthz:\n${output}`);
     await sleep(100);
   }
-  return { base, port, output: () => output, stop };
+  return { base, port, db: env.NEOBOX_DATA, output: () => output, stop };
 }
 
 /** Built-in maps from the server: [{ name, code }]. */
