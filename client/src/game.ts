@@ -4,7 +4,7 @@
 
 import { resetCamera } from "./camera";
 import type { HudHandle, Present } from "./ctx";
-import { EngineCrash, type Engine } from "./engine";
+import type { Engine } from "./engine";
 import { FLAG_AIR_JUMP, FLAG_LOCAL, readScene, type Scene } from "./frame";
 import type { Input } from "./input";
 import type { Net } from "./net";
@@ -131,7 +131,7 @@ export class MatchLoop {
     this.lastStep = now;
     const { engine, net, input } = this.d;
     // a trap elsewhere (a bad map preview) replaces the engine, and the session with it
-    if (engine.x !== this.instance) throw new EngineCrash("the game engine crashed and was restarted");
+    if (engine.x !== this.instance) throw new Error("the game engine crashed and was restarted");
     net.sendBinary(engine.frame(now, input.mask()));
     this.countFrame(now);
 
