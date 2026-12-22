@@ -85,6 +85,18 @@ Concept to icon:
 | Fullscreen / sound on / sound off | `maximize` / `volume-2` / `volume-x` |
 | Keyboard, gamepad, mouse, phone | `keyboard`, `gamepad-2`, `mouse-pointer-2`, `smartphone` |
 | Move a floating panel | `move` |
+| Show / hide | `eye` / `eye-off` |
+| Lock / unlock a map object | `lock` / `lock-open` |
+| Duplicate | `copy-plus` |
+| Turn left / right | `rotate-ccw-square` / `rotate-cw-square` |
+| Flip left to right / top to bottom | `flip-horizontal-2` / `flip-vertical-2` |
+| Swap sides | `arrow-left-right` |
+| Align, space evenly | `align-start-vertical` and the other `align-*` |
+| Draw order: front, forward, backward, back | `bring-to-front`, `arrow-up`, `arrow-down`, `send-to-back` |
+| Group / ungroup | `group` / `ungroup` |
+| Map objects, arrange | `layers` |
+| Drag to reorder | `grip-vertical` |
+| Arena size | `frame` |
 | Select more (touch) | `square-plus` |
 | Paint colours | `palette` |
 | Earlier versions, recent work | `history` |
