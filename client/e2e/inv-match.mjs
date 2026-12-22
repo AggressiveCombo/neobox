@@ -777,10 +777,13 @@ async function matchPhoneHud(s) {
   await confirm.waitFor({ state: "detached" });
 
   // Last: a fullscreen request resizes some headless browsers away from the phone viewport.
-  await page.locator(".hud-full").click();
-  await page.waitForFunction(() => document.fullscreenElement !== null);
-  await page.locator(".hud-full").waitFor({ state: "hidden" });
-  return "nothing over the first match, the arena below the bar, a menu that fits with Report a bug and End match, one-tap Fullscreen";
+  const full = page.locator(".hud-full");
+  if (await page.evaluate(() => document.fullscreenEnabled === true)) {
+    await full.click();
+    await page.waitForFunction(() => document.fullscreenElement !== null);
+  }
+  await full.waitFor({ state: "hidden" });
+  return "nothing over the first match, the arena below the bar, a menu that fits with Report a bug and End match, one-tap Fullscreen where the browser has it";
 }
 
 /** practice-setup and practice-play: the setup lists the built-in maps with Start; a map plays, Leave returns to setup, Back to the menu. */

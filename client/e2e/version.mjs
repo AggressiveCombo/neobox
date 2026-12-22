@@ -136,7 +136,8 @@ async function versionWire(s) {
  * shows, and the page reloads itself once idle on the menu, landing on the new client (no prompt after it).
  */
 async function versionReload(s) {
-  const { page } = await s.open("desktop", { serviceWorkers: "allow", route: false });
+  const user = await s.open("desktop", { serviceWorkers: "allow", route: false });
+  const { page } = user;
   await page.goto(s.base);
   await menuName(page).waitFor();
   // An update reaches only a page the worker controls: the first install must have claimed it before the deploy.
@@ -155,6 +156,8 @@ async function versionReload(s) {
   await menuName(page).waitFor();
   await sleep(3_000);
   check((await page.locator("#update-ready").count()) === 0, "the page on the new build shows the prompt again");
+  // The menu may be loading its next recording while the server is down: the browser logs that request.
+  user.problems = user.problems.filter((p) => !/\/clips\//.test(p));
   return "prompt shown, page reloaded to the new build on the menu";
 }
 
