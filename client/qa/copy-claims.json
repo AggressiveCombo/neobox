@@ -1,5 +1,5 @@
 {
-  "_about": "Register for copy.claims.unsourced (RUBRIC D25). One entry per flagged claim that is sourced. basis: code = the copy states a branch or constant the code computes (evidence is that code); design = a UI label or empty-state text with no factual claim beyond the label (design says so); measurement and hitbox are not used. Claims that cannot be verified from code are deliberately absent, so they stay counted: lag bands in controller.ts (no measurement artifact in the repo), privacy.ts, Sweaty Bois/Team Madness/Proving Grounds map claims in news.ts, and the other unverified copy listed in the QA report.",
+  "_about": "Register for copy.claims.unsourced (RUBRIC D25). One entry per flagged claim that is sourced. basis: code = the copy states a branch or constant the code computes (evidence is that code); design = a UI label or empty-state text with no factual claim beyond the label (design says so); measurement and hitbox are not used. Claims that cannot be verified from code are deliberately absent, so they stay counted: lag bands in controller.ts (no measurement artifact in the repo), Sweaty Bois/Team Madness/Proving Grounds map claims in news.ts, and the other unverified copy listed in the QA report.",
   "claims": [
     {
       "id": "app-webgl-unavailable",
@@ -1372,7 +1372,7 @@
       "truth": {
         "check": "The room list filters on the public flag, so private rooms are listed only through their code.",
         "value": true,
-        "evidence": [{ "file": "crates/server/src/conn.rs", "contains": ".filter(|(r, _, _)| r.public)" }]
+        "evidence": [{ "file": "crates/server/src/conn.rs", "contains": ".filter(|(r, _, _, _)| r.public)" }]
       }
     },
     {
@@ -1422,38 +1422,27 @@
     },
     {
       "id": "privacy-chat-memory",
-      "text": "Chat messages are kept only in memory, for the room they were sent in.",
+      "text": "Chat messages are kept only in server memory, for the room they were sent in.",
       "basis": "code",
       "source": { "file": "client/src/privacy.ts" },
       "truth": {
-        "check": "Room chat is held in a memory log on the room, not in the store.",
+        "check": "Room chat is held in a memory log on the room, not in the store; only a report copies lines.",
         "value": true,
         "evidence": [{ "file": "crates/server/src/room.rs", "contains": "chat_log: VecDeque<ReportChat>," }]
       }
     },
     {
       "id": "privacy-report-contents",
-      "text": "A player report stores each player's name",
+      "text": "A report stores each player's name",
       "basis": "code",
       "source": { "file": "client/src/privacy.ts" },
       "truth": {
-        "check": "A report keeps up to 30 recent chat lines, and the reports table stores the reporter and reported player's IP.",
+        "check": "A report keeps up to 30 recent chat lines, and the reports table stores the reporter's and reported player's IP; feedback stores its author's name, account and IP.",
         "value": true,
         "evidence": [
           { "file": "crates/store/src/reports.rs", "contains": "MAX_REPORT_CHAT: usize = 30;" },
           { "file": "crates/store/src/lib.rs", "contains": "    player_ip TEXT," }
         ]
-      }
-    },
-    {
-      "id": "privacy-youtube-oembed",
-      "text": "sending only the video id.",
-      "basis": "code",
-      "source": { "file": "client/src/privacy.ts" },
-      "truth": {
-        "check": "The YouTube oEmbed request carries only the video id in the watch URL.",
-        "value": true,
-        "evidence": [{ "file": "crates/server/src/youtube.rs", "contains": "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={id}&format=json" }]
       }
     },
     {
@@ -1530,6 +1519,274 @@
         "check": "qa/shift.mjs compares every hub page's anchors (title, Back, first content box) with the first hub page's, at five sizes on three engines; 45/45 cases passed on bff8de4.",
         "value": true,
         "evidence": [{ "file": "client/qa/shift.mjs", "contains": "// A hub page's anchors must match the first hub page's" }]
+      }
+    },
+    {
+      "id": "privacy-youtube-consent",
+      "text": "You can withdraw it at any time by turning off Allow YouTube in Settings.",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "Turning Allow YouTube off removes the player and stops YouTube loads.",
+        "value": true,
+        "evidence": [
+          { "file": "client/src/ui/jukebox.ts", "contains": "if (!on) dropPlayer();" },
+          { "file": "client/src/ui/sound-settings.ts", "contains": "\"Allow YouTube\"" }
+        ]
+      }
+    },
+    {
+      "id": "privacy-map-versions",
+      "text": "For each of your maps, up to 10 earlier versions are kept",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "The store keeps the newest 10 earlier codes of each map (4 MB at most).",
+        "value": true,
+        "evidence": [{ "file": "crates/store/src/library.rs", "contains": "MAX_MAP_VERSIONS: i64 = 10" }]
+      }
+    },
+    {
+      "id": "privacy-editor-drafts",
+      "text": "IndexedDB on your device holds your last 10 pieces of work",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "The editor keeps at most 10 drafts in IndexedDB.",
+        "value": true,
+        "evidence": [{ "file": "client/src/editor/drafts.ts", "contains": "const KEEP = 10;" }]
+      }
+    },
+    {
+      "id": "privacy-offline-copy",
+      "text": "The browser also keeps an offline copy of the game's files.",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "The service worker precaches the build's files and deletes the previous build's cache on activation.",
+        "value": true,
+        "evidence": [{ "file": "client/service-worker.js", "contains": "if (name.startsWith(\"neobox-\") && name !== SHELL) await caches.delete(name);" }]
+      }
+    },
+    {
+      "id": "privacy-live-ips",
+      "text": "Live IP addresses of players in rooms are kept in server memory only",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "A room holds each player's IP in memory; the admin view reads it from the room snapshot.",
+        "value": true,
+        "evidence": [{ "file": "crates/server/src/room.rs", "contains": "pub ip: String," }]
+      }
+    },
+    {
+      "id": "privacy-server-logs",
+      "text": "They are kept for 14 days in the server's system journal.",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "The shipped journald setting drops entries after 14 days, and the admin log buffer holds 4000 lines.",
+        "value": true,
+        "evidence": [
+          { "file": "deploy/journald-retention.conf", "contains": "MaxRetentionSec=14day" },
+          { "file": "crates/server/src/logbuf.rs", "contains": "const CAPACITY: usize = 4000;" }
+        ]
+      }
+    },
+    {
+      "id": "privacy-database-backups",
+      "text": "Database backups are kept for 14 days on the server",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "The documented daily backup keeps 14 days; the newest 30 copies are the operator's own practice.",
+        "value": true,
+        "evidence": [{ "file": "DEPLOY.md", "contains": "A daily backup that keeps the last 14 days" }]
+      }
+    },
+    {
+      "id": "privacy-report-retention",
+      "text": "Reports and feedback are deleted 180 days after they were created.",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "The purge deletes reports and feedback after KEEP_DAYS and clears their IPs after KEEP_IP_DAYS.",
+        "value": true,
+        "evidence": [
+          { "file": "crates/store/src/retention.rs", "contains": "pub const KEEP_DAYS: i64 = 180;" },
+          { "file": "crates/store/src/retention.rs", "contains": "pub const KEEP_IP_DAYS: i64 = 30;" }
+        ]
+      }
+    },
+    {
+      "id": "privacy-hosting",
+      "text": "Hosting: neobox runs on a Vultr server",
+      "basis": "design",
+      "design": "Facts about the operator's contracts, stated by the operator.",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "The operator's hosting and DNS arrangement; the repository holds no code for it.",
+        "value": true,
+        "evidence": [{ "file": "DEPLOY.md", "contains": "set the record to **DNS only**" }]
+      }
+    },
+    {
+      "id": "privacy-email",
+      "text": "Email: messages to {} are stored on the same server in Chicago.",
+      "basis": "design",
+      "design": "Facts about the operator's mail provider (checked in the legal audit); messages are kept only as long as needed.",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "The operator's mail arrangement; the repository holds no code for it.",
+        "value": true,
+        "evidence": [{ "file": "SECURITY.md", "contains": "neobox@aggressivecombo.com" }]
+      }
+    },
+    {
+      "id": "privacy-hitbox-search",
+      "text": "sending only your search query, sort order and page offset.",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "The server proxy forwards only the query, sort, search scope and offset to hitbox.io.",
+        "value": true,
+        "evidence": [{ "file": "crates/server/src/hitbox.rs", "contains": "//! intact and avoiding leaking player IPs to a third party). Only the query," }]
+      }
+    },
+    {
+      "id": "privacy-children",
+      "text": "collects no more data from children than from anyone else",
+      "basis": "design",
+      "design": "The accounts table has a name and password hash, no email or real-name column.",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "Accounts store no email address or real name, for anyone.",
+        "value": true,
+        "evidence": [{ "file": "crates/store/src/lib.rs", "contains": "CREATE TABLE accounts (" }]
+      }
+    },
+    {
+      "id": "privacy-youtube-optin",
+      "text": "YouTube is opt-in.",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "YouTube stays off until the player allows it.",
+        "value": true,
+        "evidence": [{ "file": "client/src/youtube-consent.ts", "contains": "Off until the player allows it" }]
+      }
+    },
+    {
+      "id": "privacy-delete-clears-reports",
+      "text": "cleared from the feedback you wrote and the reports you filed",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "Account deletion blanks the author and reporter name, account and IP.",
+        "value": true,
+        "evidence": [
+          { "file": "crates/store/src/account.rs", "contains": "UPDATE feedback SET author_account = NULL, author_name = '', author_ip = ''" },
+          { "file": "crates/store/src/account.rs", "contains": "UPDATE reports SET reporter_account = NULL, reporter_name = '', reporter_ip = ''" }
+        ]
+      }
+    },
+    {
+      "id": "privacy-clips-newest",
+      "text": "The server keeps only the newest 500 clips.",
+      "basis": "code",
+      "source": { "file": "client/src/privacy.ts" },
+      "truth": {
+        "check": "Saving a clip drops all but the newest MAX_CLIPS.",
+        "value": true,
+        "evidence": [{ "file": "crates/store/src/clips.rs", "contains": "MAX_CLIPS: usize = 500;" }]
+      }
+    },
+    {
+      "id": "terms-publish-own",
+      "text": "Publish only what you made or have the right to share.",
+      "basis": "design",
+      "design": "A rule of the Terms, not a claim about the software.",
+      "source": { "file": "client/src/terms.ts" },
+      "truth": {
+        "check": "A rule the player accepts.",
+        "value": true,
+        "evidence": [{ "file": "client/src/terms.ts", "contains": "heading: \"Your content\"" }]
+      }
+    },
+    {
+      "id": "terms-no-warranty",
+      "text": "the operator gives no warranty",
+      "basis": "design",
+      "design": "A legal disclaimer, matching the AGPL's.",
+      "source": { "file": "client/src/terms.ts" },
+      "truth": {
+        "check": "A disclaimer of the Terms.",
+        "value": true,
+        "evidence": [{ "file": "LICENSE", "contains": "THERE IS NO WARRANTY FOR THE PROGRAM" }]
+      }
+    },
+    {
+      "id": "terms-about-links",
+      "text": "The About screen links the source, the licence and the licences",
+      "basis": "code",
+      "source": { "file": "client/src/terms.ts" },
+      "truth": {
+        "check": "About links the source, the AGPL text and the third-party notices.",
+        "value": true,
+        "evidence": [
+          { "file": "client/src/ui/screens/about.ts", "contains": "href: \"/licenses/AGPL-3.0.txt\"" },
+          { "file": "client/src/ui/screens/about.ts", "contains": "href: \"/licenses/THIRD-PARTY-NOTICES.txt\"" },
+          { "file": "client/src/ui/screens/about.ts", "contains": "href: sourceUrl" }
+        ]
+      }
+    },
+    {
+      "id": "feedback-prompt",
+      "text": "What would make neobox better?",
+      "basis": "design",
+      "design": "A question to the player; it claims nothing.",
+      "source": { "file": "client/src/ui/feedback.ts" },
+      "truth": {
+        "check": "A prompt for the player's idea.",
+        "value": true,
+        "evidence": [{ "file": "client/src/ui/feedback.ts", "contains": "What would make neobox better?" }]
+      }
+    },
+    {
+      "id": "about-box2d-title",
+      "text": "Box2D, as an altered Rust port",
+      "basis": "design",
+      "design": "Credit line for the physics engine.",
+      "source": { "file": "client/src/ui/screens/about.ts" },
+      "truth": {
+        "check": "crates/box2d is a Rust translation of box2dweb.",
+        "value": true,
+        "evidence": [{ "file": "crates/box2d/LICENSE", "contains": "Rust port (neobox-box2d)" }]
+      }
+    },
+    {
+      "id": "about-no-warranty",
+      "text": "This program comes with no warranty.",
+      "basis": "code",
+      "source": { "file": "client/src/ui/screens/about.ts" },
+      "truth": {
+        "check": "The AGPL the program ships under disclaims warranty.",
+        "value": true,
+        "evidence": [{ "file": "LICENSE", "contains": "THERE IS NO WARRANTY FOR THE PROGRAM" }]
+      }
+    },
+    {
+      "id": "youtube-consent-prompt",
+      "text": "If you allow it, your browser loads YouTube's player.",
+      "basis": "code",
+      "source": { "file": "client/src/youtube-consent.ts" },
+      "truth": {
+        "check": "Nothing from YouTube loads until Allow YouTube, and Settings turns it off.",
+        "value": true,
+        "evidence": [
+          { "file": "client/src/ui/jukebox.ts", "contains": "if (playerBuild !== null || !youtubeAllowed()) return;" },
+          { "file": "client/src/ui/sound-settings.ts", "contains": "\"Allow YouTube\"" }
+        ]
       }
     },
     {

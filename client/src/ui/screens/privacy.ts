@@ -8,6 +8,13 @@ import { page, pageHead } from "../kit";
 import { icon } from "../icons";
 import "./info.css";
 
+/** A paragraph of legal text with its web addresses as links; a full stop after one ends the sentence, not the address. */
+function paragraph(text: string): HTMLParagraphElement {
+  // Split on a captured pattern: the odd parts are the addresses.
+  const parts = text.split(/(https:\/\/\S*[^\s.,)])/);
+  return h("p", null, ...parts.map((part, i) => (i % 2 === 1 ? h("a", { href: part, target: "_blank", rel: "noopener" }, part) : part)));
+}
+
 /** A long-form legal page. */
 export function legalScreen(
   ctx: AppCtx,
@@ -25,7 +32,7 @@ export function legalScreen(
   const article = h(
     "article",
     { class: "doc" },
-    ...sections.map((s) => h("section", { class: "doc-section" }, h("h2", null, s.heading), ...s.paragraphs.map((p) => h("p", null, p)))),
+    ...sections.map((s) => h("section", { class: "doc-section" }, h("h2", null, s.heading), ...s.paragraphs.map(paragraph))),
   );
 
   const head = pageHead({ title, back: () => ctx.store.set({ screen: "menu" }) });

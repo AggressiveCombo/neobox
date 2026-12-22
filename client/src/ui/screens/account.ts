@@ -257,7 +257,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
           "form",
           { class: "account-subform danger-zone", onsubmit: deleteSubmit },
           h("h3", null, icon("trash-2", 20), "Delete account"),
-          h("p", { class: "field-hint" }, "Deletes your account, friends and uploaded maps. This can't be undone."),
+          h("p", { class: "field-hint" }, "Deletes your account, friends, uploaded maps and clips. This can't be undone."),
           field("Your name, to confirm", confirmName),
           field("Password", deletePassword),
           h("div", { class: "actions" }, h("button", { type: "submit", class: "danger" }, icon("trash-2", 18), "Delete account")),
@@ -307,7 +307,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
     }, "Signed out.");
   }
 
-  /** Downloads everything stored about the account from the server's export route, as a JSON file. */
+  /** Downloads the data stored about the account from the server's export route, as a JSON file. */
   function exportData(name: string): void {
     void act(async () => {
       const res = await pageFetch("/api/account/export", { credentials: "same-origin" });
