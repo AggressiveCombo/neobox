@@ -545,6 +545,8 @@ export const settingsScreen: ScreenFactory = (ctx) => {
       bindList.querySelector<HTMLElement>(`[data-slot="${focusKey}"]`)?.focus();
       focusKey = null;
     }
+    // The question about a taken key opens under its row, which can be below the fold.
+    bindList.querySelector(".bind-conflict")?.scrollIntoView({ block: "nearest" });
   }
 
   function refresh(): void {
@@ -673,11 +675,16 @@ export const settingsScreen: ScreenFactory = (ctx) => {
           null,
           h("div", { class: "settings-group" }, h("span", { class: "field-label" }, "Theme"), themeSeg.el),
           scale.el,
-          h("p", { class: "field-hint" }, "Lower renders fewer pixels."),
+          h("p", { class: "field-hint" }, "Lower is faster but less sharp."),
           antialias.el,
           stageMap.el,
           stats.el,
-          h("div", { class: "settings-group" }, h("span", { class: "field-label" }, "Your colour"), colorSwatch, chooseColor, autoColor),
+          h(
+            "div",
+            { class: "settings-group" },
+            h("span", { class: "settings-color" }, h("span", { class: "field-label" }, "Your colour"), colorSwatch),
+            h("span", { class: "settings-color" }, chooseColor, autoColor),
+          ),
           colorNote,
         ),
         section(

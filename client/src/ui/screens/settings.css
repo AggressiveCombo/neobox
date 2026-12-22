@@ -25,6 +25,12 @@
   white-space: nowrap;
 }
 
+/* The section being read (settings.ts markCurrentSection): a tone and the accent edge. */
+.settings-page button.settings-nav-item[aria-current] {
+  background: var(--surface-2);
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
 .settings-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -64,6 +70,25 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 12px;
+}
+
+/* The colour's name and chip, then its two buttons: each pair wraps as one. */
+.settings-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* "Automatic" while the server picks: chosen, like a selected segment. */
+.panel .settings-color button[aria-pressed="true"],
+.panel .settings-color button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--ground);
+}
+
+.sound-settings {
+  display: grid;
   gap: 12px;
 }
 
@@ -167,6 +192,7 @@
 }
 
 .bind-conflict {
+  grid-column: 1 / -1;
   display: grid;
   gap: 12px;
   padding: 16px;
@@ -364,6 +390,31 @@
   gap: 8px;
 }
 
+/* Phones: the sections as a grid of labelled squares, not a ragged run of words. Account is one Back away, on the home
+   header, so its page action goes. */
+@media (max-width: 600px) {
+  .settings-page .page-inner > .page-actions {
+    display: none;
+  }
+
+  .settings-nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(6.5em, 1fr));
+    gap: 4px;
+    font-size: var(--step-small);
+  }
+
+  button.settings-nav-item {
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    min-height: 56px;
+    padding: 6px 4px;
+    background: var(--surface);
+    font-size: inherit;
+  }
+}
+
 @media (min-width: 900px) {
   .settings-page .settings-layout {
     grid-template-columns: minmax(200px, max-content) minmax(0, 1fr);
@@ -382,5 +433,9 @@
   .settings-nav-item {
     justify-content: flex-start;
     text-align: left;
+  }
+
+  .settings-page button.settings-nav-item[aria-current] {
+    box-shadow: inset 3px 0 0 var(--accent);
   }
 }

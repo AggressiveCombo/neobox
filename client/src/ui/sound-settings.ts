@@ -56,8 +56,8 @@ export function soundSettingsSection(): HTMLElement {
   const music = level("Music volume", (v) => prefs.set({ musicVolume: v / 100 }));
   const effects = level("Effects volume", (v) => prefs.set({ sfxVolume: v / 100 }));
   const jukebox = level("Jukebox volume", (v) => prefs.set({ jukeboxVolume: v / 100 }));
+  const muteAll = flag("Mute all sound", null, (p) => p.muted, (on) => prefs.set({ muted: on }));
   const switches = [
-    flag("Mute all sound", null, (p) => p.muted, (on) => prefs.set({ muted: on })),
     flag("Mute menu music", null, (p) => p.musicMuted, (on) => prefs.set({ musicMuted: on })),
     flag("Mute match music", "The in-game playlist.", (p) => p.matchMusicMuted, (on) => prefs.set({ matchMusicMuted: on })),
     flag("Interface sounds", "Hovers, clicks, switches, tabs, dialogs and toasts.", (p) => p.uiSounds, (on) => prefs.set({ uiSounds: on })),
@@ -76,15 +76,17 @@ export function soundSettingsSection(): HTMLElement {
     if (!root.isConnected) unsubscribe();
   });
 
+  // What silences everything first, the levels, the other switches, then the one that is about privacy.
   const root = h(
     "div",
     { class: "sound-settings" },
+    muteAll.el,
     master.el,
     music.el,
     effects.el,
     jukebox.el,
-    h("div", { class: "settings-field" }, youtube, youtubeLegalLinks()),
     ...switches.map((s) => s.el),
+    h("div", { class: "settings-field" }, youtube, youtubeLegalLinks()),
   );
 
   const sync = (p: Prefs): void => {
@@ -92,7 +94,7 @@ export function soundSettingsSection(): HTMLElement {
     music.set(Math.round(p.musicVolume * 100));
     effects.set(Math.round(p.sfxVolume * 100));
     jukebox.set(Math.round(p.jukeboxVolume * 100));
-    for (const s of switches) s.set(p);
+    for (const s of [muteAll, ...switches]) s.set(p);
   };
   sync(prefs.value);
   const unsubPrefs = prefs.subscribe((p) => {
