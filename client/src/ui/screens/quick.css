@@ -1,6 +1,10 @@
 /* Quick play screen (ui/screens/quick.ts). Page, button, field and loader base styles come from style.css;
    the map thumbnails (.map-thumb) from library.css. */
 
+.quick-name {
+  max-width: 420px;
+}
+
 .quick-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -59,14 +63,13 @@
   background: var(--good);
 }
 
-/* The rule in one line; the full text is the tooltip. */
+/* The rule, whole; it takes up the slack, so both tiles' maps and buttons stay level. */
 .quick-text {
+  flex: 1 0 auto;
   margin: 0;
   min-width: 0;
-  overflow: hidden;
   color: var(--ink);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* The rotation: prev and next beside the current map, which sits in the middle. */
@@ -172,9 +175,26 @@
   font-size: var(--step-small);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 700px) {
   .quick-cards {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A phone on its side: the play button comes up under the mode's name, so it is on the first screen. */
+@media (max-height: 500px) {
+  .quick-card {
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .quick-card-head {
+    order: -2;
+  }
+
+  .quick-choose {
+    order: -1;
+    margin-top: 0;
   }
 }
 

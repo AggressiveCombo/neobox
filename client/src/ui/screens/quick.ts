@@ -146,7 +146,7 @@ export const quickScreen: ScreenFactory = (ctx) => {
           "article",
           { class: "quick-card" },
           h("div", { class: "quick-card-head" }, h("h2", null, icon("swords", 20), mode.title), count),
-          h("p", { class: "quick-text", title: mode.description }, mode.description),
+          h("p", { class: "quick-text" }, mode.description),
           carousel(mode),
           playButton,
         );
