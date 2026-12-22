@@ -253,8 +253,8 @@ export interface ModalOptions {
   /** A leading icon on the title (the modal's heading). */
   icon?: IconName;
   body: Child[];
-  /** Buttons for the bottom row; a Close button is added when none is given. */
-  actions?: HTMLButtonElement[];
+  /** The bottom row: buttons, and what belongs between them; a Close button is added when none is given. */
+  actions?: HTMLElement[];
   onclose?: () => void;
 }
 
