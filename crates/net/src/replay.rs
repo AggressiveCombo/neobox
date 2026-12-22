@@ -4,10 +4,11 @@
 //! their own client (they receive every confirmed tick anyway) and watch
 //! recordings with [`ReplayPlayer`].
 
-use crate::protocol::{DecodeError, MatchStart, Reader, TickData, TickEvent, Writer};
+use crate::protocol::{valid_name, valid_tick_hz, DecodeError, MatchStart, Reader, TickData, TickEvent, Writer};
 use crate::timeline::{checksum, decode_state, encode_state, load_maps, to_events, InputLog, MatchError};
 use base64::Engine;
-use neobox_sim::{advance, match_start, GameSettings, Sim, State};
+use neobox_sim::map::{MAX_MAP_SHAPES, MAX_MAP_VERTICES};
+use neobox_sim::{advance, match_start, GameSettings, MapData, Sim, State};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -18,6 +19,19 @@ pub const REPLAY_VERSION: u32 = 2;
 pub const KEYFRAME_INTERVAL: u32 = 150;
 /// Longest accepted recording (ticks): 10 hours at 30 Hz.
 pub const MAX_REPLAY_TICKS: usize = 30 * 60 * 60 * 10;
+
+// Limits on an uploaded recording (see `verify_clip`).
+
+/// Player ids stay below this: the input log keeps a row per id.
+const MAX_CLIP_PLAYER_ID: u32 = 1 << 16;
+/// Most players a recording may start with and add (a room holds at most 64).
+const MAX_CLIP_JOINS: usize = 256;
+/// Most maps a recording may carry (a quick-play rotation lists a few dozen).
+const MAX_CLIP_MAPS: usize = 64;
+/// A recording's maps together may hold this many times what one map may.
+const CLIP_MAP_BUDGET: usize = 4;
+/// Largest inflated state snapshot of a recording (bytes).
+const MAX_CLIP_SNAPSHOT: usize = 16 * 1024 * 1024;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -296,8 +310,13 @@ pub struct ReplayPlayer {
 
 impl ReplayPlayer {
     pub fn new(replay: Replay) -> Result<ReplayPlayer, ReplayError> {
-        let ticks = replay.decode_ticks()?;
         let maps = load_maps(&replay.start).map_err(ReplayError::Match)?;
+        ReplayPlayer::with_maps(replay, maps)
+    }
+
+    /// A player on the lobby states `maps` (at least one; `replay.start.maps` is not read).
+    fn with_maps(replay: Replay, maps: Vec<State>) -> Result<ReplayPlayer, ReplayError> {
+        let ticks = replay.decode_ticks()?;
         let gs = replay.start.settings.clone();
         let state = match &replay.snapshot {
             Some(s) => {
@@ -495,6 +514,77 @@ impl ReplayPlayer {
     }
 }
 
+/// Checks a recording someone uploaded, which other players' engines then run: settings, player ids, names, maps and
+/// snapshot within limits, and every tick simulated. `on_time` is asked between steps; `false` ends the check.
+/// A recording crafted to crash the simulation panics here, so call it where a panic is caught.
+pub fn verify_clip(replay: &Replay, mut on_time: impl FnMut() -> bool) -> Result<(), ReplayError> {
+    let bad = |what: &str| Err(ReplayError::Format(what.into()));
+    let slow = || ReplayError::Format("takes too long to play".into());
+    let start = &replay.start;
+    if let Err(setting) = start.settings.validate() {
+        return bad(setting);
+    }
+    // tick numbers are 32-bit: a start this late cannot overflow them
+    if !valid_tick_hz(start.tick_hz) || replay.first_tick > u32::MAX / 2 || start.start_tick > u32::MAX / 2 {
+        return bad("bad timing");
+    }
+    // recordings cut into clips carry no seek checkpoints: nothing to check them against
+    if !replay.checkpoints.is_empty() {
+        return bad("unexpected checkpoints");
+    }
+    if replay.names.len() > MAX_CLIP_JOINS || !replay.names.iter().all(|(_, name)| valid_name(name)) {
+        return bad("bad player names");
+    }
+    let ticks = replay.decode_ticks()?;
+    let joined = ticks.iter().flat_map(|t| &t.events).filter_map(|e| match e {
+        TickEvent::Join(p, _) => Some(*p),
+        TickEvent::Leave(_) => None,
+    });
+    let players = start.players.iter().map(|p| p.0).chain(joined);
+    if players.clone().count() > MAX_CLIP_JOINS {
+        return bad("too many players");
+    }
+    let pressing = replay.held.iter().map(|h| h.0).chain(ticks.iter().flat_map(|t| &t.changes).map(|c| c.0));
+    if players.chain(pressing).any(|p| p >= MAX_CLIP_PLAYER_ID) {
+        return bad("bad player id");
+    }
+    if start.maps.is_empty() || start.maps.len() > MAX_CLIP_MAPS {
+        return bad("bad map count");
+    }
+    let (mut shapes, mut vertices) = (0, 0);
+    let mut maps = Vec::with_capacity(start.maps.len());
+    for code in &start.maps {
+        let state = State::from_map(&MapData::from_code(code).map_err(|e| ReplayError::Match(MatchError::Map(e)))?);
+        for body in state.bodies.values() {
+            shapes += body.def.shapes.len();
+            vertices += body.def.shapes.iter().map(|s| s.points.len()).sum::<usize>();
+        }
+        if shapes > CLIP_MAP_BUDGET * MAX_MAP_SHAPES || vertices > CLIP_MAP_BUDGET * MAX_MAP_VERTICES {
+            return bad("maps are too large");
+        }
+        if !on_time() {
+            return Err(slow());
+        }
+        maps.push(state);
+    }
+    if let Some(snapshot) = &replay.snapshot {
+        let packed = B64.decode(snapshot).map_err(|_| ReplayError::Format("snapshot is not base64".into()))?;
+        if miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&packed, MAX_CLIP_SNAPSHOT).is_err() {
+            return bad("bad snapshot");
+        }
+    }
+    let mut player = ReplayPlayer::with_maps(replay.clone(), maps)?;
+    while player.step() {
+        if player.sim.overloaded() {
+            return bad("the map is too complex to simulate");
+        }
+        if !on_time() {
+            return Err(slow());
+        }
+    }
+    Ok(())
+}
+
 /// The last `max_ticks` ticks of `source` as a recording that starts from a
 /// state snapshot, so it plays back exactly as the match did over that span.
 pub fn clip(source: &Replay, max_ticks: u32) -> Result<Replay, ReplayError> {
@@ -547,8 +637,30 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/public/clips/demo.json");
         let replay = Replay::from_json(&std::fs::read(path).unwrap()).unwrap();
         assert!(replay.snapshot.is_some(), "the demo must keep a snapshot to cover old encoded states");
+        // the upload limits must let a real clip through
+        verify_clip(&replay, || true).unwrap();
         let player = ReplayPlayer::new(replay).unwrap();
         assert!(player.end_tick() > player.first_tick());
+    }
+
+    #[test]
+    fn an_uploaded_clip_that_could_exhaust_a_viewer_is_refused() {
+        let start = start();
+        let mut server = ServerMatch::new(start.clone()).unwrap();
+        let mut recorder = ReplayRecorder::new(start, None);
+        for _ in 0..60 {
+            recorder.push(&[server.step()]);
+        }
+        let good = clip(&recorder.finish(vec![(0, "a".to_string())]), 30).unwrap();
+        verify_clip(&good, || true).unwrap();
+        assert!(verify_clip(&good, || false).is_err(), "the deadline must end the check");
+        // an input of player 4 000 000 000 would ask the input log for as many rows
+        let mut huge = good.clone();
+        huge.held = vec![(4_000_000_000, 1)];
+        assert!(verify_clip(&huge, || true).is_err());
+        let mut broken = good;
+        broken.start.maps = vec!["AAAA".into()];
+        assert!(verify_clip(&broken, || true).is_err());
     }
 
     /// A wide map's view survives a snapshot (a late join, a clip that starts mid-match) though `wide` is not encoded.

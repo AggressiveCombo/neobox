@@ -9,18 +9,23 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use neobox_net::{valid_name, Replay, ReplayError};
-use neobox_store::{Error, MAX_CLIP_BYTES, MAX_MAP_NAME_CHARS};
+use neobox_net::{valid_name, verify_clip, Replay, ReplayError};
+use neobox_store::{anonymise_replay, Error, MAX_CLIP_BYTES, MAX_MAP_NAME_CHARS};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::sync::Semaphore;
 
 /// Longest accepted clip, seconds. Clips are cut at 15 s; the slack covers
 /// rounding of the cut on the client.
 const MAX_CLIP_SECS: f64 = 20.0;
 /// Clips per page of the listing (the menu's page size).
 const PAGE_SIZE: usize = 10;
+/// Longest a clip may take to check (every tick is simulated).
+const CHECK_TIME: Duration = Duration::from_secs(2);
+/// Clips are checked one at a time, so uploads never take more than one core.
+static CHECK: Semaphore = Semaphore::const_new(1);
 /// Clip uploads per address per hour.
 static UPLOADS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(5, Duration::from_secs(3600)));
 
@@ -70,21 +75,38 @@ async fn upload(
     if map_name.is_empty() || map_name.chars().count() > MAX_MAP_NAME_CHARS {
         return Err(Fail::from(Error::Invalid("Map name is missing or too long")).into_response());
     }
-    let replay = Replay::from_json(b.replay.as_bytes()).map_err(|e| {
-        let message = match e {
-            ReplayError::Version(_) => "Unknown replay version",
-            _ => "Bad replay",
-        };
-        Fail::from(Error::Invalid(message)).into_response()
-    })?;
-    let hz = replay.start.tick_hz;
-    let ticks = replay.decode_ticks().map_err(|_| Fail::from(Error::Invalid("Bad replay")).into_response())?;
-    if !neobox_net::valid_tick_hz(hz) || ticks.len() as f64 > MAX_CLIP_SECS * hz {
-        return Err(Fail::from(Error::Invalid("Clip is too long")).into_response());
-    }
-    let data = b.replay.into_bytes();
+    let permit = CHECK.acquire().await.expect("the semaphore is never closed");
+    let (text, name) = (b.replay, recorder.clone());
+    // other players' engines run what is uploaded: play it through here first, off the runtime (a recording crafted
+    // to crash the simulation only ends this task)
+    let checked = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        check(&text, &name)
+    })
+    .await
+    .unwrap_or(Err("Bad replay"));
+    let data = checked.map_err(|message| Fail::from(Error::Invalid(message)).into_response())?;
     let id = db(&hub, move |s| s.add_clip(account, &recorder, &map_name, &data)).await.map_err(IntoResponse::into_response)?;
     Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response())
+}
+
+/// The clip to store for upload `text` by `recorder`: checked to play, with everyone else's name removed.
+fn check(text: &str, recorder: &str) -> Result<Vec<u8>, &'static str> {
+    let mut replay = Replay::from_json(text.as_bytes()).map_err(|e| match e {
+        ReplayError::Version(_) => "Unknown replay version",
+        _ => "Bad replay",
+    })?;
+    let ticks = replay.decode_ticks().map_err(|_| "Bad replay")?;
+    if ticks.len() as f64 > MAX_CLIP_SECS * replay.start.tick_hz {
+        return Err("Clip is too long");
+    }
+    let deadline = Instant::now() + CHECK_TIME;
+    verify_clip(&replay, || Instant::now() < deadline).map_err(|e| {
+        tracing::info!("clip refused: {e}");
+        "Bad replay"
+    })?;
+    anonymise_replay(&mut replay, recorder);
+    Ok(replay.to_json().into_bytes())
 }
 
 #[derive(Deserialize)]
