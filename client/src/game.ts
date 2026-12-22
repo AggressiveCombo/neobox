@@ -2,6 +2,7 @@
 // frame, and presents the built scene (renderer, overlay, sounds) and HUD.
 // Ping and stats are timed from frame timestamps, so no timers need clearing.
 
+import { resetCamera } from "./camera";
 import type { HudHandle, Present } from "./ctx";
 import type { Engine } from "./engine";
 import { FLAG_AIR_JUMP, FLAG_LOCAL, readScene, type Scene } from "./frame";
@@ -78,8 +79,9 @@ export class MatchLoop {
     this.lastStats = now;
     this.fpsSince = now;
     this.lastStep = now;
-    // a resync restarts the session while the frame chain runs: keep that one chain
+    // a resync restarts the session while the frame chain runs: keep that one chain (and the camera)
     if (this.running) return;
+    resetCamera(true);
     this.running = true;
     this.raf = requestAnimationFrame(this.tick);
   }

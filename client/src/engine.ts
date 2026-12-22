@@ -5,6 +5,7 @@
 import type { MatchStart } from "./protocol";
 import { fetchPrecached } from "./precached";
 import { HttpError } from "./http-error";
+import { resetCamera } from "./camera";
 import { playerColourWords } from "./render/geometry";
 
 export interface NeoboxExports {
@@ -357,7 +358,9 @@ export class Engine {
 
   /** Load a replay (decompressed JSON text) for watching. */
   replayLoad(json: string): ReplayInfo {
-    return JSON.parse(this.textCall(json, (p, n) => this.x.nb_replay_load(p, n))) as ReplayInfo;
+    const info = JSON.parse(this.textCall(json, (p, n) => this.x.nb_replay_load(p, n))) as ReplayInfo;
+    resetCamera(false);
+    return info;
   }
 
   /** Build the replay frame at fractional tick `tickF`, following player `follow` (-1 none). Returns the tick shown, or null while a seek waits for keyframes (the previous frame stays). */
@@ -388,6 +391,7 @@ export class Engine {
     } finally {
       this.free(b);
     }
+    resetCamera(false);
   }
 
   /** Advance the offline game by `dtMs` with input `mask` and build its frame; true once the game is over. */

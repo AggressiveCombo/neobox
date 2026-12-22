@@ -5,7 +5,7 @@
 
 import type { PlayerRec, Scene } from "../frame";
 import { FLAG_BAT, FLAG_FROZEN, FLAG_GHOST, FLAG_LOCAL } from "../frame";
-import { backdropBounds, findLocal, type Bounds, type Camera } from "../camera";
+import { backdropBounds, claimedSpawn, type Bounds, type Camera } from "../camera";
 import { TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR } from "../protocol";
 import { prefs, type Palette } from "../prefs";
 import { BIT } from "../input";
@@ -281,8 +281,7 @@ export class Geometry {
     const players = scene.players;
     this.reserve(players.length * PLAYER_MAX_VERTICES + SPAWN_VERTICES);
     this.players.first = this.used;
-    const followed = findLocal(scene);
-    this.putSpawn(scene, followed);
+    this.putSpawn(scene);
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (p.team !== TEAM_SPECTATOR) this.putPlayer(scene, p);
@@ -429,15 +428,13 @@ export class Geometry {
    * The original's spawn preview: a square of the player's size on the followed player's claimed
    * spawn, drawn under the bodies and blinking on the wall clock (shown for the first half of each 100 ms).
    */
-  private putSpawn(scene: Scene, followed: PlayerRec | undefined): void {
-    if (!followed) return;
-    const row = scene.scores.find((r) => r.id === followed.id);
-    if (!row || !Number.isFinite(row.spawnX) || !Number.isFinite(row.spawnY)) return;
-    if (Date.now() % 100 >= 50) return;
-    const h = followed.size / 2;
+  private putSpawn(scene: Scene): void {
+    const row = claimedSpawn(scene);
+    if (!row || Date.now() % 100 >= 50) return;
+    const h = scene.playerSize / 2;
     const x = row.spawnX;
     const y = row.spawnY;
-    const colour = packRgba(playerRgb(followed.team, followed.id), SPAWN_ALPHA);
+    const colour = packRgba(playerRgb(row.team, row.id), SPAWN_ALPHA);
     this.put(x - h, y - h, colour);
     this.put(x + h, y - h, colour);
     this.put(x + h, y + h, colour);

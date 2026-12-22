@@ -1,6 +1,6 @@
 // Camera rules from docs/CLIENT-API.md "Camera".
 
-import type { PlayerRec, Scene } from "./frame";
+import type { PlayerRec, ScoreRow, Scene } from "./frame";
 import { TEAM_SPECTATOR } from "./protocol";
 
 /** PlayerRec.flags bit 2: a ghost body, not a live sprite (frame.rs). */
@@ -61,12 +61,26 @@ export interface Camera {
 }
 
 /**
- * Centre of the last followed player. Held while nothing is followed (the local player is
- * dead or not yet spawned) so the view does not jump to the arena middle and back.
+ * The player the camera and HUD follow: yours, or after death another one, as in the original; -1 none.
+ * The spectate bar moves it.
  */
-let lastCentre: { x: number; y: number } | null = null;
-/** Player a spectator follows; -1 none. Only used while the viewer has no local player. */
-let spectateId = -1;
+let watchId = -1;
+/** Tick the watched player was first missing; -1 while it is there. */
+let goneSince = -1;
+/** A live match moves on to another player by itself; replays, clips and local games keep the one they follow. */
+let autoWatch = false;
+/** Where the watched player last was (its body, or its claimed spawn), held while it has neither. */
+let lastCentre: { id: number; x: number; y: number } | null = null;
+/** Ticks a watched player stays gone before a live match watches another: the original's window. A respawn is just within it. */
+const WATCH_GONE_TICKS = 60;
+
+/** Start the camera of a new match (`auto`), replay, clip or local game. */
+export function resetCamera(auto: boolean): void {
+  watchId = -1;
+  goneSince = -1;
+  autoWatch = auto;
+  lastCentre = null;
+}
 /** QA hook (client/qa/playfield.mjs): the view the last computed frame was drawn with. The game never reads it. */
 const qaView: { cx: number; cy: number; w: number; h: number; aw: number; ah: number; mw: number; mh: number; bx0: number; by0: number; bx1: number; by1: number; tick: number; follow: number; away: readonly number[]; live: readonly (readonly [number, number, number])[] } = {
   cx: 0,
@@ -101,30 +115,25 @@ export function publishBackdrop(cam: Camera, arenaW: number, arenaH: number): vo
 }
 
 /**
- * The view for a frame. With a subject (the followed player, else its held centre) the view follows it at the base
+ * The view for a frame. With a subject (the followed player, else its claimed spawn or held centre) the view follows it at the base
  * view size: other players never widen it, and those out of view are listed in `away`
  * for an edge indicator. Without one (a replay or spectator following nobody) the view frames every live sprite, zooming
  * out only as far as the group needs (up to MAX_ZOOM_OUT) with HUD insets kept clear. Either way it stays inside the arena.
- * No state beyond the held centre: the frame's positions are used as they come (no easing).
+ * The frame's positions are used as they come (no easing). Wrapping maps have no edge indicators, as in the original.
  */
 export function computeCamera(scene: Scene, local?: PlayerRec): Camera {
-  let sx: number;
-  let sy: number;
-  if (local) {
-    sx = local.x;
-    sy = local.y;
-    lastCentre = { x: sx, y: sy };
-  } else if (lastCentre) {
-    sx = lastCentre.x;
-    sy = lastCentre.y;
-  } else {
-    sx = scene.arenaW / 2;
-    sy = scene.arenaH / 2;
-  }
+  // The subject: the followed player, else its claimed spawn (the original's camera jumps there before the respawn),
+  // else where it last was.
+  const spawn = local ? undefined : claimedSpawn(scene);
+  let subject: { x: number; y: number } | null = local ?? (spawn ? { x: spawn.spawnX, y: spawn.spawnY } : null);
+  if (subject) lastCentre = { id: watchId, x: subject.x, y: subject.y };
+  else if (lastCentre?.id === watchId) subject = lastCentre;
+  const sx = subject ? subject.x : scene.arenaW / 2;
+  const sy = subject ? subject.y : scene.arenaH / 2;
   const live = liveSprites(scene);
   // The framed group: the subject alone when there is one (E42: walking away from the training dummies zoomed the view
   // out to keep them in), else every live sprite.
-  const follows = local !== undefined || lastCentre !== null;
+  const follows = subject !== null;
   let minX = sx;
   let maxX = sx;
   let minY = sy;
@@ -160,9 +169,11 @@ export function computeCamera(scene: Scene, local?: PlayerRec): Camera {
   const cx = fitsX ? (bounds.x0 + bounds.x1) / 2 : axisCentre(sx, minX, maxX, w, w * SAFE_SIDE, w * SAFE_SIDE, bounds.x0, bounds.x1);
   const cy = fitsY ? (bounds.y0 + bounds.y1) / 2 : axisCentre(sy, minY, maxY, h, h * SAFE_TOP, h * SAFE_BOTTOM, bounds.y0, bounds.y1);
   const away: number[] = [];
-  for (const p of live) {
-    if (p === local) continue;
-    if (Math.abs(p.x - cx) > w / 2 || Math.abs(p.y - cy) > h / 2) away.push(p.id);
+  if (!scene.wraps) {
+    for (const p of live) {
+      if (p === local) continue;
+      if (Math.abs(p.x - cx) > w / 2 || Math.abs(p.y - cy) > h / 2) away.push(p.id);
+    }
   }
   qaView.cx = cx;
   qaView.cy = cy;
@@ -281,26 +292,51 @@ export function worldXf(cam: Camera): [number, number, number, number] {
   return [2 / cam.w, -2 / cam.h, (-2 * cam.cx) / cam.w, (2 * cam.cy) / cam.h];
 }
 
-/** The record the camera and HUD follow: the local player, else the spectated player (or none). */
-export function findLocal(scene: Scene): PlayerRec | undefined {
-  const id = scene.localId >= 0 ? scene.localId : spectateId;
-  if (id < 0) return undefined;
-  return scene.players.find((p) => p.id === id);
-}
-
-/** Move the spectator's target `step` players along (+1 next, -1 previous), wrapping. */
-export function cycleSpectate(scene: Scene, step: number): void {
-  const ids = scene.players.filter((p) => p.team !== TEAM_SPECTATOR).map((p) => p.id);
-  if (ids.length === 0) {
-    spectateId = -1;
+/** The original's rules for whom to follow, applied to this frame (repeating them for the same frame changes nothing). */
+function updateWatch(scene: Scene): void {
+  if (!autoWatch) {
+    watchId = scene.localId;
     return;
   }
-  const at = ids.indexOf(spectateId);
-  const next = at < 0 ? (step < 0 ? ids.length - 1 : 0) : (at + step + ids.length) % ids.length;
-  spectateId = ids[next] ?? -1;
+  // Your own body whenever it is there; a spectator starts on the first living player.
+  if (scene.localId >= 0 && (watchId < 0 || scene.players.some((p) => p.id === scene.localId))) watchId = scene.localId;
+  if (watchId < 0) watchId = scene.scores.find((r) => r.alive)?.id ?? -1;
+  if (scene.players.some((p) => p.id === watchId)) {
+    goneSince = -1;
+    return;
+  }
+  if (goneSince < 0) goneSince = scene.tick;
+  // Gone for the whole window (dead for good, or left): the lowest-id player there is, except once the match is over.
+  const first = scene.players[0];
+  if (first && scene.gameOver < 0 && scene.tick - goneSince >= WATCH_GONE_TICKS - 1) {
+    watchId = first.id;
+    goneSince = -1;
+  }
 }
 
-/** Player id the spectator follows; -1 none. */
-export function spectatedId(): number {
-  return spectateId;
+/** The record the camera and HUD follow this frame, when it is in the game. */
+export function findLocal(scene: Scene): PlayerRec | undefined {
+  updateWatch(scene);
+  return scene.players.find((p) => p.id === watchId);
+}
+
+/** The followed player's score row while it has a claimed spawn: dead and about to respawn. */
+export function claimedSpawn(scene: Scene): ScoreRow | undefined {
+  const row = scene.scores.find((r) => r.id === watchId);
+  return row && Number.isFinite(row.spawnX) && Number.isFinite(row.spawnY) ? row : undefined;
+}
+
+/** Follow the player `step` places along (+1 next, -1 previous), wrapping. */
+export function cycleSpectate(scene: Scene, step: number): void {
+  const ids = scene.players.filter((p) => p.team !== TEAM_SPECTATOR).map((p) => p.id);
+  if (ids.length === 0) return;
+  const at = ids.indexOf(watchId);
+  const next = at < 0 ? (step < 0 ? ids.length - 1 : 0) : (at + step + ids.length) % ids.length;
+  watchId = ids[next] ?? -1;
+  goneSince = -1;
+}
+
+/** Player id the camera follows; -1 none. */
+export function watchedId(): number {
+  return watchId;
 }

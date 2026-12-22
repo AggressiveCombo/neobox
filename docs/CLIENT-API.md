@@ -155,7 +155,8 @@ Score rows: 15 words each: `id u32, team u32, kills f32, wins f32, lives f32,
 alive u32, respawn f32, eliminated f32, killed_by i32, last_victim i32,
 kill_timer f32, death_timer f32, suicide_timer f32, spawn_x f32, spawn_y f32`.
 `killed_by` and `last_victim` are player ids, -1 for none. `spawn_x`/`spawn_y`
-are the claimed respawn point (NaN when none), flashed by the spawn preview.
+are the claimed respawn point (NaN when none), where the camera of a dead
+player goes and the spawn preview blinks.
 
 Kill triples: 3 words each, `killer u32, victim u32, tick u32`, in order, for the
 kills since the previous frame (confirmed ticks; `tick` is the tick the kill happened
@@ -189,9 +190,23 @@ controls, it is instead the largest such rect between the two control clusters
 `publishView` sets
 `--view-x/-y/-w/-h` (px) on `documentElement`. The game canvases and the overlay
 sit on that rect; the window around it is letterbox, painted by `#gl-host`. The
-renderers and overlay draw only inside it. Centre on the local player (or the
-arena centre when spectating), clamped per axis to `[view/2, arena - view/2]`;
-when the arena is smaller than the view on an axis, centre the arena on that axis.
+renderers and overlay draw only inside it. Centre on the followed player,
+clamped per axis to `[view/2, arena - view/2]` (a player further past the arena
+than that stays in view); when the arena is smaller than the view on an axis,
+centre the arena on that axis. Maps that wrap get no off-screen indicators.
+
+Whom the camera follows (`camera.ts`; the HUD's spectate bar shows the name):
+
+* In a live match it is your own player. While you are dead and will respawn,
+  the view holds the death point, jumps to the claimed spawn (marked by a
+  blinking square) 30 ticks later and follows the new body from the respawn.
+* Gone for 60 ticks (out of lives, eliminated, or the watched player left), it
+  moves to the lowest-id player in the match, except once the match is over. A
+  spectator starts on the first living player. Previous and next still work.
+* Your own body takes the view back as soon as it is there. A ghost is a body.
+* Replays, clips and local games follow the player they chose (the replay
+  viewer's "Free view" frames everyone).
+
 `present(names, hz, false)` (menu clips) draws names and damage bars only: no
 objective bar, feed, banners or intro. The objective bar sits in the view's top row
 (8 px in); when HUD chip rows (`AppCtx.reserveChrome`, `reserveTop`) cover that row, it

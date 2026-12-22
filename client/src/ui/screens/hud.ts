@@ -4,7 +4,7 @@
 
 import { applyAccount, errorText, signOutAccount } from "../../account";
 import type { AppCtx, HudFactory } from "../../ctx";
-import { cycleSpectate, spectatedId } from "../../camera";
+import { cycleSpectate, watchedId } from "../../camera";
 import { recordClip } from "../../clips";
 import type { Scene } from "../../frame";
 import { BIT } from "../../input";
@@ -737,9 +737,10 @@ export const hudScreen: HudFactory = (ctx) => {
     }, XP_SHOW_MS);
   }
 
-  /** Spectating = no local player in the scene. Shows the followed player's name. */
+  /** The spectate bar shows to spectators, and to a player out for good once the camera follows someone alive. */
   function updateSpectate(scene: Scene): void {
-    const now = scene.localId < 0;
+    const id = watchedId();
+    const now = scene.localId < 0 || (id >= 0 && id !== scene.localId && scene.scores.some((r) => r.alive));
     if (now !== spectating) {
       spectating = now;
       spectateLayer.hidden = !now;
@@ -747,7 +748,6 @@ export const hudScreen: HudFactory = (ctx) => {
       spectateLabel = "";
     }
     if (!now) return;
-    const id = spectatedId();
     const name = id >= 0 ? (roomPlayers.get(id)?.name ?? `#${id}`) : "";
     const text = name === "" ? "Spectating" : `Spectating ${name}`;
     if (text === spectateLabel) return;
