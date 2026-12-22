@@ -11,6 +11,7 @@ const PRESETS: readonly { color: number; name: string }[] = [
   { color: 0xe53935, name: "Red" },
   { color: 0xff7043, name: "Orange" },
   { color: 0xffb300, name: "Amber" },
+  { color: 0xc0ca33, name: "Lime" },
   { color: 0x7cb342, name: "Green" },
   { color: 0x26a69a, name: "Teal" },
   { color: 0x29b6f6, name: "Light blue" },

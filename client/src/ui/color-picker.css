@@ -4,7 +4,7 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
-  width: min(100%, 440px);
+  width: min(100%, 360px);
 }
 
 .color-preview-row {
@@ -32,9 +32,10 @@
   font-weight: 500;
 }
 
+/* Fifteen presets: three full rows of five on every screen, no ragged last row. */
 .color-swatches {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -66,13 +67,28 @@
   font-size: var(--step-small);
 }
 
+/* The native input as one more flat swatch, without its grey frame. */
 .color-custom {
-  width: 56px;
+  width: 64px;
   height: 44px;
-  padding: 2px;
+  padding: 0;
   border: 0;
-  border-bottom: 2px solid var(--line-strong);
   border-radius: 0;
-  background: var(--surface);
+  background: none;
   cursor: pointer;
+}
+
+.color-custom::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.color-custom::-webkit-color-swatch {
+  border: 0;
+  border-radius: 0;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.14);
+}
+
+.color-custom::-moz-color-swatch {
+  border: 0;
+  border-radius: 0;
 }
