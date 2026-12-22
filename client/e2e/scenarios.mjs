@@ -1113,7 +1113,7 @@ function wipProbe() {
   for (const el of document.querySelectorAll(CONTROL)) {
     if (el.closest("[data-wip]") || !visible(el)) continue;
     const rc = el.getBoundingClientRect();
-    layout.push([rc.left, rc.top, rc.width, rc.height].map(Math.round));
+    layout.push(`${el.className || el.tagName.toLowerCase()} ${[rc.left, rc.top, rc.width, rc.height].map(Math.round)}`);
     if (touches(rc)) hits.add(`${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") || el.textContent || "").trim().slice(0, 30)}"`);
   }
   const srRect = sr.getBoundingClientRect();
@@ -1129,8 +1129,19 @@ function wipProbe() {
     pointerEvents: getComputedStyle(strip).pointerEvents,
     ariaHidden: span.getAttribute("aria-hidden"),
     hits: [...hits],
-    layout: JSON.stringify(layout),
+    layout,
   };
+}
+
+/**
+ * What was on the page at the first probe and is somewhere else, or gone, at the second: "" when all of it stayed. A
+ * control that only arrives moved nothing (the game canvas comes when the graphics device is ready).
+ */
+function wipMoved(first, second) {
+  if (!second) return "the strip went away";
+  const gone = first.layout.filter((l) => !second.layout.includes(l));
+  const come = second.layout.filter((l) => !first.layout.includes(l));
+  return gone.length === 0 ? "" : `${gone.join("; ")} became ${come.join("; ") || "nothing"}`;
 }
 
 /** Opens one screen from a fresh load of the app. */
@@ -1163,10 +1174,11 @@ async function wipMark(s) {
         await sleep(1000);
         const second = await h.page.evaluate(wipProbe);
         const bad = [];
+        const moved = first ? wipMoved(first, second) : "";
+        if (moved) bad.push(`layout moved within 1s after load: ${moved}`);
         if (!first) bad.push("the page has no WIP strip ([data-wip] is absent)");
         else if (!lined) {
           if (first.shown || first.want !== 0) bad.push(`the line shows, or takes ${first.want}px`);
-          if (!second || first.layout !== second.layout) bad.push("layout moved within 1s after load");
           if (screen === "menu") {
             for (const name of ["Report a bug", "Suggest an idea"]) {
               const box = await h.page.locator("header.home-top").getByRole("button", { name, exact: true }).boundingBox();
@@ -1186,7 +1198,7 @@ async function wipMark(s) {
           if (first.pointerEvents !== "none") bad.push("strip takes pointer events");
           if (first.ariaHidden !== "true") bad.push("visual strip text is not aria-hidden");
           if (first.hits.length) bad.push(`strip covers ${first.hits.slice(0, 6).join(", ")}`);
-          if (!second || first.layout !== second.layout || second.strip.top !== strip.top || second.strip.height !== strip.height) bad.push("layout moved within 1s after load");
+          if (second && (second.strip.top !== strip.top || second.strip.height !== strip.height)) bad.push("the strip moved within 1s after load");
         }
         if (bad.length) problems.push(`${where}: ${bad.join("; ")}`);
       }
