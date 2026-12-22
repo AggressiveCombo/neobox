@@ -115,6 +115,31 @@ async function matchLeave(s) {
   return "Leave went straight to Browse rooms";
 }
 
+/** Back mid-match asks before it leaves, from the game and from the lobby shown over it; Cancel stays. */
+async function matchBackAsks(s) {
+  const { host, roomName } = await matchWithGuest(s, { clipboard: true });
+  const { page } = host;
+  const ask = page.getByRole("alertdialog", { name: "Leave the match?", exact: true });
+  const askAndStay = async (from) => {
+    await page.goBack();
+    await ask.waitFor({ state: "visible" });
+    await ask.getByRole("button", { name: "Cancel", exact: true }).click();
+    await ask.waitFor({ state: "detached" });
+    check(await from.isVisible(), "Cancel did not stay on the screen Back was pressed on");
+  };
+
+  await askAndStay(page.locator(".hud-root"));
+  await openMenu(page);
+  await menuItem(page, "Show lobby").click();
+  await roomTitle(page, roomName).waitFor({ state: "visible" });
+  await askAndStay(roomTitle(page, roomName));
+
+  await page.goBack();
+  await ask.getByRole("button", { name: "Leave", exact: true }).click();
+  await page.getByRole("heading", { name: "Browse rooms", exact: true }).waitFor({ state: "visible" });
+  return "Back asked from the game and from the lobby; Leave left the room";
+}
+
 /** Chat rows: Enter opens and focuses the box, Enter sends to both players, ArrowUp recalls, Escape closes, the length cap, and another player's typing line. */
 async function matchChat(s) {
   const { host, guest, guestName } = await matchWithGuest(s, { clipboard: true });
@@ -1353,6 +1378,7 @@ export const matchInvScenarios = [
   { name: "inv match hud and menu", inv: ["hud-main", "hud-menu", "hud-menu (Volume)", "hud-menu (Mute music)", "hud-menu (Fullscreen)", "hud-menu (Change controls)", "hud-stats", "hud-scores", "hud-end (host End match)"], run: matchHudMenu },
   { name: "inv match menu lobby", inv: ["hud-menu (Show lobby)"], run: matchMenuLobby },
   { name: "inv match leave", inv: ["hud-leave"], run: matchLeave },
+  { name: "inv match back asks", inv: ["hud-menu (Show lobby)"], run: matchBackAsks },
   { name: "inv match chat", inv: ["chat-open-enter", "chat-send", "chat-history", "chat-close", "chat-escape-menu", "chat-length", "hud-typing"], run: matchChat },
   { name: "inv match keys", inv: ["kb-reserved (F3/Tab/Enter in capture)"], run: matchKeys },
   { name: "inv match defaults", inv: ["kb-default-bindings"], run: matchDefaults },

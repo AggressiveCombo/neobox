@@ -1621,9 +1621,10 @@ export function start(): Store<AppState> {
           history.pushState({ screen: "room", prev: nav.screen }, "", `/${roomCode}`);
           store.set({ screen: "room", editorForRoom: false });
           return;
-        } else if (s.screen === "match" && s.inMatch && roomCode !== null && !inRoomScreen(target, s.editorForRoom)) {
-          // Back mid-match, often an edge swipe beside the touch controls, asks first: the match stays up.
-          history.pushState({ screen: "match", prev: nav.screen }, "", `/${roomCode}`);
+        } else if (s.inMatch && roomCode !== null && !inRoomScreen(target, s.editorForRoom)) {
+          // Back mid-match, often an edge swipe beside the touch controls, asks first: the match stays up, on whichever of
+          // its screens shows (the game, or the lobby and settings, which take the match's history entry over).
+          history.pushState({ screen: s.screen, prev: nav.screen }, "", `/${roomCode}`);
           void confirmLeaveMatch();
           return;
         } else if (roomCode !== null && !inRoomScreen(target, s.editorForRoom)) {
