@@ -126,7 +126,8 @@ export const MAP_REPORT_REASONS: readonly ReportReason[] = [
   { label: "Illegal content", category: "illegal" },
   { label: "Offensive", category: "inappropriate" },
   { label: "Broken", category: "other" },
-  { label: "Stolen", category: "other" },
+  // Alleged copyright infringement is illegal content under the DSA.
+  { label: "Stolen", category: "illegal" },
   { label: "Spam", category: "spam" },
   { label: "Other", category: "other" },
 ];
