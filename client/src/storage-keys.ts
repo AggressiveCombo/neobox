@@ -13,9 +13,11 @@ export const SEAT_STORAGE_KEY = "neobox.seat";
 export const PREFS_KEY = "neobox.prefs";
 export const GUEST_XP_KEY = "neobox.guestXp";
 export const NEWS_SEEN_KEY = "neobox.newsSeen";
+/** The editor draft of older versions, and its title and library map: moved into DRAFTS_DB when that is first created. */
 export const DRAFT_KEY = "neobox.editor.draft";
-/** The editor draft's title and library link, so a reload keeps the title and Save still overwrites the library map. */
 export const DRAFT_META_KEY = "neobox.editor.draftMeta";
+/** IndexedDB database of the editor's drafts (editor/drafts.ts). */
+export const DRAFTS_DB = "neobox.editor.drafts";
 export const PHONE_SPLASH_SEEN_KEY = "neobox.phoneSplashSeen";
 /** The first-visit "Start here" badge on Training was dismissed. */
 export const TRAINING_SEEN_KEY = "neobox.hintSeen";
@@ -26,8 +28,8 @@ export const YOUTUBE_ALLOWED_KEY = "neobox.youtubeAllowed";
 
 export interface StorageKey {
   key: string;
-  /** localStorage survives visits; sessionStorage lasts as long as the tab. */
-  scope: "local" | "session";
+  /** localStorage and IndexedDB survive visits; sessionStorage lasts as long as the tab. */
+  scope: "local" | "session" | "indexedDB";
   /** What the key holds, as the privacy notice describes it. */
   purpose: string;
 }
@@ -40,8 +42,9 @@ export const STORAGE_KEYS: readonly StorageKey[] = [
   { key: PREFS_PENDING_KEY, scope: "local", purpose: "a settings change on this device that has not reached your account yet" },
   { key: GUEST_XP_KEY, scope: "local", purpose: "XP you earned as a guest" },
   { key: NEWS_SEEN_KEY, scope: "local", purpose: "the news items you have read" },
-  { key: DRAFT_KEY, scope: "local", purpose: "an unsaved map draft from the editor" },
-  { key: DRAFT_META_KEY, scope: "local", purpose: "the title and library map of the editor draft" },
+  { key: DRAFT_KEY, scope: "local", purpose: "a map draft saved by an older version, until the editor moves it to IndexedDB" },
+  { key: DRAFT_META_KEY, scope: "local", purpose: "the title and library map of that older draft" },
+  { key: DRAFTS_DB, scope: "indexedDB", purpose: "your last 10 pieces of work in the map editor, including unsaved changes" },
   { key: PHONE_SPLASH_SEEN_KEY, scope: "local", purpose: "whether you have seen the phone welcome" },
   { key: TRAINING_SEEN_KEY, scope: "local", purpose: "whether you have dismissed the Training badge" },
   { key: YOUTUBE_ALLOWED_KEY, scope: "local", purpose: "whether you allowed YouTube's player to load for jukebox videos and room thumbnails" },

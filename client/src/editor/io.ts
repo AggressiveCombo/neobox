@@ -1,10 +1,9 @@
-// Map documents as files and as the editor's autosaved draft. A document is
-// the map JSON the sim reads; the engine validates it when it is tested or
-// encoded, so this module only checks the outer shape.
+// Map documents as files and codes. A document is the map JSON the sim reads; the
+// engine validates it when it is tested or encoded, so this module only checks
+// the outer shape.
 
-import type { LibraryMap } from "../account";
-import { type Obj, LIST_KEYS, MAP, asObj } from "./schema";
-import { DRAFT_KEY, DRAFT_META_KEY } from "../storage-keys";
+import type { Engine } from "../engine";
+import { type Obj, BODY, LIST_KEYS, MAP, asObj, emptyDoc, list } from "./schema";
 
 /** Check the outer shape of a map and keep every other key and the key order. */
 export function normalise(value: unknown): Obj {
@@ -23,7 +22,9 @@ export function normalise(value: unknown): Obj {
   if (settings !== undefined && (settings === null || typeof settings !== "object" || Array.isArray(settings))) {
     throw new Error(`"${MAP.settings}" must be an object`);
   }
-  return { ...src, [MAP.settings]: asObj(settings) };
+  // The encoder leaves out a body id of 0 (its default), which the editor would read as "no body", the ground.
+  const bodies = (src[MAP.bodies] as Obj[] | undefined)?.map((b) => (b[BODY.id] === undefined ? { [BODY.id]: 0, ...b } : b));
+  return { ...src, ...(bodies && { [MAP.bodies]: bodies }), [MAP.settings]: asObj(settings) };
 }
 
 /** Parse map JSON text (a file or the engine's decoded map) into a document. */
@@ -42,76 +43,39 @@ export function mapText(doc: Obj): string {
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
-/** The saved draft, or null when there is none or it cannot be read. */
-export function loadDraft(): Obj | null {
+/** The document of a map code. */
+export function decodeMap(engine: Pick<Engine, "mapDecode">, code: string): Obj {
+  let text: string;
   try {
-    const text = localStorage.getItem(DRAFT_KEY);
-    return text === null ? null : parseMap(text);
+    text = engine.mapDecode(code.trim());
   } catch {
-    return null;
+    throw new Error("That is not a map code.");
   }
+  return parseMap(text);
 }
 
-/** Save the document as the draft. Returns false when storage is full or unavailable. */
-export function saveDraft(doc: Obj): boolean {
-  try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(doc));
-    return true;
-  } catch {
-    return false;
-  }
+const EMPTY_SETTINGS = JSON.stringify(emptyDoc()[MAP.settings]);
+
+/** Nothing drawn and the settings untouched: there is nothing to lose. */
+export function isEmptyDoc(doc: Obj): boolean {
+  return LIST_KEYS.every((key) => list(doc, key).length === 0) && JSON.stringify(doc[MAP.settings]) === EMPTY_SETTINGS;
 }
 
-/** The editor's title and library map, kept beside the draft so a reload restores both. */
-export interface DraftMeta {
-  name: string | null;
-  library: LibraryMap | null;
+/** A file name for a map's title: characters that file systems refuse become spaces. */
+export function fileName(name: string | null): string {
+  const clean = (name ?? "")
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^\.+/, "");
+  return `${clean || "neobox-map"}.json`;
 }
 
-function isLibraryMap(value: unknown): value is LibraryMap {
-  if (value === null || typeof value !== "object") return false;
-  const m = value as Partial<LibraryMap>;
-  return typeof m.id === "number" && typeof m.name === "string" && typeof m.description === "string" && typeof m.visibility === "string";
-}
-
-/** The saved draft meta, or null when there is none or it cannot be read. */
-export function loadDraftMeta(): DraftMeta | null {
-  try {
-    const text = localStorage.getItem(DRAFT_META_KEY);
-    if (text === null) return null;
-    const value = JSON.parse(text) as Partial<Record<keyof DraftMeta, unknown>> | null;
-    if (value === null || typeof value !== "object") return null;
-    return {
-      name: typeof value.name === "string" ? value.name : null,
-      library: isLibraryMap(value.library) ? value.library : null,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** Save the draft meta. A failed write is not reported: the title only comes back on a reload. */
-export function saveDraftMeta(meta: DraftMeta): void {
-  try {
-    localStorage.setItem(DRAFT_META_KEY, JSON.stringify(meta));
-  } catch {
-    // Storage full or unavailable: the title is not kept.
-  }
-}
-
-export function clearDraft(): void {
-  try {
-    localStorage.removeItem(DRAFT_KEY);
-  } catch {
-    // Storage unavailable: nothing was saved.
-  }
-}
-
-export function downloadMap(doc: Obj): void {
+export function downloadMap(doc: Obj, name: string | null): void {
   const url = URL.createObjectURL(new Blob([mapText(doc)], { type: "application/json" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = "neobox-map.json";
+  a.download = fileName(name);
   document.body.appendChild(a);
   a.click();
   a.remove();
