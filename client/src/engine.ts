@@ -58,11 +58,6 @@ export interface NeoboxExports {
   nb_local_end(): void;
 }
 
-/** A loaded module: the exports plus the memory they operate on. */
-export interface RawEngine {
-  exports: NeoboxExports;
-}
-
 /** Frame buffer views over linear memory, re-created when memory grows. */
 export interface FrameView {
   u32: Uint32Array;
@@ -76,6 +71,16 @@ export interface FrameView {
 const REPLAY_PENDING = -2;
 
 export class EngineError extends Error {}
+
+/** A call into the module trapped: a fresh instance replaced it, without the session, replay or local game it held. */
+export class EngineCrash extends EngineError {}
+
+/** Bytes passed into an instance (see `Engine.alloc`). */
+interface Passed {
+  x: NeoboxExports;
+  ptr: number;
+  len: number;
+}
 
 /** Stall and clock counters of a session (see `Engine.stallStats`). */
 export interface StallStats {
@@ -104,7 +109,8 @@ export interface LocalStart extends MatchStart {
 }
 
 export class Engine {
-  readonly x: NeoboxExports;
+  /** The exports of the module's instance; a trap replaces the instance, and these with it. */
+  x: NeoboxExports;
   private readonly enc = new TextEncoder();
   private readonly dec = new TextDecoder();
   private viewBuf: ArrayBuffer | null = null;
@@ -113,10 +119,40 @@ export class Engine {
   private view: FrameView | null = null;
   private colours: Uint32Array | null = null;
 
-  constructor(raw: RawEngine) {
-    this.x = raw.exports;
+  constructor(private readonly module: WebAssembly.Module) {
+    this.x = this.instantiate();
+    // The export set is the ABI of docs/CLIENT-API.md; the memory check guards the only property read here, and a
+    // missing function fails at its first call.
+    if (!(this.x.memory instanceof WebAssembly.Memory)) throw new EngineError("neobox.wasm has no memory export");
     // QA hook (like __qaCam): the engine, so instruments can read its frame buffer (vertices and player records) in any mode.
     Object.assign(globalThis, { __qaEngine: this });
+  }
+
+  /**
+   * A new instance of the module. A trap (a panic, or running out of memory or stack) leaves an instance unusable, its
+   * memory and locks in an unknown state, so an export that throws replaces the instance at once: one bad clip, replay
+   * or map never breaks the page. The module imports nothing, so only the module itself can throw.
+   */
+  private instantiate(): NeoboxExports {
+    const out: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(new WebAssembly.Instance(this.module).exports)) {
+      if (typeof value !== "function") {
+        out[name] = value;
+        continue;
+      }
+      const call = value as (...args: number[]) => unknown;
+      out[name] = (...args: number[]): unknown => {
+        try {
+          return call(...args);
+        } catch (err) {
+          console.error("neobox: the engine trapped", err);
+          this.x = this.instantiate();
+          this.colours = null;
+          throw new EngineCrash("the game engine crashed and was restarted");
+        }
+      };
+    }
+    return out as unknown as NeoboxExports;
   }
 
   private bytes(): Uint8Array {
@@ -130,15 +166,17 @@ export class Engine {
   }
 
   /** Copy `data` into engine memory; the caller must `free` the result. */
-  private alloc(data: Uint8Array): { ptr: number; len: number } {
+  private alloc(data: Uint8Array): Passed {
+    const x = this.x;
     const len = data.byteLength;
-    const ptr = this.x.nb_alloc(len);
+    const ptr = x.nb_alloc(len);
     this.bytes().set(data, ptr);
-    return { ptr, len };
+    return { x, ptr, len };
   }
 
-  private free(b: { ptr: number; len: number }): void {
-    this.x.nb_free(b.ptr, b.len);
+  /** A buffer of a replaced instance went with its memory. */
+  private free(b: Passed): void {
+    if (b.x === this.x) b.x.nb_free(b.ptr, b.len);
   }
 
   private check(rc: number): void {
@@ -433,17 +471,11 @@ export interface ReplayInfo {
 const EMPTY = new Uint8Array(0);
 
 /**
- * Load the production module from `neobox.wasm` at the site root. `onProgress` gets the bytes
+ * Load and compile the production module from `neobox.wasm` at the site root. `onProgress` gets the bytes
  * received so far and the total (0 when unknown: compressed responses carry no usable length).
  */
-export async function loadWasmEngine(url = "/neobox.wasm", onProgress?: (loaded: number, total: number) => void): Promise<RawEngine> {
-  const imports: WebAssembly.Imports = {};
-  const { instance } = await WebAssembly.instantiate(await readWasm(url, onProgress), imports);
-  // The export set is the ABI of docs/CLIENT-API.md; the memory check above guards the
-  // only property read here, and a missing function fails at its first call.
-  const api: NeoboxExports = instance.exports as unknown as NeoboxExports;
-  if (!(api.memory instanceof WebAssembly.Memory)) throw new EngineError("neobox.wasm has no memory export");
-  return { exports: api };
+export async function loadWasmModule(url = "/neobox.wasm", onProgress?: (loaded: number, total: number) => void): Promise<WebAssembly.Module> {
+  return WebAssembly.compile(await readWasm(url, onProgress));
 }
 
 /**

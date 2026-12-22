@@ -117,7 +117,14 @@ export const replayScreen: ScreenFactory = (ctx) => {
       if (info !== loaded) return;
       const ticks = msPerTick > 0 ? Math.max(1, Math.floor(BUILD_SLICE_MS / msPerTick)) : 1;
       const t0 = performance.now();
-      const { done, failed } = eng.replayBuildKeyframes(ticks);
+      let built: { done: boolean; failed: boolean };
+      try {
+        built = eng.replayBuildKeyframes(ticks);
+      } catch (err) {
+        showPicker(`The replay stopped: ${errText(err)}`);
+        return;
+      }
+      const { done, failed } = built;
       msPerTick = (performance.now() - t0) / ticks;
       if (failed && !reported) {
         reported = true;

@@ -6,7 +6,7 @@
 // Reduced motion (the OS preference or Settings > Motion) holds the clip on one still frame: that is its motion control; the menu has no pause.
 
 import type { AppCtx } from "../ctx";
-import type { Engine, ReplayInfo } from "../engine";
+import { EngineCrash, type Engine, type ReplayInfo } from "../engine";
 import { fetchClipReplay, listClips, type ClipSummary } from "../clips";
 import { fetchPrecached } from "../precached";
 import { HttpError } from "../http-error";
@@ -25,6 +25,8 @@ const RETRY_MS = 15_000;
 const FETCH_TIMEOUT_MS = 8_000;
 /** Cap how long one clip holds the menu showcase before sliding to the next, seconds. */
 const MAX_CLIP_SHOW_SECS = 11;
+/** Clips that crashed the engine, skipped for the rest of the page's life. */
+const crashed = new Set<number>();
 
 interface DemoEntry {
   summary: ClipSummary;
@@ -166,8 +168,9 @@ export function mountMenuClips(
       if (destroyed || next === null) return null;
       try {
         return loadClip(engine, next);
-      } catch {
+      } catch (err) {
         // This clip does not play in this engine: the next one may.
+        if (err instanceof EngineCrash) crashed.add(next.clip.id);
       }
     }
     return null;
@@ -207,6 +210,10 @@ export function mountMenuClips(
       const clip = clips[cursor];
       cursor += 1;
       if (!clip) continue;
+      if (crashed.has(clip.id)) {
+        failures += 1;
+        continue;
+      }
       try {
         return await fetchClip(clip);
       } catch {
@@ -221,10 +228,21 @@ export function mountMenuClips(
     if (state === "idle") setState("loading");
   }
 
-  /** Draw the clip's frame at its tick. The first frame that reaches the screen makes the card live. */
+  /** Draw the clip's frame at its tick. The first frame that reaches the screen makes the card live. A clip whose frame
+   *  fails is dropped for the next one. */
   function draw(engine: Engine, p: Playing): boolean {
+    let tick: number | null;
+    try {
+      tick = engine.replayFrame(p.tick, p.follow);
+    } catch (err) {
+      if (err instanceof EngineCrash) crashed.add(p.clip.id);
+      playing = null;
+      qaClip.tick = -1;
+      startNext();
+      return false;
+    }
     // null: a seek waits for keyframes not yet built; nothing is presented, so an empty buffer never shows as the clip.
-    if (engine.replayFrame(p.tick, p.follow) === null) return false;
+    if (tick === null) return false;
     const scene = ctx.present(p.names, p.info.hz, false);
     if (!scene) return false;
     // the card takes the match view's shape (camera.ts backdropCamera)

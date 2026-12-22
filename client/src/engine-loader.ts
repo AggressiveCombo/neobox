@@ -1,7 +1,7 @@
 // The wasm engine, loaded in the background and shared by every screen that needs it. Its state
 // is observable, so a screen can show the download's progress, the failure and a retry.
 
-import { Engine, loadWasmEngine } from "./engine";
+import { Engine, loadWasmModule } from "./engine";
 
 // build.ts defines WASM_VERSION (a hash of neobox.wasm). The query names this build's copy, so a service worker
 // from an older build, which caches the bare name, cannot answer with the previous engine.
@@ -53,18 +53,19 @@ class EngineLoader {
 
   private load(): Promise<Engine> {
     this.set({ status: "loading", loaded: 0, total: 0 });
-    return loadWasmEngine(WASM_URL, (loaded, total) => this.set({ status: "loading", loaded, total })).then(
-      (raw) => {
-        const engine = new Engine(raw);
-        this.set({ status: "ready", engine });
-        return engine;
-      },
-      (err: unknown) => {
-        this.attempt = null;
-        this.set({ status: "failed", error: err instanceof Error ? err.message : String(err) });
-        throw err;
-      },
-    );
+    return loadWasmModule(WASM_URL, (loaded, total) => this.set({ status: "loading", loaded, total }))
+      .then((module) => new Engine(module))
+      .then(
+        (engine) => {
+          this.set({ status: "ready", engine });
+          return engine;
+        },
+        (err: unknown) => {
+          this.attempt = null;
+          this.set({ status: "failed", error: err instanceof Error ? err.message : String(err) });
+          throw err;
+        },
+      );
   }
 }
 

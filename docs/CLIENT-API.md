@@ -57,6 +57,11 @@ Strings are UTF-8. Every call is synchronous and cheap except where noted.
 Input mask bits: 1 left, 2 right, 4 up/jump, 8 down, 16 force push (X),
 32 rocket/special (Z), 64 bat (C), 128 grab/parachute (V).
 
+A trap (a Rust panic, or running out of memory or stack) leaves an instance unusable. The client compiles the module
+once and instantiates it again after any export throws (`Engine` in `engine.ts`); the call fails with `EngineCrash`, and
+whatever the old instance held (session, replay, local game) is gone. A match stops with a message, the replay viewer
+goes back to its picker, and the menu skips the clip that crashed it for the rest of the page's life.
+
 ## Frame buffer
 
 Little-endian. Word = 4 bytes. View it as both `Uint32Array` and
