@@ -119,8 +119,11 @@ export class Engine {
   private view: FrameView | null = null;
   private colours: Uint32Array | null = null;
 
-  constructor(private readonly module: WebAssembly.Module) {
-    this.x = this.instantiate();
+  constructor(
+    private readonly module: WebAssembly.Module,
+    instance: WebAssembly.Instance,
+  ) {
+    this.x = this.guard(instance);
     // The export set is the ABI of docs/CLIENT-API.md; the memory check guards the only property read here, and a
     // missing function fails at its first call.
     if (!(this.x.memory instanceof WebAssembly.Memory)) throw new EngineError("neobox.wasm has no memory export");
@@ -129,13 +132,13 @@ export class Engine {
   }
 
   /**
-   * A new instance of the module. A trap (a panic, or running out of memory or stack) leaves an instance unusable, its
-   * memory and locks in an unknown state, so an export that throws replaces the instance at once: one bad clip, replay
-   * or map never breaks the page. The module imports nothing, so only the module itself can throw.
+   * The exports of `instance`, guarded. A trap (a panic, or running out of memory or stack) leaves an instance
+   * unusable, its memory and locks in an unknown state, so an export that throws replaces the instance at once: one
+   * bad clip, replay or map never breaks the page. The module imports nothing, so only the module itself can throw.
    */
-  private instantiate(): NeoboxExports {
+  private guard(instance: WebAssembly.Instance): NeoboxExports {
     const out: Record<string, unknown> = {};
-    for (const [name, value] of Object.entries(new WebAssembly.Instance(this.module).exports)) {
+    for (const [name, value] of Object.entries(instance.exports)) {
       if (typeof value !== "function") {
         out[name] = value;
         continue;
@@ -146,7 +149,7 @@ export class Engine {
           return call(...args);
         } catch (err) {
           console.error("neobox: the engine trapped", err);
-          this.x = this.instantiate();
+          this.x = this.guard(new WebAssembly.Instance(this.module));
           this.colours = null;
           throw new EngineCrash("the game engine crashed and was restarted");
         }
@@ -471,11 +474,11 @@ export interface ReplayInfo {
 const EMPTY = new Uint8Array(0);
 
 /**
- * Load and compile the production module from `neobox.wasm` at the site root. `onProgress` gets the bytes
+ * Load and instantiate the production module from `neobox.wasm` at the site root. `onProgress` gets the bytes
  * received so far and the total (0 when unknown: compressed responses carry no usable length).
  */
-export async function loadWasmModule(url = "/neobox.wasm", onProgress?: (loaded: number, total: number) => void): Promise<WebAssembly.Module> {
-  return WebAssembly.compile(await readWasm(url, onProgress));
+export async function loadWasm(url = "/neobox.wasm", onProgress?: (loaded: number, total: number) => void): Promise<WebAssembly.WebAssemblyInstantiatedSource> {
+  return WebAssembly.instantiate(await readWasm(url, onProgress), {});
 }
 
 /**
