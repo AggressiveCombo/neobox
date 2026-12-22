@@ -117,9 +117,24 @@ function decodeSnapshot(state: string): Uint8Array {
   return Uint8Array.from(atob(state), (c) => c.charCodeAt(0));
 }
 
-/** What the page address asks for: a room code (`/CODE` or `?room=CODE`), the Doctor page (`/doctor`), an address that
- *  names no room, or null for the plain menu. */
-type UrlInvite = { code: string } | { screen: "doctor" } | { error: "malformed" } | null;
+/** Screens with an address of their own (`/about`): a reload or a shared link opens them again. The server serves the app
+ *  at each (share.rs SHELL_PAGES). */
+const PAGE_SCREENS = ["doctor", "about", "terms", "privacy"] as const;
+type PageScreen = (typeof PAGE_SCREENS)[number];
+
+function isPageScreen(name: string): name is PageScreen {
+  return (PAGE_SCREENS as readonly string[]).includes(name);
+}
+
+/** The address shown for a state. In a room the room's address stays, so a reload rejoins it. */
+function addressOf(state: AppState): string {
+  if (state.room !== null) return `/${state.room.code}`;
+  return isPageScreen(state.screen) ? `/${state.screen}` : "/";
+}
+
+/** What the page address asks for: a room code (`/CODE` or `?room=CODE`), one of the pages above, an address that names
+ *  no room, or null for the plain menu. */
+type UrlInvite = { code: string } | { screen: PageScreen } | { error: "malformed" } | null;
 
 /** The room code the address names, or why it names none. */
 function inviteFromUrl(): UrlInvite {
@@ -135,7 +150,8 @@ function inviteFromUrl(): UrlInvite {
     return { error: "malformed" };
   }
   if (path === "") return null;
-  if (path.toLowerCase() === "doctor") return { screen: "doctor" };
+  const name = path.toLowerCase();
+  if (isPageScreen(name)) return { screen: name };
   const code = path.toUpperCase();
   return ROOM_CODE_RE.test(code) ? { code } : { error: "malformed" };
 }
@@ -218,6 +234,11 @@ export function start(): Store<AppState> {
   /** The shown page is the offline page in place of a server screen. */
   let offlineShown = false;
   let current: ScreenHandle | null = null;
+  /** Practice, training and replay change between their setup page and the game within one screen: their root's class. */
+  const wipWatch = new MutationObserver(() => {
+    syncWipLine();
+    scheduleResize();
+  });
   let hud: HudHandle | null = null;
   let loop: MatchLoop | null = null;
   /** A match whose start arrived while the engine still loads (a reload resumes its match during the download). */
@@ -493,6 +514,13 @@ export function start(): Store<AppState> {
     step.click();
   }
 
+  /** No work-in-progress line (style.css, data-wip-off) where it would cost the game room: the map editor, the match and
+   *  the playing views of practice, training and replay (`.playing`). The main menu has its own. */
+  function syncWipLine(): void {
+    const off = mounted === "menu" || mounted === "match" || mounted === "editor" || current?.el.classList.contains("playing") === true;
+    document.documentElement.toggleAttribute("data-wip-off", off);
+  }
+
   /** Mount a screen factory's output, replacing whatever is shown. */
   function mount(screen: Screen): void {
     // Hide the game view before the leaving screen clears its clip mask (the menu's destroy) and the new screen mounts:
@@ -514,6 +542,9 @@ export function start(): Store<AppState> {
     const scrollTop = uiRoot.scrollTop;
     current = handle;
     mounted = screen;
+    wipWatch.disconnect();
+    wipWatch.observe(handle.el, { attributeFilter: ["class"] });
+    syncWipLine();
     const wasBackdrop = backdrop;
     backdrop = screen === "menu";
     if (backdrop !== wasBackdrop) resizeAll();
@@ -1402,8 +1433,7 @@ export function start(): Store<AppState> {
   /** Writes the history entry for the screen change from `prev` to `state`: a screen entry, or the modal entry it takes over. */
   function recordScreen(state: AppState, prev: AppState): void {
     const cur: NavState | null = history.state;
-    // The Doctor page keeps its own address so a reload or a shared link opens it again; in a room the room's address stays.
-    const url = state.room !== null ? `/${state.room.code}` : state.screen === "doctor" ? "/doctor" : "/";
+    const url = addressOf(state);
     const wasRoom = inRoomScreen(prev.screen, prev.editorForRoom);
     const isRoom = inRoomScreen(state.screen, state.editorForRoom);
     if (cur?.modal !== undefined) {
@@ -1468,7 +1498,7 @@ export function start(): Store<AppState> {
           store.set({ screen: target });
         }
       }
-      history.replaceState({ ...nav, screen: store.state.screen }, "", store.state.room === null ? "/" : `/${store.state.room.code}`);
+      history.replaceState({ ...nav, screen: store.state.screen }, "", addressOf(store.state));
     } finally {
       navigating = false;
     }

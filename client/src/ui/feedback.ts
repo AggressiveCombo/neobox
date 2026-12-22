@@ -1,6 +1,5 @@
-// Global bug report and suggestion modal + always-accessible top-bar triggers.
-// Mounted once on the persistent WIP strip so players can report issues or send
-// ideas from any screen (menu, lobby, match, editor, settings) without losing state.
+// The bug report and suggestion form, and the buttons that open it: in the work-in-progress line (every screen but the
+// menu and game views), on the main menu and in the match menu. Opening it loses no state.
 
 import { errorText } from "../account";
 import { sendFeedback, type FeedbackKind } from "../api";
@@ -8,7 +7,7 @@ import type { AppCtx } from "../ctx";
 import { GAME_MODES } from "../protocol";
 import { buildId } from "../version";
 import { h } from "./dom";
-import { icon } from "./icons";
+import { icon, type IconName } from "./icons";
 import { openModal, seg } from "./kit";
 
 const MAX_LEN = 1000;
@@ -151,35 +150,26 @@ export function openFeedbackModal(ctx: AppCtx, initialKind: FeedbackKind): void 
   textarea.focus();
 }
 
-/** Mounts always-accessible Bug & Suggest buttons into the top WIP strip. */
+const BUTTONS: Record<FeedbackKind, { icon: IconName; short: string; label: string }> = {
+  bug: { icon: "bug", short: "Bug", label: "Report a bug" },
+  suggestion: { icon: "lightbulb", short: "Suggest", label: "Send a suggestion" },
+};
+
+/** A button that opens the bug or suggestion form: in the work-in-progress line, on the main menu ("short" text) and in
+ *  the match menu ("label"). */
+export function feedbackButton(ctx: AppCtx, kind: FeedbackKind, text: "short" | "label", className?: string): HTMLButtonElement {
+  const { icon: glyph, short, label } = BUTTONS[kind];
+  return h(
+    "button",
+    { type: "button", class: className, title: label, "aria-label": label, onclick: () => ctx.openFeedback(kind) },
+    icon(glyph, text === "short" ? 14 : 18),
+    h("span", null, text === "short" ? short : label),
+  );
+}
+
+/** Puts Bug and Suggest into the work-in-progress line, once, at startup. */
 export function mountFeedbackBar(ctx: AppCtx): void {
   const wip = document.querySelector<HTMLElement>("[data-wip]");
-  if (!wip || wip.querySelector(".wip-actions")) return;
-  const bugBtn = h(
-    "button",
-    {
-      type: "button",
-      class: "wip-btn",
-      id: "wip-bug",
-      title: "Report a bug",
-      "aria-label": "Report a bug",
-      onclick: () => ctx.openFeedback("bug"),
-    },
-    icon("bug", 14),
-    h("span", { class: "wip-btn-lbl" }, "Bug"),
-  );
-  const suggestBtn = h(
-    "button",
-    {
-      type: "button",
-      class: "wip-btn",
-      id: "wip-suggest",
-      title: "Send a suggestion",
-      "aria-label": "Send a suggestion",
-      onclick: () => ctx.openFeedback("suggestion"),
-    },
-    icon("lightbulb", 14),
-    h("span", { class: "wip-btn-lbl" }, "Suggest"),
-  );
-  wip.appendChild(h("div", { class: "wip-actions" }, bugBtn, suggestBtn));
+  if (!wip) return;
+  wip.appendChild(h("div", { class: "wip-actions" }, feedbackButton(ctx, "bug", "short", "wip-btn"), feedbackButton(ctx, "suggestion", "short", "wip-btn")));
 }

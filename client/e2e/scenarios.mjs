@@ -1007,21 +1007,22 @@ async function jukeboxPanel(s) {
   return "200x200 or more and on top while playing in lobby and match on 3 viewports; closing pauses, the match menu brings it back";
 }
 
-/** The WIP strip: one full-width band across the top of every screen, reserved in layout, hiding no control and moving nothing. */
+/** The work-in-progress line: one thin band across the top, reserved in layout, hiding no control and moving nothing. The
+ *  main menu has its own Bug and Suggest instead, and game views have no line at all. */
 const WIP_VIEWPORTS = [
   { label: "desktop", phone: false, viewport: { width: 1440, height: 900 } },
   { label: "phone", phone: true, viewport: { width: 390, height: 844 } },
   { label: "landscape phone", phone: true, viewport: { width: 844, height: 390 } },
 ];
-/** Each screen, with the drum label that opens it. The lobby and the match are made by creating a room. */
+/** Each screen, the drum label that opens it, and whether it shows the line. The lobby and the match are made by creating a room. */
 const WIP_SCREENS = [
-  ["menu", null],
-  ["settings", "Settings"],
-  ["replay", "Replay"],
-  ["training", "Training"],
-  ["editor", "Map editor"],
-  ["lobby", null],
-  ["hud", null],
+  ["menu", null, false],
+  ["settings", "Settings", true],
+  ["replay", "Replay", true],
+  ["training", "Training", false],
+  ["editor", "Map editor", false],
+  ["lobby", null, true],
+  ["hud", null, false],
 ];
 
 /** Layout facts for the WIP strip: its box, the visible text, controls and canvases that touch it, and a layout signature. Null when the page has no strip. */
@@ -1060,6 +1061,7 @@ function wipProbe() {
   }
   const srRect = sr.getBoundingClientRect();
   return {
+    shown: visible(strip),
     strip: { left: r.left, top: r.top, width: r.width, height: r.height },
     want: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--wip-h")),
     vw: document.documentElement.clientWidth,
@@ -1086,7 +1088,9 @@ async function openWipScreen(h, s, screen, label) {
   await sleep(700);
 }
 
-/** The WIP strip is a full-width band at the top, reserved in layout: no visible text, control or canvas under it, and nothing moves after load. */
+/** The line is a thin full-width band at the top, reserved in layout: no visible text, control or canvas under it, and
+ *  nothing moves after load. On the menu and in game views it is gone and takes no height; the menu keeps Bug and Suggest
+ *  as finger-sized buttons. */
 async function wipMark(s) {
   const need = (ok, message) => {
     if (!ok) throw new Error(message);
@@ -1096,7 +1100,7 @@ async function wipMark(s) {
     const h = await s.open(`wip-${vp.label}`, { phone: vp.phone, viewport: vp.viewport, name: uniqueName("wip") });
     for (const theme of ["light", "dark"]) {
       await h.page.emulateMedia({ colorScheme: theme });
-      for (const [screen, label] of WIP_SCREENS) {
+      for (const [screen, label, lined] of WIP_SCREENS) {
         const where = `${vp.label} ${theme} ${screen}`;
         await openWipScreen(h, s, screen, label);
         const first = await h.page.evaluate(wipProbe);
@@ -1104,8 +1108,20 @@ async function wipMark(s) {
         const second = await h.page.evaluate(wipProbe);
         const bad = [];
         if (!first) bad.push("the page has no WIP strip ([data-wip] is absent)");
-        else {
+        else if (!lined) {
+          if (first.shown || first.want !== 0) bad.push(`the line shows, or takes ${first.want}px`);
+          if (!second || first.layout !== second.layout) bad.push("layout moved within 1s after load");
+          if (screen === "menu") {
+            for (const name of ["Report a bug", "Send a suggestion"]) {
+              const box = await h.page.locator("header.home-top").getByRole("button", { name, exact: true }).boundingBox();
+              if (!box || box.width < 44 || box.height < 44) bad.push(`${name} is ${box?.width}x${box?.height}, under 44px`);
+            }
+          }
+        } else {
           const { strip } = first;
+          const tall = vp.phone ? 44 : 24;
+          if (!first.shown) bad.push("the line is hidden");
+          if (strip.height > tall || (vp.phone && strip.height < tall)) bad.push(`line ${strip.height}px tall, want ${vp.phone ? "44px for touch" : "24px or less"}`);
           if (Math.abs(strip.top) > 0.5 || Math.abs(strip.left) > 0.5) bad.push(`strip at ${strip.left},${strip.top}, not the top-left corner`);
           if (Math.abs(strip.width - first.vw) > 0.5) bad.push(`strip ${strip.width}px wide on a ${first.vw}px viewport`);
           if (Math.abs(strip.height - first.want) > 0.5) bad.push(`strip ${strip.height}px tall, --wip-h is ${first.want}px`);
@@ -1121,7 +1137,7 @@ async function wipMark(s) {
     }
   }
   need(problems.length === 0, `WIP strip problems (${problems.length}):\n${problems.join("\n")}`);
-  return "full-width top strip reserved in layout; no text, control or canvas under it; layout stable on 7 screens x 3 viewports x 2 themes";
+  return "a thin top line on settings, replay and lobby covering nothing; none on menu, training, editor and match; menu Bug and Suggest 44px; 7 screens x 3 viewports x 2 themes";
 }
 
 /** Every sound and music file the page requests exists, and a UI click fetches a sound effect. */

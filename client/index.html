@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f7f7f7" />
     <!-- share:start -->
-    <meta name="description" content="neobox is a fan-made spiritual successor to Hitbox.io, created by Chaz. Not affiliated." />
+    <meta name="description" content="Free physics platform-fighter in your browser. An independent fan project inspired by Hitbox.io, not affiliated with its developer." />
     <meta property="og:title" content="neobox" />
     <meta property="og:description" content="Free physics platform-fighter in your browser" />
     <title>neobox</title>
@@ -21,14 +21,36 @@
     <link rel="apple-touch-icon" href="./public/icons/apple-touch-icon.png" />
     <link rel="manifest" href="./public/manifest.webmanifest" />
     <link rel="stylesheet" href="./src/style.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "neobox",
+        "description": "Free physics platform-fighter in your browser. An independent fan project inspired by Hitbox.io, not affiliated with its developer.",
+        "applicationCategory": "Game",
+        "gamePlatform": "Web browser",
+        "operatingSystem": "Any with a modern web browser",
+        "genre": ["Platformer", "Fighting"],
+        "playMode": ["SinglePlayer", "MultiPlayer"],
+        "isAccessibleForFree": true,
+        "license": "https://www.gnu.org/licenses/agpl-3.0.html"
+      }
+    </script>
   </head>
   <body>
+    <noscript>
+      <div class="noscript">
+        <h1>neobox</h1>
+        <p>neobox is a free physics platform-fighter that you play in your browser.</p>
+        <p>It needs JavaScript. Turn it on and reload this page.</p>
+      </div>
+    </noscript>
     <div id="stage-surround" aria-hidden="true"></div>
     <div id="gl-host" aria-hidden="true"></div>
     <canvas id="overlay" aria-hidden="true"></canvas>
     <div id="ui" tabindex="-1"></div>
     <div id="toasts" popover="manual" aria-live="polite"></div>
-    <div class="wip-mark" data-wip><span aria-hidden="true">WORK IN PROGRESS<span class="wip-mark-more"> · expect bugs and changes</span></span><span class="wip-mark-sr">Work in progress: expect bugs and changes.</span></div>
+    <div class="wip-mark" data-wip><span aria-hidden="true">Work in progress<span class="wip-mark-more"> · expect bugs and changes</span></span><span class="wip-mark-sr">Work in progress: expect bugs and changes.</span></div>
     <div id="boot" role="status" aria-label="Loading neobox"><div class="boot-stack"><span class="mark boot-mark" aria-hidden="true"></span><span class="loader" aria-hidden="true"></span></div></div>
     <script type="module" src="./src/main.ts"></script>
   </body>

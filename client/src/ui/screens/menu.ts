@@ -17,7 +17,8 @@ import { type IconName, icon } from "../icons";
 import { mountMenuClips } from "../menu-clips";
 import { hasUnreadNews, openNews } from "../news";
 import { notificationBell } from "../notifications";
-import { REPO_URL } from "./about";
+import { sourceUrl } from "../../version";
+import { feedbackButton } from "../feedback";
 import { type DrumItem, mountDrum } from "./menu-drum";
 
 const STATS_REFRESH_MS = 10_000;
@@ -536,7 +537,19 @@ export const menuScreen: ScreenFactory = (ctx) => {
   const el = h(
     "main",
     { class: "page home" },
-    h("header", { class: "home-top" }, offlineChip, h("div", { class: "home-tools" }, bell.el, accountBtn, muteBtn, fullscreenBtn)),
+    h(
+      "header",
+      { class: "home-top" },
+      // The menu's own place for Bug and Suggest: the work-in-progress line of other screens is not shown here.
+      h(
+        "div",
+        { class: "home-feedback" },
+        feedbackButton(ctx, "bug", "short", "quiet home-feedback-btn"),
+        feedbackButton(ctx, "suggestion", "short", "quiet home-feedback-btn"),
+      ),
+      offlineChip,
+      h("div", { class: "home-tools" }, bell.el, accountBtn, muteBtn, fullscreenBtn),
+    ),
     h(
       "div",
       { class: "home-copy enter" },
@@ -557,8 +570,8 @@ export const menuScreen: ScreenFactory = (ctx) => {
       h(
         "p",
         { class: "home-links" },
-        "Fan-made successor to Hitbox.io · ",
-        h("a", { href: REPO_URL, target: "_blank", rel: "noopener", tabindex: "0" }, "Source"),
+        "Work in progress · Unofficial fan project inspired by Hitbox.io · ",
+        h("a", { href: sourceUrl, target: "_blank", rel: "noopener", tabindex: "0" }, "Source"),
         " · ",
         h("button", { type: "button", class: "quiet home-privacy", onclick: () => store.set({ screen: "privacy" }) }, "Privacy"),
         " · ",

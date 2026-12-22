@@ -112,8 +112,8 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --fast: 140ms;
   --tilt: -30deg;
-  /* The work-in-progress strip's height (.wip-mark below): every full-window layer starts below it. */
-  --wip-h: 32px;
+  /* The work-in-progress line's height (.wip-mark below): every full-window layer starts below it. */
+  --wip-h: 24px;
 }
 
 :root[data-theme="dark"] {
@@ -1581,9 +1581,29 @@ dialog.modal:focus {
   display: none;
 }
 
-/* Work-in-progress strip: a full-width band across the top of the window. It takes its own height (--wip-h on the root),
-   and every full-window layer starts below it (#ui, .hud-root, #ui > .offline.playing, the game view in app.ts). Caution
-   yellow, black text in both themes, no motion, no pointer events. */
+/* Without JavaScript nothing mounts: the message covers the loader and the line. */
+.noscript {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  overflow: auto;
+  background: var(--ground);
+  color: var(--ink);
+  text-align: center;
+}
+.noscript :is(h1, p) {
+  max-width: 40ch;
+  margin: 0;
+}
+/* Work in progress: one quiet line across the top of the window, with Bug and Suggest at its end. It takes its own height
+   (--wip-h on the root), and every full-window layer starts below it (#ui, .hud-root, #ui > .offline.playing, the game
+   view in app.ts). Game views and the main menu drop it (app.ts, data-wip-off): a match needs the height and its menu
+   has Bug and Suggest; the main menu has its own. */
 .wip-mark {
   position: fixed;
   top: 0;
@@ -1592,43 +1612,29 @@ dialog.modal:focus {
   z-index: 90;
   display: flex;
   align-items: center;
-  justify-content: center;
   height: var(--wip-h);
   padding: 0 8px;
   overflow: hidden;
-  background: #ffd400;
-  color: #000;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
   font-size: 12px;
-  font-weight: 800;
   line-height: 1;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   white-space: nowrap;
   pointer-events: none;
   user-select: none;
 }
-/* Phones and short landscape: a thinner strip, and the shorter wording only. */
 @media (max-width: 600px), (max-height: 500px) {
-  :root {
-    --wip-h: 30px;
-  }
-  .wip-mark {
-    font-size: 11px;
-    justify-content: flex-start;
-    padding-left: 8px;
-  }
   .wip-mark-more {
     display: none;
   }
 }
-/* Always-accessible Bug / Suggest triggers tucked cleanly on the right of the WIP strip. */
 .wip-actions {
   position: absolute;
-  right: 6px;
+  right: 0;
   top: 0;
   bottom: 0;
   display: inline-flex;
-  align-items: center;
   gap: 4px;
   pointer-events: auto;
 }
@@ -1636,53 +1642,44 @@ dialog.modal:focus {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: calc(var(--wip-h) - 6px);
+  height: 100%;
   min-height: 0;
   padding: 0 10px;
-  border: 1px solid rgb(0 0 0 / 0.28);
-  background: rgb(0 0 0 / 0.08);
-  color: #000;
-  font-family: var(--font);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 500 12px / 1 var(--font);
   cursor: pointer;
 }
 .wip-btn:hover {
-  background: rgb(0 0 0 / 0.18);
-  border-color: rgb(0 0 0 / 0.45);
+  background: var(--surface-2);
 }
 .wip-btn:focus-visible {
-  outline: 2px solid #000;
-  outline-offset: 1px;
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
 }
 .wip-btn svg {
   flex: 0 0 auto;
 }
-@media (max-width: 440px) {
-  .wip-btn {
-    padding: 0 7px;
-    font-size: 11px;
-  }
-}
-/* Touch: the strip is one finger tall so Bug and Suggest meet the 44px touch-target floor, spaced apart. */
+/* Touch: one finger tall, so Bug and Suggest meet the 44px touch-target floor. */
 @media (pointer: coarse) {
   :root {
     --wip-h: 44px;
   }
   .wip-actions {
-    right: 0;
     gap: 6px;
   }
   .wip-btn {
-    height: var(--wip-h);
     min-width: 56px;
     justify-content: center;
     padding: 0 12px;
-    font-size: 12px;
   }
+}
+:root[data-wip-off] {
+  --wip-h: 0px;
+}
+:root[data-wip-off] .wip-mark {
+  display: none;
 }
 /* Notifications (ui/notifications.ts): the list in the modal; the bell is in the menu's tools (menu.css). */
 .notify-list {

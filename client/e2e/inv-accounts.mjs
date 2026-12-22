@@ -11,6 +11,7 @@ import {
   createRoom,
   dismissPhoneSplash,
   expectNoOverflow,
+  gotoApp,
   ipIn,
   menuName,
   navTo,
@@ -888,15 +889,32 @@ async function aboutAndPrivacy(s) {
   await news.waitFor();
   await page.keyboard.press("Escape");
   await news.waitFor({ state: "detached" }).catch(() => {});
+  for (const name of ["AGPL-3.0-or-later licence text", "Third-party software notices"]) {
+    const href = await page.getByRole("link", { name, exact: true }).getAttribute("href");
+    const file = await fetch(`${s.base}${href}`);
+    check(file.ok && (await file.text()).includes("Copyright"), `${name}: ${href} answers ${file.status} without the text`);
+  }
 
   await goMenu(page, s.base);
   await page.getByRole("button", { name: "Privacy", exact: true }).click();
   await page.getByRole("heading", { name: "Sessions and cookies" }).waitFor();
+  check(new URL(page.url()).pathname === "/privacy", `the privacy notice shows ${page.url()}`);
   const text = await page.locator("body").innerText();
   check(text.includes("nb_session") && text.includes("HttpOnly") && text.includes("SameSite=Lax"), "cookie text missing");
   check(text.includes("30 days") && text.includes("20 sessions"), "session lifetime or cap missing");
   check(text.includes("Data kept in your browser"), "local data section missing");
-  return "about text and links, about news link, privacy sections";
+  check(await page.getByRole("link", { name: "https://policies.google.com/privacy", exact: true }).isVisible(), "Google privacy link missing");
+
+  // The pages open directly from their address, and leaving one goes back to the menu's.
+  for (const [path, heading] of [["/terms", "Terms"], ["/privacy", "Privacy"], ["/about", "About neobox"]]) {
+    await gotoApp(page, `${s.base}${path}`);
+    await page.getByRole("heading", { level: 1, name: heading, exact: true }).waitFor();
+    check(new URL(page.url()).pathname === path, `${path} shows ${page.url()}`);
+  }
+  await button(page, "Back").first().click();
+  await menuName(page).waitFor();
+  check(new URL(page.url()).pathname === "/", `back on the menu the address is ${page.url()}`);
+  return "about text, links and licence files; news link; privacy sections; /terms, /privacy and /about open directly";
 }
 
 /** A colour picker closed with Escape, then a navigation at once: the picker's history pop must not cancel that navigation. */
