@@ -4,7 +4,7 @@
 // restarted on the same port from that copy. Raw-socket cases assert the wire; the browser case asserts what the player
 // sees and the reload.
 
-import { cpSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DIST_DIR, button, distBuildId, matchWithGuest, menuName, navTo, sleep, startServer, uniqueName } from "./lib.mjs";
@@ -42,9 +42,12 @@ function deployCopy(current) {
   }
   const next = (current[0] === "0" ? "1" : "0") + current.slice(1);
   for (const file of walk(dir)) {
+    if (/\.(br|gz)$/.test(file)) continue;
     const bytes = readFileSync(file);
     if (bytes.includes(current)) {
       writeFileSync(file, Buffer.from(bytes.toString("latin1").split(current).join(next), "latin1"));
+      // the compressed copies the build made still hold the old id
+      for (const ext of [".br", ".gz"]) rmSync(file + ext, { force: true });
     }
   }
   return dir;
