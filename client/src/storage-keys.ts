@@ -18,6 +18,8 @@ export const DRAFT_KEY = "neobox.editor.draft";
 export const DRAFT_META_KEY = "neobox.editor.draftMeta";
 /** IndexedDB database of the editor's drafts (editor/drafts.ts). */
 export const DRAFTS_DB = "neobox.editor.drafts";
+/** The draft of a page that closed before DRAFTS_DB had it: moved there when the editor next opens. */
+export const CLOSING_DRAFT_KEY = "neobox.editor.closing";
 /** The first-visit "Start here" badge on Training was dismissed. */
 export const TRAINING_SEEN_KEY = "neobox.hintSeen";
 /** The account id whose settings changed on this device and were not saved yet: a reload before the save lands keeps this copy. */
@@ -43,6 +45,7 @@ export const STORAGE_KEYS: readonly StorageKey[] = [
   { key: NEWS_SEEN_KEY, scope: "local", purpose: "the news items you have read" },
   { key: DRAFT_KEY, scope: "local", purpose: "a map draft saved by an older version, until the editor moves it to IndexedDB" },
   { key: DRAFT_META_KEY, scope: "local", purpose: "the title and library map of that older draft" },
+  { key: CLOSING_DRAFT_KEY, scope: "local", purpose: "your last change in the map editor, if the page closed right after it" },
   { key: DRAFTS_DB, scope: "indexedDB", purpose: "your last 10 pieces of work in the map editor, including unsaved changes" },
   { key: TRAINING_SEEN_KEY, scope: "local", purpose: "whether you have dismissed the Training badge" },
   { key: YOUTUBE_ALLOWED_KEY, scope: "local", purpose: "whether you allowed YouTube's player to load for jukebox videos and room thumbnails" },

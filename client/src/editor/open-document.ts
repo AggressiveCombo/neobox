@@ -3,7 +3,7 @@
 
 import { errorText, type LibraryMap } from "../account";
 import type { EditorController } from "./controller";
-import { draftId, putDraft, type HitboxOrigin } from "./drafts";
+import { draftId, putClosingDraft, putDraft, type HitboxOrigin } from "./drafts";
 import type { Obj } from "./schema";
 
 const DRAFT_MS = 400;
@@ -126,7 +126,7 @@ export class OpenDocument {
 
   /** Write a pending draft now: before the page goes or the editor closes. */
   flush(): void {
-    if (this.timer !== 0) this.write();
+    if (this.timer !== 0) this.write(putClosingDraft);
   }
 
   private edited(): void {
@@ -140,13 +140,13 @@ export class OpenDocument {
     this.timer = window.setTimeout(() => this.write(), DRAFT_MS);
   }
 
-  private write(): void {
+  private write(put = putDraft): void {
     clearTimeout(this.timer);
     this.timer = 0;
     // A room's map as it was opened is in the room already: nothing to keep.
     if (this.room !== null && !this.touched) return;
     const { id, name, link, origin, room, dirty, unsent, sentCode: sent } = this;
-    putDraft({ id, doc: this.ctrl.doc, name, link, origin, room, sent, dirty, unsent, touched: this.touched ? 1 : 0, savedAt: Date.now() }).then(
+    put({ id, doc: this.ctrl.doc, name, link, origin, room, sent, dirty, unsent, touched: this.touched ? 1 : 0, savedAt: Date.now() }).then(
       () => this.report(null),
       (err: unknown) => this.report(errorText(err)),
     );

@@ -3,7 +3,7 @@
 
 import type { LibraryMap } from "../account";
 import { local } from "../storage";
-import { DRAFTS_DB, DRAFT_KEY, DRAFT_META_KEY } from "../storage-keys";
+import { CLOSING_DRAFT_KEY, DRAFTS_DB, DRAFT_KEY, DRAFT_META_KEY } from "../storage-keys";
 import { isEmptyDoc, parseMap } from "./io";
 import type { Obj } from "./schema";
 
@@ -87,7 +87,25 @@ async function open(): Promise<IDBDatabase> {
     resolve(request.result);
   };
   request.onerror = () => reject(request.error);
-  return promise;
+  const db = await promise;
+  await adoptClosing(db);
+  return db;
+}
+
+/** Moves the draft of a page that closed (putClosingDraft) into the database, unless a record as new is there. */
+async function adoptClosing(db: IDBDatabase): Promise<void> {
+  const text = local.getItem(CLOSING_DRAFT_KEY);
+  if (text === null) return;
+  const draft = JSON.parse(text) as Draft;
+  const tx = db.transaction(STORE, "readwrite");
+  const store = tx.objectStore(STORE);
+  const held = store.get(draft.id);
+  held.onsuccess = () => {
+    const known = held.result as Draft | undefined;
+    if (known === undefined || known.savedAt < draft.savedAt) store.put(draft);
+  };
+  await committed(tx);
+  local.removeItem(CLOSING_DRAFT_KEY);
 }
 
 function database(): Promise<IDBDatabase> {
@@ -122,6 +140,16 @@ export async function putDraft(draft: Draft): Promise<void> {
   tx.commit();
   await committed(tx);
   await prune(db, draft);
+}
+
+/**
+ * putDraft for a page that may be closing. Safari starts a transaction only after an answer from its storage process,
+ * which a closing page does not live to see, so a copy goes to localStorage, which is written at once.
+ */
+export async function putClosingDraft(draft: Draft): Promise<void> {
+  local.setItem(CLOSING_DRAFT_KEY, JSON.stringify(draft));
+  await putDraft(draft);
+  local.removeItem(CLOSING_DRAFT_KEY);
 }
 
 /** Keep the newest KEEP records, and only one of those that are just as they were opened. */
