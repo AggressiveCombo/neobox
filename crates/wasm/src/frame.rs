@@ -2,7 +2,7 @@
 //! consecutive simulation states.
 
 use neobox_net::FedKeys;
-use neobox_sim::map::{BodyDef, MapJoint, MapShape, BODY_STATIC, SHAPE_CIRCLE};
+use neobox_sim::map::{BodyDef, MapCap, MapJoint, MapShape, BODY_STATIC, SHAPE_CIRCLE};
 use neobox_sim::state::{Body, Effect, Player, Projectile, Round, State, ATTACH_ON};
 use neobox_sim::step::kind;
 use neobox_sim::{GameSettings, JOINT_DISTANCE, JOINT_PRISMATIC};
@@ -23,6 +23,21 @@ pub const SHOT_WORDS: usize = 4;
 /// Client-only sound cues (the sim emits kinds 1-4 and 6-19): push stamina ran out, game over.
 pub const SOUND_PUSH_CLICK: u32 = 5;
 pub const SOUND_FANFARE: u32 = 20;
+/// Client-only cues read off two states (`state_cues`); `player` is who it happened to, -1 for no one.
+pub const SOUND_HURT: u32 = 21;
+pub const SOUND_GRAB: u32 = 22;
+pub const SOUND_THROW: u32 = 23;
+pub const SOUND_TURRET: u32 = 24;
+pub const SOUND_BOUNCE: u32 = 25;
+pub const SOUND_DASH: u32 = 26;
+pub const SOUND_CHECKPOINT: u32 = 27;
+pub const SOUND_FINISH: u32 = 28;
+pub const SOUND_CAPTURE: u32 = 29;
+pub const SOUND_CAPTURED: u32 = 30;
+/// A held push renews the attacker credit on every tick: a hit counts again only after this long without one.
+const HURT_QUIET_TICKS: f64 = 15.0;
+/// The owner the sim gives turret shots.
+const TURRET_SHOT_OWNER: f64 = 999.0;
 /// Damage bar colours (0xRRGGBB): yellow while the dynamic threshold is the next one, red towards removal.
 pub const DAMAGE_DYNAMIC_RGB: u32 = 0xd4cd47;
 pub const DAMAGE_REMOVAL_RGB: u32 = 0xc43543;
@@ -1491,8 +1506,56 @@ pub fn new_sounds(prev: &State, cur: &State, out: &mut Vec<SoundOut>) {
             out.push(SoundOut { kind: SOUND_PUSH_CLICK, x: p.x as f32, y: p.y as f32, volume: 0.6, player: id as i32 });
         }
     }
+    state_cues(prev, cur, out);
     if prev.round.game_over < 0.0 && cur.round.game_over >= 0.0 {
         out.push(SoundOut { kind: SOUND_FANFARE, x: 0.0, y: 0.0, volume: 1.0, player: -1 });
+    }
+}
+
+/// Cues for what the sim does without emitting a sound: being hit, grabbing, dashing, race
+/// checkpoints, throws, turret fire, bounces and capture points. At (0, 0), so they play centred.
+fn state_cues(prev: &State, cur: &State, out: &mut Vec<SoundOut>) {
+    let mut cue = |kind: u32, player: i32| out.push(SoundOut { kind, x: 0.0, y: 0.0, volume: 1.0, player });
+    let attached = |p: &Player| p.grabs.iter().chain([&p.rope]).any(|a| a.state == ATTACH_ON);
+    for (id, p) in cur.players.iter() {
+        let Some(pp) = prev.players.get(id) else { continue };
+        let me = id as i32;
+        if p.attacker_timer > pp.attacker_timer + HURT_QUIET_TICKS && p.attacker != f64::from(id) {
+            cue(SOUND_HURT, me);
+        }
+        if attached(p) && !attached(pp) {
+            cue(SOUND_GRAB, me);
+        }
+        if p.dash_frame >= 0.0 && pp.dash_frame < 0.0 {
+            cue(SOUND_DASH, me);
+        }
+        if p.checkpoint > pp.checkpoint {
+            cue(SOUND_CHECKPOINT, me);
+        }
+    }
+    // a racer who reaches the finish leaves the players on the same tick: read it off the round record
+    for (id, r) in cur.round.players.iter() {
+        if r.last_finish_time > 0.0 && prev.round.players.get(id).is_some_and(|pr| pr.last_finish_time != r.last_finish_time) {
+            cue(SOUND_FINISH, id as i32);
+        }
+    }
+    for (id, q) in cur.projectiles.iter() {
+        match prev.projectiles.get(id) {
+            None if q.owner == TURRET_SHOT_OWNER => cue(SOUND_TURRET, -1),
+            // rockets fly aligned and have their sound from the sim; a thrown egg tumbles
+            None if !q.align => cue(SOUND_THROW, q.owner as i32),
+            Some(pq) if q.bounce_count > pq.bounce_count => cue(SOUND_BOUNCE, -1),
+            _ => {}
+        }
+    }
+    let quarter = |c: &MapCap| if c.capture_time > 0.0 { (4.0 * c.progress / c.capture_time) as u32 } else { 0 };
+    for (pc, c) in prev.caps.iter().zip(&cur.caps) {
+        // a new round also changes owners; only the side that was capturing takes a point
+        if c.owner != pc.owner && c.owner >= 0.0 && c.owner == pc.capturer {
+            cue(SOUND_CAPTURED, -1);
+        } else if c.capturer >= 0.0 && (c.capturer != pc.capturer || quarter(c) > quarter(pc)) {
+            cue(SOUND_CAPTURE, -1);
+        }
     }
 }
 
@@ -1875,5 +1938,33 @@ mod tests {
         // another tick is a new sound
         feed.add_predicted(9, &State::default(), &sound(101.0, 2.0));
         assert_eq!(feed.sounds.len(), 1);
+    }
+
+    #[test]
+    fn cues_do_not_repeat_or_fire_on_a_reset() {
+        let cues = |prev: &State, cur: &State| {
+            let mut out = Vec::new();
+            new_sounds(prev, cur, &mut out);
+            out.iter().map(|s| (s.kind, s.player)).collect::<Vec<_>>()
+        };
+        // a held push renews the credit every tick: one cue for the hit, none while it is held
+        let hit = |timer: f64| {
+            let mut s = State::default();
+            s.players.insert(1, Player { id: 1.0, attacker: 0.0, attacker_timer: timer, ..Player::default() });
+            s
+        };
+        assert_eq!(cues(&hit(0.0), &hit(150.0)), [(SOUND_HURT, 1)]);
+        assert_eq!(cues(&hit(149.0), &hit(150.0)), []);
+        // a capture point cues its start, each quarter and the take; a new round resetting it does not
+        let cap = |owner: f64, capturer: f64, progress: f64| {
+            let mut s = State::default();
+            s.caps.push(MapCap { owner, capturer, progress, capture_time: 100.0, ..MapCap::default() });
+            s
+        };
+        assert_eq!(cues(&cap(-1.0, -1.0, 0.0), &cap(-1.0, 2.0, 0.0)), [(SOUND_CAPTURE, -1)]);
+        assert_eq!(cues(&cap(-1.0, 2.0, 10.0), &cap(-1.0, 2.0, 11.0)), []);
+        assert_eq!(cues(&cap(-1.0, 2.0, 24.0), &cap(-1.0, 2.0, 25.0)), [(SOUND_CAPTURE, -1)]);
+        assert_eq!(cues(&cap(-1.0, 2.0, 99.0), &cap(2.0, -1.0, 0.0)), [(SOUND_CAPTURED, -1)]);
+        assert_eq!(cues(&cap(2.0, -1.0, 0.0), &cap(-1.0, -1.0, 0.0)), []);
     }
 }

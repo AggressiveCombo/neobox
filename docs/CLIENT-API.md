@@ -158,12 +158,16 @@ pushing, bit6 dashing, bit7 teleported (no interpolation), bit8 air jump
 available.
 
 Sounds: 5 words each `kind u32, x f32, y f32, volume f32, player i32`.
-Kinds: 1 jump, 2 air jump, 3 push hit, 4 push miss, 5 push click (reserved:
-neither the original game nor the sim ever emits it), 6 impact, 7 impact on a
-no-jump body, 8 freeze, 9
-spawn, 10 countdown, 11 death, 12 body impact, 13 bat swing, 14 bat hit, 15
-rocket charge, 16 rocket fire, 17 explosion, 18 parachute, 19 ghost trail, 20
-fanfare (game over).
+Kinds: 1 jump, 2 air jump, 3 push hit, 4 push miss, 5 push out of stamina,
+6 impact, 7 impact on a no-jump body, 8 freeze, 9 spawn, 10 countdown, 11 death,
+12 body impact, 13 bat swing, 14 bat hit, 15 rocket charge, 16 rocket fire,
+17 explosion, 18 parachute, 19 ghost trail, 20 fanfare (game over). The sim
+emits none of 5 and 20 to 30: the client reads them off the state. 21 to 30 are
+at (0, 0): 21 a player was hit, 22 grab or rope attached, 23 egg thrown, 24
+turret fired, 25 projectile bounced, 26 dash, 27 checkpoint passed, 28 race
+finished, 29 capture point progress (start and each quarter), 30 capture point
+taken. 31 and up are cues the TypeScript client plays by itself
+(`client/src/sfx-levels.ts`, `SOUND`), never in the frame.
 
 Score rows: 15 words each: `id u32, team u32, kills f32, wins f32, lives f32,
 alive u32, respawn f32, eliminated f32, killed_by i32, last_victim i32,
