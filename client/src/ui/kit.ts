@@ -28,7 +28,9 @@ export function pageHead(opts: PageHeadOptions): HTMLElement {
   return h(
     "header",
     { class: "page-head" },
-    opts.back ? h("button", { class: "quiet page-back", onclick: opts.back }, icon("arrow-left"), opts.backLabel ?? "Back") : null,
+    opts.back
+      ? h("button", { class: "quiet page-back", onclick: opts.back }, icon("arrow-left"), h("span", { class: "page-back-label" }, opts.backLabel ?? "Back"))
+      : null,
     h("h1", null, opts.title),
     opts.actions && opts.actions.length > 0 ? h("div", { class: "page-actions" }, ...opts.actions) : null,
   );

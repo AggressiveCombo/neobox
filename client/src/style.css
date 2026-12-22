@@ -380,16 +380,36 @@ button,
 @media (max-width: 600px) {
   /* Back and title share row 1 at the same place on every page; actions head the column (kit.ts placeActions).
      A title too wide for row 1 (wide readable spacing at large text) moves to its own row instead of breaking mid-word.
-     The head stays sticky, so Back is always reachable while the page scrolls. */
+     The head stays sticky, so Back is always reachable while the page scrolls. It spans the window: panels bleed to
+     the edges and would otherwise show at its sides as they scroll under it. */
   .page-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    column-gap: 12px;
+    column-gap: 8px;
+    margin-inline: calc(var(--margin) * -1);
+    padding-inline: var(--margin);
   }
 
   .page-head h1 {
     flex: 1 1 auto;
+    font-size: 1.5rem;
+  }
+
+  /* Back is its arrow; the word stays for screen readers. */
+  .page-head .page-back {
+    width: 44px;
+    margin-left: -12px;
+    padding: 0;
+  }
+
+  .page-back-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 
@@ -1393,6 +1413,26 @@ dialog.modal:focus {
   padding: 0 min(24px, 8vw) 24px;
 }
 
+/* A phone on its side: the dialog takes the height there is, so its body is more than a slit between head and actions. */
+@media (max-height: 500px) {
+  dialog.modal {
+    max-height: calc(100dvh - 16px);
+  }
+
+  .modal-head {
+    padding-top: 12px;
+  }
+
+  .modal-body {
+    gap: 12px;
+    padding-block: 12px;
+  }
+
+  .modal-actions {
+    padding-bottom: 12px;
+  }
+}
+
 /* Shown over every screen while the connection to a room is being restored. */
 .reconnect-banner {
   position: fixed;
@@ -1685,6 +1725,54 @@ dialog.modal:focus {
     padding: 0 12px;
   }
 }
+/* Phones held upright: a second bar over the page's own head read as two headers. On screens with a page head the line
+   takes no height, and Bug and Suggest sit at the head's end. The narrowest phones get Bug alone, whose form also
+   takes suggestions. */
+@media (max-width: 600px) and (orientation: portrait) {
+  :root:has(.page-head) {
+    --wip-h: 0px;
+  }
+  :root:has(.page-head) .wip-mark {
+    top: env(safe-area-inset-top);
+    left: auto;
+    right: calc(var(--margin) - 12px);
+    height: 60px;
+    padding: 0;
+    overflow: visible;
+    box-shadow: none;
+    background: none;
+  }
+  :root:has(.page-head) .wip-mark > [aria-hidden],
+  :root:has(.page-head) .wip-btn span {
+    display: none;
+  }
+  :root:has(.page-head) .wip-actions {
+    position: static;
+    align-items: center;
+    gap: 0;
+  }
+  :root:has(.page-head) .wip-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0;
+  }
+  :root:has(.page-head) .wip-btn svg {
+    width: 20px;
+    height: 20px;
+  }
+  :root:has(.page-head) .page-head {
+    padding-right: calc(var(--margin) - 12px + 88px);
+  }
+}
+@media (max-width: 374px) and (orientation: portrait) {
+  :root:has(.page-head) .wip-btn + .wip-btn {
+    display: none;
+  }
+  :root:has(.page-head) .page-head {
+    padding-right: calc(var(--margin) - 12px + 44px);
+  }
+}
 :root[data-wip-off] {
   --wip-h: 0px;
 }
@@ -1721,11 +1809,10 @@ dialog.modal:focus {
 }
 .notify-new {
   padding: 0 6px;
-  background: #ffd400;
-  color: #000;
-  font-size: 11px;
-  font-weight: 800;
-  text-transform: uppercase;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.75rem;
+  font-weight: 700;
 }
 .notify-text {
   margin: 6px 0 0;
@@ -1739,6 +1826,10 @@ dialog.modal:focus {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+/* The two kinds share the width: a short row in a full-width track looked unfinished. */
+.feedback-form .seg-option {
+  flex: 1;
 }
 .feedback-textarea {
   width: 100%;
