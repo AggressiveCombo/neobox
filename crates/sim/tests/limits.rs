@@ -2,8 +2,18 @@
 //! the physics engine's pair limit is hit deterministically and reported.
 
 use neobox_sim::input::{LEFT, RIGHT, UP};
+use neobox_sim::map::{encode_code, MapError, MAX_JSON_VALUES};
 use neobox_sim::{advance, match_start, GameSettings, MapData, Sim, State};
 use serde_json::json;
+
+#[test]
+fn a_small_code_that_expands_into_too_many_values_is_refused_before_parsing() {
+    // 2 bytes of "0," cost 32 in memory once parsed: a few KB of code could hold gigabytes of them
+    let zeros = "0,".repeat(MAX_JSON_VALUES);
+    let code = encode_code(&format!(r#"{{"b":[],"j":[],"s":[],"set":{{}},"zz":[{zeros}0]}}"#));
+    assert!(code.len() < 64 * 1024, "the bomb is {} bytes", code.len());
+    assert!(matches!(MapData::from_code(&code), Err(MapError::TooLarge)));
+}
 
 #[test]
 fn stacked_shapes_hit_the_pair_limit_instead_of_exhausting_memory() {

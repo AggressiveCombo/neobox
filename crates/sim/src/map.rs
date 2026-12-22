@@ -21,9 +21,13 @@ use std::sync::{Arc, OnceLock};
 pub const MAX_OBJECT_ID: f64 = 65535.0;
 /// Largest accepted map code length (characters).
 pub const MAX_CODE_LEN: usize = 8 * 1024 * 1024;
-/// Largest accepted inflated JSON length (bytes). Public Hitbox maps reach
-/// 55 MB (art maps with thousands of polygon vertices).
-pub const MAX_JSON_LEN: usize = 64 * 1024 * 1024;
+/// Largest accepted inflated JSON length (bytes). The largest playable public
+/// Hitbox map has 5.8 MB.
+pub const MAX_JSON_LEN: usize = 8 * 1024 * 1024;
+/// Most `,`, `[` and `{` bytes the JSON may hold: they bound how many values
+/// the parser allocates (each 2 bytes of `[0,0,...]` cost 32 in memory, so the
+/// length alone does not). The largest playable public map has about 356 000.
+pub const MAX_JSON_VALUES: usize = 500_000;
 /// Most shapes a map may have in total. The largest playable public map has
 /// about 25 000; the only two public maps above this (600 000+ stacked
 /// shapes) freeze the original game.
@@ -61,8 +65,8 @@ impl std::error::Error for MapError {}
 pub struct Extra(pub String);
 
 impl Extra {
-    pub fn from_map(m: &Map<String, Value>) -> Extra {
-        if m.is_empty() { Extra::default() } else { Extra(Value::Object(m.clone()).to_string()) }
+    pub fn from_map(m: Map<String, Value>) -> Extra {
+        if m.is_empty() { Extra::default() } else { Extra(Value::Object(m).to_string()) }
     }
     pub fn to_map(&self) -> Map<String, Value> {
         if self.0.is_empty() {
@@ -712,49 +716,57 @@ fn num(o: &Map<String, Value>, k: &str, d: f64) -> f64 {
 fn flag(o: &Map<String, Value>, k: &str, d: bool) -> bool {
     o.get(k).map_or(d, truthy)
 }
-fn extra(o: &Map<String, Value>, known: &[&str]) -> Map<String, Value> {
-    o.iter().filter(|(k, _)| !known.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
+// The decoders take their objects by value: unknown keys are moved into
+// `extra`, never copied, so a large one costs its size once.
+fn extra(o: Map<String, Value>, known: &[&str]) -> Map<String, Value> {
+    o.into_iter().filter(|(k, _)| !known.contains(&k.as_str())).collect()
 }
-fn extra_of(o: &Map<String, Value>, known: &[&str]) -> Extra {
-    Extra::from_map(&extra(o, known))
+fn extra_of(o: Map<String, Value>, known: &[&str]) -> Extra {
+    Extra::from_map(extra(o, known))
 }
-fn obj(v: &Value) -> Result<&Map<String, Value>, MapError> {
-    v.as_object().ok_or(MapError::BadStructure("object expected"))
+fn obj(v: Value) -> Result<Map<String, Value>, MapError> {
+    match v {
+        Value::Object(o) => Ok(o),
+        _ => Err(MapError::BadStructure("object expected")),
+    }
 }
-fn list<'a>(root: &'a Map<String, Value>, k: &str, required: bool) -> Result<&'a [Value], MapError> {
-    match root.get(k) {
+/// Takes bucket `k` out of `o`. Its key stays, so the order of the others does not change.
+fn list(o: &mut Map<String, Value>, k: &str, required: bool) -> Result<Vec<Value>, MapError> {
+    match o.get_mut(k).map(Value::take) {
         Some(Value::Array(a)) => Ok(a),
-        None | Some(Value::Null) if !required => Ok(&[]),
+        None | Some(Value::Null) if !required => Ok(Vec::new()),
         _ => Err(MapError::BadStructure("missing bucket")),
     }
 }
 
-fn decode_settings(o: &Map<String, Value>) -> Result<MapSettings, MapError> {
+fn decode_settings(o: Map<String, Value>) -> Result<MapSettings, MapError> {
     use crate::map_keys::settings as k;
     let d = MapSettings::default();
-    let wide = decode_aspect(o)?;
-    let mut extra = extra(o, k::DECODED);
-    if wide {
-        extra.insert(k::ASPECT.into(), Value::from("wide"));
-    }
+    let wide = decode_aspect(&o)?;
     Ok(MapSettings {
-        screen_width: crate::js::min(num(o, k::SCREEN_WIDTH, d.screen_width), 100.0),
-        snap: num(o, k::SNAP, d.snap),
-        unknown_5: num(o, k::UNKNOWN_5, d.unknown_5),
-        bg_offset_x: num(o, k::BG_OFFSET_X, d.bg_offset_x),
-        bg_offset_y: num(o, k::BG_OFFSET_Y, d.bg_offset_y),
-        background_image: num(o, k::BACKGROUND_IMAGE, d.background_image),
-        bg_scale: num(o, k::BG_SCALE, d.bg_scale),
-        parallax: num(o, k::PARALLAX, d.parallax),
-        color_top: num(o, k::COLOR_TOP, d.color_top),
-        unknown_13: flag(o, k::UNKNOWN_13, d.unknown_13),
-        width: num(o, k::WIDTH, d.width),
-        height: num(o, k::HEIGHT, d.height),
-        color_bottom: num(o, k::COLOR_BOTTOM, d.color_bottom),
-        gravity: num(o, k::GRAVITY, d.gravity),
-        wrap: flag(o, k::WRAP, d.wrap),
+        screen_width: crate::js::min(num(&o, k::SCREEN_WIDTH, d.screen_width), 100.0),
+        snap: num(&o, k::SNAP, d.snap),
+        unknown_5: num(&o, k::UNKNOWN_5, d.unknown_5),
+        bg_offset_x: num(&o, k::BG_OFFSET_X, d.bg_offset_x),
+        bg_offset_y: num(&o, k::BG_OFFSET_Y, d.bg_offset_y),
+        background_image: num(&o, k::BACKGROUND_IMAGE, d.background_image),
+        bg_scale: num(&o, k::BG_SCALE, d.bg_scale),
+        parallax: num(&o, k::PARALLAX, d.parallax),
+        color_top: num(&o, k::COLOR_TOP, d.color_top),
+        unknown_13: flag(&o, k::UNKNOWN_13, d.unknown_13),
+        width: num(&o, k::WIDTH, d.width),
+        height: num(&o, k::HEIGHT, d.height),
+        color_bottom: num(&o, k::COLOR_BOTTOM, d.color_bottom),
+        gravity: num(&o, k::GRAVITY, d.gravity),
+        wrap: flag(&o, k::WRAP, d.wrap),
         wide,
-        extra: Extra::from_map(&extra),
+        extra: {
+            let mut extra = extra(o, k::DECODED);
+            if wide {
+                extra.insert(k::ASPECT.into(), Value::from("wide"));
+            }
+            Extra::from_map(extra)
+        },
     })
 }
 
@@ -768,7 +780,7 @@ fn decode_aspect(o: &Map<String, Value>) -> Result<bool, MapError> {
     }
 }
 
-fn decode_shape(o: &Map<String, Value>) -> MapShape {
+fn decode_shape(o: Map<String, Value>) -> MapShape {
     use crate::map_keys::shape as k;
     let d = MapShape::default();
     // null inherits the body's value, as an absent key does
@@ -784,29 +796,29 @@ fn decode_shape(o: &Map<String, Value>) -> MapShape {
         }
     }
     MapShape {
-        kind: num(o, k::KIND, d.kind),
-        x: num(o, k::X, d.x),
-        y: num(o, k::Y, d.y),
+        kind: num(&o, k::KIND, d.kind),
+        x: num(&o, k::X, d.x),
+        y: num(&o, k::Y, d.y),
         density: opt(k::DENSITY),
         friction: opt(k::FRICTION),
         restitution: opt(k::RESTITUTION),
-        color: num(o, k::COLOR, d.color),
-        closed: flag(o, k::CLOSED, d.closed),
-        radius: num(o, k::RADIUS, d.radius),
-        outline_width: num(o, k::OUTLINE_WIDTH, d.outline_width),
-        outline_color: num(o, k::OUTLINE_COLOR, d.outline_color),
-        texture_scale: num(o, k::TEXTURE_SCALE, d.texture_scale),
-        no_physics: flag(o, k::NO_PHYSICS, d.no_physics),
-        z_index: num(o, k::Z_INDEX, d.z_index),
+        color: num(&o, k::COLOR, d.color),
+        closed: flag(&o, k::CLOSED, d.closed),
+        radius: num(&o, k::RADIUS, d.radius),
+        outline_width: num(&o, k::OUTLINE_WIDTH, d.outline_width),
+        outline_color: num(&o, k::OUTLINE_COLOR, d.outline_color),
+        texture_scale: num(&o, k::TEXTURE_SCALE, d.texture_scale),
+        no_physics: flag(&o, k::NO_PHYSICS, d.no_physics),
+        z_index: num(&o, k::Z_INDEX, d.z_index),
         points,
         extra: extra_of(o, k::DECODED),
     }
 }
 
-fn decode_body(o: &Map<String, Value>) -> Result<(f64, MapBody), MapError> {
+fn decode_body(mut o: Map<String, Value>) -> Result<(f64, MapBody), MapError> {
     use crate::map_keys::body as k;
     let d = BodyDef::default();
-    let id = num(o, k::ID, 0.0);
+    let id = num(&o, k::ID, 0.0);
     // A legacy boolean is accepted: true = collide (0), false = pass (1)
     // and also disables projectile collision.
     let (player_pass, mut projectile_pass) = match o.get(k::PLAYER_PASS) {
@@ -820,7 +832,7 @@ fn decode_body(o: &Map<String, Value>) -> Result<(f64, MapBody), MapError> {
     }
     let group = o.get(k::GROUP).map_or_else(|| d.group.clone(), Group::from_value);
     let mut shapes = Vec::new();
-    for s in list(o, k::SHAPES, true)? {
+    for s in list(&mut o, k::SHAPES, true)? {
         shapes.push(decode_shape(obj(s)?));
     }
     let mut push_from = Vec::new();
@@ -836,178 +848,181 @@ fn decode_body(o: &Map<String, Value>) -> Result<(f64, MapBody), MapError> {
         push_from.sort_by_key(|e| e.0);
         push_from.dedup_by_key(|e| e.0);
     }
-    let def = BodyDef {
+    let mut def = BodyDef {
         id: if id >= 0.0 && id.fract() == 0.0 && id <= MAX_OBJECT_ID { id as u32 } else { 0 },
-        density: num(o, k::DENSITY, d.density),
-        restitution: num(o, k::RESTITUTION, d.restitution),
-        friction: num(o, k::FRICTION, d.friction),
-        linear_damping: num(o, k::LINEAR_DAMPING, d.linear_damping),
-        angular_damping: num(o, k::ANGULAR_DAMPING, d.angular_damping),
-        kill_players: flag(o, k::KILLS_PLAYERS, d.kill_players),
-        motion: num(o, k::MOTION, d.motion),
-        wrap: flag(o, k::WRAP, d.wrap),
-        force_x: num(o, k::FORCE_X, d.force_x),
-        force_y: num(o, k::FORCE_Y, d.force_y),
-        torque: num(o, k::TORQUE, d.torque),
-        dynamic_threshold: num(o, k::DYNAMIC_THRESHOLD, d.dynamic_threshold),
-        removal_threshold: num(o, k::REMOVAL_THRESHOLD, d.removal_threshold),
-        no_physics: flag(o, k::NO_PHYSICS, d.no_physics),
-        z_index: num(o, k::Z_INDEX, d.z_index),
+        density: num(&o, k::DENSITY, d.density),
+        restitution: num(&o, k::RESTITUTION, d.restitution),
+        friction: num(&o, k::FRICTION, d.friction),
+        linear_damping: num(&o, k::LINEAR_DAMPING, d.linear_damping),
+        angular_damping: num(&o, k::ANGULAR_DAMPING, d.angular_damping),
+        kill_players: flag(&o, k::KILLS_PLAYERS, d.kill_players),
+        motion: num(&o, k::MOTION, d.motion),
+        wrap: flag(&o, k::WRAP, d.wrap),
+        force_x: num(&o, k::FORCE_X, d.force_x),
+        force_y: num(&o, k::FORCE_Y, d.force_y),
+        torque: num(&o, k::TORQUE, d.torque),
+        dynamic_threshold: num(&o, k::DYNAMIC_THRESHOLD, d.dynamic_threshold),
+        removal_threshold: num(&o, k::REMOVAL_THRESHOLD, d.removal_threshold),
+        no_physics: flag(&o, k::NO_PHYSICS, d.no_physics),
+        z_index: num(&o, k::Z_INDEX, d.z_index),
         group,
-        collide_a: flag(o, k::COLLIDE_A, d.collide_a),
-        collide_b: flag(o, k::COLLIDE_B, d.collide_b),
-        collide_c: flag(o, k::COLLIDE_C, d.collide_c),
-        collide_d: flag(o, k::COLLIDE_D, d.collide_d),
+        collide_a: flag(&o, k::COLLIDE_A, d.collide_a),
+        collide_b: flag(&o, k::COLLIDE_B, d.collide_b),
+        collide_c: flag(&o, k::COLLIDE_C, d.collide_c),
+        collide_d: flag(&o, k::COLLIDE_D, d.collide_d),
         player_pass,
         projectile_pass,
-        freeze_players: flag(o, k::FREEZE_PLAYERS, d.freeze_players),
-        no_jump: flag(o, k::NO_JUMP, d.no_jump),
-        bullet: flag(o, k::BULLET, d.bullet),
-        invisible: flag(o, k::INVISIBLE, d.invisible),
-        parallax: num(o, k::PARALLAX, d.parallax),
-        fixed_rotation: flag(o, k::FIXED_ROTATION, d.fixed_rotation),
-        source_player: num(o, k::SOURCE_PLAYER, d.source_player),
-        ability_immune: flag(o, k::ABILITY_IMMUNE, d.ability_immune),
-        objective: num(o, k::OBJECTIVE, d.objective),
-        objective_target: num(o, k::OBJECTIVE_TARGET, d.objective_target),
-        unknown_63: flag(o, k::UNKNOWN_63, d.unknown_63),
-        pinned: flag(o, k::PINNED, d.pinned),
-        pin_x: num(o, k::PIN_X, d.pin_x),
-        pin_y: num(o, k::PIN_Y, d.pin_y),
-        force_zone: flag(o, k::FORCE_ZONE, d.force_zone),
-        zone_x: num(o, k::ZONE_X, d.zone_x),
-        zone_y: num(o, k::ZONE_Y, d.zone_y),
-        checkpoint: num(o, k::CHECKPOINT, d.checkpoint),
-        race_object: flag(o, k::RACE_OBJECT, d.race_object),
-        race_progress: num(o, k::RACE_PROGRESS, d.race_progress),
+        freeze_players: flag(&o, k::FREEZE_PLAYERS, d.freeze_players),
+        no_jump: flag(&o, k::NO_JUMP, d.no_jump),
+        bullet: flag(&o, k::BULLET, d.bullet),
+        invisible: flag(&o, k::INVISIBLE, d.invisible),
+        parallax: num(&o, k::PARALLAX, d.parallax),
+        fixed_rotation: flag(&o, k::FIXED_ROTATION, d.fixed_rotation),
+        source_player: num(&o, k::SOURCE_PLAYER, d.source_player),
+        ability_immune: flag(&o, k::ABILITY_IMMUNE, d.ability_immune),
+        objective: num(&o, k::OBJECTIVE, d.objective),
+        objective_target: num(&o, k::OBJECTIVE_TARGET, d.objective_target),
+        unknown_63: flag(&o, k::UNKNOWN_63, d.unknown_63),
+        pinned: flag(&o, k::PINNED, d.pinned),
+        pin_x: num(&o, k::PIN_X, d.pin_x),
+        pin_y: num(&o, k::PIN_Y, d.pin_y),
+        force_zone: flag(&o, k::FORCE_ZONE, d.force_zone),
+        zone_x: num(&o, k::ZONE_X, d.zone_x),
+        zone_y: num(&o, k::ZONE_Y, d.zone_y),
+        checkpoint: num(&o, k::CHECKPOINT, d.checkpoint),
+        race_object: flag(&o, k::RACE_OBJECT, d.race_object),
+        race_progress: num(&o, k::RACE_PROGRESS, d.race_progress),
         shapes,
-        extra: extra_of(o, k::DECODED),
+        extra: Extra::default(),
         physics: Derived::default(),
         grabbable: Derived::default(),
     };
     let body = MapBody {
-        x: num(o, k::X, 0.0),
-        y: num(o, k::Y, 0.0),
-        angle: num(o, k::ANGLE, 0.0),
-        angular_velocity: num(o, k::ANGULAR_VELOCITY, 0.0),
-        vx: num(o, k::VX, 0.0),
-        vy: num(o, k::VY, 0.0),
-        teleported: flag(o, k::TELEPORTED, false),
-        damage: num(o, k::DAMAGE, 0.0),
-        lifetime: num(o, k::LIFETIME, -1.0),
-        sound_limiter: num(o, k::SOUND_LIMITER, 1.0),
+        x: num(&o, k::X, 0.0),
+        y: num(&o, k::Y, 0.0),
+        angle: num(&o, k::ANGLE, 0.0),
+        angular_velocity: num(&o, k::ANGULAR_VELOCITY, 0.0),
+        vx: num(&o, k::VX, 0.0),
+        vy: num(&o, k::VY, 0.0),
+        teleported: flag(&o, k::TELEPORTED, false),
+        damage: num(&o, k::DAMAGE, 0.0),
+        lifetime: num(&o, k::LIFETIME, -1.0),
+        sound_limiter: num(&o, k::SOUND_LIMITER, 1.0),
         push_from,
-        def: Arc::new(def),
+        def: {
+            def.extra = extra_of(o, k::DECODED);
+            Arc::new(def)
+        },
     };
     Ok((id, body))
 }
 
-fn decode_joint(o: &Map<String, Value>) -> MapJoint {
+fn decode_joint(o: Map<String, Value>) -> MapJoint {
     use crate::map_keys::joint as k;
     let d = MapJoint::default();
     MapJoint {
-        ax: num(o, k::AX, d.ax),
-        ay: num(o, k::AY, d.ay),
-        bx: num(o, k::BX, d.bx),
-        by: num(o, k::BY, d.by),
-        kind: num(o, k::KIND, d.kind),
-        collide_connected: flag(o, k::COLLIDE_CONNECTED, d.collide_connected),
-        body_a: num(o, k::BODY_A, d.body_a),
-        body_b: num(o, k::BODY_B, d.body_b),
-        frequency: num(o, k::FREQUENCY, d.frequency),
-        damping: num(o, k::DAMPING, d.damping),
-        length: num(o, k::LENGTH, d.length),
-        motor_speed: num(o, k::MOTOR_SPEED, d.motor_speed),
-        max_motor: num(o, k::MAX_MOTOR, d.max_motor),
-        player_a: num(o, k::PLAYER_A, d.player_a),
-        draw_line: flag(o, k::DRAW_LINE, d.draw_line),
-        motor_mode: num(o, k::MOTOR_MODE, d.motor_mode),
-        latched: flag(o, k::LATCHED, d.latched),
-        axis_x: num(o, k::AXIS_X, d.axis_x),
-        axis_y: num(o, k::AXIS_Y, d.axis_y),
+        ax: num(&o, k::AX, d.ax),
+        ay: num(&o, k::AY, d.ay),
+        bx: num(&o, k::BX, d.bx),
+        by: num(&o, k::BY, d.by),
+        kind: num(&o, k::KIND, d.kind),
+        collide_connected: flag(&o, k::COLLIDE_CONNECTED, d.collide_connected),
+        body_a: num(&o, k::BODY_A, d.body_a),
+        body_b: num(&o, k::BODY_B, d.body_b),
+        frequency: num(&o, k::FREQUENCY, d.frequency),
+        damping: num(&o, k::DAMPING, d.damping),
+        length: num(&o, k::LENGTH, d.length),
+        motor_speed: num(&o, k::MOTOR_SPEED, d.motor_speed),
+        max_motor: num(&o, k::MAX_MOTOR, d.max_motor),
+        player_a: num(&o, k::PLAYER_A, d.player_a),
+        draw_line: flag(&o, k::DRAW_LINE, d.draw_line),
+        motor_mode: num(&o, k::MOTOR_MODE, d.motor_mode),
+        latched: flag(&o, k::LATCHED, d.latched),
+        axis_x: num(&o, k::AXIS_X, d.axis_x),
+        axis_y: num(&o, k::AXIS_Y, d.axis_y),
         extra: extra_of(o, k::DECODED),
     }
 }
 
-fn decode_spawn(o: &Map<String, Value>) -> MapSpawn {
+fn decode_spawn(o: Map<String, Value>) -> MapSpawn {
     use crate::map_keys::spawn as k;
     let d = MapSpawn::default();
     let mut teams = d.teams;
-    teams[1] = flag(o, k::TEAM_FFA, teams[1]);
-    teams[2] = flag(o, k::TEAM_RED, teams[2]);
-    teams[3] = flag(o, k::TEAM_BLUE, teams[3]);
+    teams[1] = flag(&o, k::TEAM_FFA, teams[1]);
+    teams[2] = flag(&o, k::TEAM_RED, teams[2]);
+    teams[3] = flag(&o, k::TEAM_BLUE, teams[3]);
     MapSpawn {
-        x: num(o, k::X, d.x),
-        y: num(o, k::Y, d.y),
-        priority: num(o, k::PRIORITY, d.priority),
-        angle: num(o, k::ANGLE, d.angle),
+        x: num(&o, k::X, d.x),
+        y: num(&o, k::Y, d.y),
+        priority: num(&o, k::PRIORITY, d.priority),
+        angle: num(&o, k::ANGLE, d.angle),
         teams,
-        cap_sequence: num(o, k::CAP_SEQUENCE, d.cap_sequence),
+        cap_sequence: num(&o, k::CAP_SEQUENCE, d.cap_sequence),
         extra: extra_of(o, k::DECODED),
     }
 }
 
-fn decode_turret(o: &Map<String, Value>) -> MapTurret {
+fn decode_turret(o: Map<String, Value>) -> MapTurret {
     use crate::map_keys::{bullet, turret as k};
     let d = MapTurret::default();
     let b = &d.bullet;
     let bullet = ProjectileDef {
-        vx: num(o, bullet::VX, b.vx),
-        size: num(o, bullet::SIZE, b.size),
-        density: num(o, bullet::DENSITY, b.density),
-        friction: num(o, bullet::FRICTION, b.friction),
-        restitution: num(o, bullet::RESTITUTION, b.restitution),
-        life: num(o, bullet::LIFE, b.life),
-        damage: num(o, bullet::DAMAGE, b.damage),
-        turn_rate: num(o, bullet::TURN_RATE, b.turn_rate),
-        explode_radius: num(o, bullet::EXPLODE_RADIUS, b.explode_radius),
-        bounces: flag(o, bullet::BOUNCES, b.bounces),
-        shape: num(o, bullet::SHAPE, b.shape),
-        linear_damping: num(o, bullet::LINEAR_DAMPING, b.linear_damping),
+        vx: num(&o, bullet::VX, b.vx),
+        size: num(&o, bullet::SIZE, b.size),
+        density: num(&o, bullet::DENSITY, b.density),
+        friction: num(&o, bullet::FRICTION, b.friction),
+        restitution: num(&o, bullet::RESTITUTION, b.restitution),
+        life: num(&o, bullet::LIFE, b.life),
+        damage: num(&o, bullet::DAMAGE, b.damage),
+        turn_rate: num(&o, bullet::TURN_RATE, b.turn_rate),
+        explode_radius: num(&o, bullet::EXPLODE_RADIUS, b.explode_radius),
+        bounces: flag(&o, bullet::BOUNCES, b.bounces),
+        shape: num(&o, bullet::SHAPE, b.shape),
+        linear_damping: num(&o, bullet::LINEAR_DAMPING, b.linear_damping),
         ..b.clone()
     };
     MapTurret {
-        x: num(o, k::X, d.x),
-        y: num(o, k::Y, d.y),
-        vx: num(o, k::VX, d.vx),
-        vy: num(o, k::VY, d.vy),
-        angle: num(o, k::ANGLE, d.angle),
-        angular_velocity: num(o, k::ANGULAR_VELOCITY, d.angular_velocity),
-        health: num(o, k::HEALTH, d.health),
-        cooldown: num(o, k::COOLDOWN, d.cooldown),
-        team: num(o, k::TEAM, d.team),
-        fire_interval: num(o, k::FIRE_INTERVAL, d.fire_interval),
-        range: num(o, k::RANGE, d.range),
-        max_health: num(o, k::MAX_HEALTH, d.max_health),
+        x: num(&o, k::X, d.x),
+        y: num(&o, k::Y, d.y),
+        vx: num(&o, k::VX, d.vx),
+        vy: num(&o, k::VY, d.vy),
+        angle: num(&o, k::ANGLE, d.angle),
+        angular_velocity: num(&o, k::ANGULAR_VELOCITY, d.angular_velocity),
+        health: num(&o, k::HEALTH, d.health),
+        cooldown: num(&o, k::COOLDOWN, d.cooldown),
+        team: num(&o, k::TEAM, d.team),
+        fire_interval: num(&o, k::FIRE_INTERVAL, d.fire_interval),
+        range: num(&o, k::RANGE, d.range),
+        max_health: num(&o, k::MAX_HEALTH, d.max_health),
         bullet,
         extra: extra_of(o, k::DECODED),
     }
 }
 
-fn decode_grapple(o: &Map<String, Value>) -> MapGrapple {
+fn decode_grapple(o: Map<String, Value>) -> MapGrapple {
     use crate::map_keys::grapple as k;
     let d = MapGrapple::default();
     MapGrapple {
-        x: num(o, k::X, d.x),
-        y: num(o, k::Y, d.y),
-        range: num(o, k::RANGE, d.range),
-        body: num(o, k::BODY, d.body),
+        x: num(&o, k::X, d.x),
+        y: num(&o, k::Y, d.y),
+        range: num(&o, k::RANGE, d.range),
+        body: num(&o, k::BODY, d.body),
         extra: extra_of(o, k::DECODED),
     }
 }
 
-fn decode_cap(o: &Map<String, Value>) -> MapCap {
+fn decode_cap(o: Map<String, Value>) -> MapCap {
     use crate::map_keys::cap as k;
     let d = MapCap::default();
     MapCap {
-        x: num(o, k::X, d.x),
-        y: num(o, k::Y, d.y),
-        width: num(o, k::WIDTH, d.width),
-        sequence: num(o, k::SEQUENCE, d.sequence),
-        owner: num(o, k::OWNER, d.owner),
-        capturer: num(o, k::CAPTURER, d.capturer),
-        capture_time: num(o, k::CAPTURE_TIME, d.capture_time),
-        progress: num(o, k::PROGRESS, d.progress),
+        x: num(&o, k::X, d.x),
+        y: num(&o, k::Y, d.y),
+        width: num(&o, k::WIDTH, d.width),
+        sequence: num(&o, k::SEQUENCE, d.sequence),
+        owner: num(&o, k::OWNER, d.owner),
+        capturer: num(&o, k::CAPTURER, d.capturer),
+        capture_time: num(&o, k::CAPTURE_TIME, d.capture_time),
+        progress: num(&o, k::PROGRESS, d.progress),
         extra: extra_of(o, k::DECODED),
     }
 }
@@ -1015,10 +1030,14 @@ fn decode_cap(o: &Map<String, Value>) -> MapCap {
 impl MapData {
     /// Decode a map from its compact JSON object.
     pub fn from_json(v: &Value) -> Result<MapData, MapError> {
+        MapData::from_value(v.clone())
+    }
+
+    fn from_value(v: Value) -> Result<MapData, MapError> {
         use crate::map_keys::root as top;
-        let root = obj(v)?;
+        let mut root = obj(v)?;
         let mut map = MapData::default();
-        for b in list(root, top::BODIES, true)? {
+        for b in list(&mut root, top::BODIES, true)? {
             let (id, body) = decode_body(obj(b)?)?;
             // JS stores `pl[id] = body`: non-index ids are not iterated.
             if id >= 0.0 && id.fract() == 0.0 && id <= MAX_OBJECT_ID {
@@ -1039,24 +1058,24 @@ impl MapData {
         if vertices > MAX_MAP_VERTICES {
             return Err(MapError::TooComplex { what: "polygon vertices", count: vertices, limit: MAX_MAP_VERTICES });
         }
-        for j in list(root, top::JOINTS, true)? {
+        for j in list(&mut root, top::JOINTS, true)? {
             map.joints.push(decode_joint(obj(j)?));
         }
-        for s in list(root, top::SPAWNS, true)? {
+        for s in list(&mut root, top::SPAWNS, true)? {
             map.spawns.push(decode_spawn(obj(s)?));
         }
-        map.pickups = list(root, top::PICKUPS, false)?.to_vec();
-        for t in list(root, top::TURRETS, false)? {
+        map.pickups = list(&mut root, top::PICKUPS, false)?;
+        for t in list(&mut root, top::TURRETS, false)? {
             map.turrets.push(decode_turret(obj(t)?));
         }
-        map.team_cores = list(root, top::TEAM_CORES, false)?.to_vec();
-        for g in list(root, top::GRAPPLES, false)? {
+        map.team_cores = list(&mut root, top::TEAM_CORES, false)?;
+        for g in list(&mut root, top::GRAPPLES, false)? {
             map.grapples.push(decode_grapple(obj(g)?));
         }
-        for c in list(root, top::CAPS, false)? {
+        for c in list(&mut root, top::CAPS, false)? {
             map.caps.push(decode_cap(obj(c)?));
         }
-        map.settings = match root.get(top::SETTINGS) {
+        map.settings = match root.get_mut(top::SETTINGS).map(Value::take) {
             Some(Value::Object(o)) => decode_settings(o)?,
             _ => return Err(MapError::BadStructure("missing settings")),
         };
@@ -1068,7 +1087,7 @@ impl MapData {
     pub fn from_code(code: &str) -> Result<MapData, MapError> {
         let json = decode_code(code)?;
         let v: Value = serde_json::from_str(&json).map_err(|e| MapError::BadJson(e.to_string()))?;
-        MapData::from_json(&v)
+        MapData::from_value(v)
     }
 
     /// Encode as compact JSON with the original writer's default omission.
@@ -1446,6 +1465,9 @@ pub fn decode_code(code: &str) -> Result<String, MapError> {
     let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&deflated, MAX_JSON_LEN)
         .or_else(|_| miniz_oxide::inflate::decompress_to_vec_with_limit(&deflated, MAX_JSON_LEN))
         .map_err(|_| MapError::BadEncoding("bad compressed data"))?;
+    if raw.iter().filter(|&&b| matches!(b, b',' | b'[' | b'{')).count() > MAX_JSON_VALUES {
+        return Err(MapError::TooLarge);
+    }
     Ok(String::from_utf8_lossy(&raw).into_owned())
 }
 
@@ -1479,7 +1501,7 @@ mod aspect_tests {
     }
 
     fn decode(v: Value) -> MapSettings {
-        match decode_settings(&obj(v)) {
+        match decode_settings(obj(v)) {
             Ok(s) => s,
             Err(_) => panic!("settings should decode"),
         }
@@ -1516,7 +1538,7 @@ mod aspect_tests {
 
     #[test]
     fn unknown_aspect_is_rejected() {
-        assert!(decode_settings(&obj(json!({ "aspect": "square" }))).is_err());
+        assert!(decode_settings(obj(json!({ "aspect": "square" }))).is_err());
     }
 }
 
@@ -1534,7 +1556,7 @@ mod outline_tests {
 
     #[test]
     fn outline_and_texture_fields_round_trip() {
-        let s = decode_shape(&obj(json!({ "1": 0, "11": 3, "12": 16711680, "13": 2 })));
+        let s = decode_shape(obj(json!({ "1": 0, "11": 3, "12": 16711680, "13": 2 })));
         assert_eq!((s.outline_width, s.outline_color, s.texture_scale), (3.0, 16711680.0, 2.0));
         let e = encode_shape(&s);
         assert_eq!(e["11"].as_f64(), Some(3.0));
