@@ -1,33 +1,44 @@
-// Map editor: draw a map on a canvas, tune its objects in the inspector, test-play
-// it, and open or save it (file, built-in map, library or pasted code). Pointers
-// and keys are handled by editor/controller.ts; this screen lays out the controls.
-// Opened from a room (store.editorForRoom), it edits the room's map and can send
-// the result back to the room.
+// Map editor: draw a map on a canvas, tune its objects in the side panel, test-play it, and open or save it. Pointers
+// and keys on the canvas are handled by editor/controller.ts and the side panel by editor/panel.ts; this screen lays out
+// the controls and connects them to the document. editor/open-document.ts says which library map or room it belongs to,
+// whether it is saved and keeps its draft; editor-save.ts holds the library actions, editor-menu.ts the Map menu and
+// editor-controls.ts the controls over the canvas.
+// Opened from a room (store.editorForRoom), it edits the room's map and can send it back to the room.
 
-import { deleteMap, errorText, listFavourites, listMine, updateMap, uploadMap, type LibraryMap, type Visibility } from "../../account";
+import { errorText, getMap, type LibraryMap } from "../../account";
 import type { ScreenFactory } from "../../ctx";
 import { EditorController, lagVerdict, type Tool } from "../../editor/controller";
-import { downloadMap, loadDraftMeta, mapText, parseMap, readMapFile, saveDraft, saveDraftMeta } from "../../editor/io";
-import { renderInspector } from "../../editor/inspector";
-import { emptyDoc, hexColor, type Obj } from "../../editor/schema";
+import { listDrafts, putDraft, type Draft, type HitboxOrigin } from "../../editor/drafts";
+import { decodeMap, downloadMap, isEmptyDoc, mapText, readMapFile } from "../../editor/io";
+import { OpenDocument, type DocumentSource } from "../../editor/open-document";
+import { createPanel } from "../../editor/panel";
+import { emptyDoc, type Obj } from "../../editor/schema";
 import { TEST_PLAY_DEFAULT_MODE, startTestPlay, type TestPlay } from "../../editor/testplay";
 import { engineLoader } from "../../engine-loader";
-import { GAME_MODES } from "../../protocol";
+import { GAME_MODES, type RoomState } from "../../protocol";
 import type { Screen } from "../../state";
 import { h } from "../dom";
 import { engineStatus, type EngineStatus } from "../engine-status";
 import { icon, type IconName } from "../icons";
-import { confirmDialog, field, openModal, seg, setFieldError, uid } from "../kit";
-import { openLibraryPicker } from "../library-picker";
-import { VISIBILITY_LABELS, mapCode } from "../map-list";
-import { signInPrompt } from "./account";
+import { confirmDialog, iconButton, openModal, uid } from "../kit";
+import { openLibraryPicker, type PickedMap } from "../library-picker";
+import { canvasControls, setAttr, setDisabled, setText } from "./editor-controls";
+import { editorMenu } from "./editor-menu";
+import { librarySave, mapGone } from "./editor-save";
 
-/** A map queued by another screen (e.g. Library -> Open in editor) to load once the editor mounts. */
-let queuedEditorMap: { name: string; code: string } | null = null;
+/** A map another screen asks the editor to open (Library -> Open in editor). */
+export interface QueuedMap {
+  name: string;
+  code: string;
+  link?: LibraryMap;
+  origin?: HitboxOrigin;
+}
+
+let queuedMap: QueuedMap | null = null;
 
 /** Open this map in the editor the next time the editor screen mounts. */
-export function queueEditorMap(name: string, code: string): void {
-  queuedEditorMap = { name, code };
+export function queueEditorMap(map: QueuedMap): void {
+  queuedMap = map;
 }
 
 /** Tool groups in rail order; a divider sits between them. */
@@ -39,52 +50,32 @@ const TOOL_GROUPS: { tool: Tool; label: string; key: string; icon: IconName }[][
     { tool: "poly", label: "Polygon", key: "R", icon: "pentagon" },
     { tool: "fill", label: "Fill", key: "U", icon: "paint-bucket" },
   ],
-  [{ tool: "joint", label: "Joint", key: "J", icon: "link-2" }],
+  [{ tool: "joint", label: "Joint", key: "J", icon: "link" }],
   [
     { tool: "spawn", label: "Spawn", key: "T", icon: "flag" },
     { tool: "turret", label: "Turret", key: "I", icon: "crosshair" },
-    { tool: "grapple", label: "Grapple", key: "G", icon: "anchor" },
     { tool: "cap", label: "Capture", key: "Y", icon: "target" },
   ],
 ];
-const VISIBILITIES: Visibility[] = ["public", "unlisted", "private"];
 
-/** A square icon-only button; `label` is its accessible name, `title` its tooltip (the shortcut, where there is one). */
-function iconButton(name: IconName, label: string, onclick: () => void, title = label): HTMLButtonElement {
-  return h("button", { type: "button", class: "icon", "aria-label": label, title, onclick }, icon(name));
-}
-
-/** Writes only a changed value: an unchanged write still dirties style and layout, and the chrome refreshes on every selection change. */
-function setText(el: Element, text: string): void {
-  if (el.textContent !== text) el.textContent = text;
-}
-function setAttr(el: Element, name: string, value: string): void {
-  if (el.getAttribute(name) !== value) el.setAttribute(name, value);
-}
-function setDisabled(el: HTMLButtonElement, off: boolean): void {
-  if (el.disabled !== off) el.disabled = off;
-}
+/** The server cuts longer map names. */
+const NAME_MAX = 40;
 
 export const editorScreen: ScreenFactory = (ctx) => {
   const root = h("main", { class: "screen editor" });
-  // Room mode: the editor was opened from a room and edits that room's map.
-  const inRoom = ctx.store.state.editorForRoom;
+  /** Room mode: the editor edits the current room's map. It ends when the room goes away and the editor stays. */
+  let inRoom = ctx.store.state.editorForRoom;
+  const roomCode = inRoom ? (ctx.store.state.room?.code ?? null) : null;
   let origin: Screen = "menu";
   let originKnown = false;
   let destroyed = false;
   let starting = false;
+  /** The canvas and the top bar's actions wait for a map to open. */
+  let loading = false;
   /** The engine's loading or failure strip, shown while a test play waits for it. */
   let engineUi: EngineStatus | null = null;
   let testing: TestPlay | null = null;
-  let shownDoc: Obj | null = null;
-  let shownSel = "";
-  /** Name of the map on screen, sent to the room by "Use in room". */
-  let mapName: string | null = null;
-  /** The player's own library map on screen (Save overwrites it), or null. */
-  let libraryMap: LibraryMap | null = null;
   let closePicker: (() => void) | null = null;
-  /** The map and its name as last loaded, saved or downloaded; edits since then are unsaved. */
-  let savedState = "";
 
   // Viewport: the canvas, the scope bar and the lag verdict over it.
   const canvas = h("canvas", { class: "editor-canvas", "aria-label": "Map canvas" });
@@ -99,15 +90,22 @@ export const editorScreen: ScreenFactory = (ctx) => {
     h("span", { class: "editor-empty-text" }, "Your map is empty. Start with a platform: choose Box, then drag it on the canvas."),
     h("button", { type: "button", class: "primary", onclick: () => ctrl.setTool("rect") }, icon("square", 18), "Draw a platform"),
   );
+  const loadingEl = h("p", { class: "editor-loading", role: "status", hidden: true });
   const viewport = h("div", { class: "editor-viewport" }, canvas, scopeBar, lagEl, emptyEl);
-  const ctrl = new EditorController(canvas, () => refresh(), !inRoom);
+  const ctrl = new EditorController(canvas, () => refresh());
   ctrl.onTest = () => void playTest();
+  const doc = new OpenDocument(ctrl, () => draftStateChanged());
+  const saver = librarySave(ctx, ctrl, doc, () => refresh());
+  const controls = canvasControls(ctrl);
+  viewport.append(...controls.nodes, loadingEl);
   const observer = new ResizeObserver(() => {
     if (viewport.isConnected) ctrl.resize();
   });
   observer.observe(viewport);
 
+  const panel = createPanel(ctrl);
   const inspectorId = uid("editor-inspector");
+  panel.body.id = inspectorId;
   const sideToggleLabel = h("span", { class: "editor-label" }, "Map settings");
   const sideToggle = h(
     "button",
@@ -140,56 +138,33 @@ export const editorScreen: ScreenFactory = (ctx) => {
     ),
   );
 
-  const undoBtn = iconButton("undo-2", "Undo", () => ctrl.undo(), "Undo (Ctrl+Z)");
-  const redoBtn = iconButton("redo-2", "Redo", () => ctrl.redo(), "Redo (Ctrl+Shift+Z)");
-  const saveBtn = iconButton("save", "Save", () => openSaveDialog());
-  const copyBtn = iconButton("copy", "Copy (Ctrl+C)", () => ctrl.copySelection());
-  const cutBtn = iconButton("scissors", "Cut (Ctrl+X)", () => ctrl.cutSelection());
-  const pasteBtn = iconButton("clipboard", "Paste (Ctrl+V)", () => ctrl.pasteSelection());
-  const mergeBtn = iconButton("combine", "Merge bodies", () => ctrl.mergeSelected());
-  const deleteBtn = iconButton("trash-2", "Delete", () => ctrl.removeSelection());
-  const zoomOutBtn = iconButton("zoom-out", "Zoom out", () => ctrl.zoomBy(0.8));
-  const zoomInBtn = iconButton("zoom-in", "Zoom in", () => ctrl.zoomBy(1.25));
-  const resetZoomBtn = iconButton("rotate-ccw", "Reset zoom", () => ctrl.resetZoom());
-  const colourInput = h("input", {
-    type: "color",
-    class: "editor-colour",
-    title: "Fill colour",
-    "aria-label": "Fill colour",
-    value: `#${ctrl.fillColour.toString(16).padStart(6, "0")}`,
+  const menu = editorMenu(ctx, ctrl, doc, saver, {
+    save: () => void saver.save(),
+    openCode: (code, name) => void openCode(code, name),
+    openLibrary: (map) => void openLibraryMap(map),
+    openDraft: (draft) => void openDraft(draft),
+    importHitbox: () => openImport(),
+    loadFile: (file) => void loadFile(file),
+    download: () => download(),
+    newMap: () => void newMap(),
   });
-  colourInput.addEventListener("input", () => ctrl.setFillColour(hexColor(colourInput.value)));
-  const strokeColourInput = h("input", {
-    type: "color",
-    class: "editor-colour",
-    title: "Outline colour",
-    "aria-label": "Outline colour",
-    value: `#${ctrl.strokeColour.toString(16).padStart(6, "0")}`,
-  });
-  strokeColourInput.addEventListener("input", () => ctrl.setStrokeColour(hexColor(strokeColourInput.value)));
-  // Outline width in the original's reference pixels: 0 draws no outline.
-  const strokeWidthInput = h("input", {
-    type: "number",
-    class: "editor-stroke-width",
-    min: 0,
-    max: 50,
-    step: 0.5,
-    title: "Outline width (0 = none)",
-    "aria-label": "Outline width",
-    value: String(ctrl.strokeWidth),
-  });
-  strokeWidthInput.addEventListener("change", () => ctrl.setStrokeWidth(Math.min(50, Math.max(0, Number(strokeWidthInput.value) || 0))));
+
+  const undoBtn = iconButton("undo-2", "Undo (Ctrl+Z)", () => ctrl.undo());
+  undoBtn.setAttribute("aria-label", "Undo");
+  const redoBtn = iconButton("redo-2", "Redo (Ctrl+Shift+Z)", () => ctrl.redo());
+  redoBtn.setAttribute("aria-label", "Redo");
+  const saveBtn = iconButton("save", "Save (Ctrl+S)", () => void saver.save());
+  saveBtn.setAttribute("aria-label", "Save");
   const useRoomBtn = h(
     "button",
-    { type: "button", class: "primary", "aria-label": "Use in room", onclick: () => useInRoom() },
+    { type: "button", class: "primary", "aria-label": "Use in room", onclick: () => void useInRoom() },
     icon("door-open"),
     h("span", { class: "editor-label" }, "Use in room"),
   );
-  useRoomBtn.hidden = !inRoom;
   // Test play is the screen's one primary action; in room mode "Use in room" takes that role.
   const testBtn = h(
     "button",
-    { type: "button", class: inRoom ? "" : "primary", "aria-label": "Test play", title: "Test play (Ctrl+Space)", "aria-keyshortcuts": "Control+Space", onclick: () => void playTest() },
+    { type: "button", "aria-label": "Test play", title: "Test play (Ctrl+Space)", "aria-keyshortcuts": "Control+Space", onclick: () => void playTest() },
     icon("play"),
     h("span", { class: "editor-label" }, "Test play"),
   );
@@ -199,33 +174,23 @@ export const editorScreen: ScreenFactory = (ctx) => {
     { class: "editor-mode", "aria-label": "Test play mode", title: "Test play mode" },
     ...GAME_MODES.map((m) => h("option", { value: String(m.id), selected: m.id === TEST_PLAY_DEFAULT_MODE }, m.name)),
   );
-  // Edit and view controls float over the canvas, bottom right.
-  viewport.append(
-    h(
-      "div",
-      { class: "editor-float" },
-      h("div", { class: "editor-cluster", role: "group", "aria-label": "Edit" }, colourInput, strokeColourInput, strokeWidthInput, copyBtn, cutBtn, pasteBtn, mergeBtn, deleteBtn),
-      h("div", { class: "editor-cluster", role: "group", "aria-label": "View" }, zoomOutBtn, zoomInBtn, resetZoomBtn),
-    ),
-  );
 
-  const nameInput = h("input", { type: "text", class: "editor-name", placeholder: "Untitled map", maxlength: 40, "aria-label": "Editor map name" });
-  nameInput.addEventListener("change", () => setMapName(nameInput.value.trim() || null));
+  const nameInput = h("input", { type: "text", class: "editor-name", placeholder: "Untitled map", maxlength: NAME_MAX, "aria-label": "Editor map name", autocomplete: "off" });
+  nameInput.addEventListener("change", () => {
+    doc.rename(nameInput.value.trim() || null);
+    refresh();
+  });
+  const stateEl = h("p", { class: "editor-state", role: "status" });
 
-  const menuId = uid("editor-menu");
-  const menuBtn = h(
-    "button",
-    { type: "button", class: "editor-menu-toggle", "aria-label": "Menu", title: "Menu", "aria-expanded": "false", "aria-controls": menuId, onclick: () => toggleMenu() },
-    icon("menu"),
-    h("span", { class: "editor-label" }, "Menu"),
-  );
+  const backBtn = h("button", { type: "button", class: "quiet", "aria-label": "Back", onclick: () => void exit() }, icon("arrow-left"), h("span", { class: "editor-label" }, "Back"));
+  const topTools = h("div", { class: "editor-top-tools" }, undoBtn, redoBtn, saveBtn, useRoomBtn, modeSelect, testBtn, menu.button);
   const topbar = h(
     "header",
     { class: "editor-top" },
-    h("button", { type: "button", class: "quiet", "aria-label": "Back", onclick: () => void exit() }, icon("arrow-left"), h("span", { class: "editor-label" }, "Back")),
+    backBtn,
     h("h1", { class: "editor-sr" }, "Map editor"),
-    nameInput,
-    h("div", { class: "editor-top-tools" }, undoBtn, redoBtn, saveBtn, useRoomBtn, modeSelect, testBtn, menuBtn),
+    h("div", { class: "editor-title" }, nameInput, stateEl),
+    topTools,
   );
 
   // Footer under the canvas: the hint. Phones hide it visually; it is still announced.
@@ -234,86 +199,17 @@ export const editorScreen: ScreenFactory = (ctx) => {
   const stage = h("div", { class: "editor-stage" }, viewport, foot);
 
   // Inspector: a side column on desktop; a sheet on phones and narrow windows.
-  const sideTitle = h("span", { class: "editor-side-title" }, "Map settings");
-  const inspectorHost = h("div", { class: "editor-side-body", id: inspectorId });
   const sideEl = h(
     "aside",
     { class: "editor-side", "aria-label": "Inspector", "data-open": "false" },
     h(
       "div",
       { class: "editor-side-head" },
-      sideTitle,
+      panel.tabs,
       h("button", { type: "button", class: "icon", "aria-label": "Close inspector", title: "Close inspector", onclick: () => setSide(false) }, icon("x")),
     ),
-    inspectorHost,
+    panel.body,
   );
-
-  // Menu: over the editor (a panel on desktop, full screen on phones).
-  const builtinList = h("div", { class: "editor-list" });
-  const mineList = h("div", { class: "editor-list" });
-  const favList = h("div", { class: "editor-list" });
-  const codeBox = h("textarea", { class: "editor-code", readonly: "", rows: 3, "aria-label": "Map code" });
-  const pasteInput = h("input", { type: "text", placeholder: "Paste a map code", "aria-label": "Map code to open" });
-  const fileInput = h("input", { type: "file", accept: ".json,application/json", "aria-label": "Open map file" });
-  fileInput.hidden = true;
-  const menuClose = h("button", { type: "button", class: "quiet", onclick: () => toggleMenu(false) }, icon("x", 18), "Close");
-  const deleteMapBtn = h(
-    "button",
-    {
-      type: "button",
-      class: "danger",
-      onclick: () => {
-        if (libraryMap) void deleteLibraryMap(libraryMap);
-      },
-    },
-    icon("trash-2"),
-    "Delete map",
-  );
-  // Set apart from the New map row: a click on it must not be one of the buttons beside it.
-  const deleteRow = h("div", { class: "editor-delete-row", hidden: true }, deleteMapBtn);
-  const menu = h(
-    "div",
-    { class: "editor-menu", id: menuId, role: "dialog", "aria-label": "Map menu" },
-    h("div", { class: "editor-menu-head" }, h("h2", null, icon("map", 20), "Map"), menuClose),
-    h(
-      "div",
-      { class: "editor-menu-body" },
-      h(
-        "section",
-        { class: "editor-group" },
-        h("h3", null, icon("folder-open", 20), "File"),
-        h(
-          "div",
-          { class: "editor-buttons" },
-          h("button", { type: "button", onclick: () => { toggleMenu(false); openSaveDialog(); } }, icon("save"), "Save to library"),
-          h("button", { type: "button", onclick: () => openHitboxImport() }, icon("globe"), "Import from Hitbox.io"),
-          h("button", { type: "button", onclick: () => fileInput.click() }, icon("folder-open"), "Load file"),
-          h("button", { type: "button", onclick: () => { downloadMap(ctrl.doc); markSaved(); } }, icon("download"), "Download"),
-          h("button", { type: "button", onclick: () => void copyCode() }, icon("copy"), "Copy map code"),
-          h("button", { type: "button", onclick: () => void newMap() }, icon("file-plus"), "New map"),
-        ),
-        deleteRow,
-        fileInput,
-      ),
-      h("section", { class: "editor-group" }, h("h3", null, icon("library-big", 20), "Built-in maps"), builtinList),
-      h("section", { class: "editor-group" }, h("h3", null, icon("map", 20), "My maps"), mineList),
-      h("section", { class: "editor-group" }, h("h3", null, icon("star", 20), "Favourites"), favList),
-      h(
-        "section",
-        { class: "editor-group" },
-        h("h3", null, icon("clipboard", 20), "Paste code"),
-        h("div", { class: "editor-row" }, pasteInput, h("button", { type: "button", onclick: () => openPasted() }, icon("folder-open", 18), "Open")),
-      ),
-      h("section", { class: "editor-group" }, h("h3", null, icon("clipboard", 20), "Map code"), codeBox),
-    ),
-  );
-  menu.dataset.open = "false";
-  menu.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
-    e.stopPropagation();
-    toggleMenu(false);
-    menuBtn.focus();
-  });
 
   const layout = h("div", { class: "editor-body" }, toolRail, stage, sideEl);
   // Tab order follows the screen: on portrait phones the rail sits under the stage, so the DOM moves with it.
@@ -323,18 +219,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
   };
   placeRail();
   portraitPhone.addEventListener("change", placeRail);
-  const toolsPart = [topbar, layout, menu];
-
-  fileInput.addEventListener("change", () => {
-    const file = fileInput.files?.[0];
-    fileInput.value = "";
-    if (!file) return;
-    void readMapFile(file)
-      .then((doc) => replaceMap(doc, file.name, null))
-      .catch((err: unknown) => ctx.toast(errorText(err), "error"));
-  });
-
-  const editorNodes: Node[] = toolsPart;
+  const editorNodes: Node[] = [topbar, layout, menu.el];
   root.replaceChildren(...editorNodes);
 
   // Desktop docks the inspector beside the canvas (collapsible); narrow windows slide it over the canvas as a sheet.
@@ -348,477 +233,298 @@ export const editorScreen: ScreenFactory = (ctx) => {
     sideToggle.setAttribute("aria-expanded", String(open));
   }
 
-  // Shows the current selection's inspector. Focus inside the inspector with an
-  // unchanged selection keeps the inspector as it is, so typing is not interrupted.
-  // The rebuild runs in a later task: rebuilding inside the press would dirty the
-  // DOM ahead of the press's hit test, which forces a full style and layout.
-  let inspectorTimer = 0;
-  function refreshInspector(): void {
-    // During a gesture the selection and document change every step; the rebuild waits for the release, which notifies.
-    if (ctrl.dragging) return;
-    const doc = ctrl.doc;
-    const scope = ctrl.scope;
-    const sel = `${ctrl.sel.map((r) => JSON.stringify(r)).join("|")}/${JSON.stringify(scope)}`;
-    if (doc === shownDoc && sel === shownSel) return;
-    const sameSel = sel === shownSel;
-    shownDoc = doc;
-    if (sameSel && inspectorHost.contains(document.activeElement)) return;
-    shownSel = sel;
-    clearTimeout(inspectorTimer);
-    inspectorTimer = window.setTimeout(() => {
-      // A focused field may hold an edit that commits on blur: blur first, so the edit lands before the rebuild replaces its input.
-      const focused = document.activeElement;
-      if (focused instanceof HTMLElement && inspectorHost.contains(focused)) focused.blur();
-      inspectorHost.replaceChildren(
-        renderInspector({
-          doc: ctrl.doc,
-          sel: ctrl.sel,
-          scope: ctrl.scope,
-          commit: (edit) => ctrl.commit(edit(ctrl.doc)),
-          remove: () => ctrl.removeSelection(),
-          merge: () => ctrl.mergeSelected(),
-        }),
-      );
-    }, 0);
+  function stateText(): string {
+    if (saver.busy) return "Saving…";
+    if (doc.draftError !== null && doc.dirty) return "Not kept on this device";
+    if (!saver.ownLink()) return "Not in your library";
+    return doc.dirty ? "Unsaved changes" : "Saved";
+  }
+
+  function draftStateChanged(): void {
+    if (doc.draftError !== null) ctx.toast(`Could not keep a draft of this map on this device (${doc.draftError}). Save or download it.`, "error");
+    refresh();
   }
 
   function refresh(): void {
+    doc.sync();
     for (const [tool, btn] of toolButtons) setAttr(btn, "aria-pressed", String(tool === ctrl.tool));
     setDisabled(undoBtn, !ctrl.canUndo);
     setDisabled(redoBtn, !ctrl.canRedo);
-    setDisabled(resetZoomBtn, ctrl.atFit);
+    setDisabled(saveBtn, saver.busy);
     const scope = ctrl.scope;
     // The prompt asks for a drawing tool; once one is picked it would only sit under the taps that draw.
-    const showEmpty = !scope && ctrl.tool === "select" && isEmptyMap();
+    const showEmpty = !scope && ctrl.tool === "select" && isEmptyDoc(ctrl.doc);
     if (emptyEl.hidden === showEmpty) emptyEl.hidden = !showEmpty;
     if (scopeBar.hidden !== !scope) scopeBar.hidden = !scope;
     setText(scopeText, scope ? `Editing shapes inside body ${scope.id}. Esc returns.` : "");
-    setDisabled(copyBtn, !ctrl.hasSelection);
-    setDisabled(cutBtn, !ctrl.hasSelection);
-    setDisabled(pasteBtn, !ctrl.hasClipboard);
-    setDisabled(mergeBtn, ctrl.sel.filter((r) => r.kind === "body").length < 2);
-    setDisabled(deleteBtn, !ctrl.hasSelection);
     const shapes = ctrl.physicsShapes;
     setText(lagEl, `${shapes.all} physics ${shapes.all === 1 ? "shape" : "shapes"}: ${lagVerdict(shapes)}`);
     setText(hintEl, ctrl.message || ctrl.hint);
-    if (document.activeElement !== nameInput && nameInput.value !== (mapName ?? "")) nameInput.value = mapName ?? "";
+    if (document.activeElement !== nameInput && nameInput.value !== (doc.name ?? "")) nameInput.value = doc.name ?? "";
+    setText(stateEl, stateText());
+    setAttr(stateEl, "data-dirty", String(doc.dirty));
     const sideName = ctrl.sel.length > 0 || scope ? "Selection" : "Map settings";
-    setText(sideTitle, sideName);
     setText(sideToggleLabel, sideName);
     setAttr(sideToggle, "title", sideName);
     setAttr(sideToggle, "aria-label", sideName);
-    refreshInspector();
+    controls.refresh();
+    panel.refresh();
+    if (menu.el.dataset.open === "true") menu.paint();
   }
 
-  /** Record the map on screen as saved: Leave and page unload compare against it. */
-  function markSaved(): void {
-    savedState = JSON.stringify([ctrl.doc, mapName]);
+  function paintRoomMode(): void {
+    useRoomBtn.hidden = !inRoom;
+    testBtn.classList.toggle("primary", !inRoom);
   }
 
-  /** Sets the title on screen and keeps it with the draft. */
-  function setMapName(name: string | null): void {
-    mapName = name;
-    nameInput.value = name ?? "";
-    saveMeta();
+  /** While a map loads, the canvas takes no input and the actions that would use the map wait. */
+  function setLoading(text: string | null): void {
+    loading = text !== null;
+    loadingEl.hidden = !loading;
+    setText(loadingEl, text ?? "");
+    topTools.inert = loading;
+    nameInput.disabled = loading;
+    ctrl.pause(loading);
   }
 
-  /** Keeps the title and library map beside the draft, so a reload restores both. Room maps have no draft. */
-  function saveMeta(): void {
-    if (!inRoom) saveDraftMeta({ name: mapName, library: libraryMap });
+  /** Ask before putting away a map with unsaved changes; it stays under Recent work. */
+  async function mayReplace(title = "Replace the current map?", action = "Replace map"): Promise<boolean> {
+    if (!doc.dirty || isEmptyDoc(ctrl.doc)) return true;
+    const message = doc.draftError === null ? "Your unsaved changes stay under Recent work on this device." : "Your unsaved changes are lost.";
+    return confirmDialog({ title, message, action });
   }
 
-  /** Saves the draft when the page goes away: the autosave may not have run yet. */
-  function flushDraft(): void {
-    saveDraft(ctrl.doc);
-    saveMeta();
-  }
-
-  /** Warns before the page closes or reloads while edits are unsaved. Only room maps need it: the editor's draft keeps the rest. */
-  function onBeforeUnload(e: BeforeUnloadEvent): void {
-    if (JSON.stringify([ctrl.doc, mapName]) === savedState) return;
-    e.preventDefault();
-    e.returnValue = "";
-  }
-
-  /** Back leaves to the room when the editor was opened from it; otherwise to the screen it came from. Asks first when edits are unsaved. */
-  async function exit(): Promise<void> {
-    if (JSON.stringify([ctrl.doc, mapName]) !== savedState) {
-      const ok = await confirmDialog({
-        title: "Leave without saving?",
-        message: "Edits not saved to the library or a file are lost.",
-        action: "Leave",
-      });
-      if (!ok || destroyed) return;
-    }
-    if (inRoom) ctx.store.set({ screen: "room", editorForRoom: false });
-    else ctx.store.set({ screen: origin });
-  }
-
-  function toggleMenu(show?: boolean): void {
-    const on = show ?? menu.dataset.open !== "true";
-    menu.dataset.open = String(on);
-    menuBtn.setAttribute("aria-expanded", String(on));
-    if (on) {
-      refreshMenu();
-      menuClose.focus();
-    }
-  }
-
-  function isEmptyMap(): boolean {
-    return JSON.stringify(ctrl.doc) === JSON.stringify(emptyDoc());
-  }
-
-  /** Replace the open map; asks first when the current map is not empty. `from` is the library entry it came from, when Save should update it. Resolves false when the user declined. */
-  async function replaceMap(doc: Obj, label: string | null, from: LibraryMap | null): Promise<boolean> {
-    if (!isEmptyMap()) {
-      const ok = await confirmDialog({
-        title: "Replace the current map?",
-        message: "Edits not saved to the library or a file are lost.",
-        action: "Replace map",
-      });
-      if (!ok) return false;
-    }
-    ctrl.load(doc);
-    libraryMap = from;
-    setMapName(label);
+  function show(source: DocumentSource, toast: string | null): void {
+    // In a room, whatever is opened is meant for that room, which does not have it yet.
+    doc.open(inRoom ? { ...source, room: roomCode, unsent: true } : source);
+    menu.toggle(false);
     refresh();
-    markSaved();
-    toggleMenu(false);
-    ctx.toast(label ? `Opened ${label}` : "Opened map code");
-    return true;
+    if (toast !== null) ctx.toast(toast);
   }
 
-  async function newMap(): Promise<void> {
-    if (!isEmptyMap()) {
-      const ok = await confirmDialog({
-        title: "Start a new map?",
-        message: "The current map is replaced with an empty one. Edits not saved are lost.",
-        action: "Start new map",
-      });
-      if (!ok) return;
-    }
-    ctrl.load(emptyDoc());
-    libraryMap = null;
-    setMapName(null);
-    refresh();
-    markSaved();
-    toggleMenu(false);
+  async function openSource(source: DocumentSource): Promise<void> {
+    if (await mayReplace()) show(source, source.name ? `Opened ${source.name}` : "Opened map code");
   }
 
-  async function decode(code: string): Promise<Obj> {
-    const eng = await ctx.engine();
-    let text: string;
+  /** Open a map `load` builds; its failure is toasted. */
+  async function open(load: () => Promise<DocumentSource>): Promise<void> {
     try {
-      text = eng.mapDecode(code.trim());
-    } catch {
-      throw new Error("That is not a map code.");
-    }
-    return parseMap(text);
-  }
-
-  /** Open a map code. `from` is the library entry it came from, when Save should update that entry. */
-  async function openCode(code: string, label: string | null, from: LibraryMap | null = null): Promise<void> {
-    try {
-      await replaceMap(await decode(code), label, from);
+      const source = await load();
+      if (!destroyed) await openSource(source);
     } catch (err) {
       ctx.toast(errorText(err), "error");
     }
   }
 
-  /** The menu's paste box. A pasted code has no title: it opens untitled. */
-  function openPasted(): void {
-    if (pasteInput.value.trim() === "") {
-      ctx.toast("Paste a map code first", "error");
-      return;
-    }
-    void openCode(pasteInput.value, null);
-  }
+  const openCode = (code: string, name: string | null): Promise<void> => open(async () => ({ doc: decodeMap(await ctx.engine(), code), name }));
 
-  async function copyCode(): Promise<void> {
-    codeBox.select();
-    try {
-      await navigator.clipboard.writeText(codeBox.value);
-      ctx.toast("Code copied");
-    } catch {
-      ctx.toast("Select the code and copy it by hand");
-    }
-  }
+  /** A library map, fetched afresh: your own may have been saved since the list was drawn. */
+  const openLibraryMap = (map: LibraryMap): Promise<void> =>
+    open(async () => {
+      const { code, ...link } = await getMap(map.id);
+      return { doc: decodeMap(await ctx.engine(), code), name: link.name, link };
+    });
 
-  function refreshCode(): void {
-    try {
-      codeBox.value = ctx.wasm.mapEncode(mapText(ctrl.doc));
-    } catch (err) {
-      codeBox.value = "";
-      ctx.toast(errorText(err), "error");
-    }
-  }
+  const openDraft = (draft: Draft): Promise<void> =>
+    openSource({
+      doc: draft.doc,
+      name: draft.name,
+      link: draft.link,
+      origin: draft.origin,
+      dirty: draft.dirty,
+      // Opened in a room, it is a copy for that room; the record it came from stays as it is.
+      draft: inRoom ? undefined : draft.id,
+    });
 
-  async function showBuiltins(): Promise<void> {
-    builtinList.replaceChildren(h("p", { class: "editor-status" }, "Loading maps…"));
-    try {
-      const maps = await ctx.maps();
-      builtinList.replaceChildren(
-        ...maps.map((m) => h("button", { type: "button", class: "editor-item list-row", onclick: () => void openCode(m.code, m.name) }, icon("map", 18), m.name)),
-      );
-    } catch (err) {
-      builtinList.replaceChildren(h("p", { class: "editor-status error" }, errorText(err)));
-    }
-  }
+  const loadFile = (file: File): Promise<void> =>
+    open(async () => ({ doc: await readMapFile(file), name: file.name.replace(/\.json$/i, "").slice(0, NAME_MAX) || null }));
 
-  /** `owned` maps (the player's own) can be overwritten by Save; favourites open as copies. */
-  function openLibraryMap(m: LibraryMap, owned: boolean): void {
-    mapCode(m.id)
-      .then((code) => openCode(code, m.name, owned ? m : null))
-      .catch((err: unknown) => ctx.toast(errorText(err), "error"));
-  }
-
-  /** Open the Hitbox.io map picker; clicking any map imports it straight into the editor. */
-  function openHitboxImport(): void {
-    toggleMenu(false);
+  /** The library picker on its Hitbox.io tab; clicking any map imports it straight into the editor. */
+  function openImport(): void {
+    menu.toggle(false);
     closePicker?.();
     closePicker = openLibraryPicker(
       ctx,
-      (picked) => {
+      (picked: PickedMap) => {
         closePicker = null;
-        void openCode(picked.code, picked.name, null);
+        void open(async () => ({
+          doc: decodeMap(await ctx.engine(), picked.code),
+          name: picked.name.slice(0, NAME_MAX),
+          link: picked.map,
+          origin: picked.origin,
+        }));
       },
       "hitbox",
     );
   }
 
-  async function deleteLibraryMap(m: LibraryMap): Promise<boolean> {
-    const ok = await confirmDialog({
-      title: `Delete "${m.name}"?`,
-      message: "This removes the map from your library and cannot be undone.",
-      action: "Delete map",
-    });
-    if (!ok) return false;
-    try {
-      await deleteMap(m.id);
-      if (libraryMap?.id === m.id) {
-        libraryMap = null;
-        deleteRow.hidden = true;
-        saveMeta();
-      }
-      ctx.toast("Map deleted.");
-      void showMine();
-      return true;
-    } catch (err) {
-      ctx.toast(errorText(err), "error");
-      return false;
+  function download(): void {
+    downloadMap(ctrl.doc, doc.name);
+    // For a map that is not in the player's library, the file is where it is saved.
+    if (!saver.ownLink()) {
+      doc.saved(ctrl.doc, doc.name, doc.link);
+      refresh();
     }
   }
 
-  /** Buttons for a list of library maps, or a notice when the list is empty or failed. */
-  function libraryButtons(result: PromiseSettledResult<LibraryMap[]>, empty: string, owned: boolean): Node[] {
-    if (result.status === "rejected") return [h("p", { class: "editor-status error" }, errorText(result.reason))];
-    if (result.value.length === 0) return [h("p", { class: "editor-status" }, empty)];
-    return result.value.map((m) => {
-      const openBtn = h(
-        "button",
-        { type: "button", class: "editor-item list-row", onclick: () => openLibraryMap(m, owned) },
-        icon("map", 18),
-        `${m.name} · ${VISIBILITY_LABELS[m.visibility]}`,
-      );
-      if (!owned) return openBtn;
-      return h(
-        "div",
-        { class: "editor-map-row" },
-        openBtn,
-        h(
-          "button",
-          {
-            type: "button",
-            class: "danger editor-map-del",
-            "aria-label": `Delete ${m.name}`,
-            title: "Delete map",
-            onclick: () => void deleteLibraryMap(m),
-          },
-          icon("trash-2", 16),
-        ),
-      );
-    });
+  async function newMap(): Promise<void> {
+    if (await mayReplace("Start a new map?", "Start new map")) show({ doc: emptyDoc(), name: null }, null);
   }
 
-  async function showMine(): Promise<void> {
-    if (!ctx.store.state.account) {
-      mineList.replaceChildren(signInPrompt(ctx, "Sign in to open your saved maps."));
-      favList.replaceChildren(h("p", { class: "editor-status" }, "Sign in to see your favourites."));
-      return;
-    }
-    mineList.replaceChildren(h("p", { class: "editor-status" }, "Loading your maps…"));
-    favList.replaceChildren(h("p", { class: "editor-status" }, "Loading favourites…"));
-    const [mine, favs] = await Promise.allSettled([listMine(), listFavourites()]);
-    mineList.replaceChildren(...libraryButtons(mine, "No saved maps yet.", true));
-    favList.replaceChildren(...libraryButtons(favs, "No favourites yet.", false));
-  }
-
-  /** The save dialog: a name, a description and visibility. Overwrites the open library map or uploads a new one. */
-  function openSaveDialog(): void {
-    if (!ctx.store.state.account) {
-      const actions: HTMLButtonElement[] = [];
-      if (!isEmptyMap()) {
-        const download = h("button", { type: "button" }, icon("download"), "Download map file");
-        download.addEventListener("click", () => {
-          downloadMap(ctrl.doc);
-          markSaved();
-          modal.close();
-        });
-        actions.push(download);
-      }
-      const modal = openModal({
-        title: "Save to library",
-        body: [signInPrompt(ctx, "Saving to the library needs an account. Sign in to save this map.")],
-        actions,
-      });
-      return;
-    }
-    const current = libraryMap;
-    const name = h("input", { type: "text", placeholder: "Map name", maxlength: 40 });
-    // The title on screen, which Save names the map by; the library name is the stale one once the title changed.
-    name.value = mapName ?? current?.name ?? "";
-    const description = h("textarea", { rows: 3, placeholder: "What is the map about?" });
-    description.value = current?.description ?? "";
-    let visibility: Visibility = current?.visibility ?? "public";
-    const visibilityRow = seg(
-      "Visibility",
-      VISIBILITIES.map((v) => ({ value: v, label: VISIBILITY_LABELS[v] })),
-      visibility,
-      (v) => {
-        visibility = v;
-      },
-    );
-    const fields = (): SaveFields => ({ name: name.value, description: description.value, visibility });
-    let modal: { close(): void } | null = null;
-    const done = (): void => modal?.close();
-    const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
-    cancel.addEventListener("click", done);
-    /** Checks the name in its field, then saves. */
-    const save = (mode: "new" | "overwrite", btn: HTMLButtonElement): void => {
-      setFieldError(name, null);
-      if (name.value.trim() === "") {
-        setFieldError(name, "Give the map a name.");
-        name.focus();
-        return;
-      }
-      // A copy under the open map's name would look like an overwrite that did not happen.
-      if (mode === "new" && current && name.value.trim() === current.name) {
-        setFieldError(name, "Use a different name for the copy.");
-        name.focus();
-        return;
-      }
-      void saveToLibrary(mode, fields(), btn, done);
-    };
-    const primary = h("button", { type: "button", class: "primary" }, icon(current ? "save" : "upload", 18), current ? "Overwrite" : "Upload");
-    primary.addEventListener("click", () => save(current ? "overwrite" : "new", primary));
-    const actions = [cancel, primary];
-    if (current) {
-      const asNew = h("button", { type: "button" }, icon("save", 18), "Save as new");
-      asNew.addEventListener("click", () => save("new", asNew));
-      const del = h("button", { type: "button", class: "danger" }, icon("trash-2", 18), "Delete map");
-      del.addEventListener("click", () => {
-        void deleteLibraryMap(current).then((removed) => {
-          if (removed) done();
-        });
-      });
-      actions.push(asNew, del);
-    }
-    modal = openModal({
-      title: "Save to library",
-      body: [
-        field("Map name", name),
-        field("Description", description),
-        h("div", { class: "field" }, h("span", { class: "field-label" }, "Visibility"), visibilityRow.el),
-        h("p", { class: "field-hint" }, "Public maps appear in the library after approval."),
-      ],
-      actions,
-    });
-  }
-
-  /** `overwrite` updates the open library map (after a confirm); `new` uploads a copy. `done` closes the dialog on success. The caller checks the name. */
-  async function saveToLibrary(mode: "new" | "overwrite", f: SaveFields, btn: HTMLButtonElement, done: () => void): Promise<void> {
-    const title = f.name.trim();
-    const target = mode === "overwrite" ? libraryMap : null;
-    if (target) {
+  /** Back leaves to the room when the editor was opened from it; otherwise to the screen it came from. */
+  async function exit(): Promise<void> {
+    // The draft keeps the work; only a browser that cannot keep one needs a warning.
+    if (doc.draftError !== null && doc.dirty) {
       const ok = await confirmDialog({
-        title: `Overwrite “${target.name}”?`,
-        message: "The library copy is replaced with the map on screen.",
-        action: "Overwrite",
+        title: "Leave without saving?",
+        message: "This browser could not keep a draft, so your unsaved changes are lost.",
+        action: "Leave",
       });
-      if (!ok) return;
+      if (!ok || destroyed) return;
     }
-    const description = f.description.trim();
-    let code: string;
-    try {
-      code = ctx.wasm.mapEncode(mapText(ctrl.doc));
-    } catch (err) {
-      ctx.toast(errorText(err), "error");
+    if (inRoom) ctx.store.set({ screen: "room", editorForRoom: false });
+    else ctx.store.set({ screen: origin === "room" && !ctx.store.state.room ? "menu" : origin });
+  }
+
+  /** Ask whether to bring back room edits that were not sent. Null when dismissed. */
+  function offerRestore(): Promise<boolean | null> {
+    const { promise, resolve } = Promise.withResolvers<boolean | null>();
+    const keep = h("button", { type: "button", class: "quiet" }, icon("door-open", 18), "Use the room's map");
+    const restore = h("button", { type: "button", class: "primary", autofocus: true }, icon("undo-2", 18), "Restore my edits");
+    const modal = openModal({
+      title: "Restore your unsaved edits?",
+      body: [h("p", null, "You edited this room's map on this device and did not send it to the room.")],
+      actions: [keep, restore],
+      onclose: () => resolve(null),
+    });
+    for (const [button, answer] of [[keep, false], [restore, true]] as const) {
+      button.addEventListener("click", () => {
+        resolve(answer);
+        modal.close();
+      });
+    }
+    return promise;
+  }
+
+  /**
+   * Room mode: the room's map, or this device's unsent edits of it. A library map of yours stays linked to it, so Save
+   * updates that map: the one last sent from here, or the one the room plays.
+   */
+  async function openRoomMap(room: RoomState): Promise<void> {
+    const [held, drafts] = await Promise.all([ctx.roomMap(), listDrafts().catch((): Draft[] => [])]);
+    if (destroyed || !inRoom) return;
+    const ours = drafts.filter((d) => d.room === room.code);
+    const unsent = ours.find((d) => d.unsent);
+    if (unsent) {
+      const answer = await offerRestore();
+      if (destroyed || !inRoom) return;
+      if (answer === true) {
+        doc.open({ doc: unsent.doc, name: unsent.name, link: unsent.link, origin: unsent.origin, room: room.code, dirty: unsent.dirty, unsent: true, sent: unsent.sent, draft: unsent.id });
+        return;
+      }
+      // Turned down once, not offered again; it stays under Recent work.
+      if (answer === false) void putDraft({ ...unsent, unsent: false }).catch(() => {});
+    }
+
+    const heldDoc = async (): Promise<Obj> => (held.code ? decodeMap(await ctx.engine(), held.code) : emptyDoc());
+    const sent = ours.find((d) => d.sent === held.code && d.link)?.link?.id;
+    const playing = room.map?.author === ctx.store.state.account?.name ? room.map?.id : undefined;
+    const id = sent ?? playing;
+    // Without the library the map still opens, unlinked; Save then offers to replace the one of the same name.
+    const entry =
+      id === undefined
+        ? null
+        : await getMap(id).catch((err: unknown) => {
+            if (!mapGone(err)) ctx.toast(`Could not reach your library: ${errorText(err)}`, "error");
+            return null;
+          });
+    if (destroyed || !inRoom) return;
+    if (!entry) {
+      const map = await heldDoc();
+      if (!destroyed) doc.open({ doc: map, name: held.name || null, room: room.code, sent: held.code });
       return;
     }
-    btn.disabled = true;
-    try {
-      if (target) {
-        await updateMap(target.id, { name: title, description, visibility: f.visibility, code });
-        libraryMap = { ...target, name: title, description, visibility: f.visibility };
-      } else {
-        await uploadMap({ name: title, description, code, visibility: f.visibility });
-        libraryMap = await findUploaded(title);
-      }
-      setMapName(title);
-      markSaved();
-      done();
-      ctx.toast("Saved to your library");
-      void showMine();
-    } catch (err) {
-      ctx.toast(errorText(err), "error");
-    } finally {
-      btn.disabled = false;
+    const { code, ...link } = entry;
+    if (code === held.code) {
+      const map = await heldDoc();
+      if (!destroyed) doc.open({ doc: map, name: link.name, link, room: room.code, sent: held.code });
+    } else if (sent === undefined) {
+      // The room plays the approved version, or an earlier save: the latest save is the map to edit.
+      const latest = decodeMap(await ctx.engine(), code);
+      if (destroyed) return;
+      doc.open({ doc: latest, name: link.name, link, room: room.code, unsent: true });
+      ctx.toast("Opened your latest save. The room has an earlier version.");
+    } else {
+      // Sent from here with changes that were not saved to the library.
+      const map = await heldDoc();
+      if (!destroyed) doc.open({ doc: map, name: held.name || link.name, link, room: room.code, sent: held.code, dirty: true });
     }
   }
 
-  /** The newest of the player's maps with this name: the one an upload just created. */
-  async function findUploaded(title: string): Promise<LibraryMap | null> {
-    const mine = await listMine();
-    return mine.filter((m) => m.name === title).sort((a, b) => b.id - a.id)[0] ?? null;
-  }
-
-  function refreshMenu(): void {
-    deleteRow.hidden = libraryMap === null;
-    refreshCode();
-    void showBuiltins();
-    void showMine();
-  }
-
-  /** Room mode: tell the room the editor is open, then load the room's map (blank when that fails). */
-  async function loadRoomMap(): Promise<void> {
+  /** Tell the room the editor is open, then load its map (blank when that fails). */
+  async function loadRoomMap(room: RoomState): Promise<void> {
+    setLoading("Loading the room's map…");
     ctx.send({ t: "editing", open: true });
     try {
-      const room = await ctx.roomMap();
-      if (destroyed) return;
-      if (room.code) ctrl.load(await decode(room.code));
-      mapName = room.name || null;
+      await openRoomMap(room);
     } catch (err) {
       ctx.toast(`Could not load the room map: ${errorText(err)}`, "error");
     }
-    markSaved();
-  }
-
-  /** Room mode: send the map back to the room and leave the editor. */
-  function useInRoom(): void {
-    let code: string;
-    try {
-      code = ctx.wasm.mapEncode(mapText(ctrl.doc));
-    } catch (err) {
-      ctx.toast(errorText(err), "error");
+    if (destroyed) return;
+    // The room went away while its map loaded: this is the solo editor now.
+    if (!inRoom) {
+      await openSolo(null);
       return;
     }
-    ctx.send({ t: "set_map", code, name: mapName });
-    ctx.store.set({ screen: "room", editorForRoom: false });
+    setLoading(null);
+    refresh();
+  }
+
+  /** Send the map to the room and go back to it; on a refusal the editor stays and says why. */
+  async function useInRoom(): Promise<void> {
+    setLoading("Sending the map to the room…");
+    try {
+      const link = saver.ownLink();
+      // Nothing unsaved and no update waiting: the room plays the library map itself, so its votes and records go on.
+      if (link && !doc.dirty && !link.update) {
+        await ctx.changeRoomMap({ t: "set_library_map", id: link.id });
+        doc.sent(null);
+      } else {
+        const code = (await ctx.engine()).mapEncode(mapText(ctrl.doc));
+        await ctx.changeRoomMap({ t: "set_map", code, name: doc.name });
+        doc.sent(code);
+      }
+      if (!destroyed) ctx.store.set({ screen: "room", editorForRoom: false });
+    } catch (err) {
+      ctx.toast(errorText(err), "error");
+    } finally {
+      if (!destroyed) setLoading(null);
+    }
+  }
+
+  /** The solo editor opens on the map another screen queued, or else on the last one worked on here. */
+  async function openSolo(queued: QueuedMap | null): Promise<void> {
+    setLoading("Loading your map…");
+    try {
+      if (queued) {
+        const map = decodeMap(await ctx.engine(), queued.code);
+        if (!destroyed) show({ doc: map, name: queued.name.slice(0, NAME_MAX), link: queued.link, origin: queued.origin }, `Opened ${queued.name}`);
+      } else {
+        // A browser that keeps no drafts says so when the first one fails to save.
+        const last = (await listDrafts().catch((): Draft[] => [])).find((d) => d.room === null);
+        if (!destroyed && last) doc.open({ doc: last.doc, name: last.name, link: last.link, origin: last.origin, dirty: last.dirty, draft: last.id });
+      }
+    } catch (err) {
+      ctx.toast(errorText(err), "error");
+    }
+    if (destroyed) return;
+    setLoading(null);
+    refresh();
   }
 
   /** Test play replaces the editor layout with the game's touch layer. */
   async function playTest(): Promise<void> {
-    if (testing || starting || destroyed) return;
+    if (testing || starting || destroyed || loading) return;
     starting = true;
     testBtn.disabled = true;
     testBtn.setAttribute("aria-busy", "true");
@@ -847,7 +553,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
       return;
     }
     testing = started;
-    toggleMenu(false);
+    menu.toggle(false);
     ctrl.pause(true);
     root.className = "offline playing";
     root.replaceChildren(...started.nodes);
@@ -876,55 +582,85 @@ export const editorScreen: ScreenFactory = (ctx) => {
     if (failure) ctx.toast(`Test play stopped: ${failure}`, "error");
   }
 
-  // The draft's doc is restored by the controller; its title and library map come back here.
-  if (!inRoom) {
-    const meta = loadDraftMeta();
-    libraryMap = meta?.library ?? null;
-    mapName = meta?.name ?? null;
+  /** Ctrl+S saves, from anywhere on the screen, instead of the browser saving the page. */
+  function onSaveKey(e: KeyboardEvent): void {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "s") return;
+    e.preventDefault();
+    if (e.repeat || testing || loading || document.querySelector("dialog[open]")) return;
+    // A field being typed in commits on blur, so the save includes it.
+    if (document.activeElement instanceof HTMLElement && root.contains(document.activeElement)) document.activeElement.blur();
+    menu.toggle(false);
+    void saver.save();
   }
+
+  // The draft is written shortly after each change; a page that is hidden or closing writes it at once.
+  function flushDraft(): void {
+    doc.flush();
+  }
+  function onBeforeUnload(e: BeforeUnloadEvent): void {
+    if (doc.draftError === null || !doc.dirty) return;
+    e.preventDefault();
+    e.returnValue = "";
+  }
+  window.addEventListener("keydown", onSaveKey);
+  window.addEventListener("pagehide", flushDraft);
+  document.addEventListener("visibilitychange", flushDraft);
+  window.addEventListener("beforeunload", onBeforeUnload);
+
   // Docked and shown on desktop; the sheet starts closed on phones and narrow windows.
   setSide(desktopSide.matches);
+  paintRoomMode();
   refresh();
-  markSaved();
-  if (inRoom) window.addEventListener("beforeunload", onBeforeUnload);
-  else window.addEventListener("pagehide", flushDraft);
-  if (inRoom) {
-    queuedEditorMap = null;
-    void loadRoomMap();
-  } else if (queuedEditorMap !== null) {
-    const queued = queuedEditorMap;
-    queuedEditorMap = null;
-    void openCode(queued.code, queued.name, null);
+  const room = ctx.store.state.room;
+  if (inRoom && room) {
+    queuedMap = null;
+    void loadRoomMap(room);
+  } else {
+    const queued = queuedMap;
+    queuedMap = null;
+    void openSolo(queued);
   }
 
   return {
     el: root,
-    update(_, prev) {
+    update(state, prev) {
       if (!originKnown) {
         origin = prev.screen;
         originKnown = true;
       }
+      let changed = state.account?.id !== prev.account?.id;
+      if (inRoom && !state.editorForRoom) {
+        // Kicked, closed or restarted: the editor stays with the work, now a map of its own.
+        inRoom = false;
+        paintRoomMode();
+        if (!loading) doc.detach();
+        changed = true;
+      } else if (inRoom && prev.reconnecting && !state.reconnecting) {
+        ctx.send({ t: "editing", open: true });
+      }
+      if (changed) refresh();
     },
     destroy() {
       destroyed = true;
       closePicker?.();
       closePicker = null;
       endPlayWait();
-      window.removeEventListener("beforeunload", onBeforeUnload);
+      doc.flush();
+      window.removeEventListener("keydown", onSaveKey);
       window.removeEventListener("pagehide", flushDraft);
+      document.removeEventListener("visibilitychange", flushDraft);
+      window.removeEventListener("beforeunload", onBeforeUnload);
       observer.disconnect();
+      controls.destroy();
       if (testing) {
         testing.destroy();
         testing = null;
       }
-      if (inRoom) ctx.send({ t: "editing", open: false });
+      if (inRoom) {
+        ctx.send({ t: "editing", open: false });
+        if (doc.unsent && ctx.store.state.screen === "room") ctx.toast("The room does not have your edits yet. Open the editor again to restore them.");
+      }
       ctrl.destroy();
     },
   };
 };
-
-interface SaveFields {
-  name: string;
-  description: string;
-  visibility: Visibility;
-}

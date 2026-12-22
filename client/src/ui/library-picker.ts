@@ -2,9 +2,10 @@
 // map search in one dialog. Clicking a map imports its code via `onPick` and closes
 // the dialog immediately; Escape or the scrim closes it too.
 
-import { errorText, LIBRARY_PAGE_SIZE, type LibraryMap } from "../account";
+import { errorText, getMap, LIBRARY_PAGE_SIZE, type LibraryMap } from "../account";
 import { fetchHitboxMaps, type HitboxMap, type HitboxSearchBy, type HitboxSort } from "../api";
 import type { AppCtx } from "../ctx";
+import type { HitboxOrigin } from "../editor/drafts";
 import { h } from "./dom";
 import { icon } from "./icons";
 import { openModal } from "./kit";
@@ -15,7 +16,6 @@ import {
   hitboxMapCard,
   loadTab,
   mapCard,
-  mapCode,
   tabBar,
   type LibraryTab,
 } from "./map-list";
@@ -27,6 +27,10 @@ export interface PickedMap {
   id: number | null;
   name: string;
   code: string;
+  /** The library entry, or null when imported from Hitbox.io. */
+  map: LibraryMap | null;
+  /** The Hitbox.io map it was imported from, or null for a library map. */
+  origin: HitboxOrigin | null;
 }
 
 /** Open the map picker over the current screen. Returns a function that closes it. */
@@ -205,9 +209,10 @@ export function openLibraryPicker(
   async function pick(map: LibraryMap): Promise<void> {
     status.textContent = "Loading map…";
     try {
-      const code = await mapCode(map.id);
+      // Fetched afresh, not from the thumbnails' cache: your own map may have been saved since.
+      const { code, ...entry } = await getMap(map.id);
       modal.close();
-      onPick({ id: map.id, name: map.name, code });
+      onPick({ id: entry.id, name: entry.name, code, map: entry, origin: null });
     } catch (err) {
       status.textContent = errorText(err);
     }
@@ -215,7 +220,7 @@ export function openLibraryPicker(
 
   function pickHitbox(map: HitboxMap): void {
     modal.close();
-    onPick({ id: null, name: map.name, code: map.code });
+    onPick({ id: null, name: map.name, code: map.code, map: null, origin: { id: map.id, name: map.name, author: map.author } });
   }
 
   function paintTabs(): void {

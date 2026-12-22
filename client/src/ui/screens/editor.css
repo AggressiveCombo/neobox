@@ -59,15 +59,36 @@
   max-width: 11em;
 }
 
+/* The name and, beside it, whether it is saved. */
+.editor-title {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .editor-name {
-  flex: 1 1 220px;
+  flex: 1 1 120px;
   min-width: 0;
   max-width: 420px;
   font-size: var(--step-body);
   font-weight: 500;
 }
 
-.editor-menu-toggle[aria-expanded="true"] {
+.editor-state {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--step-small);
+  white-space: nowrap;
+}
+
+.editor-state[data-dirty="true"] {
+  color: var(--ink);
+}
+
+/* The open state outranks the button hover style, which washed it out under the pointer that opened the menu. */
+.editor-top .editor-menu-toggle[aria-expanded="true"] {
   background: var(--ink);
   color: var(--ground);
 }
@@ -202,17 +223,24 @@
   pointer-events: none;
 }
 
-/* The empty map's prompt sits over the canvas; only its button takes pointer input, so the canvas under it still works. */
-.editor-empty {
+/* The empty map's prompt sits over the canvas; only its button takes pointer input, so the canvas under it still works.
+   The canvas is drawn in the map's own colours, so the prompt carries its own dark panel. The selector outranks
+   style.css's .empty, which would mute the text. */
+.editor-viewport > .editor-empty {
   position: absolute;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
   width: min(360px, calc(100% - 32px));
   margin: 0;
-  padding: 0;
-  color: var(--ink);
+  padding: 16px;
+  background: var(--hud);
+  color: var(--hud-ink);
   pointer-events: none;
+}
+
+.editor-viewport > .editor-empty > .icon {
+  color: inherit;
 }
 
 .editor-empty button {
@@ -246,6 +274,44 @@
   text-overflow: ellipsis;
 }
 
+.editor-loading {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 16px;
+  background: var(--surface-2);
+  text-align: center;
+}
+
+/* Pointer position and drag size (drawn by the controller after the canvas): a readout like the shape count. */
+.editor-readout {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  margin: 0;
+  padding: 4px 8px;
+  background: var(--hud);
+  color: var(--hud-ink);
+  font-size: var(--step-small);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.editor-readout:empty {
+  display: none;
+}
+
+.editor-viewport:has(> .editor-scope:not([hidden])) > .editor-readout {
+  top: 68px;
+}
+
+/* ------------------------------------------------------- over the canvas */
+
+/* Edit and view controls float over the canvas, bottom right. */
 .editor-float {
   position: absolute;
   right: var(--margin);
@@ -261,32 +327,162 @@
   box-shadow: var(--float-shadow);
 }
 
-/* The float is dark in both themes, so its buttons are fixed light chips with the fixed dark HUD ink:
-   the theme's --ink turns light in the dark theme and the icons vanished on the light chips. `button.icon`, not `.icon`:
-   the glyph inside is an svg.icon too, and the chip's size stretched it to the whole button. */
-.editor-float button.icon {
-  width: var(--control);
-  height: var(--control);
-  padding: 0;
-  background: var(--hud-ink);
-  color: var(--hud-solid);
-}
-
-/* The float is dark in both themes: the ink ring would vanish on it, so the ring uses the accent. */
-.editor-float :is(button, input):focus-visible {
-  outline: 3px solid var(--accent-bright);
-  outline-offset: 2px;
-}
-
 .editor-cluster {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
 .editor-cluster + .editor-cluster {
   padding-left: 12px;
   border-left: 1px solid var(--line);
+}
+
+.editor-view {
+  position: relative;
+  flex-wrap: nowrap;
+}
+
+.editor-nudge {
+  position: absolute;
+  left: 16px;
+  bottom: 68px;
+  display: grid;
+  grid-template-areas: ". up ." "left down right";
+  gap: 4px;
+  pointer-events: none;
+}
+
+.editor-nudge > button {
+  pointer-events: auto;
+  box-shadow: var(--float-shadow);
+}
+
+.editor-nudge > :nth-child(1) {
+  grid-area: up;
+}
+
+.editor-nudge > :nth-child(2) {
+  grid-area: left;
+}
+
+.editor-nudge > :nth-child(3) {
+  grid-area: right;
+}
+
+.editor-nudge > :nth-child(4) {
+  grid-area: down;
+}
+
+/* Finish, undo and cancel for the shape being drawn. */
+.editor-drawing {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--hud);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.editor-viewport:has(> .editor-scope:not([hidden])) > .editor-drawing {
+  top: 68px;
+}
+
+.editor-drawing button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--control);
+}
+
+/* The controls over the canvas are dark in both themes, so their buttons are fixed light chips with the fixed dark HUD
+   ink: the theme's --ink turns light in the dark theme and the icons vanished on the light chips. `button.icon`, not
+   `.icon`: the glyph inside is an svg.icon too, and the chip's size stretched it to the whole button. */
+.editor-float button.icon,
+.editor-float button.editor-zoom-level,
+.editor-nudge button.icon,
+.editor-drawing button:not(.primary) {
+  background: var(--hud-ink);
+  color: var(--hud-solid);
+}
+
+.editor-float button.icon,
+.editor-nudge button.icon {
+  width: var(--control);
+  height: var(--control);
+  padding: 0;
+}
+
+.editor-float button.editor-zoom-level {
+  min-width: calc(var(--control) * 1.4);
+  height: var(--control);
+  padding: 0 6px;
+  font-size: var(--step-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-float button.icon[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* A disabled control keeps the surface of an enabled one and dims what is on it: a faded chip on the dark canvas read
+   as a broken grey block. */
+.editor-float button:disabled,
+.editor-nudge button:disabled,
+.editor-drawing button:disabled {
+  opacity: 1;
+}
+
+.editor-float button:disabled > *,
+.editor-drawing button:disabled > * {
+  opacity: 0.35;
+}
+
+.editor-drawing button:disabled {
+  color: color-mix(in srgb, var(--hud-solid) 40%, var(--hud-ink));
+}
+
+/* "Select more" is for fingers; a mouse user has Shift. */
+.editor-select-more {
+  display: none;
+}
+
+/* The dark surfaces would hide the ink focus ring, so it uses the accent. */
+:is(.editor-float, .editor-nudge, .editor-drawing) :is(button, input):focus-visible {
+  outline: 3px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+/* Paint: inline on wide screens, a panel behind one button on phones. */
+.editor-float button.editor-paint-toggle {
+  display: none;
+}
+
+.editor-paint {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.editor-paint-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.editor-paint-item > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* A colour input (toolbar fill colour, inspector colours): a square swatch in a square control. */
@@ -329,6 +525,33 @@
 
 .editor-colour::-moz-color-swatch {
   border: 0;
+}
+
+/* The views the zoom level opens. */
+.editor-zoom-menu {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--float-shadow);
+}
+
+.editor-zoom-menu[data-open="true"] {
+  display: flex;
+}
+
+.editor-zoom-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control);
+  white-space: nowrap;
 }
 
 /* The inspector toggle heads the tool rail on phones and narrow windows only. */
@@ -374,12 +597,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px var(--margin) 4px 20px;
+  padding: 8px 12px 0 16px;
 }
 
-.editor-side-title {
-  font-size: var(--step-lead);
-  font-weight: 500;
+/* The panel's two tabs stay on one row beside the close button. */
+.editor-side-head .tab {
+  padding: 0 8px;
 }
 
 .editor-side-body {
@@ -388,73 +611,6 @@
   overflow-y: auto;
   scrollbar-gutter: stable;
   padding: 8px 20px 24px;
-}
-
-.editor-side .inspector {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-/* .editor-side-head already renders the current panel title ("Selection" / "Map settings"). */
-.editor-side .inspector-title {
-  display: none;
-}
-
-.editor-side h3 {
-  margin: 0 0 4px;
-  font-size: var(--step-lead);
-  font-weight: 500;
-  line-height: 1.2;
-  color: var(--ink);
-}
-
-.editor-side .inspector-group,
-.editor-side .inspector-shape {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.editor-side .hint {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--step-small);
-}
-
-.editor-side .inspector-points {
-  font-size: var(--step-small);
-}
-
-.editor-side .inspector-points summary {
-  cursor: pointer;
-  color: var(--muted);
-}
-
-.editor-side .inspector-shape-details {
-  font-size: var(--step-small);
-}
-
-.editor-side .inspector-shape-details summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-weight: 600;
-}
-
-.editor-side .inspector-shape-details > .inspector-shape {
-  margin-top: 12px;
-}
-
-.editor-side .point-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: 6px;
-  align-items: end;
-  margin-top: 8px;
-}
-
-.editor-side :is(input, select, textarea) {
-  background: var(--ground);
 }
 
 /* ------------------------------------------------------------------- menu */
@@ -585,6 +741,69 @@
   font-size: var(--step-small);
 }
 
+/* Destructive: its own row below a divider. */
+.editor-delete-row {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.editor-delete-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.editor-recent-item {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.editor-recent-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-recent-when {
+  flex: 0 1 auto;
+  color: var(--muted);
+  font-size: var(--step-small);
+}
+
+.editor-versions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.editor-version {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.editor-version .map-thumb {
+  flex: none;
+  width: 96px;
+}
+
+.editor-version > .num {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /* ----------------------------------------------------------------- phones */
 
 /* Below 900px the inspector is a sheet over the stage, opened from the footer. It slides in and stays out of focus and the accessibility tree while closed. */
@@ -641,6 +860,144 @@
   }
 }
 
+/* Phones, either way up: one row of edit buttons at the bottom of the canvas, the paint inputs behind one of them, and
+   zoom up the right edge. */
+@media (max-width: 600px), (max-height: 500px) {
+  .editor-float {
+    inset: 0;
+    display: block;
+    max-width: none;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    pointer-events: none;
+  }
+
+  .editor-float .editor-cluster {
+    position: absolute;
+    /* Above the nudge pad, so their panels open over it. */
+    z-index: 1;
+    flex-wrap: nowrap;
+    padding: 4px;
+    border: 0;
+    background: var(--hud);
+    pointer-events: auto;
+  }
+
+  .editor-float .editor-edit {
+    bottom: 4px;
+    left: 50%;
+    width: max-content;
+    transform: translateX(-50%);
+  }
+
+  .editor-float .editor-view {
+    top: 4px;
+    right: 4px;
+    flex-direction: column-reverse;
+  }
+
+  .editor-float .editor-view button.editor-zoom-level {
+    min-width: var(--control);
+    width: var(--control);
+  }
+
+  .editor-zoom-menu {
+    top: 0;
+    right: calc(100% + 8px);
+    bottom: auto;
+  }
+
+  .editor-float button.editor-paint-toggle {
+    display: inline-flex;
+  }
+
+  .editor-paint {
+    position: absolute;
+    z-index: 2;
+    bottom: calc(100% + 8px);
+    left: 0;
+    display: none;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--float-shadow);
+  }
+
+  .editor-paint[data-open="true"] {
+    display: flex;
+  }
+
+  .editor-paint-item > span {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+
+  .editor-nudge {
+    left: 4px;
+    bottom: calc(var(--control) + 16px);
+  }
+
+  .editor-viewport > .editor-drawing {
+    top: auto;
+    bottom: calc(var(--control) + 16px);
+  }
+
+  .editor-lag {
+    top: 8px;
+    bottom: auto;
+    left: 8px;
+    max-width: calc(100% - var(--control) - 32px);
+  }
+
+  .editor-scope {
+    top: 8px;
+    left: 8px;
+    right: calc(var(--control) + 24px);
+  }
+
+  /* The scope bar takes the same top corner; the readout would print over it. */
+  .editor-viewport:has(> .editor-scope:not([hidden])) > .editor-lag {
+    display: none;
+  }
+
+  /* The zoom column has the right edge: the pointer readout goes under the shape count. */
+  .editor-readout {
+    top: 52px;
+    right: auto;
+    left: 8px;
+  }
+}
+
+/* Fingers: no keyboard hint (it is still announced), and a button that adds taps to the selection. */
+@media (pointer: coarse) {
+  .editor-foot {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .editor-float button.editor-select-more {
+    display: inline-flex;
+  }
+
+  .editor-top button,
+  .editor-top input,
+  .editor-side-toggle,
+  .editor-tool,
+  .editor-float button {
+    min-width: var(--control);
+    min-height: var(--control);
+  }
+}
+
 /* Portrait phone: icon rail along the bottom, sheet rises from the bottom. */
 @media (max-width: 600px) and (orientation: portrait) {
   .editor-body {
@@ -658,6 +1015,7 @@
     gap: 0;
     padding: 4px 16px;
     flex-wrap: wrap;
+    justify-content: center;
     align-content: center;
     row-gap: 4px;
     overflow: hidden;
@@ -699,25 +1057,56 @@
     transform: none;
   }
 
+  /* Row 1 is the icon buttons (the tools cluster is not a box here, so they wrap with the header); the name with its
+     state and the mode select are row 2. */
   .editor-top {
-    padding: 8px 16px;
-    gap: 6px;
-    flex-wrap: wrap;
+    padding: 6px 12px;
+    gap: 4px;
   }
 
-  .editor-name {
-    order: 2;
-    flex: 1 1 160px;
-    max-width: none;
-  }
-
-  /* Row 1 is the icon buttons (the tools cluster is not a box here, so they wrap with the header); the mode select joins the name on row 2. */
   .editor-top-tools {
     display: contents;
   }
 
+  .editor-title {
+    order: 2;
+    flex: 1 1 160px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+
+  .editor-name {
+    flex: none;
+    max-width: none;
+  }
+
   .editor-mode {
     order: 2;
+    align-self: flex-start;
+  }
+
+  .editor-top button {
+    width: var(--control);
+    padding: 0;
+  }
+
+  .editor-top .editor-label {
+    display: none;
+  }
+}
+
+/* Landscape phone: one header row, a two-column icon rail so every tool shows, and the canvas gets the rest; the sheet
+   covers the right. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .editor-top {
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 4px 8px;
+  }
+
+  .editor-top-tools {
+    gap: 4px;
   }
 
   .editor-top button {
@@ -729,29 +1118,38 @@
     display: none;
   }
 
-  /* The hint is still announced (aria-live) but not shown: the controls float on the canvas. */
-  .editor-foot {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .editor-title {
+    flex: 1 1 0;
+    gap: 8px;
   }
 
-  .editor-float {
-    right: var(--margin);
-    bottom: 8px;
+  .editor-name {
+    max-width: 260px;
   }
 
-  .editor-lag {
-    top: 12px;
-    bottom: auto;
-    left: 12px;
+  .editor-mode {
+    max-width: 8.5em;
   }
 
-  /* The scope bar takes the same top corner; the readout would print over it. */
-  .editor-viewport:has(> .editor-scope:not([hidden])) > .editor-lag {
+  .editor-tools {
+    /* Two tiles, their gap, the padding and the border. */
+    width: calc(2 * var(--control) + 21px);
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 4px;
+    padding: 4px 8px;
+  }
+
+  .editor-tool-group {
+    display: contents;
+  }
+
+  .editor-side {
+    width: min(300px, 46%);
+  }
+
+  .editor-side-head .tab > .icon {
     display: none;
   }
 
@@ -760,34 +1158,13 @@
     width: auto;
     max-height: none;
   }
-}
 
-/* Landscape phone: a narrow icon rail on the left (it scrolls when short); the sheet covers the right. */
-@media (max-height: 500px) and (orientation: landscape) {
-  .editor-tools {
-    width: calc(var(--control) + 2 * var(--margin));
-    gap: 6px;
-    padding: 6px 0;
-  }
-
-  .editor-side {
-    width: min(300px, 46%);
-  }
-
-  .editor-top {
-    padding: 6px 16px;
-  }
-
-  .editor-menu {
-    inset: 0;
+  /* The canvas is short: the empty map's prompt is its button alone, under the top edge, clear of the edit row. */
+  .editor-viewport > .editor-empty {
+    top: 48px;
     width: auto;
-    max-height: none;
-  }
-
-  /* The canvas is short (under 200px): the empty map's prompt is its button alone, under the top edge, clear of the
-     toolbar at the bottom (centred with its icon and sentence, it reached down over the copy and cut buttons). */
-  .editor-empty {
-    top: 12px;
+    padding: 0;
+    background: none;
     transform: translateX(-50%);
   }
 
@@ -795,33 +1172,12 @@
   .editor-empty-text {
     display: none;
   }
-
-  /* One row that scrolls sideways: wrapped onto a second row, the toolbar took most of the short canvas. Its focus ring
-     is drawn inside the control, since the scrolling row cuts off anything past its edges. */
-  .editor-float {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: thin;
-  }
-
-  .editor-float > * {
-    flex: none;
-  }
-
-  .editor-float :is(button, input):focus-visible {
-    outline-offset: -3px;
-  }
 }
 
-/* Touch: every editor control is at least the 48px target, whatever the label or breakpoint sets. */
-@media (pointer: coarse) {
-  .editor-top button,
-  .editor-top input,
-  .editor-side-toggle,
-  .editor-tool,
-  .editor-float button.icon {
-    min-width: var(--control);
-    min-height: var(--control);
+@media (max-width: 600px) and (orientation: portrait) {
+  .editor-menu {
+    inset: 0;
+    width: auto;
+    max-height: none;
   }
 }
