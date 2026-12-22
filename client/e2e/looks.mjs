@@ -70,7 +70,8 @@ async function secondColourPixels(page) {
   return page.evaluate(async (base64) => {
     const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
     const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-    const canvas = new OffscreenCanvas(image.width, image.height);
+    // Not an OffscreenCanvas: Playwright's WebKit on Windows has none.
+    const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
     const ctx = canvas.getContext("2d");
     ctx.drawImage(image, 0, 0);
     const data = ctx.getImageData(0, 0, image.width, image.height).data;
