@@ -63,7 +63,13 @@ $("#loginform").onsubmit = async (e) => {
   else $("#loginerr").textContent = await r.text();
 };
 $("#logout").onclick = async () => { await fetch("/admin/api/logout", { method: "POST", credentials: "same-origin" }); showLogin(); };
-$("#sayallbtn").onclick = async () => { const t = $("#sayall").value.trim(); if (t) { await api("/admin/api/broadcast", { text: t }); $("#sayall").value = ""; } };
+$("#sayallbtn").onclick = async () => {
+  const t = $("#sayall").value.trim();
+  if (!t) return;
+  const r = await api("/admin/api/broadcast", { text: t });
+  if (r.ok) $("#sayall").value = "";
+  else alert("Not every server got the message. " + (await r.text()));
+};
 $("#sayall").onkeydown = (e) => { if (e.key === "Enter") $("#sayallbtn").click(); };
 
 function cmd(code, body) { return api("/admin/api/rooms/" + encodeURIComponent(code), body); }
@@ -626,28 +632,64 @@ function renderRoom(r) {
   })));
 }
 
+// --- Reason dialog ---
+// Every removal, rejection and rename says why; the player gets the reason in a notification.
+const reasonModal = $("#reasonmodal");
+function askReason({ title, action, note = "The player gets this reason in a notification, with how to appeal.", name, danger = true }) {
+  $("#reasontitle").textContent = title;
+  $("#reasonnote").textContent = note;
+  $("#reasonnamerow").hidden = name === undefined;
+  $("#reasonname").required = name !== undefined;
+  $("#reasonname").value = name ?? "";
+  $("#reasontext").value = "";
+  $("#reasontext").setCustomValidity("");
+  $("#reasonreported").checked = false;
+  $("#reasonok").textContent = action;
+  $("#reasonok").className = danger ? "bad" : "primary";
+  reasonModal.returnValue = "";
+  reasonModal.showModal();
+  return new Promise((resolve) => {
+    reasonModal.onclose = () => resolve(reasonModal.returnValue !== "ok" ? null : {
+      reason: $("#reasontext").value.trim(),
+      reported: $("#reasonreported").checked,
+      ...(name === undefined ? {} : { name: $("#reasonname").value.trim() }),
+    });
+  });
+}
+$("#reasoncancel").onclick = () => reasonModal.close();
+$("#reasontext").oninput = () => $("#reasontext").setCustomValidity("");
+$("#reasonform").onsubmit = (e) => {
+  if ($("#reasontext").value.trim()) return;
+  e.preventDefault();
+  $("#reasontext").setCustomValidity("Write a reason.");
+  $("#reasontext").reportValidity();
+};
+
 // --- Cached Map Preview Loader (for Approvals, Library, and Inspector) ---
+// A map's revision changes with every save and decision, so it keys the cache.
 const previewCache = new Map();
-function fetchMapPreview(id) {
-  if (previewCache.has(id)) return previewCache.get(id);
-  const p = api("/admin/api/maps/" + id + "/preview")
+function fetchMapPreview(id, rev, live = false) {
+  const key = `${id}:${rev}:${live}`;
+  if (previewCache.has(key)) return previewCache.get(key);
+  const p = api(`/admin/api/maps/${id}/preview?rev=${rev}&live=${live}`)
     .then((r) => (r.ok ? r.arrayBuffer() : null))
     .catch(() => null)
     .then((buf) => {
-      if (!buf && previewCache.get(id) === p) previewCache.delete(id);
+      if (!buf && previewCache.get(key) === p) previewCache.delete(key);
       return buf;
     });
-  previewCache.set(id, p);
+  previewCache.set(key, p);
   if (previewCache.size > 120) {
     const firstKey = previewCache.keys().next().value;
     previewCache.delete(firstKey);
   }
   return p;
 }
-function paintThumb(canvas, mapId) {
-  if (!canvas || canvas.dataset.painted === String(mapId)) return;
-  canvas.dataset.painted = String(mapId);
-  fetchMapPreview(mapId).then((buf) => {
+function paintThumb(canvas, m) {
+  const key = `${m.id}:${m.rev}`;
+  if (!canvas || canvas.dataset.painted === key) return;
+  canvas.dataset.painted = key;
+  fetchMapPreview(m.id, m.rev).then((buf) => {
     if (!buf || !canvas.isConnected) return;
     drawFrameBuffer(canvas, buf, { thumb: true, showNames: false, fallbackW: 112, fallbackH: 70, dprMax: 2 });
   });
@@ -678,10 +720,17 @@ function redrawModalCanvas() {
   }
 }
 
-async function openMapInspector(id) {
-  modalState = { id, buf: null, detail: null, analysis: null };
+function updatePill(m) {
+  return m.update ? `<span class="pill ${m.update === "pending" ? "pending" : "rejected"}">update ${m.update}</span>` : "";
+}
+
+// `live` shows the public version of a map whose update waits for review.
+async function openMapInspector(id, live = false) {
+  const state = { id, buf: null, detail: null, analysis: null };
+  modalState = state;
   $("#modaltitle").innerHTML = `Map #${esc(id)} <span class="muted">loading…</span>`;
   $("#modaldim").textContent = "Loading preview…";
+  $("#modalversions").hidden = true;
   $("#modalwarns").innerHTML = "";
   $("#modalstats").innerHTML = "";
   $("#modaldesc").hidden = true;
@@ -692,26 +741,31 @@ async function openMapInspector(id) {
   if (ctx) { ctx.fillStyle = "#0b0d12"; ctx.fillRect(0, 0, $("#modalcanvas").width, $("#modalcanvas").height); }
   if (!mapModal.open) mapModal.showModal();
 
-  const [inspectRes, previewBuf] = await Promise.all([
-    api("/admin/api/maps/" + id + "/inspect").then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    fetchMapPreview(id),
-  ]);
-  if (!modalState || modalState.id !== id) return;
+  const inspectRes = await api(`/admin/api/maps/${id}/inspect?live=${live}`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (modalState !== state) return;
   if (!inspectRes) {
     $("#modaltitle").textContent = "Map #" + id;
     $("#modalwarns").innerHTML = `<div class="warn-item err">Could not load map details.</div>`;
     return;
   }
   const d = inspectRes.detail;
+  const previewBuf = await fetchMapPreview(id, d.rev, live);
+  if (modalState !== state) return;
   const a = inspectRes.analysis || {};
-  modalState.detail = d;
-  modalState.analysis = a;
-  modalState.buf = previewBuf;
+  state.detail = d;
+  state.analysis = a;
+  state.buf = previewBuf;
 
   const statusPill = `<span class="pill ${esc(d.status)}">${esc(d.status)}</span>`;
   const visPill = `<span class="pill">${esc(d.visibility)}</span>`;
   const pickPill = d.pick ? `<span class="pill pick">picked</span>` : "";
-  $("#modaltitle").innerHTML = `${esc(d.name)} <span class="muted">by ${esc(d.author)}</span> ${statusPill} ${visPill} ${pickPill}`;
+  $("#modaltitle").innerHTML = `${esc(d.name)} <span class="muted">by ${esc(d.author)}</span> ${statusPill} ${updatePill(d)} ${visPill} ${pickPill}`;
+  const waiting = d.update === "pending";
+  $("#modalversions").hidden = !waiting;
+  $("#modalnew").setAttribute("aria-pressed", String(!live));
+  $("#modallive").setAttribute("aria-pressed", String(live));
+  $("#modalnew").onclick = () => openMapInspector(id, false);
+  $("#modallive").onclick = () => openMapInspector(id, true);
 
   // Warnings / automated sanity checks
   const warns = a.warnings || [];
@@ -748,29 +802,28 @@ async function openMapInspector(id) {
   const act = $("#modalactions");
   act.innerHTML = "";
   const mk = (label, fn, cls) => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; act.appendChild(b); };
-  if (d.status !== "approved") {
-    mk("Approve", async () => {
-      const r = await api("/admin/api/maps/" + d.id + "/approve", {});
-      $("#modalmsg").textContent = r.ok ? "Approved." : "Failed (HTTP " + r.status + ").";
-      refreshMaps(); refreshLibrary();
-      if (r.ok) openMapInspector(d.id);
-    }, "good");
+  // show what the server has now, then say what happened
+  const reopen = async (msg) => {
+    refreshMaps(); refreshLibrary();
+    await openMapInspector(d.id);
+    $("#modalmsg").textContent = msg;
+  };
+  const decide = async (verb, body, done) => {
+    const r = await api(`/admin/api/maps/${d.id}/${verb}`, body);
+    await reopen(r.ok ? done : "Failed: " + (await errorText(r)) + ".");
+  };
+  if (waiting || d.status !== "approved") {
+    mk(waiting ? "Approve update" : "Approve", () => decide("approve", { rev: d.rev }, "Approved."), "good");
   }
   if (d.status !== "rejected") {
-    mk("Reject", async () => {
-      const reason = rejectReason(d.name);
-      if (!reason) return;
-      const r = await api("/admin/api/maps/" + d.id + "/reject", { reason });
-      $("#modalmsg").textContent = r.ok ? "Rejected." : "Failed (HTTP " + r.status + ").";
-      refreshMaps(); refreshLibrary();
-      if (r.ok) openMapInspector(d.id);
+    mk(waiting ? "Reject update" : "Reject", async () => {
+      const why = await askRejection(d);
+      if (why) await decide("reject", { rev: d.rev, ...why }, "Rejected.");
     }, "bad");
   }
   mk(d.pick ? "Unpick" : "Pick", async () => {
     const r = await api("/admin/api/maps/" + d.id + "/pick", { pick: !d.pick });
-    $("#modalmsg").textContent = r.ok ? (!d.pick ? "Picked." : "Unpicked.") : "Failed (HTTP " + r.status + ").";
-    refreshLibrary();
-    if (r.ok) openMapInspector(d.id);
+    await reopen(r.ok ? (d.pick ? "Unpicked." : "Picked.") : "Failed: " + (await errorText(r)) + ".");
   });
   mk("Copy code", async () => {
     try {
@@ -783,14 +836,14 @@ async function openMapInspector(id) {
     }
   });
   mk("Delete", async () => {
-    if (!confirm("Delete \"" + d.name + "\" for good? Its owner loses it and players can no longer open it.")) return;
-    const r = await api("/admin/api/maps/" + d.id + "/delete", {});
+    const why = await askDeletion(d);
+    if (!why) return;
+    const r = await api("/admin/api/maps/" + d.id + "/delete", why);
     if (r.ok) {
-      previewCache.delete(d.id);
       mapModal.close();
       refreshMaps(); refreshLibrary();
     } else {
-      $("#modalmsg").textContent = "Could not delete (HTTP " + r.status + ").";
+      $("#modalmsg").textContent = "Could not delete: " + (await errorText(r)) + ".";
     }
   }, "bad");
 
@@ -812,10 +865,10 @@ function renderMaps(maps) {
     ? `${maps.length} awaiting review — click preview or Inspect`
     : "Queue clear";
   syncRows(tb, maps.map((m) => ({
-    key: "pending:" + m.id + ":" + m.size,
+    key: "pending:" + m.id + ":" + m.rev,
     cells: [
       c(`<canvas class="map-thumb" data-mapid="${m.id}" title="Click to inspect"></canvas>`),
-      c(`<b>${esc(m.name)}</b>${m.description ? `<span class="desc">${esc(m.description)}</span>` : ""}`, "map-name-cell"),
+      c(`<b>${esc(m.name)}</b> ${updatePill(m)}${m.live_name ? `<span class="desc">Public name: ${esc(m.live_name)}</span>` : ""}${m.description ? `<span class="desc">${esc(m.description)}</span>` : ""}`, "map-name-cell"),
       c(esc(m.author)),
       c(esc(fmtShortDate(m.created))),
       c(fmtSize(m.size), "num"),
@@ -825,29 +878,33 @@ function renderMaps(maps) {
       tr.appendChild(actions);
       const mk = (label, fn, cls) => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; actions.appendChild(b); };
       mk("Inspect", () => openMapInspector(m.id), "primary");
-      mk("Approve", () => decideMap(m, "approve"), "good");
-      mk("Reject", () => { const reason = rejectReason(m.name); if (reason) decideMap(m, "reject", { reason }); }, "bad");
+      mk("Approve", () => decideMap(m, "approve", { rev: m.rev }), "good");
+      mk("Reject", async () => { const why = await askRejection(m); if (why) decideMap(m, "reject", { rev: m.rev, ...why }); }, "bad");
       mk("Copy code", () => copyMapCode(m));
     },
     sync: (tr) => {
       const cv = tr.querySelector("canvas.map-thumb");
       if (cv) {
         cv.onclick = () => openMapInspector(m.id);
-        paintThumb(cv, m.id);
+        paintThumb(cv, m);
       }
     },
   })));
 }
-async function decideMap(m, verb, body = {}) {
+async function decideMap(m, verb, body) {
   const r = await api("/admin/api/maps/" + m.id + "/" + verb, body);
-  $("#mapmsg").textContent = r.ok ? (verb === "approve" ? "Approved " : "Rejected ") + m.name + "." : "Could not change " + m.name + " (HTTP " + r.status + ").";
+  $("#mapmsg").textContent = r.ok ? (verb === "approve" ? "Approved " : "Rejected ") + m.name + "." : "Could not change " + m.name + ": " + (await errorText(r)) + ".";
   refreshMaps();
   refreshLibrary();
 }
 
-function rejectReason(name) {
-  const reason = prompt("Why is \"" + name + "\" removed? The author sees this reason in the library.");
-  return reason && reason.trim() ? reason.trim() : null;
+function askRejection(m) {
+  return m.update === "pending"
+    ? askReason({ title: `Reject the update to "${m.name}"?`, action: "Reject update" })
+    : askReason({ title: `Reject "${m.name}"?`, action: "Reject" });
+}
+function askDeletion(m) {
+  return askReason({ title: `Delete "${m.name}" for good?`, action: "Delete map" });
 }
 async function copyMapCode(m) {
   const r = await api("/admin/api/maps/" + m.id + "/code");
@@ -876,12 +933,12 @@ async function refreshLibrary() {
 function renderLibrary({ total, maps }) {
   if (!maps.length && libPage > 0) { libPage--; refreshLibrary(); return; }
   syncRows($("#library tbody"), maps.map((m) => ({
-    key: `lib:${m.id}:${m.status}:${m.visibility}:${m.pick}`,
+    key: `lib:${m.id}:${m.rev}:${m.visibility}:${m.pick}`,
     cells: [
       c(`<canvas class="map-thumb" data-mapid="${m.id}" title="Click to inspect"></canvas>`),
-      c(`<b>${esc(m.name)}</b>${m.description ? `<span class="desc">${esc(m.description)}</span>` : ""}`, "map-name-cell"),
+      c(`<b>${esc(m.name)}</b>${m.live_name ? `<span class="desc">Public name: ${esc(m.live_name)}</span>` : ""}${m.description ? `<span class="desc">${esc(m.description)}</span>` : ""}`, "map-name-cell"),
       c(esc(m.author)),
-      c(`<span class="pill ${esc(m.status)}">${esc(m.status)}</span>`),
+      c(`<span class="pill ${esc(m.status)}">${esc(m.status)}</span> ${updatePill(m)}`),
       c(esc(m.visibility)),
       c(m.pick ? `<span class="pill pick">pick</span>` : ""),
       c(esc(fmtShortDate(m.created))),
@@ -892,13 +949,13 @@ function renderLibrary({ total, maps }) {
       const mk = (label, fn, cls) => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; actions.appendChild(b); };
       mk("Inspect", () => openMapInspector(m.id), "primary");
       mk(m.pick ? "Unpick" : "Pick", () => pickMap(m, !m.pick));
-      mk("Delete", () => { if (confirm("Delete \"" + m.name + "\" for good? Its owner loses it and players can no longer open it.")) deleteMap(m); }, "bad");
+      mk("Delete", async () => { const why = await askDeletion(m); if (why) deleteMap(m, why); }, "bad");
     },
     sync: (tr) => {
       const cv = tr.querySelector("canvas.map-thumb");
       if (cv) {
         cv.onclick = () => openMapInspector(m.id);
-        paintThumb(cv, m.id);
+        paintThumb(cv, m);
       }
     },
   })));
@@ -907,11 +964,10 @@ function renderLibrary({ total, maps }) {
   $("#libprev").disabled = libPage === 0;
   $("#libnext").disabled = libPage + 1 >= pages;
 }
-async function deleteMap(m) {
-  const r = await api("/admin/api/maps/" + m.id + "/delete", {});
-  $("#libmsg").textContent = r.ok ? "Deleted " + m.name + "." : "Could not delete " + m.name + " (HTTP " + r.status + ").";
+async function deleteMap(m, why) {
+  const r = await api("/admin/api/maps/" + m.id + "/delete", why);
+  $("#libmsg").textContent = r.ok ? "Deleted " + m.name + "." : "Could not delete " + m.name + ": " + (await errorText(r)) + ".";
   $("#libcode").hidden = true;
-  previewCache.delete(m.id);
   refreshLibrary();
   refreshMaps();
 }
@@ -940,7 +996,14 @@ async function loadClips(reset) {
       const del = document.createElement("button");
       del.textContent = "Delete";
       del.className = "bad";
-      del.onclick = () => { if (confirm("Delete this clip for good?")) deleteClip(c.id); };
+      del.onclick = async () => {
+        const why = await askReason({
+          title: `Delete the clip ${c.recorder} recorded on "${c.map_name}"?`,
+          action: "Delete clip",
+          note: "A recorder with an account gets this reason in a notification, with how to appeal.",
+        });
+        if (why) deleteClip(c.id, why);
+      };
       tr.lastChild.appendChild(del);
       tb.appendChild(tr);
       clipCursor = c.id;
@@ -949,9 +1012,9 @@ async function loadClips(reset) {
     $("#clipmore").disabled = clips.length < CLIP_PAGE;
   } catch (_) {}
 }
-async function deleteClip(id) {
-  const r = await api("/admin/api/clips/" + id + "/delete", {});
-  $("#clipmsg").textContent = r.ok ? "Deleted clip " + id + "." : "Could not delete clip " + id + " (HTTP " + r.status + ").";
+async function deleteClip(id, why) {
+  const r = await api("/admin/api/clips/" + id + "/delete", why);
+  $("#clipmsg").textContent = r.ok ? "Deleted clip " + id + "." : "Could not delete clip " + id + ": " + (await errorText(r)) + ".";
   loadClips(true);
 }
 $("#clipmore").onclick = () => loadClips(false);
@@ -1063,7 +1126,8 @@ $("#notesend").onclick = async () => {
 const REPORT_PAGE = 25;
 const REPORT_CATEGORY_LABELS = { illegal: "Illegal content", harassment: "Harassment or hate", cheating: "Cheating", spam: "Spam", inappropriate: "Inappropriate name or map", other: "Other" };
 let repOffset = 0;
-async function errorText(r) { return (await r.json().catch(() => ({}))).error || "HTTP " + r.status; }
+// The server's message without its full stop: callers end the sentence.
+async function errorText(r) { return ((await r.json().catch(() => ({}))).error || "HTTP " + r.status).replace(/\.$/, ""); }
 async function loadReports(reset) {
   if (reset) { repOffset = 0; $("#reports tbody").innerHTML = ""; $("#repdetail").textContent = ""; }
   const q = new URLSearchParams();
@@ -1176,10 +1240,10 @@ async function setPassword(a) {
   $("#accmsg").textContent = r.ok ? "Password of " + a.name + " set." : "Could not set the password of " + a.name + ": " + (await errorText(r)) + ".";
 }
 async function renameAccount(a) {
-  const name = prompt("New name for " + a.name + ":");
-  if (!name) return;
-  const r = await api("/admin/api/accounts/" + a.id + "/rename", { name });
-  $("#accmsg").textContent = r.ok ? a.name + " is now " + name + "." : "Could not rename " + a.name + ": " + (await errorText(r)) + ".";
+  const why = await askReason({ title: "Rename " + a.name, action: "Rename", name: a.name, danger: false });
+  if (!why) return;
+  const r = await api("/admin/api/accounts/" + a.id + "/rename", why);
+  $("#accmsg").textContent = r.ok ? a.name + " is now " + why.name + "." : "Could not rename " + a.name + ": " + (await errorText(r)) + ".";
   loadAccounts();
 }
 async function suspendAccount(a) {
@@ -1198,7 +1262,7 @@ async function suspendAccount(a) {
   loadSanctions();
 }
 async function deleteAccount(a) {
-  if (!confirm("Delete account " + a.name + " and everything it owns? This cannot be undone.")) return;
+  if (!confirm("Delete the account " + a.name + " and everything it owns? Do this when the player asks for it; to punish, suspend instead. This cannot be undone.")) return;
   const r = await api("/admin/api/accounts/" + a.id + "/delete", {});
   $("#accmsg").textContent = r.ok ? "Deleted " + a.name + "." : "Could not delete " + a.name + ": " + (await errorText(r)) + ".";
   loadAccounts();
@@ -1240,15 +1304,10 @@ async function liftIpBan(ip) {
 $("#banbtn").onclick = async () => {
   const ip = $("#banip").value.trim();
   const reason = $("#banreason").value.trim();
-  const days = $("#bandays").value.trim();
+  const days = Number($("#bandays").value);
   if (!ip || !reason) { $("#accmsg").textContent = "An IP ban needs an address and a reason."; return; }
-  const body = { ip, reason };
-  if (days !== "") {
-    const n = Number(days);
-    if (!Number.isInteger(n) || n < 1) { $("#accmsg").textContent = "Days must be a whole number, 1 or more."; return; }
-    body.days = n;
-  }
-  const r = await api("/admin/api/ip-bans", body);
+  if (!Number.isInteger(days) || days < 1 || days > 365) { $("#accmsg").textContent = "IP bans last 1 to 365 days."; return; }
+  const r = await api("/admin/api/ip-bans", { ip, reason, days });
   $("#accmsg").textContent = r.ok ? "Banned " + ip + "." : "Could not ban " + ip + ": " + (await errorText(r)) + ".";
   if (r.ok) { $("#banip").value = ""; $("#banreason").value = ""; $("#bandays").value = ""; }
   loadSanctions();

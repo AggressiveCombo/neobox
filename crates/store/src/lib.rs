@@ -4,7 +4,8 @@
 //!
 //! The API is synchronous: one connection behind a mutex, WAL journal. Async
 //! callers run it on a blocking thread. Schema changes are numbered migrations
-//! applied in order through `PRAGMA user_version`.
+//! applied in order through `PRAGMA user_version`. Account and map ids are never
+//! reused.
 
 mod account;
 mod clips;
@@ -27,8 +28,8 @@ pub use feedback::{Feedback, FeedbackKind, FeedbackStatus, NewFeedback, MAX_CONT
 pub use notifications::{Notification, MAX_NOTIFICATION_CHARS};
 pub use friends::{Friend, FriendState, MAX_FRIENDS, MAX_INCOMING_REQUESTS, MAX_OUTGOING_REQUESTS};
 pub use library::{
-    Listing, MapDetail, MapSummary, RoomMap, Sort, Status, Verdict, Visibility, MAX_CODE_BYTES, MAX_FAVOURITES,
-    MAX_MAPS_PER_ACCOUNT, MAX_MAP_NAME_CHARS, MAX_REJECT_REASON_CHARS,
+    Listing, MapDetail, MapSummary, MapVersion, RoomMap, Sort, Status, Update, Verdict, Visibility, MAX_CODE_BYTES,
+    MAX_FAVOURITES, MAX_MAPS_PER_ACCOUNT, MAX_MAP_NAME_CHARS, MAX_MAP_VERSIONS, MAX_VERSION_BYTES,
 };
 pub use session::{ADMIN_SESSION_TTL, MAX_SESSIONS_PER_ACCOUNT, SESSION_TTL};
 pub use xp::{XP_PER_DAY, XP_PER_HOUR, XpGrant, XpLimit};
@@ -39,7 +40,7 @@ pub use reports::{
 };
 pub use stats::{MatchStats, Profile, ProfileMap};
 pub use retention::Purged;
-pub use sanctions::{IpBanEntry, Sanction, Sanctions, SuspensionEntry};
+pub use sanctions::{IpBanEntry, Sanction, Sanctions, SuspensionEntry, MAX_IP_BAN_DAYS};
 
 use rusqlite::{Connection, ErrorCode};
 use std::path::Path;
@@ -79,13 +80,13 @@ impl std::fmt::Display for Error {
             Error::Internal(e) => write!(f, "internal error: {e}"),
             Error::Suspended(s) => write!(
                 f,
-                "This account is suspended until {}: {}. To appeal, write to neobox@aggressivecombo.com.",
+                "This account is suspended {}: {}. To appeal, write to {APPEAL_ADDRESS}.",
                 sanctions::until_text(s.until),
                 s.reason
             ),
             Error::Banned(s) => write!(
                 f,
-                "This IP address is banned until {}: {}. To appeal, write to neobox@aggressivecombo.com.",
+                "This IP address is banned {}: {}. To appeal, write to {APPEAL_ADDRESS}.",
                 sanctions::until_text(s.until),
                 s.reason
             ),
@@ -106,15 +107,32 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// Seconds in a day.
 pub(crate) const DAY: i64 = 24 * 60 * 60;
 
+/// Where a player appeals against an admin's decision.
+pub(crate) const APPEAL_ADDRESS: &str = "neobox@aggressivecombo.com";
+
+/// The id the next account gets: above every id an account has had.
+pub(crate) const NEXT_ACCOUNT_ID: &str =
+    "(SELECT MAX(last, COALESCE((SELECT MAX(id) FROM accounts), 0)) + 1 FROM id_floor WHERE name = 'accounts')";
+/// The id the next map gets: above every id a map has had.
+pub(crate) const NEXT_MAP_ID: &str =
+    "(SELECT MAX(last, COALESCE((SELECT MAX(id) FROM maps), 0)) + 1 FROM id_floor WHERE name = 'maps')";
+
 /// The database. Every method takes `&self`; the mutex serialises access, so
 /// a method's read-check-write sequence is atomic with respect to others.
 pub struct Store {
     conn: Mutex<Connection>,
 }
 
+/// One schema step, run in its own transaction.
+enum Migration {
+    Sql(&'static str),
+    /// A change SQL cannot express.
+    Code(fn(&Connection) -> Result<()>),
+}
+
 /// Numbered schema migrations; `PRAGMA user_version` counts the applied ones.
 /// Never edit an applied migration: append a new one.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[Migration] = &[Migration::Sql(r#"
 CREATE TABLE accounts (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -179,7 +197,7 @@ CREATE TABLE prefs (
     account_id INTEGER PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
     json TEXT NOT NULL
 );
-"#, r#"
+"#), Migration::Sql(r#"
 -- Experience: the account total, and recent grants for the farming limits.
 ALTER TABLE accounts ADD COLUMN xp INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE xp_grants (
@@ -210,7 +228,7 @@ CREATE TABLE clips (
     created INTEGER NOT NULL
 );
 CREATE INDEX clips_created ON clips (created);
-"#, r#"
+"#), Migration::Sql(r#"
 -- Fastest Times: the best finish time (ticks) each account has on each map.
 CREATE TABLE records (
     map_id INTEGER NOT NULL REFERENCES maps (id) ON DELETE CASCADE,
@@ -220,7 +238,7 @@ CREATE TABLE records (
     PRIMARY KEY (map_id, account_id)
 );
 CREATE INDEX records_rank ON records (map_id, ticks, at);
-"#, r#"
+"#), Migration::Sql(r#"
 -- Reports from players about other players or maps, kept with the evidence
 -- captured when they were filed. Admins resolve or dismiss them.
 CREATE TABLE reports (
@@ -245,7 +263,7 @@ CREATE TABLE reports (
     resolved INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX reports_status ON reports (status, id);
-"#, r#"
+"#), Migration::Sql(r#"
 -- Player statistics: summed over each signed-in player's finished games.
 ALTER TABLE accounts ADD COLUMN games INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE accounts ADD COLUMN wins INTEGER NOT NULL DEFAULT 0;
@@ -253,7 +271,7 @@ ALTER TABLE accounts ADD COLUMN rounds_won INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE accounts ADD COLUMN kills INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE accounts ADD COLUMN deaths INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE accounts ADD COLUMN play_seconds INTEGER NOT NULL DEFAULT 0;
-"#, r#"
+"#), Migration::Sql(r#"
 -- Player-submitted bug reports and feature suggestions.
 CREATE TABLE feedback (
     id INTEGER PRIMARY KEY,
@@ -270,14 +288,14 @@ CREATE TABLE feedback (
 );
 CREATE INDEX feedback_status_id ON feedback (status, id DESC);
 CREATE INDEX feedback_kind_id ON feedback (kind, id DESC);
-"#, r#"
+"#), Migration::Sql(r#"
 -- Persistent admin sessions (SHA-256 of password + token) so admin logins survive server restarts.
 CREATE TABLE admin_sessions (
     token_digest BLOB PRIMARY KEY,
     expires INTEGER NOT NULL
 );
 CREATE INDEX admin_sessions_expires ON admin_sessions (expires);
-"#, r#"
+"#), Migration::Sql(r#"
 -- Account suspensions and global IP bans. `until` is unix seconds; a permanent sanction stores i64::MAX.
 CREATE TABLE suspensions (
     id INTEGER PRIMARY KEY,
@@ -300,11 +318,11 @@ CREATE INDEX ip_bans_ip ON ip_bans (ip, until);
 -- the reason a map was rejected, which its author sees.
 ALTER TABLE reports ADD COLUMN category TEXT NOT NULL DEFAULT 'other';
 ALTER TABLE maps ADD COLUMN reject_reason TEXT NOT NULL DEFAULT '';
-"#, r#"
+"#), Migration::Sql(r#"
 -- Optional admin-assigned role badge shown on a player's public profile.
 ALTER TABLE accounts ADD COLUMN role TEXT NOT NULL DEFAULT '';
 ALTER TABLE accounts ADD COLUMN role_color TEXT NOT NULL DEFAULT '';
-"#, r#"
+"#), Migration::Sql(r#"
 -- In-game notifications from the neobox team. `read` is the unix time the
 -- player read it, 0 while unread.
 CREATE TABLE notifications (
@@ -315,7 +333,44 @@ CREATE TABLE notifications (
     read INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX notifications_account ON notifications (account, id);
-"#];
+"#), Migration::Sql(r#"
+-- The "hot" listing counts plays by map; profiles and account deletion find records by account.
+CREATE INDEX map_plays_map ON map_plays (map_id, at);
+CREATE INDEX records_account ON records (account_id);
+
+-- An open connection, a report or a game node may still hold the id of something
+-- deleted, so no id is handed out twice. `last` is the highest id deleted so far.
+CREATE TABLE id_floor (name TEXT PRIMARY KEY, last INTEGER NOT NULL);
+INSERT INTO id_floor VALUES
+    ('accounts', (SELECT COALESCE(MAX(player_account), 0) FROM reports)),
+    ('maps', (SELECT COALESCE(MAX(map_id), 0) FROM reports));
+CREATE TRIGGER accounts_id_floor AFTER DELETE ON accounts BEGIN
+    UPDATE id_floor SET last = MAX(last, OLD.id) WHERE name = 'accounts';
+END;
+CREATE TRIGGER maps_id_floor AFTER DELETE ON maps BEGIN
+    UPDATE id_floor SET last = MAX(last, OLD.id) WHERE name = 'maps';
+END;
+
+-- An approved public map stays up while its author's update waits for review: the
+-- update is kept beside it (NULL: unchanged). `rev` changes with every save and
+-- decision, so an admin cannot decide on something they have not seen.
+ALTER TABLE maps ADD COLUMN pending_name TEXT;
+ALTER TABLE maps ADD COLUMN pending_code TEXT;
+ALTER TABLE maps ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+
+-- Earlier codes of a map, for its author. `created` is when that code was saved.
+CREATE TABLE map_versions (
+    id INTEGER PRIMARY KEY,
+    map_id INTEGER NOT NULL REFERENCES maps (id) ON DELETE CASCADE,
+    code TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    created INTEGER NOT NULL
+);
+CREATE INDEX map_versions_map ON map_versions (map_id, id);
+
+-- IP addresses are not kept banned for more than a year.
+UPDATE ip_bans SET until = created + 31536000 WHERE until - created > 31536000;
+"#), Migration::Code(clips::anonymise_stored_clips)];
 
 /// High-level database counts for the admin insights dashboard.
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -330,9 +385,10 @@ pub struct AdminCounts {
 }
 
 impl Store {
-    /// Lightweight liveness probe for health/status checks (`SELECT 1`).
+    /// Liveness probe for the status page. It reads the database file, which
+    /// `SELECT 1` would not.
     pub fn ping(&self) -> Result<()> {
-        let _: i64 = self.db().query_row("SELECT 1", [], |r| r.get(0))?;
+        let _: i64 = self.db().pragma_query_value(None, "user_version", |r| r.get(0))?;
         Ok(())
     }
 
@@ -343,7 +399,7 @@ impl Store {
         Ok(AdminCounts {
             accounts: count("SELECT COUNT(*) FROM accounts")?,
             maps: count("SELECT COUNT(*) FROM maps")?,
-            pending_maps: count("SELECT COUNT(*) FROM maps WHERE visibility = 'public' AND status = 'pending'")?,
+            pending_maps: count(&format!("SELECT COUNT(*) FROM maps m WHERE {}", library::AWAITS_REVIEW))?,
             clips: count("SELECT COUNT(*) FROM clips")?,
             open_reports: count("SELECT COUNT(*) FROM reports WHERE status = 'open'")?,
             open_bugs: count("SELECT COUNT(*) FROM feedback WHERE kind = 'bug' AND status = 'open'")?,
@@ -382,9 +438,12 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     if version > MIGRATIONS.len() as i64 {
         return Err(Error::Internal(format!("database schema version {version} is newer than this server")));
     }
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
+    for (i, step) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
         let tx = conn.transaction()?;
-        tx.execute_batch(sql)?;
+        match step {
+            Migration::Sql(sql) => tx.execute_batch(sql)?,
+            Migration::Code(run) => run(&tx)?,
+        }
         tx.pragma_update(None, "user_version", (i + 1) as i64)?;
         tx.commit()?;
     }
@@ -441,6 +500,81 @@ mod tests {
         // reopening an already migrated database does nothing
         let mut conn = s.db();
         migrate(&mut conn).unwrap();
+    }
+
+    /// The number of migrations in the schema production runs today.
+    const RELEASED: usize = 10;
+
+    #[test]
+    fn upgrading_a_used_database_keeps_its_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for step in &MIGRATIONS[..RELEASED] {
+            let Migration::Sql(sql) = step else { panic!("the released schema is plain SQL") };
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", RELEASED as i64).unwrap();
+        let clip = |names: &str| {
+            format!(
+                r#"{{"version":2,"start":{{"seed":1,"start_tick":0,"tick_hz":30.0,"players":[],"settings":{},"maps":[],"intro":false,"rotation":false}},"names":{names},"first_tick":0,"snapshot":null,"ticks":""}}"#,
+                serde_json::to_string(&neobox_sim::GameSettings::default()).unwrap()
+            )
+        };
+        let forever = i64::MAX;
+        conn.execute_batch(&format!(
+            "INSERT INTO accounts (id, name, name_key, password_hash, created) VALUES (1, 'Ann', 'ann', 'h', 1), (2, 'Bo', 'bo', 'h', 2);
+             INSERT INTO sessions VALUES (x'01', 1, 10);
+             INSERT INTO friendships VALUES (1, 2, 1, 1);
+             INSERT INTO maps (id, owner_id, name, code, size, visibility, status, created, updated) VALUES (4, 1, 'M', 'code', 4, 'public', 'approved', 1, 1);
+             INSERT INTO map_votes (map_id, account_id, value, at) VALUES (4, 2, 1, 1);
+             INSERT INTO favourites VALUES (2, 4, 1);
+             INSERT INTO prefs VALUES (1, '{{}}');
+             INSERT INTO xp_grants VALUES (1, 5, 1);
+             INSERT INTO map_plays VALUES (4, 1);
+             INSERT INTO records VALUES (4, 2, 90, 1);
+             INSERT INTO reports (kind, status, reason, reporter_name, reporter_ip, room_code, room_name, player_account, map_id, chat, created)
+                 VALUES ('player', 'open', 'x', 'g', '', '', '', 7, 9, '[]', 1);
+             INSERT INTO feedback (kind, status, message, author_name, author_ip, created) VALUES ('bug', 'open', 'm', 'g', '', 1);
+             INSERT INTO admin_sessions VALUES (x'02', 10);
+             INSERT INTO suspensions (account_id, reason, created, until) VALUES (2, 'x', 100, {forever});
+             INSERT INTO ip_bans (ip, reason, created, until) VALUES ('10.0.0.1', 'for good', 100, {forever}), ('10.0.0.2', 'short', 100, 200);
+             INSERT INTO notifications (account, body, created) VALUES (1, 'hi', 1);"
+        ))
+        .unwrap();
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let counts = |conn: &Connection| -> Vec<i64> {
+            tables.iter().map(|t| conn.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0)).unwrap()).collect()
+        };
+        conn.execute(
+            "INSERT INTO clips (account_id, recorder, map_name, data, created) VALUES (1, 'Ann', 'M', ?1, 1)",
+            [clip(r#"[[0,"Ann"],[1,"Zed"]]"#).into_bytes()],
+        )
+        .unwrap();
+        let before = counts(&conn);
+        assert!(before.iter().all(|&n| n > 0), "a row in every table: {tables:?} {before:?}");
+
+        let s = Store::from_connection(conn).unwrap();
+        assert_eq!(counts(&s.db()), before);
+        let data: Vec<u8> = s.clips(None, 1).unwrap().first().map(|c| s.clip_data(c.id).unwrap()).unwrap();
+        let names = neobox_net::Replay::from_json(&data).unwrap().names;
+        assert_eq!(names, [(0, "Ann".to_owned()), (1, "Player 2".to_owned())]);
+        let until = |ip: &str| s.ip_ban(ip).unwrap().map(|b| b.until);
+        assert_eq!(until("10.0.0.1"), None, "a ban for good set in 1970 ends after a year");
+        let ends: i64 = s.db().query_row("SELECT until FROM ip_bans WHERE ip = '10.0.0.1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(ends, 100 + 365 * DAY);
+        assert_eq!(s.active_suspension(2).unwrap().unwrap().until, None, "suspensions may stay permanent");
+        // ids a report still names are not handed out again
+        assert_eq!(s.register("Cy", "correct horse").unwrap().id, 8);
+        let map = s.upload(1, "N", &neobox_sim::MapData::default().to_code(), Visibility::Private, "").unwrap();
+        assert_eq!(map, 10);
+        let old = s.get(4, None, false).unwrap();
+        assert_eq!((old.code.as_str(), old.map.rev, old.map.update()), ("code", 0, None));
     }
 
     #[test]

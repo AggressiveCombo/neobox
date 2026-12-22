@@ -1,7 +1,7 @@
 //! Authenticated admin interface: live view and control of rooms, players,
 //! tick rate, latency, bandwidth, match state, logs and map review.
 
-use crate::api::{db, Fail, MapDetailJson, MapJson};
+use crate::api::{db, update_name, Fail, MapDetailJson, MapJson};
 use crate::cluster;
 use crate::hub::Hub;
 use crate::room::{AdminCmd, RoomCmd};
@@ -11,7 +11,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use neobox_store::{Error, FeedbackKind, FeedbackStatus, ReportStatus, Verdict, ADMIN_SESSION_TTL};
+use neobox_store::{Error, FeedbackKind, FeedbackStatus, MapDetail, MapSummary, ReportStatus, Verdict, ADMIN_SESSION_TTL};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -418,14 +418,30 @@ async fn room_view(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(code): 
     }
 }
 
-// Map review: public maps waiting for an admin, and admin decisions on any map.
+// Map review: public maps and updates waiting for an admin, and admin decisions on any map.
 
-/// A map in the review queue: its library entry and code size.
+/// A map as the admin lists it: the library entry under the author's newest
+/// name, with what review needs.
 #[derive(Serialize)]
 struct ReviewMapJson {
     #[serde(flatten)]
     map: MapJson,
     size: i64,
+    /// Sent back with a decision, which is refused if the map changed since.
+    rev: i64,
+    /// The name others still see, while an update renames the map.
+    live_name: Option<String>,
+}
+
+impl ReviewMapJson {
+    fn new(m: &MapSummary) -> ReviewMapJson {
+        let mut map = MapJson::of(m);
+        m.latest_name().clone_into(&mut map.name);
+        map.update = m.update().map(update_name);
+        map.reject_reason = (!m.reject_reason.is_empty()).then(|| m.reject_reason.clone());
+        let live_name = m.pending_name.is_some().then(|| m.name.clone());
+        ReviewMapJson { map, size: m.latest_size(), rev: m.rev, live_name }
+    }
 }
 
 async fn pending_maps(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Response, Fail> {
@@ -433,7 +449,7 @@ async fn pending_maps(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let maps = db(&hub, |s| s.pending()).await?;
-    Ok(Json(maps.iter().map(|m| ReviewMapJson { map: MapJson::of(m), size: m.size }).collect::<Vec<_>>()).into_response())
+    Ok(Json(maps.iter().map(ReviewMapJson::new).collect::<Vec<_>>()).into_response())
 }
 
 /// Maps per page in the admin library.
@@ -449,7 +465,7 @@ struct LibraryQuery {
 #[derive(Serialize)]
 struct LibraryJson {
     total: i64,
-    maps: Vec<MapJson>,
+    maps: Vec<ReviewMapJson>,
 }
 
 /// Every map, any status or visibility, newest first.
@@ -460,7 +476,18 @@ async fn all_maps(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Que
     let search = q.q.unwrap_or_default();
     let page = q.page.unwrap_or(0);
     let listing = db(&hub, move |s| s.admin_list(&search, page, ADMIN_PAGE_SIZE)).await?;
-    Ok(Json(LibraryJson { total: listing.total, maps: listing.maps.iter().map(MapJson::of).collect() }).into_response())
+    Ok(Json(LibraryJson { total: listing.total, maps: listing.maps.iter().map(ReviewMapJson::new).collect() }).into_response())
+}
+
+/// Which version of a map with a waiting update: the newest, or the public one.
+#[derive(Deserialize)]
+struct VersionQuery {
+    #[serde(default)]
+    live: bool,
+}
+
+async fn review_detail(hub: &Hub, id: i64, live: bool) -> Result<MapDetail, Fail> {
+    db(hub, move |s| if live { s.get_live(id) } else { s.get(id, None, true) }).await
 }
 
 /// The code of any map, whatever its status or visibility.
@@ -468,16 +495,21 @@ async fn map_code(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Pat
     if !authorized(&hub, &headers) {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
-    let d = db(&hub, move |s| s.get(id, None, true)).await?;
+    let d = review_detail(&hub, id, false).await?;
     Ok(Json(MapDetailJson::of(d, None)).into_response())
 }
 
 /// Rendered binary frame buffer preview of any map (works for pending, unlisted and private maps too).
-async fn map_preview(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Response, Fail> {
+async fn map_preview(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(q): Query<VersionQuery>,
+) -> Result<Response, Fail> {
     if !authorized(&hub, &headers) {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
-    let d = db(&hub, move |s| s.get(id, None, true)).await?;
+    let d = review_detail(&hub, id, q.live).await?;
     let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, Error> {
         let map = neobox_sim::MapData::from_code(&d.code).map_err(|_| Error::Invalid("Could not decode map"))?;
         let st = neobox_sim::State::from_map(&map);
@@ -498,12 +530,25 @@ async fn map_preview(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): 
         .into_response())
 }
 
+/// What the inspector shows: the list entry, under the shown version's name, and its code.
+#[derive(Serialize)]
+struct InspectJson {
+    #[serde(flatten)]
+    map: ReviewMapJson,
+    code: String,
+}
+
 /// Full map metadata + geometry/gameplay analysis for the admin Map Inspector (no code copying needed).
-async fn map_inspect(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Response, Fail> {
+async fn map_inspect(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(q): Query<VersionQuery>,
+) -> Result<Response, Fail> {
     if !authorized(&hub, &headers) {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
-    let d = db(&hub, move |s| s.get(id, None, true)).await?;
+    let d = review_detail(&hub, id, q.live).await?;
     let code_size = d.code.len();
     let analysis = match neobox_sim::MapData::from_code(&d.code) {
         Ok(map) => {
@@ -567,7 +612,11 @@ async fn map_inspect(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): 
         }
         Err(e) => serde_json::json!({ "ok": false, "error": e.to_string(), "warnings": ["Map failed to decode"] }),
     };
-    let detail = MapDetailJson::of(d, None);
+    let mut map = ReviewMapJson::new(&d.map);
+    if q.live {
+        d.map.name.clone_into(&mut map.map.name);
+    }
+    let detail = InspectJson { map, code: d.code };
     Ok(Json(serde_json::json!({
         "detail": detail,
         "code_size": code_size,
@@ -576,39 +625,53 @@ async fn map_inspect(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): 
     .into_response())
 }
 
-async fn approve_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Response, Fail> {
-    moderate_map(&hub, &headers, id, Verdict::Approve).await
+/// Why an admin acts against a player, who is told (the statement of reasons).
+#[derive(Deserialize)]
+struct Reason {
+    reason: String,
+    /// It followed a notice that did not come through the game's report button.
+    #[serde(default)]
+    reported: bool,
+}
+
+#[derive(Deserialize)]
+struct ApproveBody {
+    rev: i64,
+}
+
+async fn approve_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
+    if !authorized(&hub, &headers) {
+        return Ok(StatusCode::UNAUTHORIZED.into_response());
+    }
+    let b: ApproveBody = parse_body(&body)?;
+    db(&hub, move |s| s.moderate(id, b.rev, Verdict::Approve)).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 #[derive(Deserialize)]
 struct RejectBody {
-    reason: String,
+    rev: i64,
+    #[serde(flatten)]
+    why: Reason,
 }
 
-/// Rejecting a map takes the reason its author is shown (the statement of reasons).
 async fn reject_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
     if !authorized(&hub, &headers) {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: RejectBody = parse_body(&body)?;
-    moderate_map(&hub, &headers, id, Verdict::Reject { reason: b.reason }).await
-}
-
-async fn moderate_map(hub: &Hub, headers: &HeaderMap, id: i64, verdict: Verdict) -> Result<Response, Fail> {
-    if !authorized(hub, headers) {
-        return Ok(StatusCode::UNAUTHORIZED.into_response());
-    }
-    db(hub, move |s| s.moderate(id, verdict)).await?;
+    let verdict = Verdict::Reject { reason: b.why.reason, reported: b.why.reported };
+    db(&hub, move |s| s.moderate(id, b.rev, verdict)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// Hard-delete any map, approved or not. Admins skip the owner check, so the
-/// acting account id is never read; 0 names no account.
-async fn remove_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Response, Fail> {
+/// Hard-delete any map, approved or not.
+async fn remove_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
     if !authorized(&hub, &headers) {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
-    db(&hub, move |s| s.delete_map(0, id, true)).await?;
+    let why: Reason = parse_body(&body)?;
+    db(&hub, move |s| s.remove_map(id, &why.reason, why.reported)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -655,11 +718,12 @@ async fn admin_clips(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): 
     Ok(Json(out).into_response())
 }
 
-async fn admin_delete_clip(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Response, Fail> {
+async fn admin_delete_clip(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
     if !authorized(&hub, &headers) {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
-    db(&hub, move |s| s.delete_clip(id)).await?;
+    let why: Reason = parse_body(&body)?;
+    db(&hub, move |s| s.remove_clip(id, &why.reason, why.reported)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -815,15 +879,17 @@ async fn account_unsuspend(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path
 #[derive(Deserialize)]
 struct RenameBody {
     name: String,
+    #[serde(flatten)]
+    why: Reason,
 }
 
-/// Rename an account.
+/// Rename an account; the player is told why.
 async fn account_rename(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
     if !authorized(&hub, &headers) {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: RenameBody = parse_body(&body)?;
-    db(&hub, move |s| s.admin_rename_account(id, &b.name)).await?;
+    db(&hub, move |s| s.admin_rename_account(id, &b.name, &b.why.reason, b.why.reported)).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -855,11 +921,11 @@ async fn account_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id
 #[derive(Deserialize)]
 struct IpBanBody {
     ip: String,
-    days: Option<i64>,
+    days: i64,
     reason: String,
 }
 
-/// Ban an IP address for `days` days, or for good when `days` is absent.
+/// Ban an IP address for `days` days, at most a year.
 async fn ip_ban(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes) -> Result<Response, Fail> {
     if !authorized(&hub, &headers) {
         return Ok(StatusCode::UNAUTHORIZED.into_response());

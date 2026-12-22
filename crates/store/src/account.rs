@@ -1,7 +1,9 @@
 //! Accounts: the name a player signs in with, its argon2id password hash, and
 //! the per-account player preferences.
 
-use crate::{Error, Result, Store, is_constraint, now};
+use crate::notifications::notify_decision;
+use crate::sanctions::reason_text;
+use crate::{Error, NEXT_ACCOUNT_ID, Result, Store, is_constraint, now};
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
@@ -106,7 +108,7 @@ impl Store {
         let hash = hash_password(password)?;
         let db = self.db();
         match db.execute(
-            "INSERT INTO accounts (name, name_key, password_hash, created) VALUES (?1, ?2, ?3, ?4)",
+            &format!("INSERT INTO accounts (id, name, name_key, password_hash, created) VALUES ({NEXT_ACCOUNT_ID}, ?1, ?2, ?3, ?4)"),
             params![name, name_key(name), hash, now()],
         ) {
             Ok(_) => Ok(Account { id: db.last_insert_rowid(), name: name.to_owned() }),
@@ -188,12 +190,13 @@ impl Store {
         self.remove_account(id)
     }
 
-    /// Delete the account. Cascades remove its sessions, friendships, votes,
+    /// Delete the account and its clips. Cascades remove its sessions, friendships, votes,
     /// favourites, preferences, maps, suspensions and notifications. Feedback it wrote and
     /// reports it filed keep their text, but lose the name, IP and account link.
     fn remove_account(&self, id: i64) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
+        tx.execute("DELETE FROM clips WHERE account_id = ?1", [id])?;
         tx.execute("UPDATE feedback SET author_account = NULL, author_name = '', author_ip = '' WHERE author_account = ?1", [id])?;
         tx.execute(
             "UPDATE reports SET reporter_account = NULL, reporter_name = '', reporter_ip = '' WHERE reporter_account = ?1",
@@ -207,15 +210,29 @@ impl Store {
         Ok(())
     }
 
-    /// Change an account's name. Admin action only. The name must pass the
-    /// same format rule as sign-up; the caller checks content.
-    pub fn admin_rename_account(&self, id: i64, name: &str) -> Result<()> {
+    /// Change an account's name and tell the player why. Admin action only. The
+    /// name must pass the same format rule as sign-up; the caller checks content.
+    pub fn admin_rename_account(&self, id: i64, name: &str, reason: &str, reported: bool) -> Result<()> {
         check_name(name)?;
-        let n = self
-            .db()
-            .execute("UPDATE accounts SET name = ?1, name_key = ?2 WHERE id = ?3", params![name, name_key(name), id])
+        let reason = reason_text(reason)?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let old: String = tx
+            .query_row("SELECT name FROM accounts WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        let reported: bool = reported
+            || tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM reports WHERE kind = 'player' AND player_account = ?1 AND status <> 'dismissed')",
+                [id],
+                |r| r.get(0),
+            )?;
+        tx.execute("UPDATE accounts SET name = ?1, name_key = ?2 WHERE id = ?3", params![name, name_key(name), id])
             .map_err(|e| if is_constraint(&e) { Error::Conflict("That name is taken") } else { e.into() })?;
-        if n == 0 { Err(Error::NotFound) } else { Ok(()) }
+        let what = format!("Your name was changed from \"{old}\" to \"{name}\". Sign in with the new name.");
+        notify_decision(&tx, id, &what, reason, reported)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Set or clear an account's profile role badge. Admin action only.
@@ -361,7 +378,7 @@ mod tests {
         s.suspend(id, Some(3), "harassment").unwrap();
         let err = s.login("Fay", PASSWORD).unwrap_err();
         assert!(matches!(err, Error::Suspended(_)));
-        assert!(err.to_string().starts_with("This account is suspended until "));
+        assert!(err.to_string().starts_with("This account is suspended until 2"));
         assert!(err.to_string().ends_with(": harassment. To appeal, write to neobox@aggressivecombo.com."));
         s.lift_suspension(id).unwrap();
         assert_eq!(s.login("Fay", PASSWORD).unwrap().id, id);
@@ -383,7 +400,7 @@ mod tests {
         let id = s.register("Hal", PASSWORD).unwrap().id;
         s.suspend(id, None, "cheating").unwrap();
         let msg = s.login("Hal", PASSWORD).unwrap_err().to_string();
-        assert_eq!(msg, "This account is suspended until permanently: cheating. To appeal, write to neobox@aggressivecombo.com.");
+        assert_eq!(msg, "This account is suspended permanently: cheating. To appeal, write to neobox@aggressivecombo.com.");
     }
 
     #[test]
@@ -447,6 +464,9 @@ mod tests {
         s.favourite(b.id, map, true).unwrap();
         s.set_prefs(a.id, "{}").unwrap();
         s.request(a.id, "Gus").unwrap();
+        s.add_clip(Some(a.id), "Fay", "Arena", b"{}").unwrap();
+        let other_clip = s.add_clip(Some(b.id), "Gus", "Arena", b"{}").unwrap();
+        s.add_clip(None, "guest", "Arena", b"{}").unwrap();
 
         assert_eq!(s.delete_account(a.id, "wrong password"), Err(Error::Forbidden("Your password is wrong")));
         assert!(s.login("Fay", PASSWORD).is_ok());
@@ -461,6 +481,9 @@ mod tests {
             let n: i64 = s.db().query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
             assert_eq!(n, 0, "{table}");
         }
+        let kept: Vec<String> = s.clips(None, 10).unwrap().into_iter().map(|c| c.recorder).collect();
+        assert_eq!(kept, ["guest", "Gus"], "only the deleted account's clips go");
+        assert!(s.clip_data(other_clip).is_ok());
         // the name is free again
         s.register("Fay", PASSWORD).unwrap();
     }
@@ -508,6 +531,42 @@ mod tests {
         assert_eq!(reports[0].reporter.account, None);
         assert_eq!(reports[0].reporter.name, "");
         assert_eq!(reports[0].reporter.ip, "");
+    }
+
+    #[test]
+    fn a_renamed_player_is_told_why() {
+        let s = store();
+        let id = raw_account(&s, "Rude");
+        raw_account(&s, "Taken");
+        assert!(matches!(s.admin_rename_account(id, "Polite", " ", false), Err(Error::Invalid(_))));
+        assert_eq!(s.admin_rename_account(id, "taken", "x", false), Err(Error::Conflict("That name is taken")));
+        assert_eq!(s.unread_notification_count(id).unwrap(), 0, "a refused rename says nothing");
+        s.admin_rename_account(id, "Polite", "Offensive name", false).unwrap();
+        assert_eq!(s.find_account("polite").unwrap().unwrap().id, id);
+        assert_eq!(
+            s.list_notifications(id).unwrap()[0].body,
+            "Your name was changed from \"Rude\" to \"Polite\". Sign in with the new name. Reason: Offensive name. \
+             This followed our own check. To appeal, write to neobox@aggressivecombo.com; you can also go to court."
+        );
+        assert_eq!(s.admin_rename_account(id + 99, "Ghost", "x", false), Err(Error::NotFound));
+    }
+
+    #[test]
+    fn deleted_ids_are_not_reused() {
+        let s = store();
+        let first = s.register("First", PASSWORD).unwrap().id;
+        let last = s.register("Last", PASSWORD).unwrap().id;
+        let code = neobox_sim::MapData::default().to_code();
+        let kept = s.upload(first, "a", &code, Visibility::Private, "").unwrap();
+        let gone = s.upload(first, "b", &code, Visibility::Private, "").unwrap();
+        s.delete_map(first, gone).unwrap();
+        assert!(s.upload(first, "c", &code, Visibility::Private, "").unwrap() > gone);
+        // a cascade counts too: the maps of a deleted account
+        let theirs = s.upload(last, "d", &code, Visibility::Private, "").unwrap();
+        s.admin_delete_account(last).unwrap();
+        assert!(s.register("Next", PASSWORD).unwrap().id > last);
+        let after = s.upload(first, "e", &code, Visibility::Private, "").unwrap();
+        assert!(after > theirs && theirs > kept);
     }
 
     #[test]

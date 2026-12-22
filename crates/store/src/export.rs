@@ -40,7 +40,7 @@ impl Store {
         let db = self.db();
         let account = db
             .query_row(
-                "SELECT id, name, created, xp, games, wins, rounds_won, kills, deaths, play_seconds \
+                "SELECT id, name, created, xp, games, wins, rounds_won, kills, deaths, play_seconds, role, role_color \
                  FROM accounts WHERE id = ?1",
                 [id],
                 |r| {
@@ -55,6 +55,8 @@ impl Store {
                         "kills": r.get::<_, i64>(7)?,
                         "deaths": r.get::<_, i64>(8)?,
                         "play_seconds": r.get::<_, i64>(9)?,
+                        "role": r.get::<_, String>(10)?,
+                        "role_color": r.get::<_, String>(11)?,
                     }))
                 },
             )
@@ -82,8 +84,14 @@ impl Store {
             "favourites": rows(&db, "SELECT map_id, created FROM favourites WHERE account_id = ?1", id)?,
             "maps": rows(
                 &db,
-                "SELECT id, name, code, description, visibility, status, reject_reason, plays, created, updated \
-                 FROM maps WHERE owner_id = ?1 ORDER BY id",
+                "SELECT id, name, code, pending_name, pending_code, description, visibility, status, reject_reason, plays, \
+                 created, updated FROM maps WHERE owner_id = ?1 ORDER BY id",
+                id,
+            )?,
+            "map_versions": rows(
+                &db,
+                "SELECT v.map_id, v.code, v.created FROM map_versions v JOIN maps m ON m.id = v.map_id \
+                 WHERE m.owner_id = ?1 ORDER BY v.id",
                 id,
             )?,
             "records": rows(&db, "SELECT map_id, ticks, at FROM records WHERE account_id = ?1", id)?,
@@ -135,6 +143,8 @@ mod tests {
             .execute("INSERT INTO maps (owner_id, name, code, size, visibility, status, created, updated) VALUES (?1, 'M', 'c', 1, 'private', 'approved', 1, 1)", [me])
             .unwrap();
         let map = s.db().last_insert_rowid();
+        s.db().execute("INSERT INTO map_versions (map_id, code, size, created) VALUES (?1, 'old', 3, 1)", [map]).unwrap();
+        s.admin_set_role(me, "Mapper", Some("#5cc8ff")).unwrap();
         s.db().execute("INSERT INTO map_votes (map_id, account_id, value, at) VALUES (?1, ?2, 1, 1)", params![map, me]).unwrap();
         s.db().execute("INSERT INTO favourites (account_id, map_id, created) VALUES (?1, ?2, 1)", params![me, map]).unwrap();
         s.db().execute("INSERT INTO records (map_id, account_id, ticks, at) VALUES (?1, ?2, 9, 1)", params![map, me]).unwrap();
@@ -167,6 +177,8 @@ mod tests {
 
         let v = s.export_account(me).unwrap();
         assert_eq!(v["account"]["name"], "Me");
+        assert_eq!((v["account"]["role"].as_str(), v["account"]["role_color"].as_str()), (Some("Mapper"), Some("#5cc8ff")));
+        assert_eq!(v["map_versions"][0]["code"], "old");
         assert_eq!(v["prefs"]["sound"], 1);
         assert_eq!(v["friends"][0]["name"], "Other");
         assert_eq!(v["friends"][0]["direction"], "sent");

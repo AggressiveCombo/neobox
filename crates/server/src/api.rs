@@ -14,9 +14,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use neobox_net::level_of;
 use neobox_store::{
-    Account, Error, FeedbackKind, FriendState, MapDetail, MapSummary, MatchStats, NewFeedback, NewReport, Notification, Profile,
-    ProfileMap, Record,
-    ReportCategory, ReportKind, ReportedMap, Reporter, Sort, Status, Store, Visibility, MAX_CODE_BYTES, SESSION_TTL,
+    Account, Error, FeedbackKind, FriendState, MapDetail, MapSummary, MapVersion, MatchStats, NewFeedback, NewReport, Notification,
+    Profile, ProfileMap, Record,
+    ReportCategory, ReportKind, ReportedMap, Reporter, Sort, Status, Store, Update, Visibility, MAX_CODE_BYTES, SESSION_TTL,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -61,7 +61,10 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/api/library/mine", get(library_mine))
         .route("/api/library/makers", get(library_makers))
         .route("/api/library/favourites", get(library_favourites))
+        .route("/api/library/delete", post(library_delete_many))
         .route("/api/library/{id}", get(library_get).patch(library_update).delete(library_delete))
+        .route("/api/library/{id}/versions", get(library_versions))
+        .route("/api/library/{id}/versions/{version}", get(library_version))
         .route("/api/library/{id}/vote", post(library_vote))
         .route("/api/library/{id}/favourite", post(library_favourite))
         .route("/api/library/{id}/records", get(library_records))
@@ -456,9 +459,13 @@ pub struct MapJson {
     pub my_vote: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub favourite: Option<bool>,
-    /// Why an admin rejected the map; set for the map's author only.
+    /// Why an admin rejected the map or its update; set for the map's author only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reject_reason: Option<String>,
+    /// `pending` or `rejected`: the author's latest save of a public map is not
+    /// what others see. Set for the author only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<&'static str>,
 }
 
 impl MapJson {
@@ -480,6 +487,7 @@ impl MapJson {
             my_vote: None,
             favourite: None,
             reject_reason: None,
+            update: None,
         }
     }
 }
@@ -493,27 +501,49 @@ pub struct MapDetailJson {
 }
 
 impl MapDetailJson {
-    /// `viewer`: the signed-in viewer, if any. Their vote and star are shown, and on their own map the rejection reason.
+    /// `viewer`: the signed-in viewer, if any. Their vote and star are shown; the author also sees
+    /// the newest name (the code is already theirs) and where their latest save stands.
     pub fn of(d: MapDetail, viewer: Option<i64>) -> MapDetailJson {
         let mut map = MapJson::of(&d.map);
         if viewer.is_some() {
             map.my_vote = Some(d.vote);
             map.favourite = Some(d.favourite);
         }
-        show_reason(&mut map, &d.map, viewer);
+        if viewer == Some(d.map.author.id) {
+            d.map.latest_name().clone_into(&mut map.name);
+        }
+        show_review(&mut map, &d.map, viewer);
         MapDetailJson { map, code: d.code }
     }
 }
 
-/// The rejection reason goes to the map's author only (the statement of reasons).
-fn show_reason(j: &mut MapJson, m: &MapSummary, viewer: Option<i64>) {
-    if viewer == Some(m.author.id) && !m.reject_reason.is_empty() {
-        j.reject_reason = Some(m.reject_reason.clone());
+pub(crate) fn update_name(u: Update) -> &'static str {
+    match u {
+        Update::Pending => "pending",
+        Update::Rejected => "rejected",
     }
 }
 
+/// The reason for a refusal (the statement of reasons) and the state of an
+/// update go to the map's author only.
+fn show_review(j: &mut MapJson, m: &MapSummary, viewer: Option<i64>) {
+    if viewer == Some(m.author.id) {
+        j.update = m.update().map(update_name);
+        j.reject_reason = (!m.reject_reason.is_empty()).then(|| m.reject_reason.clone());
+    }
+}
+
+/// The signed-in author's maps, under the names they saved last.
+async fn own_json(hub: &Hub, me: i64, maps: Vec<MapSummary>) -> Result<Vec<MapJson>, Fail> {
+    let mut out = maps_json(hub, Some(me), &maps).await?;
+    for (j, m) in out.iter_mut().zip(&maps) {
+        m.latest_name().clone_into(&mut j.name);
+    }
+    Ok(out)
+}
+
 /// Library maps as JSON, with the viewer's vote and star on each when signed in.
-async fn maps_json(hub: &Hub, viewer: Option<i64>, maps: Vec<MapSummary>) -> Result<Vec<MapJson>, Fail> {
+async fn maps_json(hub: &Hub, viewer: Option<i64>, maps: &[MapSummary]) -> Result<Vec<MapJson>, Fail> {
     let mut out: Vec<MapJson> = maps.iter().map(MapJson::of).collect();
     if let Some(me) = viewer {
         let ids: Vec<i64> = maps.iter().map(|m| m.id).collect();
@@ -524,8 +554,8 @@ async fn maps_json(hub: &Hub, viewer: Option<i64>, maps: Vec<MapSummary>) -> Res
             m.favourite = Some(favourite);
         }
     }
-    for (j, m) in out.iter_mut().zip(&maps) {
-        show_reason(j, m, viewer);
+    for (j, m) in out.iter_mut().zip(maps) {
+        show_review(j, m, viewer);
     }
     Ok(out)
 }
@@ -595,13 +625,13 @@ async fn library_list(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q):
     let page = q.page.unwrap_or(0);
     let listing = db(&hub, move |s| s.list(sort, &search, page, PAGE_SIZE)).await?;
     let me = viewer(&hub, &headers).await;
-    Ok(Json(maps_json(&hub, me, listing.maps).await?))
+    Ok(Json(maps_json(&hub, me, &listing.maps).await?))
 }
 
 async fn library_mine(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json<Vec<MapJson>>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
     let maps = db(&hub, move |s| s.mine(me)).await?;
-    Ok(Json(maps_json(&hub, Some(me), maps).await?))
+    Ok(Json(own_json(&hub, me, maps).await?))
 }
 
 #[derive(Serialize)]
@@ -619,7 +649,7 @@ async fn library_makers(State(hub): State<Arc<Hub>>) -> Result<Json<Vec<MakerJso
 async fn library_favourites(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json<Vec<MapJson>>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
     let maps = db(&hub, move |s| s.favourites(me)).await?;
-    Ok(Json(maps_json(&hub, Some(me), maps).await?))
+    Ok(Json(maps_json(&hub, Some(me), &maps).await?))
 }
 
 #[derive(Deserialize)]
@@ -661,29 +691,78 @@ struct PatchBody {
     code: Option<String>,
 }
 
-/// Fields left out keep their current value.
+/// Fields left out keep their current value. Answers with the map as it is now.
 async fn library_update(
     State(hub): State<Arc<Hub>>,
     headers: HeaderMap,
     Path(id): Path<i64>,
     Json(b): Json<PatchBody>,
-) -> Result<StatusCode, Fail> {
+) -> Result<Json<MapJson>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
     let visibility = b.visibility.as_deref().map(parse_visibility).transpose()?;
-    db(&hub, move |s| {
-        let cur = s.get(id, Some(me), false)?;
-        let name = b.name.unwrap_or(cur.map.name);
-        let description = b.description.unwrap_or(cur.map.description);
-        s.update(me, id, &name, b.code.as_deref(), visibility.unwrap_or(cur.map.visibility), &description)
+    let map = db(&hub, move |s| {
+        let cur = s.get(id, Some(me), false)?.map;
+        let name = b.name.as_deref().unwrap_or(cur.latest_name());
+        let description = b.description.as_deref().unwrap_or(&cur.description);
+        s.update(me, id, name, b.code.as_deref(), visibility.unwrap_or(cur.visibility), description)
     })
     .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(own_json(&hub, me, vec![map]).await?.remove(0)))
 }
 
 async fn library_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<StatusCode, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    db(&hub, move |s| s.delete_map(me, id, false)).await?;
+    db(&hub, move |s| s.delete_map(me, id)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct DeleteManyBody {
+    ids: Vec<i64>,
+}
+
+/// Delete several of your own maps at once; answers with the ids deleted.
+async fn library_delete_many(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    Json(b): Json<DeleteManyBody>,
+) -> Result<Json<serde_json::Value>, Fail> {
+    let me = signed_in(&hub, &headers).await?.id;
+    let deleted = db(&hub, move |s| s.delete_maps(me, &b.ids)).await?;
+    Ok(Json(serde_json::json!({ "deleted": deleted })))
+}
+
+/// An earlier code of a map; `code` only when one version is asked for.
+#[derive(Serialize)]
+struct VersionJson {
+    id: i64,
+    size: i64,
+    created: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+}
+
+impl VersionJson {
+    fn of(v: MapVersion, code: Option<String>) -> VersionJson {
+        VersionJson { id: v.id, size: v.size, created: iso_time(v.created), code }
+    }
+}
+
+/// The earlier codes of your map, newest first.
+async fn library_versions(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Json<Vec<VersionJson>>, Fail> {
+    let me = signed_in(&hub, &headers).await?.id;
+    let versions = db(&hub, move |s| s.versions(me, id)).await?;
+    Ok(Json(versions.into_iter().map(|v| VersionJson::of(v, None)).collect()))
+}
+
+async fn library_version(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    Path((id, version)): Path<(i64, i64)>,
+) -> Result<Json<VersionJson>, Fail> {
+    let me = signed_in(&hub, &headers).await?.id;
+    let (v, code) = db(&hub, move |s| s.version(me, id, version)).await?;
+    Ok(Json(VersionJson::of(v, Some(code))))
 }
 
 #[derive(Deserialize)]

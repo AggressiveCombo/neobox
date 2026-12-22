@@ -1,5 +1,6 @@
-//! Sanctions: account suspensions and global IP bans. Each one ends at a time,
-//! or never (permanent). Suspending an account also signs it out everywhere.
+//! Sanctions: account suspensions and global IP bans. A suspension ends at a
+//! time or never (permanent); an IP ban ends within a year. Suspending an
+//! account also signs it out everywhere.
 
 use crate::{DAY, Error, Result, Store, now};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -7,8 +8,10 @@ use std::net::IpAddr;
 
 /// `until` stored for a permanent sanction.
 const PERMANENT: i64 = i64::MAX;
-/// Longest timed sanction, in days.
+/// Longest timed suspension, in days.
 pub const MAX_SANCTION_DAYS: i64 = 3650;
+/// Longest IP ban, in days.
+pub const MAX_IP_BAN_DAYS: i64 = 365;
 /// Longest sanction reason, in characters.
 const MAX_REASON_CHARS: usize = 500;
 
@@ -47,11 +50,11 @@ pub struct Sanctions {
     pub ip_bans: Vec<IpBanEntry>,
 }
 
-/// "permanently", or the end time as UTC, for the player-facing messages.
+/// "permanently", or "until" the end time as UTC, for the player-facing messages.
 pub fn until_text(until: Option<i64>) -> String {
     match until {
         None => "permanently".to_owned(),
-        Some(t) => utc_text(t),
+        Some(t) => format!("until {}", utc_text(t)),
     }
 }
 
@@ -74,11 +77,12 @@ fn end_time(days: Option<i64>, from: i64) -> Result<i64> {
     match days {
         None => Ok(PERMANENT),
         Some(d) if (1..=MAX_SANCTION_DAYS).contains(&d) => Ok(from + d * DAY),
-        Some(_) => Err(Error::Invalid("Timed sanctions last 1 to 3650 days")),
+        Some(_) => Err(Error::Invalid("Timed suspensions last 1 to 3650 days")),
     }
 }
 
-fn reason_text(reason: &str) -> Result<&str> {
+/// The reason an admin must give for acting against a player.
+pub(crate) fn reason_text(reason: &str) -> Result<&str> {
     let reason = reason.trim();
     if (1..=MAX_REASON_CHARS).contains(&reason.chars().count()) {
         Ok(reason)
@@ -150,15 +154,17 @@ impl Store {
         active_suspension(&self.db(), account, now())
     }
 
-    /// Ban an IP address for `days` days, or for good when `days` is `None`.
-    pub fn ban_ip(&self, ip: &str, days: Option<i64>, reason: &str) -> Result<()> {
+    /// Ban an IP address for `days` days, at most [`MAX_IP_BAN_DAYS`].
+    pub fn ban_ip(&self, ip: &str, days: i64, reason: &str) -> Result<()> {
         let ip = canonical_ip(ip).ok_or(Error::Invalid("That is not an IP address"))?;
         let reason = reason_text(reason)?;
+        if !(1..=MAX_IP_BAN_DAYS).contains(&days) {
+            return Err(Error::Invalid("IP bans last 1 to 365 days"));
+        }
         let t = now();
-        let until = end_time(days, t)?;
         self.db().execute(
             "INSERT INTO ip_bans (ip, reason, created, until) VALUES (?1, ?2, ?3, ?4)",
-            params![ip, reason, t, until],
+            params![ip, reason, t, t + days * DAY],
         )?;
         Ok(())
     }
@@ -230,9 +236,9 @@ mod tests {
     #[test]
     fn until_text_is_utc_calendar_time() {
         assert_eq!(until_text(None), "permanently");
-        assert_eq!(until_text(Some(0)), "1970-01-01 00:00 UTC");
-        assert_eq!(until_text(Some(951_782_400)), "2000-02-29 00:00 UTC");
-        assert_eq!(until_text(Some(1_767_225_599)), "2025-12-31 23:59 UTC");
+        assert_eq!(until_text(Some(0)), "until 1970-01-01 00:00 UTC");
+        assert_eq!(until_text(Some(951_782_400)), "until 2000-02-29 00:00 UTC");
+        assert_eq!(until_text(Some(1_767_225_599)), "until 2025-12-31 23:59 UTC");
     }
 
     #[test]
@@ -286,7 +292,9 @@ mod tests {
     #[test]
     fn ip_bans_match_the_canonical_address() {
         let s = store();
-        s.ban_ip("2001:DB8:0::1", Some(1), "abuse").unwrap();
+        s.ban_ip("2001:DB8:0::1", 1, "abuse").unwrap();
+        assert!(matches!(s.ban_ip("10.0.0.1", 366, "x"), Err(Error::Invalid(_))));
+        assert!(matches!(s.ban_ip("10.0.0.1", 0, "x"), Err(Error::Invalid(_))));
         let ban = s.ip_ban("2001:db8::1").unwrap().unwrap();
         assert_eq!(ban.reason, "abuse");
         assert!(s.ip_ban("10.0.0.1").unwrap().is_none());
@@ -294,14 +302,6 @@ mod tests {
         s.lift_ip_ban("2001:db8::1").unwrap();
         assert!(s.ip_ban("2001:db8::1").unwrap().is_none());
         assert_eq!(s.lift_ip_ban("2001:db8::1"), Err(Error::NotFound));
-        assert!(matches!(s.ban_ip("not an ip", None, "x"), Err(Error::Invalid(_))));
-    }
-
-    #[test]
-    fn permanent_ip_bans_never_expire() {
-        let s = store();
-        s.ban_ip("10.0.0.2", None, "botnet").unwrap();
-        let ban = s.ip_ban("10.0.0.2").unwrap().unwrap();
-        assert_eq!(ban.until, None);
+        assert!(matches!(s.ban_ip("not an ip", 1, "x"), Err(Error::Invalid(_))));
     }
 }

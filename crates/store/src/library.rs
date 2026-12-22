@@ -4,8 +4,14 @@
 //!
 //! Who may open a map: its owner and admins always; anyone else only when it is
 //! approved and not private. A map hidden from a viewer looks missing to them.
+//!
+//! A public, approved map stays up as approved while a newer save of it waits
+//! for review; its owner and admins see the newer one. Codes that a save
+//! replaces are kept as versions for the owner.
 
-use crate::{Account, Error, Result, Store, is_constraint, now};
+use crate::notifications::notify_decision;
+use crate::sanctions::reason_text;
+use crate::{Account, Error, NEXT_MAP_ID, Result, Store, is_constraint, now};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::HashMap;
 
@@ -17,6 +23,10 @@ pub const MAX_DESCRIPTION_CHARS: usize = 300;
 pub const MAX_MAPS_PER_ACCOUNT: i64 = 100;
 /// Favourites per account.
 pub const MAX_FAVOURITES: i64 = 500;
+/// Earlier codes kept per map.
+pub const MAX_MAP_VERSIONS: i64 = 10;
+/// Bytes of earlier codes kept per map.
+pub const MAX_VERSION_BYTES: i64 = 4 * 1024 * 1024;
 const MAX_PAGE_SIZE: usize = 50;
 const MAX_SEARCH_CHARS: usize = 40;
 /// Largest review queue returned at once.
@@ -102,12 +112,19 @@ pub enum Sort {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Approve,
-    /// Rejected with the reason the author is shown (the DSA statement of reasons).
-    Reject { reason: String },
+    /// Rejected with the reason the author is told (the DSA statement of
+    /// reasons). `reported`: it followed a notice that is not an in-game report.
+    Reject { reason: String, reported: bool },
 }
 
-/// Longest rejection reason, in characters.
-pub const MAX_REJECT_REASON_CHARS: usize = 500;
+/// The state of a newer save of a public map, while everyone else sees the approved one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Update {
+    /// Waiting for an admin.
+    Pending,
+    /// Refused; the reason is in `reject_reason`.
+    Rejected,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MapSummary {
@@ -131,8 +148,47 @@ pub struct MapSummary {
     pub description: String,
     /// When an admin picked the map (unix seconds); 0 when it is not picked.
     pub pick: i64,
-    /// Why an admin rejected the map. Empty unless it is rejected. Shown to the author only.
+    /// Why an admin rejected the map or its update. Empty otherwise. Shown to the author only.
     pub reject_reason: String,
+    /// A new name waiting for review.
+    pub pending_name: Option<String>,
+    /// Bytes of a new code waiting for review.
+    pub pending_size: Option<i64>,
+    /// Changes with every new name or code and every decision; an admin decides
+    /// on the revision they looked at.
+    pub rev: i64,
+}
+
+impl MapSummary {
+    /// The name as the author last saved it.
+    pub fn latest_name(&self) -> &str {
+        self.pending_name.as_deref().unwrap_or(&self.name)
+    }
+
+    /// Bytes of the code as the author last saved it.
+    pub fn latest_size(&self) -> i64 {
+        self.pending_size.unwrap_or(self.size)
+    }
+
+    pub fn update(&self) -> Option<Update> {
+        if self.pending_name.is_some() || self.pending_size.is_some() {
+            Some(Update::Pending)
+        } else if self.status == Status::Approved && !self.reject_reason.is_empty() {
+            Some(Update::Rejected)
+        } else {
+            None
+        }
+    }
+}
+
+/// An earlier code of a map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapVersion {
+    pub id: i64,
+    /// Bytes of the code.
+    pub size: i64,
+    /// When the code was saved (unix seconds).
+    pub created: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,8 +227,12 @@ const SUMMARY: &str = "m.id, m.name, a.id, a.name, m.visibility, m.status, m.siz
      (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = 1), \
      (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = -1), \
      (SELECT COUNT(*) FROM favourites f WHERE f.map_id = m.id), \
-     m.created, m.updated, m.description, m.pick, m.reject_reason";
+     m.created, m.updated, m.description, m.pick, m.reject_reason, \
+     m.pending_name, LENGTH(CAST(m.pending_code AS BLOB)), m.rev";
 const MAP_FROM: &str = "maps m JOIN accounts a ON a.id = m.owner_id";
+/// New public maps and updates waiting for an admin (aliased `m`).
+pub(crate) const AWAITS_REVIEW: &str =
+    "((m.status = 'pending' AND m.visibility = 'public') OR m.pending_name IS NOT NULL OR m.pending_code IS NOT NULL)";
 pub(crate) const SCORE: &str = "(SELECT COALESCE(SUM(v.value), 0) FROM map_votes v WHERE v.map_id = m.id)";
 /// Public, approved maps: the ones anyone may list.
 pub(crate) const LISTED: &str = "m.visibility = 'public' AND m.status = 'approved'";
@@ -195,6 +255,9 @@ fn summary_row(r: &Row<'_>) -> rusqlite::Result<MapSummary> {
         description: r.get(14)?,
         pick: r.get(15)?,
         reject_reason: r.get(16)?,
+        pending_name: r.get(17)?,
+        pending_size: r.get(18)?,
+        rev: r.get(19)?,
     })
 }
 
@@ -242,6 +305,61 @@ fn summary(db: &Connection, id: i64) -> Result<MapSummary> {
     db.query_row(&format!("SELECT {SUMMARY} FROM {MAP_FROM} WHERE m.id = ?1"), [id], summary_row)
         .optional()?
         .ok_or(Error::NotFound)
+}
+
+/// A map with its code and the viewer's marks. `latest` gives the code waiting
+/// for review, if there is one, rather than the public one.
+fn detail(db: &Connection, id: i64, viewer: Option<i64>, latest: bool) -> Result<MapDetail> {
+    let map = summary(db, id)?;
+    let code: String = db.query_row(
+        "SELECT CASE WHEN ?2 THEN COALESCE(pending_code, code) ELSE code END FROM maps WHERE id = ?1",
+        params![id, latest],
+        |r| r.get(0),
+    )?;
+    let (vote, favourite) = match viewer {
+        Some(v) => (
+            db.query_row("SELECT value FROM map_votes WHERE map_id = ?1 AND account_id = ?2", params![id, v], |r| {
+                r.get::<_, i64>(0)
+            })
+            .optional()?
+            .unwrap_or(0),
+            db.query_row("SELECT 1 FROM favourites WHERE map_id = ?1 AND account_id = ?2", params![id, v], |_| Ok(()))
+                .optional()?
+                .is_some(),
+        ),
+        None => (0, false),
+    };
+    Ok(MapDetail { map, code, vote, favourite })
+}
+
+/// `NotFound` or `Forbidden` unless `by` owns the map.
+fn require_owner(db: &Connection, id: i64, by: i64) -> Result<()> {
+    let (owner, status, visibility) = meta(db, id)?;
+    check_manage(owner, status, visibility, by, false)
+}
+
+/// Whether an in-game report about the map is open or was upheld.
+fn map_reported(db: &Connection, id: i64) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM reports WHERE kind = 'map' AND map_id = ?1 AND status <> 'dismissed')",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Add a replaced code to the map's history and drop what no longer fits.
+fn keep_version(db: &Connection, map: i64, code: &str, saved: i64) -> Result<()> {
+    db.execute(
+        "INSERT INTO map_versions (map_id, code, size, created) VALUES (?1, ?2, ?3, ?4)",
+        params![map, code, code.len() as i64, saved],
+    )?;
+    db.execute(
+        "DELETE FROM map_versions WHERE map_id = ?1 AND id NOT IN (SELECT id FROM \
+         (SELECT id, ROW_NUMBER() OVER newest AS n, SUM(size) OVER newest AS total FROM map_versions \
+          WHERE map_id = ?1 WINDOW newest AS (ORDER BY id DESC)) WHERE n <= ?2 AND total <= ?3)",
+        params![map, MAX_MAP_VERSIONS, MAX_VERSION_BYTES],
+    )?;
+    Ok(())
 }
 
 fn check_map_name(name: &str) -> Result<String> {
@@ -335,8 +453,10 @@ impl Store {
             return Err(Error::Limit("You have too many maps; delete one first"));
         }
         tx.execute(
-            "INSERT INTO maps (owner_id, name, code, size, visibility, status, plays, created, updated, description) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?7, ?8)",
+            &format!(
+                "INSERT INTO maps (id, owner_id, name, code, size, visibility, status, plays, created, updated, description) \
+                 VALUES ({NEXT_MAP_ID}, ?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?7, ?8)"
+            ),
             params![owner, name, code, code.len() as i64, visibility.as_str(), status.as_str(), now, description],
         )
         .map_err(|e| if is_constraint(&e) { Error::NotFound } else { e.into() })?;
@@ -385,44 +505,30 @@ impl Store {
         Ok(stmt.query_map([owner], summary_row)?.collect::<rusqlite::Result<Vec<MapSummary>>>()?)
     }
 
-    /// Public maps waiting for review, oldest first.
+    /// New public maps and updates waiting for review, longest waiting first.
     pub fn pending(&self) -> Result<Vec<MapSummary>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
-            "SELECT {SUMMARY} FROM {MAP_FROM} WHERE m.status = 'pending' ORDER BY m.created ASC, m.id ASC LIMIT ?1"
+            "SELECT {SUMMARY} FROM {MAP_FROM} WHERE {AWAITS_REVIEW} \
+             ORDER BY CASE WHEN m.status = 'pending' THEN m.created ELSE m.updated END, m.id LIMIT ?1"
         ))?;
         Ok(stmt.query_map([PENDING_LIMIT], summary_row)?.collect::<rusqlite::Result<Vec<MapSummary>>>()?)
     }
 
-    /// One map with its code, if the viewer may open it. `admin` may open any map.
+    /// One map with its code, if the viewer may open it. `admin` may open any
+    /// map. The owner and admins get the latest save, others the public one.
     pub fn get(&self, id: i64, viewer: Option<i64>, admin: bool) -> Result<MapDetail> {
         let db = self.db();
         let (owner, status, visibility) = meta(&db, id)?;
         if !viewable(owner, status, visibility, viewer, admin) {
             return Err(Error::NotFound);
         }
-        let map = summary(&db, id)?;
-        let code: String = db.query_row("SELECT code FROM maps WHERE id = ?1", [id], |r| r.get(0))?;
-        let (vote, favourite) = match viewer {
-            Some(v) => (
-                db.query_row(
-                    "SELECT value FROM map_votes WHERE map_id = ?1 AND account_id = ?2",
-                    params![id, v],
-                    |r| r.get::<_, i64>(0),
-                )
-                .optional()?
-                .unwrap_or(0),
-                db.query_row(
-                    "SELECT 1 FROM favourites WHERE map_id = ?1 AND account_id = ?2",
-                    params![id, v],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some(),
-            ),
-            None => (0, false),
-        };
-        Ok(MapDetail { map, code, vote, favourite })
+        detail(&db, id, viewer, admin || viewer == Some(owner))
+    }
+
+    /// The public version of any map, for admins comparing it with a waiting update.
+    pub fn get_live(&self, id: i64) -> Result<MapDetail> {
+        detail(&self.db(), id, None, false)
     }
 
     /// What a room needs to play a map, under the same visibility rules as
@@ -484,10 +590,14 @@ impl Store {
         Ok(maps)
     }
 
-    /// Change a map its owner made. `code` of `None` keeps the code. Changing
-    /// the name or code of a public map, or making a map public, sends it back
-    /// to review. A description change alone does not. Rejected maps stay
-    /// rejected unless they go public again.
+    /// Change a map its owner made; `code` of `None` keeps the latest one. A map
+    /// that is public and approved stays up as it is, and a new name or code
+    /// waits beside it for review. Otherwise the change takes effect at once,
+    /// and a public map waits for review when its name or code changed or it
+    /// has just been made public. A description never needs review. Rejected
+    /// maps stay rejected until they go public again. A replaced code is kept
+    /// as a version, and a new public code clears the fastest times set on the
+    /// old one. Returns the map as it is now.
     pub fn update(
         &self,
         owner: i64,
@@ -496,7 +606,7 @@ impl Store {
         code: Option<&str>,
         visibility: Visibility,
         description: &str,
-    ) -> Result<()> {
+    ) -> Result<MapSummary> {
         let name = check_map_name(name)?;
         let description = check_description(description)?;
         if let Some(code) = code {
@@ -506,35 +616,133 @@ impl Store {
         let tx = db.transaction()?;
         let (current_owner, status, old_visibility) = meta(&tx, id)?;
         check_manage(current_owner, status, old_visibility, owner, false)?;
-        let (old_name, old_code): (String, String) =
-            tx.query_row("SELECT name, code FROM maps WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let code = code.unwrap_or(old_code.as_str());
-        let touched = name != old_name || code != old_code;
-        let status = if visibility == Visibility::Public {
-            if touched || visibility != old_visibility { Status::Pending } else { status }
-        } else if status == Status::Rejected {
-            Status::Rejected
-        } else {
-            Status::Approved
-        };
-        // the reason is kept only while the map stays rejected
-        tx.execute(
-            "UPDATE maps SET name = ?1, code = ?2, size = ?3, visibility = ?4, status = ?5, updated = ?6, description = ?7, \
-             reject_reason = CASE WHEN ?5 = 'rejected' THEN reject_reason ELSE '' END WHERE id = ?8",
-            params![name, code, code.len() as i64, visibility.as_str(), status.as_str(), now(), description, id],
+        let (live_name, live_code, pending_name, pending_code, saved) = tx.query_row(
+            "SELECT name, code, pending_name, pending_code, updated FROM maps WHERE id = ?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            },
         )?;
+        let latest_name = pending_name.as_deref().unwrap_or(&live_name);
+        let latest_code = pending_code.as_deref().unwrap_or(&live_code);
+        let code = code.unwrap_or(latest_code);
+        let touched = name != latest_name || code != latest_code;
+        if code != latest_code {
+            keep_version(&tx, id, latest_code, saved)?;
+        }
+        let public = visibility == Visibility::Public;
+        if public && old_visibility == Visibility::Public && status == Status::Approved {
+            tx.execute(
+                "UPDATE maps SET pending_name = ?1, pending_code = ?2, updated = ?3, description = ?4, rev = rev + ?5, \
+                 reject_reason = CASE WHEN ?5 THEN '' ELSE reject_reason END WHERE id = ?6",
+                params![
+                    (name != live_name).then_some(&name),
+                    (code != live_code).then_some(code),
+                    now(),
+                    description,
+                    touched,
+                    id
+                ],
+            )?;
+        } else {
+            let status = if public {
+                if touched || visibility != old_visibility { Status::Pending } else { status }
+            } else if status == Status::Rejected {
+                Status::Rejected
+            } else {
+                Status::Approved
+            };
+            if code != live_code {
+                tx.execute("DELETE FROM records WHERE map_id = ?1", [id])?;
+            }
+            // the reason is kept only while the map stays rejected
+            tx.execute(
+                "UPDATE maps SET name = ?1, code = ?2, size = ?3, pending_name = NULL, pending_code = NULL, \
+                 visibility = ?4, status = ?5, updated = ?6, description = ?7, rev = rev + ?8, \
+                 reject_reason = CASE WHEN ?5 = 'rejected' THEN reject_reason ELSE '' END WHERE id = ?9",
+                params![name, code, code.len() as i64, visibility.as_str(), status.as_str(), now(), description, touched, id],
+            )?;
+        }
+        let map = summary(&tx, id)?;
+        tx.commit()?;
+        Ok(map)
+    }
+
+    /// Hard-delete one of the owner's maps with everything attached to it.
+    pub fn delete_map(&self, owner: i64, id: i64) -> Result<()> {
+        let db = self.db();
+        require_owner(&db, id, owner)?;
+        db.execute("DELETE FROM maps WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Delete several of the owner's maps at once. Ids that are not theirs or
+    /// are already gone are skipped. Returns the deleted ids.
+    pub fn delete_maps(&self, owner: i64, ids: &[i64]) -> Result<Vec<i64>> {
+        if ids.len() > MAX_MAPS_PER_ACCOUNT as usize {
+            return Err(Error::Limit("Too many maps at once"));
+        }
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let mut deleted = Vec::with_capacity(ids.len());
+        {
+            let mut stmt = tx.prepare("DELETE FROM maps WHERE id = ?1 AND owner_id = ?2")?;
+            for &id in ids {
+                if stmt.execute(params![id, owner])? > 0 {
+                    deleted.push(id);
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(deleted)
+    }
+
+    /// Admin removal of any map; its owner is told why.
+    pub fn remove_map(&self, id: i64, reason: &str, reported: bool) -> Result<()> {
+        let reason = reason_text(reason)?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let (owner, name) = tx
+            .query_row("SELECT owner_id, COALESCE(pending_name, name) FROM maps WHERE id = ?1", [id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        let reported = reported || map_reported(&tx, id)?;
+        tx.execute("DELETE FROM maps WHERE id = ?1", [id])?;
+        notify_decision(&tx, owner, &format!("Your map \"{name}\" was removed."), reason, reported)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Hard-delete a map with its votes, favourites and play log. Owners and
-    /// admins only.
-    pub fn delete_map(&self, by: i64, id: i64, admin: bool) -> Result<()> {
+    /// The owner's earlier codes of a map, newest first.
+    pub fn versions(&self, owner: i64, id: i64) -> Result<Vec<MapVersion>> {
         let db = self.db();
-        let (owner, status, visibility) = meta(&db, id)?;
-        check_manage(owner, status, visibility, by, admin)?;
-        db.execute("DELETE FROM maps WHERE id = ?1", [id])?;
-        Ok(())
+        require_owner(&db, id, owner)?;
+        let mut stmt = db.prepare("SELECT id, size, created FROM map_versions WHERE map_id = ?1 ORDER BY id DESC")?;
+        let versions = stmt
+            .query_map([id], |r| Ok(MapVersion { id: r.get(0)?, size: r.get(1)?, created: r.get(2)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(versions)
+    }
+
+    /// One earlier code of the owner's map.
+    pub fn version(&self, owner: i64, id: i64, version: i64) -> Result<(MapVersion, String)> {
+        let db = self.db();
+        require_owner(&db, id, owner)?;
+        db.query_row(
+            "SELECT id, size, created, code FROM map_versions WHERE map_id = ?1 AND id = ?2",
+            params![id, version],
+            |r| Ok((MapVersion { id: r.get(0)?, size: r.get(1)?, created: r.get(2)? }, r.get(3)?)),
+        )
+        .optional()?
+        .ok_or(Error::NotFound)
     }
 
     /// Vote on a map the account may open and does not own: 1, -1, or 0 to
@@ -677,24 +885,76 @@ impl Store {
         now() - ACTIVITY_WINDOW
     }
 
-    /// Admin decision on a map. A rejection needs a reason, which the author
-    /// sees; an approval clears any earlier reason.
-    pub fn moderate(&self, id: i64, verdict: Verdict) -> Result<()> {
-        let (status, reason) = match verdict {
-            Verdict::Approve => (Status::Approved, String::new()),
-            Verdict::Reject { reason } => {
-                let reason = reason.trim().to_owned();
-                if !(1..=MAX_REJECT_REASON_CHARS).contains(&reason.chars().count()) {
-                    return Err(Error::Invalid("Reject reasons are 1 to 500 characters"));
+    /// Admin decision on revision `rev` of a map: `Conflict` when it changed
+    /// since. With an update waiting, the decision is about the update: approving
+    /// puts it up, rejecting keeps the public version and moves the refused code
+    /// into the history. A rejection needs a reason, which the author is told.
+    pub fn moderate(&self, id: i64, rev: i64, verdict: Verdict) -> Result<()> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let (owner, status, name, pending_name, pending_code, current, saved) = tx
+            .query_row(
+                "SELECT owner_id, status, name, pending_name, pending_code, rev, updated FROM maps WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        Status::parse(&r.get::<_, String>(1)?),
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                        r.get::<_, i64>(5)?,
+                        r.get::<_, i64>(6)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        if rev != current {
+            return Err(Error::Conflict("The map changed since you looked at it. Check it again."));
+        }
+        let update = pending_name.is_some() || pending_code.is_some();
+        match verdict {
+            Verdict::Approve => {
+                if pending_code.is_some() {
+                    tx.execute("DELETE FROM records WHERE map_id = ?1", [id])?;
                 }
-                (Status::Rejected, reason)
+                tx.execute(
+                    "UPDATE maps SET name = COALESCE(pending_name, name), code = COALESCE(pending_code, code), \
+                     size = LENGTH(CAST(COALESCE(pending_code, code) AS BLOB)), pending_name = NULL, pending_code = NULL, \
+                     status = 'approved', reject_reason = '', rev = rev + 1 WHERE id = ?1",
+                    [id],
+                )?;
             }
-        };
-        let n = self.db().execute(
-            "UPDATE maps SET status = ?1, reject_reason = ?2 WHERE id = ?3",
-            params![status.as_str(), reason, id],
-        )?;
-        if n == 0 { Err(Error::NotFound) } else { Ok(()) }
+            Verdict::Reject { reason, reported } => {
+                let reason = reason_text(&reason)?;
+                let reported = reported || map_reported(&tx, id)?;
+                let name = pending_name.unwrap_or(name);
+                let what = if update {
+                    if let Some(code) = &pending_code {
+                        keep_version(&tx, id, code, saved)?;
+                    }
+                    tx.execute(
+                        "UPDATE maps SET pending_name = NULL, pending_code = NULL, reject_reason = ?2, rev = rev + 1 WHERE id = ?1",
+                        params![id, reason],
+                    )?;
+                    format!("The update to your map \"{name}\" was not approved. The version already public stays up.")
+                } else {
+                    tx.execute(
+                        "UPDATE maps SET status = 'rejected', reject_reason = ?2, rev = rev + 1 WHERE id = ?1",
+                        params![id, reason],
+                    )?;
+                    if status == Status::Pending {
+                        format!("Your map \"{name}\" was not approved for the public library.")
+                    } else {
+                        format!("Your map \"{name}\" was removed from the library. Only you can open it now.")
+                    }
+                };
+                notify_decision(&tx, owner, &what, reason, reported)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 }
 
@@ -712,10 +972,24 @@ mod tests {
         format!("{} ", valid_code())
     }
 
+    /// The admin's decision on the map as it is now.
+    fn decide(s: &Store, id: i64, verdict: Verdict) -> Result<()> {
+        let rev = s.get(id, None, true)?.map.rev;
+        s.moderate(id, rev, verdict)
+    }
+
+    fn reject(reason: &str) -> Verdict {
+        Verdict::Reject { reason: reason.into(), reported: false }
+    }
+
     fn live_public(s: &Store, owner: i64, name: &str) -> i64 {
         let id = s.upload(owner, name, &valid_code(), Visibility::Public, "").unwrap();
-        s.moderate(id, Verdict::Approve).unwrap();
+        decide(s, id, Verdict::Approve).unwrap();
         id
+    }
+
+    fn told(s: &Store, account: i64) -> Vec<String> {
+        s.list_notifications(account).unwrap().into_iter().map(|n| n.body).collect()
     }
 
     fn status_of(s: &Store, id: i64) -> Status {
@@ -813,7 +1087,7 @@ mod tests {
         let private = s.upload(o, "Mine", &valid_code(), Visibility::Private, "").unwrap();
         let public = live_public(&s, o, "Live");
         let rejected = s.upload(o, "Bad", &valid_code(), Visibility::Public, "").unwrap();
-        s.moderate(rejected, Verdict::Reject { reason: "Off-topic".into() }).unwrap();
+        decide(&s, rejected, reject("Off-topic")).unwrap();
 
         for hidden in [pending, private, rejected] {
             assert!(matches!(s.get(hidden, Some(other), false), Err(Error::NotFound)), "{hidden}");
@@ -854,7 +1128,7 @@ mod tests {
         let fan = raw_account(&s, "Fan");
         let fan2 = raw_account(&s, "Fan2");
         let public = s.upload(o, "Live", &valid_code(), Visibility::Public, "Nice").unwrap();
-        s.moderate(public, Verdict::Approve).unwrap();
+        decide(&s, public, Verdict::Approve).unwrap();
         s.vote(fan, public, 1).unwrap();
         s.vote(fan2, public, -1).unwrap();
         let meta = s.map_meta(public, None).unwrap();
@@ -893,7 +1167,7 @@ mod tests {
         let a = s.upload(ann, "Pending", &valid_code(), Visibility::Public, "").unwrap();
         let b = s.upload(ann, "Private", &valid_code(), Visibility::Private, "").unwrap();
         let c = s.upload(ann, "Rejected", &valid_code(), Visibility::Public, "").unwrap();
-        s.moderate(c, Verdict::Reject { reason: "Off-topic".into() }).unwrap();
+        decide(&s, c, reject("Off-topic")).unwrap();
         let bo = raw_account(&s, "Bo");
         let d = s.upload(bo, "Other", &valid_code(), Visibility::Unlisted, "").unwrap();
         let all = s.admin_list("", 0, 50).unwrap();
@@ -1063,24 +1337,184 @@ mod tests {
     }
 
     #[test]
-    fn editing_a_public_map_sends_it_back_to_review() {
+    fn a_public_map_stays_up_while_its_update_waits() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let fan = raw_account(&s, "Fan");
+        let m = live_public(&s, o, "Map");
+        s.record_time(fan, m, 100).unwrap();
+        let updated = s.update(o, m, "Renamed", Some(edited_code().as_str()), Visibility::Public, "").unwrap();
+        assert_eq!((updated.status, updated.update(), updated.latest_name()), (Status::Approved, Some(Update::Pending), "Renamed"));
+        for public in [s.get(m, Some(fan), false).unwrap(), s.get_live(m).unwrap()] {
+            assert_eq!((public.map.name.as_str(), public.code.as_str()), ("Map", valid_code().as_str()));
+        }
+        assert_eq!(s.map_meta(m, Some(o)).unwrap().code, valid_code(), "rooms play the public version");
+        assert_eq!(s.get(m, Some(o), false).unwrap().code, edited_code(), "the owner sees the newer one");
+        assert_eq!(s.list(Sort::New, "", 0, 10).unwrap().maps[0].name, "Map");
+        assert_eq!(s.records(m, None, false).unwrap().len(), 1, "the public code is unchanged");
+        assert_eq!(s.pending().unwrap().iter().map(|p| p.id).collect::<Vec<_>>(), [m]);
+        assert_eq!(s.admin_counts().unwrap().pending_maps, 1);
+
+        // a save after the admin looked must not be approved unseen
+        let seen = updated.rev;
+        let newer = format!("{} ", edited_code());
+        s.update(o, m, "Renamed", Some(newer.as_str()), Visibility::Public, "").unwrap();
+        assert!(matches!(s.moderate(m, seen, Verdict::Approve), Err(Error::Conflict(_))));
+        assert_eq!(s.get(m, None, false).unwrap().code, valid_code());
+
+        decide(&s, m, Verdict::Approve).unwrap();
+        let live = s.get(m, None, false).unwrap();
+        assert_eq!((live.map.name.as_str(), live.code.as_str(), live.map.update()), ("Renamed", newer.as_str(), None));
+        assert_eq!(live.map.size, newer.len() as i64);
+        assert!(s.records(m, None, false).unwrap().is_empty(), "times on the old code are gone");
+        assert!(s.pending().unwrap().is_empty());
+        assert!(told(&s, o).is_empty(), "approvals send nothing");
+    }
+
+    #[test]
+    fn a_refused_update_leaves_the_public_version_and_keeps_the_work() {
         let s = store();
         let o = raw_account(&s, "Owner");
         let m = live_public(&s, o, "Map");
-        s.update(o, m, "Map", Some(valid_code().as_str()), Visibility::Public, "").unwrap();
-        assert_eq!(status_of(&s, m), Status::Approved, "an unchanged save keeps the approval");
         s.update(o, m, "Map", Some(edited_code().as_str()), Visibility::Public, "").unwrap();
-        assert_eq!(status_of(&s, m), Status::Pending);
-        s.moderate(m, Verdict::Approve).unwrap();
-        s.update(o, m, "Renamed", None, Visibility::Public, "").unwrap();
-        assert_eq!(status_of(&s, m), Status::Pending, "a rename is an edit too");
-        s.moderate(m, Verdict::Approve).unwrap();
-        s.update(o, m, "Renamed", None, Visibility::Public, "a new blurb").unwrap();
-        assert_eq!(status_of(&s, m), Status::Approved, "a description alone is not an edit to review");
-        s.update(o, m, "Renamed", None, Visibility::Unlisted, "").unwrap();
-        assert_eq!(status_of(&s, m), Status::Approved);
-        s.update(o, m, "Renamed", None, Visibility::Public, "").unwrap();
+        let seen = s.get(m, None, true).unwrap().map.rev;
+        decide(&s, m, reject("Blocks the goal")).unwrap();
+        let mine = s.get(m, Some(o), false).unwrap();
+        assert_eq!((mine.map.status, mine.map.update()), (Status::Approved, Some(Update::Rejected)));
+        assert_eq!((mine.code.as_str(), mine.map.reject_reason.as_str()), (valid_code().as_str(), "Blocks the goal"));
+        assert_eq!(
+            told(&s, o),
+            ["The update to your map \"Map\" was not approved. The version already public stays up. Reason: Blocks the goal. \
+              This followed our own check. To appeal, write to neobox@aggressivecombo.com; you can also go to court."]
+        );
+        let history = s.versions(o, m).unwrap();
+        assert_eq!(s.version(o, m, history[0].id).unwrap().1, edited_code());
+        assert!(matches!(s.moderate(m, seen, reject("again")), Err(Error::Conflict(_))), "a second click must not take the map down");
+
+        s.update(o, m, "Map", None, Visibility::Public, "a new blurb").unwrap();
+        assert_eq!(s.get(m, Some(o), false).unwrap().map.update(), Some(Update::Rejected), "a description says nothing new");
+        s.update(o, m, "Map", Some(edited_code().as_str()), Visibility::Public, "").unwrap();
+        let mine = s.get(m, Some(o), false).unwrap().map;
+        assert_eq!((mine.update(), mine.reject_reason.as_str()), (Some(Update::Pending), ""));
+        // putting the public code back withdraws the update
+        let back = s.update(o, m, "Map", Some(valid_code().as_str()), Visibility::Public, "").unwrap();
+        assert_eq!((back.status, back.update()), (Status::Approved, None));
+        assert!(s.pending().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_waiting_update_takes_effect_when_the_map_stops_being_public() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let m = live_public(&s, o, "Map");
+        s.update(o, m, "Map", Some(edited_code().as_str()), Visibility::Public, "").unwrap();
+        let hidden = s.update(o, m, "Map", None, Visibility::Unlisted, "").unwrap();
+        assert_eq!((hidden.status, hidden.update()), (Status::Approved, None));
+        assert_eq!(s.get(m, None, false).unwrap().code, edited_code());
+        assert!(s.pending().unwrap().is_empty());
+        s.update(o, m, "Map", None, Visibility::Public, "").unwrap();
         assert_eq!(status_of(&s, m), Status::Pending, "going public again is a review");
+    }
+
+    #[test]
+    fn only_a_new_name_or_code_sends_a_map_to_review() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let m = live_public(&s, o, "Map");
+        let same = s.update(o, m, "Map", Some(valid_code().as_str()), Visibility::Public, "a new blurb").unwrap();
+        assert_eq!((same.status, same.update(), same.description.as_str()), (Status::Approved, None, "a new blurb"));
+        let renamed = s.update(o, m, "Renamed", None, Visibility::Public, "").unwrap();
+        assert_eq!(renamed.update(), Some(Update::Pending), "a rename is an edit too");
+    }
+
+    #[test]
+    fn a_new_code_clears_the_fastest_times() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let m = s.upload(o, "Race", &valid_code(), Visibility::Unlisted, "").unwrap();
+        s.record_time(o, m, 100).unwrap();
+        s.update(o, m, "Renamed", None, Visibility::Unlisted, "a race").unwrap();
+        assert_eq!(s.records(m, Some(o), false).unwrap().len(), 1);
+        s.update(o, m, "Renamed", Some(edited_code().as_str()), Visibility::Unlisted, "").unwrap();
+        assert!(s.records(m, Some(o), false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn versions_keep_the_newest_ten_within_four_megabytes() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let other = raw_account(&s, "Other");
+        let padded = |spaces: usize| format!("{}{}", valid_code(), " ".repeat(spaces));
+        let m = s.upload(o, "Map", &padded(0), Visibility::Private, "").unwrap();
+        for i in 1..=12 {
+            s.update(o, m, "Map", Some(padded(i).as_str()), Visibility::Private, "").unwrap();
+        }
+        let history = s.versions(o, m).unwrap();
+        assert_eq!(history.len() as i64, MAX_MAP_VERSIONS);
+        let codes: Vec<String> = history.iter().map(|v| s.version(o, m, v.id).unwrap().1).collect();
+        assert_eq!(codes, (2..=11).rev().map(padded).collect::<Vec<_>>(), "newest first; the current code is not a version");
+
+        // 1.5 MB codes: two fit in 4 MB, a third does not
+        let big = |i: usize| padded(1_500_000 + i);
+        for i in 0..4 {
+            s.update(o, m, "Map", Some(big(i).as_str()), Visibility::Private, "").unwrap();
+        }
+        let history = s.versions(o, m).unwrap();
+        assert_eq!(history.iter().map(|v| v.size).collect::<Vec<_>>(), [big(2).len() as i64, big(1).len() as i64]);
+
+        assert!(matches!(s.versions(other, m), Err(Error::NotFound)));
+        assert!(matches!(s.version(other, m, history[0].id), Err(Error::NotFound)));
+        let theirs = s.upload(other, "Theirs", &valid_code(), Visibility::Private, "").unwrap();
+        assert!(matches!(s.version(other, theirs, history[0].id), Err(Error::NotFound)), "another map's version");
+        s.delete_map(o, m).unwrap();
+        let left: i64 = s.db().query_row("SELECT COUNT(*) FROM map_versions", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn admin_removals_and_rejections_tell_the_owner_why() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let fan = raw_account(&s, "Fan");
+        let waiting = s.upload(o, "New", &valid_code(), Visibility::Public, "").unwrap();
+        let listed = live_public(&s, o, "Listed");
+        let gone = live_public(&s, o, "Gone");
+        s.db()
+            .execute(
+                "INSERT INTO reports (kind, status, reason, reporter_name, reporter_ip, room_code, room_name, map_id, \
+                 map_name, chat, created) VALUES ('map', 'open', 'x', 'g', '', '', '', ?1, 'Gone', '[]', 0)",
+                [gone],
+            )
+            .unwrap();
+        assert!(matches!(s.remove_map(gone, "", false), Err(Error::Invalid(_))));
+        decide(&s, waiting, reject("Empty")).unwrap();
+        decide(&s, listed, reject("Rude text")).unwrap();
+        s.remove_map(gone, "Copied map!", false).unwrap();
+        let appeal = "To appeal, write to neobox@aggressivecombo.com; you can also go to court.";
+        assert_eq!(
+            told(&s, o),
+            [
+                format!("Your map \"Gone\" was removed. Reason: Copied map! This followed a report. {appeal}"),
+                format!("Your map \"Listed\" was removed from the library. Only you can open it now. Reason: Rude text. This followed our own check. {appeal}"),
+                format!("Your map \"New\" was not approved for the public library. Reason: Empty. This followed our own check. {appeal}"),
+            ]
+        );
+        assert!(told(&s, fan).is_empty());
+        assert!(matches!(s.remove_map(gone, "again", false), Err(Error::NotFound)));
+    }
+
+    #[test]
+    fn bulk_delete_takes_only_your_own_maps() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let other = raw_account(&s, "Other");
+        let a = s.upload(o, "A", &valid_code(), Visibility::Private, "").unwrap();
+        let b = s.upload(o, "B", &valid_code(), Visibility::Private, "").unwrap();
+        let theirs = s.upload(other, "C", &valid_code(), Visibility::Unlisted, "").unwrap();
+        assert_eq!(s.delete_maps(o, &[a, theirs, 999, a, b]).unwrap(), [a, b]);
+        assert!(s.mine(o).unwrap().is_empty());
+        assert!(s.get(theirs, None, false).is_ok());
+        assert!(matches!(s.delete_maps(o, &vec![theirs; 101]), Err(Error::Limit(_))));
     }
 
     #[test]
@@ -1088,7 +1522,7 @@ mod tests {
         let s = store();
         let o = raw_account(&s, "Owner");
         let m = s.upload(o, "Map", &valid_code(), Visibility::Public, "").unwrap();
-        s.moderate(m, Verdict::Reject { reason: "Off-topic".into() }).unwrap();
+        decide(&s, m, reject("Off-topic")).unwrap();
         s.update(o, m, "Map", None, Visibility::Public, "").unwrap();
         assert_eq!(status_of(&s, m), Status::Rejected);
         s.update(o, m, "Map", Some(edited_code().as_str()), Visibility::Unlisted, "").unwrap();
@@ -1108,9 +1542,9 @@ mod tests {
         assert!(matches!(s.update(other, public, "Map", None, Visibility::Unlisted, ""), Err(Error::Forbidden(_))));
         assert!(matches!(s.update(other, private, "Hidden", None, Visibility::Unlisted, ""), Err(Error::NotFound)));
         assert!(matches!(s.update(o, 999, "Map", None, Visibility::Unlisted, ""), Err(Error::NotFound)));
-        assert!(matches!(s.delete_map(other, public, false), Err(Error::Forbidden(_))));
-        assert!(matches!(s.delete_map(other, private, false), Err(Error::NotFound)));
-        s.delete_map(0, public, true).unwrap();
+        assert!(matches!(s.delete_map(other, public), Err(Error::Forbidden(_))));
+        assert!(matches!(s.delete_map(other, private), Err(Error::NotFound)));
+        s.delete_map(o, public).unwrap();
         assert!(matches!(s.get(public, None, true), Err(Error::NotFound)));
     }
 
@@ -1123,7 +1557,7 @@ mod tests {
         s.vote(fan, m, 1).unwrap();
         s.favourite(fan, m, true).unwrap();
         s.record_play(m).unwrap();
-        s.delete_map(o, m, false).unwrap();
+        s.delete_map(o, m).unwrap();
         for table in ["maps", "map_votes", "favourites", "map_plays"] {
             let n: i64 = s.db().query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
             assert_eq!(n, 0, "{table}");
@@ -1237,13 +1671,14 @@ mod tests {
         let a = s.upload(o, "A", &valid_code(), Visibility::Public, "").unwrap();
         let b = s.upload(o, "B", &valid_code(), Visibility::Public, "").unwrap();
         assert_eq!(s.pending().unwrap().iter().map(|m| m.id).collect::<Vec<_>>(), vec![a, b]);
-        s.moderate(a, Verdict::Approve).unwrap();
-        s.moderate(b, Verdict::Reject { reason: "Off-topic".into() }).unwrap();
+        decide(&s, a, Verdict::Approve).unwrap();
+        assert!(matches!(decide(&s, b, reject(" ")), Err(Error::Invalid(_))));
+        decide(&s, b, reject("Off-topic")).unwrap();
         assert!(s.pending().unwrap().is_empty());
         assert_eq!(s.list(Sort::New, "", 0, 10).unwrap().total, 1);
         assert!(matches!(s.get(b, None, false), Err(Error::NotFound)));
         assert!(s.get(b, Some(o), false).is_ok());
-        assert!(matches!(s.moderate(999, Verdict::Approve), Err(Error::NotFound)));
+        assert!(matches!(s.moderate(999, 0, Verdict::Approve), Err(Error::NotFound)));
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! In-game notifications: short messages from the neobox team that a signed-in
-//! player reads in the game. Admins send them to an account; the account's
-//! rows go with it when it is deleted.
+//! player reads in the game. Admins send them to an account, and every removal
+//! or rename by an admin sends one. The account's rows go with it when it is
+//! deleted.
 
-use crate::{Error, Result, Store, is_constraint, now};
-use rusqlite::{Row, params};
+use crate::{APPEAL_ADDRESS, Error, Result, Store, is_constraint, now};
+use rusqlite::{Connection, Row, params};
 
 /// Longest notification text, in characters.
 pub const MAX_NOTIFICATION_CHARS: usize = 2000;
@@ -17,6 +18,22 @@ pub struct Notification {
     /// Unix seconds.
     pub created: i64,
     pub read: bool,
+}
+
+/// Tell a player what an admin did to their content or name and why, and how
+/// to appeal (the DSA statement of reasons). `reported`: someone reported it,
+/// rather than the operator's own check. Call it in the action's transaction.
+pub(crate) fn notify_decision(db: &Connection, account: i64, what: &str, reason: &str, reported: bool) -> Result<()> {
+    let stop = if reason.ends_with(['.', '!', '?']) { "" } else { "." };
+    let basis = if reported { "a report" } else { "our own check" };
+    let body = format!(
+        "{what} Reason: {reason}{stop} This followed {basis}. To appeal, write to {APPEAL_ADDRESS}; you can also go to court."
+    );
+    db.execute(
+        "INSERT INTO notifications (account, body, created, read) VALUES (?1, ?2, ?3, 0)",
+        params![account, body, now()],
+    )?;
+    Ok(())
 }
 
 fn read_row(r: &Row<'_>) -> rusqlite::Result<Notification> {

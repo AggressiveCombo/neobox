@@ -79,7 +79,7 @@ mod tests {
 
     fn live_public(s: &Store, owner: i64, name: &str) -> i64 {
         let id = s.upload(owner, name, &neobox_sim::MapData::default().to_code(), Visibility::Public, "").unwrap();
-        s.moderate(id, crate::Verdict::Approve).unwrap();
+        s.moderate(id, 0, crate::Verdict::Approve).unwrap();
         id
     }
 

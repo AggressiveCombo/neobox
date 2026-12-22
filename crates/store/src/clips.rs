@@ -1,9 +1,11 @@
 //! Clips: short replays of recorded matches, played behind the main menu.
 //! The newest [`MAX_CLIPS`] are kept; older ones are dropped on upload.
 
+use crate::notifications::notify_decision;
+use crate::sanctions::reason_text;
 use crate::{Error, Result, Store, now};
 use neobox_net::Replay;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 /// Largest accepted clip (bytes of replay JSON).
 pub const MAX_CLIP_BYTES: usize = 256 * 1024;
@@ -30,6 +32,31 @@ pub fn anonymise_replay(replay: &mut Replay, recorder: &str) {
             *name = format!("Player {}", i + 1);
         }
     }
+}
+
+/// Migration: clean the clips stored before uploads were anonymised. A clip
+/// that no longer parses cannot be played, so it goes.
+pub(crate) fn anonymise_stored_clips(db: &Connection) -> Result<()> {
+    let ids = db
+        .prepare("SELECT id FROM clips")?
+        .query_map([], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // one at a time: together they can be more than a small server's memory wants
+    for id in ids {
+        let (recorder, data) = db.query_row("SELECT recorder, data FROM clips WHERE id = ?1", [id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        match Replay::from_json(&data) {
+            Ok(mut replay) => {
+                anonymise_replay(&mut replay, &recorder);
+                db.execute("UPDATE clips SET data = ?1 WHERE id = ?2", params![replay.to_json().into_bytes(), id])?;
+            }
+            Err(_) => {
+                db.execute("DELETE FROM clips WHERE id = ?1", [id])?;
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Store {
@@ -81,11 +108,23 @@ impl Store {
         data.ok_or(Error::NotFound)
     }
 
-    pub fn delete_clip(&self, id: i64) -> Result<()> {
-        let n = self.db().execute("DELETE FROM clips WHERE id = ?1", params![id])?;
-        if n == 0 {
-            return Err(Error::NotFound);
+    /// Admin removal of a clip. A recorder with an account is told why.
+    pub fn remove_clip(&self, id: i64, reason: &str, reported: bool) -> Result<()> {
+        let reason = reason_text(reason)?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let (account, map) = tx
+            .query_row("SELECT account_id, map_name FROM clips WHERE id = ?1", [id], |r| {
+                Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, String>(1)?))
+            })
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        tx.execute("DELETE FROM clips WHERE id = ?1", [id])?;
+        if let Some(account) = account {
+            let what = format!("Your clip on the map \"{map}\" was removed.");
+            notify_decision(&tx, account, &what, reason, reported)?;
         }
+        tx.commit()?;
         Ok(())
     }
 }
@@ -116,12 +155,22 @@ mod tests {
     }
 
     #[test]
-    fn delete_removes_the_clip() {
+    fn removing_a_clip_tells_its_recorder_why() {
         let s = store();
-        let id = s.add_clip(None, "x", "m", b"{}").unwrap();
-        s.delete_clip(id).unwrap();
+        let a = raw_account(&s, "rec");
+        let mine = s.add_clip(Some(a), "rec", "Arena", b"{}").unwrap();
+        let guests = s.add_clip(None, "x", "m", b"{}").unwrap();
+        assert!(matches!(s.remove_clip(mine, "  ", false), Err(Error::Invalid(_))));
+        s.remove_clip(mine, "Shows cheating.", true).unwrap();
+        s.remove_clip(guests, "Spam", false).unwrap();
         assert!(s.clips(None, 10).unwrap().is_empty());
-        assert!(matches!(s.delete_clip(id), Err(Error::NotFound)));
+        let told: Vec<String> = s.list_notifications(a).unwrap().into_iter().map(|n| n.body).collect();
+        assert_eq!(
+            told,
+            ["Your clip on the map \"Arena\" was removed. Reason: Shows cheating. This followed a report. \
+              To appeal, write to neobox@aggressivecombo.com; you can also go to court."]
+        );
+        assert!(matches!(s.remove_clip(mine, "again", false), Err(Error::NotFound)));
     }
 
     #[test]
