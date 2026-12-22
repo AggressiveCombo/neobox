@@ -1,7 +1,7 @@
 // Scenarios for working on the editor's canvas: joints and slider tracks, rotate, resize, flip, align, draw order,
 // corners, undo while drawing, copies (Alt+drag, another tab) and touch.
 
-import { button, dismissPhoneSplash, draftWhere, menuName, navTo, savedDraft, sleep, waitStable } from "./lib.mjs";
+import { button, draftWhere, menuName, navTo, savedDraft, sleep, waitStable } from "./lib.mjs";
 
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -12,7 +12,6 @@ const near = (a, b) => Math.abs(a - b) < 1e-6;
 async function openEditor(s, h) {
   const { page } = h;
   await page.goto(s.base);
-  await dismissPhoneSplash(page);
   await menuName(page).waitFor();
   await navTo(page, "Map editor");
   const canvas = page.locator("canvas.editor-canvas");

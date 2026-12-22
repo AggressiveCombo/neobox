@@ -5,7 +5,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Scenario, dismissPhoneSplash, nextClientIp } from "../e2e/lib.mjs";
+import { Scenario, nextClientIp } from "../e2e/lib.mjs";
 import { stripThirdPartyForwardedFor, watchPage } from "./lib-qa.mjs";
 import { axeCounts, domMeasure, nextFrames, reducedMotion, reflowDetails, reflowIssues } from "./metrics.mjs";
 import { focusWalk } from "./focus.mjs";
@@ -126,7 +126,7 @@ export class QaScenario extends Scenario {
     if (serviceWorkers) options.serviceWorkers = serviceWorkers;
     const context = await this.env.browser.newContext(options);
     await stripThirdPartyForwardedFor(context);
-    // The row is the viewport: a fullscreen request (phone splash tap, HUD button) resizes headless Firefox to the screen (1366x768).
+    // The row is the viewport: a fullscreen request (the HUD's button) resizes headless Firefox to the screen (1366x768).
     await context.addInitScript(() => {
       Element.prototype.requestFullscreen = function requestFullscreen() {
         return Promise.reject(new DOMException("QA harness: fullscreen denied, the viewport is the row", "NotAllowedError"));
@@ -466,7 +466,6 @@ export async function captureOne({ base, browser, engine, theme, row, state, out
   try {
     h = await state.prepare(s);
     lap("prepare");
-    if (isTouch(row) && !state.splash) await dismissPhoneSplash(h.page);
     await settle(h.page);
     lap("settle");
     await assertViewport(h.page, row);

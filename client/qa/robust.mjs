@@ -14,7 +14,6 @@ import {
   button,
   cdpOf,
   createRoom,
-  dismissPhoneSplash,
   launchEngine,
   matchWithGuest,
   muteAudio,
@@ -156,7 +155,6 @@ const gateOf = (page) => page.getByRole("dialog", { name: "Turn your phone sidew
 /** Starts a practice game from the menu on a phone-emulated page. */
 async function startPhonePractice(page, base) {
   await page.goto(base);
-  await dismissPhoneSplash(page);
   await menuName(page).waitFor();
   await navTo(page, "Practice");
   await page.locator(".offline-list .offline-choice").first().click();

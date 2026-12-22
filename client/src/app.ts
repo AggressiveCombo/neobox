@@ -3,7 +3,7 @@
 
 import { fetchBuiltinMaps, fetchTicket, wsUrl, wsUrlFor, type BuiltinMap } from "./api";
 import { sfx } from "./audio";
-import { backdropCamera, computeCamera, fitView, fitViewBetween, findLocal, publishBackdrop, publishView, type ViewRect } from "./camera";
+import { backdropCamera, computeCamera, fitView, findLocal, publishBackdrop, publishView, type ViewRect } from "./camera";
 import type { AppCtx, HudHandle, Present, ScreenFactory, ScreenHandle, WasmTools } from "./ctx";
 import type { Engine } from "./engine";
 import { engineLoader } from "./engine-loader";
@@ -750,27 +750,18 @@ export function start(): Store<AppState> {
     return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--wip-h")) || 0;
   }
 
-  /** The game view rect. Landscape touch controls sit at the arena's two ends, so there the view is the largest rect between the two clusters (the arena then stays clear of them at any Control size). Elsewhere the view is the largest rect between the `.playfield-clear` bars and panels that cross the window's centre line (a top bar, the replay scoreboard and dock), or the largest rect of the window when none. */
+  /**
+   * The game view: the largest rect of the arena's aspect that nothing covers. Bars and panels across the window's centre
+   * line (.playfield-clear: the top bar, the replay scoreboard and dock) bound it above and below; in landscape the touch
+   * controls, which sit at the arena's two ends, bound it left and right at any Control size.
+   */
   function gameView(): ViewRect {
+    if (backdrop) return menuBox();
     const winW = window.innerWidth;
     const winH = window.innerHeight;
     const top0 = wipHeight();
-    if (backdrop) return menuBox();
-    if (winW > winH) {
-      let left = 0;
-      let right = winW;
-      for (const el of document.querySelectorAll<HTMLElement>(".hud-touch-layer .hud-stick, .hud-touch-layer .hud-actions")) {
-        const r = el.getBoundingClientRect();
-        if (r.width === 0) continue;
-        if (r.left + r.width / 2 < winW / 2) left = Math.max(left, r.right);
-        else right = Math.min(right, r.left);
-      }
-      if (right > left && right - left < winW) {
-        const v = fitViewBetween(winH - top0, left, right, viewAspect);
-        return { ...v, y: v.y + top0 };
-      }
-    }
-    // Bars and panels over the arena (.playfield-clear) bound the vertical band the view fits in: nothing covers the arena.
+    let left = 0;
+    let right = winW;
     let top = top0;
     let bottom = winH;
     for (const el of document.querySelectorAll<HTMLElement>(".playfield-clear")) {
@@ -779,13 +770,25 @@ export function start(): Store<AppState> {
       if (r.top + r.height / 2 < winH / 2) top = Math.max(top, r.bottom);
       else bottom = Math.min(bottom, r.top);
     }
-    // A band under 40% of the window is too small to play in (short phone landscape): the arena keeps the whole window and the bars sit over it, as before.
-    if (bottom - top >= winH * 0.4 && (top > top0 || bottom < winH)) {
-      const v = fitView(winW, bottom - top, viewAspect);
-      return { x: v.x, y: top + v.y, w: v.w, h: v.h };
+    // Under 40% of the window is too small to play in (a very short window): the bars then lie over the arena.
+    if (bottom - top < winH * 0.4) {
+      top = top0;
+      bottom = winH;
     }
-    const v = fitView(winW, winH - top0, viewAspect);
-    return { ...v, y: v.y + top0 };
+    if (winW > winH) {
+      for (const el of document.querySelectorAll<HTMLElement>(".hud-touch-layer .hud-stick, .hud-touch-layer .hud-actions")) {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0) continue;
+        if (r.left + r.width / 2 < winW / 2) left = Math.max(left, r.right);
+        else right = Math.min(right, r.left);
+      }
+      if (right <= left) {
+        left = 0;
+        right = winW;
+      }
+    }
+    const v = fitView(right - left, bottom - top, viewAspect);
+    return { x: left + v.x, y: top + v.y, w: v.w, h: v.h };
   }
 
   /** Size the game canvases to the view rect (the original's aspect, centred in the window) and publish it. */

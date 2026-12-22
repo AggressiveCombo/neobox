@@ -1,7 +1,7 @@
 // Page states the instruments capture. Each state has `prepare(s)`, which builds the state on a
 // QaScenario (capture.mjs; s.base is the server URL) and returns the handle whose page is measured.
 // Flags: `fit` = the screen must fit the viewport without vertical scroll; `dialog` = a modal is open
-// (focus-trap audit); `splash` = keep the phone splash (do not dismiss it before measuring).
+// (focus-trap audit).
 
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +12,6 @@ import {
   builtinMaps,
   button,
   createRoom,
-  dismissPhoneSplash,
   dismissRotateGate,
   joinByInvite,
   matchWithGuest,
@@ -31,7 +30,6 @@ const state = (id, flags, prepare) => ({
   id,
   fit: Boolean(flags.fit),
   dialog: Boolean(flags.dialog),
-  splash: Boolean(flags.splash),
   prepare,
 });
 /** Requests a state fails on purpose (offline, stubbed API): their failures are induced, not defects. */
@@ -46,7 +44,6 @@ const MUSIC_FILE = /\/music\/.*\.mp3(\?|$)/;
 async function guestHome(s, label = "anon") {
   const h = await s.open(label);
   await h.page.goto(s.base);
-  await dismissPhoneSplash(h.page);
   await menuName(h.page).waitFor();
   return h;
 }
@@ -117,8 +114,6 @@ const inMatch = (s, opts = {}) => matchWithGuest(s, { clipboard: false, ...opts 
 async function playVoidMatch(s, host) {
   const roomName = uniqueName("room");
   const code = await createRoom(host, s.base, roomName, { isPublic: false });
-  // A fresh device shows the phone welcome over the room; capture.mjs only dismisses it after the state returns.
-  await dismissPhoneSplash(host.page);
   const guestName = uniqueName("guest");
   const guest = await s.open("guest", { name: guestName });
   await joinByInvite(guest, s.base, code, roomName);
@@ -366,8 +361,6 @@ export const STATES = [
   state("error-404-room", { dialog: true }, async (s) => {
     // Invite link to a code that is not open: the "Room not found" modal, with Browse rooms.
     const h = await s.open("guest", { name: uniqueName("guest") });
-    // Mark the phone welcome seen so the "Room not found" modal is the only dialog over the page.
-    await h.context.addInitScript(() => localStorage.setItem("neobox.phoneSplashSeen", "1"));
     await h.page.goto(`${s.base}/AAAAAA`);
     await h.page.getByText("Room not found", { exact: true }).waitFor();
     await button(h.page, "Browse rooms").waitFor();
@@ -580,12 +573,7 @@ export const STATES = [
     return h;
   }),
   state("replay-loaded", { fit: true }, async (s) => {
-    // The HUD mounts the phone welcome sheet (hud.ts), which covers the portrait rotate gate's own button, so
-    // the gate is left up by inMatch and dismissed here, after the welcome.
-    const { host } = await inMatch(s, { keepRotateGate: true });
-    await dismissPhoneSplash(host.page);
-    // Play on the welcome requests fullscreen, which can bring the portrait rotate gate back over the HUD.
-    await dismissRotateGate(host.page);
+    const { host } = await inMatch(s);
     // End match opens the app's confirm dialog; the ended match then shows "Save replay" in the room lobby.
     await host.page.locator(".hud-end").click();
     const endDialog = host.page.getByRole("alertdialog", { name: "End the match?", exact: true });
@@ -667,7 +655,6 @@ export const STATES = [
   state("account-security", {}, async (s) => {
     const h = await signedIn(s, "user");
     // A fresh phone device shows the welcome over the menu after sign-in; it covers the account button and the security summary.
-    await dismissPhoneSplash(h.page);
     await navTo(h.page, "Profile");
     await h.page.locator("details.account-security summary").click();
     return h;
@@ -720,14 +707,6 @@ export const STATES = [
     await navTo(h.page, "Library");
     await h.page.getByRole("tab", { name: "Mine", exact: true }).click();
     await h.page.getByText("No maps yet").waitFor();
-    return h;
-  }),
-
-  // Phone-only overlays (shown by the page at touch sizes)
-  state("phone-splash", { dialog: true, splash: true }, async (s) => {
-    const h = await s.open("phone");
-    await h.page.goto(s.base);
-    await h.page.getByRole("dialog", { name: "Welcome" }).waitFor({ timeout: 5000 }).catch(() => {});
     return h;
   }),
 ];

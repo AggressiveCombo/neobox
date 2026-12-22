@@ -341,19 +341,8 @@ function writeShot(name, buf) {
   writeFileSync(file, buf);
   return rel(file);
 }
-/**
- * The same scenario with every prepare() on a phone viewport: the scan covers desktop and phone. The phone welcome is
- * skipped (its Play asks for fullscreen, and headless Firefox then resizes the window away from the phone viewport, so
- * clicks land on nothing). The welcome keeps its own coverage in e2e inv-match "phone splash".
- */
-const phoneOf = (s) =>
-  Object.assign(Object.create(s), {
-    open: async (label, o = {}) => {
-      const h = await s.open(label, { ...o, phone: true });
-      await h.context.addInitScript(() => localStorage.setItem("neobox.phoneSplashSeen", "1"));
-      return h;
-    },
-  });
+/** The same scenario with every prepare() on a phone viewport: the scan covers desktop and phone. */
+const phoneOf = (s) => Object.assign(Object.create(s), { open: (label, o = {}) => s.open(label, { ...o, phone: true }) });
 
 let engine = "";
 let memo = null;

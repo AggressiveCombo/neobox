@@ -351,8 +351,18 @@
   background: var(--surface-2);
 }
 
-.hud-menu button[hidden] {
+.hud-menu button[hidden],
+.hud-end-item {
   display: none;
+}
+
+/* A short screen (landscape phone): two columns, so every item is in view without scrolling. */
+@media (max-height: 500px) {
+  .hud-menu:not([hidden]) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: min(560px, 90vw);
+  }
 }
 
 .hud-menu-volume {
@@ -1068,11 +1078,20 @@
 
   .hud-root .hud-menu-btn,
   .hud-root .hud-chat-btn,
-  .hud-leave,
-  .hud-end {
+  .hud-root .hud-full,
+  .hud-leave {
     min-width: 34px;
     padding: 0 6px;
     justify-content: center;
+  }
+
+  /* A red flag without its name beside Leave is a trap: End match is in the menu here. */
+  .hud-end {
+    display: none;
+  }
+
+  .hud-end-item {
+    display: inline-flex;
   }
 
   .hud-link {

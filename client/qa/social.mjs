@@ -35,7 +35,6 @@ import {
   Results,
   button,
   createRoom,
-  dismissPhoneSplash,
   launchEngine,
   menuName,
   roomTitle,
@@ -80,15 +79,6 @@ async function adminState(base) {
 /** Opens a client: a phone (touch, landscape) or the desktop default. */
 const openClient = (s, label, phone, extra = {}) =>
   s.open(label, phone ? { ...extra, phone: true, viewport: PHONE_VIEWPORT } : extra);
-
-/**
- * Navigates a client to `url`. On a phone the first visit of a device shows the welcome sheet
- * (phone-splash.ts); it covers the screen, so it is dismissed here before anything else.
- */
-async function enter(h, url, phone) {
-  await h.page.goto(url);
-  if (phone) await dismissPhoneSplash(h.page);
-}
 
 /**
  * Clicks a control on one client. The page is brought to front first: a background page can stall
@@ -147,7 +137,7 @@ async function leaveRoom(h) {
 
 /** Host opens the menu, then creates a room (the welcome sheet is dismissed on the way on a phone). */
 async function makeRoom(h, s, roomName, isPublic, phone) {
-  await enter(h, s.base, phone);
+  await h.page.goto(s.base);
   return createRoom(h, s.base, roomName, { isPublic });
 }
 
@@ -175,7 +165,7 @@ async function roomFlow(s, { phone, clipboard, clients, dropLast }) {
       const g = await openClient(s, `guest${i}`, phone, { name });
       if (dropLast && i === clients(room.max_players) - 2) continue;
       const url = clipboard ? await copyInvite(host, `${s.base}/${code}`) : `${s.base}/${code}`;
-      await enter(g, url, phone);
+      await g.page.goto(url);
       await roomTitle(g.page, roomName).waitFor();
       await host.page.locator("li.room-player").filter({ hasText: name }).waitFor();
       guests.push(g);
@@ -321,7 +311,7 @@ async function presenceCase(s, { phone }) {
   await host.page.evaluate(ROSTER_HOOK);
   const guest = await openClient(s, "guest", phone, { name: guestName });
   await guest.context.addInitScript(SEND_HOOK);
-  await enter(guest, `${s.base}/${code}`, phone);
+  await guest.page.goto(`${s.base}/${code}`);
   await roomTitle(guest.page, roomName).waitFor();
   // polling: a background page does not run animation frames, so the default rAF polling can stall.
   await host.page.waitForFunction((n) => window.__roster.some((r) => r.names.includes(n)), guestName, { polling: 100 });
@@ -354,7 +344,7 @@ async function roomListCase(s, { phone }) {
     await makeRoom(owner, s, uniqueName("room"), i < 2, phone);
   }
   const browser = await openClient(s, "browser", phone, { name: uniqueName("browse") });
-  await enter(browser, s.base, phone);
+  await browser.page.goto(s.base);
   await menuName(browser.page).waitFor();
   await browser.page.bringToFront();
   await playFromMenu(browser.page, null);

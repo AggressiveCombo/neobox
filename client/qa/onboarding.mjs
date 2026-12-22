@@ -5,7 +5,7 @@
 //                              character in Training: keyboard (desktop, T1-M) or the touch stick
 //                              (portrait phone, T3-T). Movement is read from the frame buffer
 //                              (local player x, HOOK below).
-//   onboarding.steps.proxy     calls to action taken before that movement: splash, menu, rotate gate
+//   onboarding.steps.proxy     calls to action taken before that movement: menu, rotate gate
 //                              (CTA clicks) and viewport rotations. Movement itself is not a step.
 //   onboarding.phone           1 for the phone (touch) cases.
 //
@@ -21,8 +21,6 @@
 //      profile (T4-T)
 //   G  gamepad mock (PAD_INIT): d-pad moves the character; chips name pad buttons; Start is pressed on Next (G1)
 // Every lesson step checks Leave (skip) is visible and enabled, and saves a screenshot.
-// Splash (phone): dialog "Welcome" shown once per device; Not now and Escape both close it; a reload after
-// either shows none (splash-once).
 //
 // Usage:  cd client && QA_OUT=C:/Users/aggressivecombo/neobox-scratch/qa/round3-onboarding node qa/onboarding.mjs
 //         (QA_ENGINES=chromium narrows the engines)
@@ -31,7 +29,6 @@ import path from "node:path";
 import {
   Results,
   button,
-  dismissPhoneSplash,
   launchEngine,
   menuName,
   rel,
@@ -288,7 +285,6 @@ async function coldPath(s, results, caseId, { phone }) {
   const h = await s.open(caseId, phone ? { phone: true } : {});
   await h.context.addInitScript(HOOK);
   const { page } = h;
-  const welcome = page.getByRole("dialog", { name: "Welcome", exact: true });
   const evidence = [];
   const log = [];
   let steps = 0;
@@ -300,16 +296,7 @@ async function coldPath(s, results, caseId, { phone }) {
 
   const t0 = Date.now();
   await page.goto(s.base);
-  await page.waitForFunction(
-    () => document.querySelector('[role="dialog"][aria-label="Welcome"]') || document.querySelector('input[placeholder="name"]'),
-    null,
-    { timeout: 15000 },
-  );
-  if ((await welcome.count()) > 0) {
-    log.push(`splash:${await clickCta(page, "splash")}`);
-    await step("splash");
-    await welcome.waitFor({ state: "detached", timeout: 5000 });
-  }
+  await menuName(page).waitFor({ timeout: 15000 });
   log.push(`menu:${await enterTraining(page)}`);
   await step("menu");
 
@@ -411,7 +398,6 @@ async function completeTouch(s, results, caseId) {
   await h.context.addInitScript(HOOK);
   const { page } = h;
   await page.goto(s.base);
-  await dismissPhoneSplash(page);
   await enterTraining(page);
   await page.locator(".hud-stick").waitFor({ state: "visible", timeout: 10000 }).catch(() => undefined);
   const layer = {
@@ -497,41 +483,6 @@ async function completeGamepad(s, results, caseId) {
   };
 }
 
-/** Splash once: Not now and Escape each close the Welcome sheet, and a reload shows none. */
-async function splashOnce(s, results, caseId) {
-  const welcome = (page) => page.getByRole("dialog", { name: "Welcome", exact: true });
-  const evidence = [];
-  const first = await s.open(`${caseId}-notnow`, { phone: true });
-  await first.page.goto(s.base);
-  await welcome(first.page).waitFor({ timeout: 10000 });
-  const shownFirst = await welcome(first.page).count();
-  evidence.push(await snap(first, results, caseId, "splash-first"));
-  await welcome(first.page).getByRole("button", { name: "Not now", exact: true }).click();
-  await welcome(first.page).waitFor({ state: "detached", timeout: 5000 });
-  await first.page.reload();
-  await menuName(first.page).waitFor({ timeout: 15000 });
-  await sleep(1000);
-  const shownReload = await welcome(first.page).count();
-
-  const second = await s.open(`${caseId}-escape`, { phone: true });
-  await second.page.goto(s.base);
-  await welcome(second.page).waitFor({ timeout: 10000 });
-  await second.page.keyboard.press("Escape");
-  await welcome(second.page).waitFor({ state: "detached", timeout: 5000 });
-  await second.page.reload();
-  await menuName(second.page).waitFor({ timeout: 15000 });
-  await sleep(1000);
-  const shownEscapeReload = await welcome(second.page).count();
-
-  const pass = shownFirst === 1 && shownReload === 0 && shownEscapeReload === 0;
-  return {
-    pass,
-    detail: `shown on first load ${shownFirst}, after Not now + reload ${shownReload}, after Escape + reload ${shownEscapeReload}`,
-    metrics: { "onboarding.splash.shown": shownFirst, "onboarding.splash.afterReload": shownReload + shownEscapeReload },
-    evidence: evidence.filter(Boolean),
-  };
-}
-
 for (const engine of selectedEngines()) {
   const browser = await launchEngine(engine);
   const results = new Results("onboarding", engine);
@@ -545,7 +496,6 @@ for (const engine of selectedEngines()) {
   await run("trainM", (s) => completeMouse(s, results, "trainM"));
   await run("trainG", (s) => completeGamepad(s, results, "trainG"));
   await run("trainT", (s) => completeTouch(s, results, "trainT"));
-  await run("splashOnce", (s) => splashOnce(s, results, "splashOnce"));
 
   results.save();
 }

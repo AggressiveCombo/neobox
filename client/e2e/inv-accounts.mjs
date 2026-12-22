@@ -9,7 +9,6 @@ import {
   builtinMaps,
   button,
   createRoom,
-  dismissPhoneSplash,
   expectNoOverflow,
   gotoApp,
   ipIn,
@@ -742,7 +741,7 @@ async function storageAndSync(s) {
   await gp.getByRole("button", { name: "Privacy", exact: true }).click();
   await gp.getByText("Training badge", { exact: false }).first().waitFor();
   const priv = await gp.locator("body").innerText();
-  check(priv.includes("the phone welcome") && priv.includes("Training badge"), "privacy notice does not list phoneSplashSeen/hintSeen");
+  check(priv.includes("Training badge"), "privacy notice does not list hintSeen");
 
   // signed-in sync
   const a = await signedIn(s, "sync");
@@ -805,7 +804,6 @@ async function platform(s) {
 
   const phone = await s.open("phone", { phone: true });
   await phone.page.goto(s.base);
-  await dismissPhoneSplash(phone.page);
   await menuName(phone.page).waitFor();
   const coarse = await phone.page.evaluate(() => ({
     coarse: matchMedia("(pointer: coarse)").matches,

@@ -120,7 +120,7 @@ class TouchMask {
 /** The input the player last used; Training's lesson chips name the controls of that one. */
 export type InputProfile = "keyboard" | "touch" | "pad";
 
-/** Touch-only device: a coarse pointer and no fine one (the same test as phone-splash.ts). */
+/** Touch-only device: a coarse pointer and no fine one. */
 const touchOnly = (): boolean => matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches;
 
 // Set on first use (not at import), so the module loads without a DOM.

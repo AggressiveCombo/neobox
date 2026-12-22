@@ -1,7 +1,7 @@
 // Inventory rows for the match HUD, its menu, chat, input, offline, phone and editor screens. Each scenario names
 // the rows it proves in `inv`; every check asserts a row's "shows" column, with role/name locators where they exist.
 
-import { allowYouTube, answerInvite, builtinMaps, button, createRoom, dismissPhoneSplash, dismissRotateGate, joinByInvite, matchWithGuest, menuName, navTo, playFromMenu, probeChanges, roomTitle, signedIn, sleep, startMatch, uniqueName, waitForPixels, waitQuiet, waitStable } from "./lib.mjs";
+import { allowYouTube, answerInvite, builtinMaps, button, createRoom, dismissRotateGate, joinByInvite, matchWithGuest, menuName, navTo, playFromMenu, probeChanges, roomTitle, signedIn, sleep, startMatch, uniqueName, waitForPixels, waitQuiet, waitStable } from "./lib.mjs";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -552,14 +552,12 @@ async function matchChatRecord(s) {
 
 /**
  * A phone host alone in a public room; its match runs with the rotate gate up unless `dismissGate` clears it.
- * `portrait` holds the phone upright. Firefox's non-mobile phone context (phoneOptions) keeps the window size and
- * drops the phone viewport on the splash step, so the viewport is set after that step, right before the match.
+ * `portrait` holds the phone upright.
  */
 async function phoneSoloMatch(s, { dismissGate, portrait = false }) {
   const host = await s.open("phone", { phone: true, name: uniqueName("phone") });
   const roomName = uniqueName("room");
   await createRoom(host, s.base, roomName, { isPublic: true });
-  await dismissPhoneSplash(host.page);
   if (portrait) {
     await host.page.setViewportSize({ width: 390, height: 844 });
     await host.page.waitForFunction(() => innerWidth === 390);
@@ -744,42 +742,45 @@ async function matchBoot(s) {
   return "boot card (status, Loading neobox) shown on load, hidden once the menu is up";
 }
 
-/** phone-splash-play and phone-splash-dismiss: a touch-only first visit shows no Welcome on the menu; a portrait match shows
- *  only the rotate gate (never the Welcome on top of it); the first landscape match shows the Welcome, Play closes it, and it
- *  stays gone in a later match. */
-async function matchPhoneSplash(s) {
-  const h = await s.open("splash", { phone: true });
+/** hud-full and the match menu on a landscape phone: a first visit's match has nothing over the arena, which starts below the
+ *  bar; Fullscreen is one tap; the menu shows every item without scrolling and holds End match and Report a bug. */
+async function matchPhoneHud(s) {
+  const viewport = { width: 844, height: 390 };
+  const h = await s.open("phone-hud", { phone: true, viewport });
   const { page } = h;
-  const welcome = page.getByRole("dialog", { name: "Welcome", exact: true });
-  const quickMatch = async () => {
-    await page.goto(s.base);
-    await menuName(page).waitFor();
-    await playFromMenu(page, null, { quick: true });
-    await page.locator(".quick-choose").first().click();
-    await page.locator(".hud-leave").waitFor({ state: "attached", timeout: 30_000 });
-  };
-  await page.goto(s.base);
-  await menuName(page).waitFor();
-  check((await welcome.count()) === 0, "the menu shows the Welcome sheet");
-  await quickMatch();
-  await page.getByRole("dialog", { name: "Turn your phone sideways", exact: true }).waitFor({ state: "visible" });
+  await createRoom(h, s.base, uniqueName("hud"), { isPublic: false });
+  await button(page, "Start").click();
+  await page.locator(".hud-leave").waitFor();
   await sleep(800);
-  check((await welcome.count()) === 0, "a portrait match shows the Welcome sheet on top of the rotate gate");
-  await dismissRotateGate(page);
-  await page.locator(".hud-leave").click();
-  await page.locator(".hud-leave").waitFor({ state: "hidden" });
-  const portrait = page.viewportSize();
-  await page.setViewportSize({ width: portrait.height, height: portrait.width });
-  await quickMatch();
-  await welcome.waitFor({ state: "visible" });
-  await welcome.getByRole("button", { name: "Play", exact: true }).click();
-  await welcome.waitFor({ state: "detached" });
-  await page.locator(".hud-leave").click();
-  await page.locator(".hud-leave").waitFor({ state: "hidden" });
-  await quickMatch();
-  await sleep(800);
-  check((await welcome.count()) === 0, "the Welcome sheet came back in a later match");
-  return "Welcome sheet: none on the menu or over the portrait rotate gate; first landscape match shows it, Play closes it, a later match has none";
+  check((await page.locator("dialog[open], [role=dialog]:visible").count()) === 0, "a dialog lies over the first match");
+  const bar = await page.locator(".hud-topbar").boundingBox();
+  const view = await page.evaluate(() => {
+    const px = (name) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+    return { y: px("--view-y"), h: px("--view-h") };
+  });
+  check(view.y >= bar.y + bar.height - 1, `the arena starts at ${view.y}px, under the bar that ends at ${bar.y + bar.height}px`);
+  check(view.y + view.h <= viewport.height, "the arena leaves the screen");
+  check(!(await page.locator(".hud-end").isVisible()), "an unlabelled End match sits in the bar");
+
+  await openMenu(page);
+  const menu = await menuPanel(page).evaluate((el) => ({ scrolls: el.scrollHeight > el.clientHeight + 1, bottom: el.getBoundingClientRect().bottom }));
+  check(!menu.scrolls && menu.bottom <= viewport.height, `the menu does not fit (${JSON.stringify(menu)})`);
+  await menuItem(page, "Report a bug").click();
+  const report = page.getByRole("dialog", { name: "Report a bug", exact: true });
+  await report.waitFor();
+  await page.keyboard.press("Escape");
+  await report.waitFor({ state: "detached" });
+  await openMenu(page);
+  await menuItem(page, "End match").click();
+  const confirm = page.getByRole("alertdialog").filter({ hasText: "End the match?" });
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+  await confirm.waitFor({ state: "detached" });
+
+  // Last: a fullscreen request resizes some headless browsers away from the phone viewport.
+  await page.locator(".hud-full").click();
+  await page.waitForFunction(() => document.fullscreenElement !== null);
+  await page.locator(".hud-full").waitFor({ state: "hidden" });
+  return "nothing over the first match, the arena below the bar, a menu that fits with Report a bug and End match, one-tap Fullscreen";
 }
 
 /** practice-setup and practice-play: the setup lists the built-in maps with Start; a map plays, Leave returns to setup, Back to the menu. */
@@ -1339,7 +1340,7 @@ export const matchInvScenarios = [
   { name: "inv match jukebox", inv: ["jukebox-url-enter", "jukebox-panel", "jukebox-toasts", "toast-host"], run: matchJukebox },
   { name: "inv match screen transition", inv: ["screen-transition", "modal-kit"], run: matchScreenTransition },
   { name: "inv match boot", inv: ["boot-splash"], run: matchBoot },
-  { name: "inv match phone splash", inv: ["phone-splash-play", "phone-splash-dismiss"], run: matchPhoneSplash },
+  { name: "inv match phone hud", inv: ["hud-full", "hud-menu (End match)", "hud-menu (Report a bug)"], run: matchPhoneHud },
   { name: "inv match practice", inv: ["practice-setup", "practice-play"], run: matchPractice },
   { name: "inv match training", inv: ["training-hall"], run: matchTraining },
   { name: "inv match replay", inv: ["NEW-replay-save", "replay-picker", "replay-view"], run: matchReplay },

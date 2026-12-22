@@ -37,7 +37,7 @@
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Results, QA_DIR, dismissPhoneSplash, launchEngine, median, navTo, percentile, runCleanups, selectedEngines, sleep, startServer, writeIndex } from "./lib-qa.mjs";
+import { Results, QA_DIR, launchEngine, median, navTo, percentile, runCleanups, selectedEngines, sleep, startServer, writeIndex } from "./lib-qa.mjs";
 import { stateById } from "./states.mjs";
 import { runCopyClaims, loadRegister } from "./copy-claims.mjs";
 import { validateRecord } from "./thresholds.mjs";
@@ -685,7 +685,6 @@ async function menuBackdrop(s) {
     const h = await s.open(`backdrop-${name}`, { name: "shots", ...opts });
     await h.page.goto(s.base);
     if (dark) await h.page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
-    if (opts.phone) await dismissPhoneSplash(h.page);
     await h.page.locator('.drum[data-settled="true"]').waitFor();
     await h.page.locator(".menu-square.is-live").waitFor({ timeout: 20000 }).catch(() => {});
     // a short phone (320x568) lays the card below the fold: scroll it into view, the samples are of what the screen shows

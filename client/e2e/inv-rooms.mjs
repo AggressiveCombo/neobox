@@ -4,7 +4,7 @@
 
 import os from "node:os";
 import { deflateSync } from "node:zlib";
-import { ADMIN_PASSWORD, PASSWORD, adminRoom, answerInvite, button, createRoom, dismissPhoneSplash, drumOption, freePort, gotoApp, ipIn, joinByInvite, matchWithGuest, menuName, navTo, playFromMenu, regionServers, roomCode, roomTitle, signedIn, sleep, startMatch, startServer, uniqueName } from "./lib.mjs";
+import { ADMIN_PASSWORD, PASSWORD, adminRoom, answerInvite, button, createRoom, drumOption, freePort, gotoApp, ipIn, joinByInvite, matchWithGuest, menuName, navTo, playFromMenu, regionServers, roomCode, roomTitle, signedIn, sleep, startMatch, startServer, uniqueName } from "./lib.mjs";
 
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -741,7 +741,6 @@ async function roomTabs(s) {
 
   const guest = await s.open("guest", { name: uniqueName("guest"), phone: true });
   await gotoApp(guest.page, `${s.base}/${code}`);
-  await dismissPhoneSplash(guest.page);
   await answerInvite(guest.page);
   // Firefox's non-mobile phone context keeps the window size past the splash (see phoneSoloMatch in inv-match.mjs).
   await guest.page.setViewportSize({ width: 390, height: 844 });
@@ -759,7 +758,6 @@ async function roomTabs(s) {
 
   const tiny = await s.open("tiny", { name: uniqueName("tiny"), phone: true, viewport: { width: 320, height: 256 } });
   await gotoApp(tiny.page, `${s.base}/${code}`);
-  await dismissPhoneSplash(tiny.page);
   await answerInvite(tiny.page);
   // Firefox's non-mobile phone context keeps the window size past the splash (as for the guest above).
   await tiny.page.setViewportSize({ width: 320, height: 256 });

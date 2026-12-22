@@ -1,5 +1,5 @@
 // Width sweep: CSS widths 280..3840 in steps of 20, at each height in HEIGHTS, mouse profile at
-// devicePixelRatio 1 (layout only; touch splash and DPR left out on purpose). Separate from the
+// devicePixelRatio 1 (layout only; touch and DPR left out on purpose). Separate from the
 // rubric plan in plan.mjs. Each geometry is a row object, so captures land under <out>/<engine>/<theme>/W<W>x<H>/.
 //
 // Usage (from client/): bun qa/width-sweep.mjs --dist <build dir> [--engines chromium] [--themes light]

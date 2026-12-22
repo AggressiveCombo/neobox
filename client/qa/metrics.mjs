@@ -65,9 +65,7 @@ export function domMeasure(opts) {
     'a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],[role=slider],[role=combobox],[role=textbox],[contenteditable=true],[tabindex]:not([tabindex="-1"])';
 
   // A modal (dialog) limits the measured content to itself; the page behind it is covered by design.
-  const dialogs = [...document.querySelectorAll('[role=dialog],[role=alertdialog],dialog[open]')].filter(
-    (d) => visible(d) && !d.classList.contains("phone-splash"),
-  );
+  const dialogs = [...document.querySelectorAll('[role=dialog],[role=alertdialog],dialog[open]')].filter(visible);
   const modal = dialogs[dialogs.length - 1] ?? null;
   const inScope = (el) => !modal || modal.contains(el);
 

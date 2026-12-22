@@ -17,7 +17,6 @@ export const {
   button,
   builtinMaps,
   createRoom,
-  dismissPhoneSplash,
   ensureProbe,
   freePort,
   matchWithGuest,

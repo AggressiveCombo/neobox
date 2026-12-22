@@ -23,7 +23,6 @@ import { PALETTES as GEOMETRY_PALETTES, AWAY_RING_BELOW_LUM, relLuminance } from
 import {
   Results,
   createRoom,
-  dismissPhoneSplash,
   joinByInvite,
   launchEngine,
   nextClientIp,
@@ -562,13 +561,9 @@ async function drive(pages, ms) {
     );
   }
 }
-/**
- * Practice from the menu as lib-qa's startPractice does, but dismisses the touch-only phone welcome after
- * the page loads (it covers the Start button on touch rows). Pixels are not probed (the tier cell reads none).
- */
+/** Practice from the menu as lib-qa's startPractice does, without probing pixels (the tier cell reads none). */
 async function startPracticeHere(h, base, renderer) {
   await h.page.goto(base);
-  await dismissPhoneSplash(h.page);
   await menuName(h.page).waitFor({ timeout: 15000 });
   await navTo(h.page, "Practice");
   await h.page.locator(".offline-list .offline-choice").first().click({ timeout: 15000 });
@@ -667,10 +662,8 @@ async function pairMatch(s, browser, engine, base, { mapName = null, mapJson = n
   const guestName = uniqueName("guest");
   const host = await openPage(s, browser, engine, row, { label: "host", renderer, palette, name: hostName, selfTest }, opened);
   const code = await createRoom(host, base, roomName, { isPublic: true });
-  await dismissPhoneSplash(host.page);
   const guest = await openPage(s, browser, engine, row, { label: "guest", renderer, palette, name: guestName, selfTest }, opened);
   await joinByInvite(guest, base, code, roomName);
-  await dismissPhoneSplash(guest.page);
   if (mapName || mapJson) {
     await host.page.getByRole("button", { name: "Change map", exact: true }).click();
     if (mapJson) {

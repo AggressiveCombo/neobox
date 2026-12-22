@@ -700,24 +700,6 @@ export async function gotoApp(page, url) {
 
 export const menuName = (page) => page.getByPlaceholder("name", { exact: true });
 
-/**
- * Touch-only devices show the phone welcome once per device (client/src/ui/phone-splash.ts).
- * Dismisses it with Play when it appears; passes straight through when it does not (desktop,
- * or a device that already saw it). Checks it is shown at most once.
- */
-export async function dismissPhoneSplash(page) {
-  // the same test as phone-splash.ts: only touch-only devices ever show it
-  const touchOnly = await page.evaluate(() => matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches);
-  if (!touchOnly) return;
-  const welcome = page.getByRole("dialog", { name: "Welcome", exact: true });
-  await welcome.waitFor({ timeout: 2000 }).catch(() => undefined);
-  const shown = await welcome.count();
-  if (shown === 0) return;
-  if (shown !== 1) throw new Error(`phone welcome shown ${shown} times on one page load`);
-  await welcome.getByRole("button", { name: "Play", exact: true }).click();
-  await welcome.waitFor({ state: "detached" });
-}
-
 export function button(scope, name) {
   return scope.getByRole("button", { name, exact: true });
 }
@@ -895,7 +877,6 @@ export async function matchWithGuest(s, { clipboard: wantClipboard = true, keepR
   const host = await s.open("host", { name: hostName, clipboard });
   const code = await createRoom(host, s.base, roomName, { isPublic: true });
   // on a phone the welcome sheet covers Start
-  await dismissPhoneSplash(host.page);
   const guest = await s.open("guest", { name: guestName });
   if (clipboard) {
     await button(host.page, "Invite").click();
@@ -912,7 +893,6 @@ export async function matchWithGuest(s, { clipboard: wantClipboard = true, keepR
     await joinByInvite(guest, s.base, code, roomName);
   }
   await roomTitle(guest.page, roomName).waitFor();
-  await dismissPhoneSplash(guest.page);
   await host.page.locator("li.room-player").filter({ hasText: guestName }).waitFor();
   if (objectiveLimit !== null) {
     const chat = host.page.getByLabel("Chat message", { exact: true });

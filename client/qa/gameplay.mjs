@@ -37,7 +37,6 @@ import {
   Results,
   button,
   createRoom,
-  dismissPhoneSplash,
   ensureProbe,
   joinByInvite,
   launchEngine,
@@ -209,11 +208,9 @@ async function fixtureMatch(s, killLimit) {
   const roomName = uniqueName("room");
   const host = await s.open("host", { name: hostName, clipboard: false });
   const code = await createRoom(host, s.base, roomName, { isPublic: true });
-  await dismissPhoneSplash(host.page);
   const guest = await s.open("guest", { name: guestName });
   await joinByInvite(guest, s.base, code, roomName);
   await roomTitle(guest.page, roomName).waitFor();
-  await dismissPhoneSplash(guest.page);
   await host.page.locator("li.room-player").filter({ hasText: guestName }).waitFor();
   await button(host.page, "Change map").click();
   await host.page.getByLabel("Map code or JSON", { exact: true }).fill(FIXTURE_MAP);

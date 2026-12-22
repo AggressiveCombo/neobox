@@ -60,7 +60,6 @@ import {
   Results,
   button,
   createRoom,
-  dismissPhoneSplash,
   joinByInvite,
   launchEngine,
   menuName,
@@ -176,7 +175,7 @@ function snapFn({ trigger, at, fold }) {
 // that, because nothing moves.
 //   - Visible box: each line box of an inline control (a link that wraps has one per line; its bounding box would
 //     cover the next link), cut to every ancestor that clips its overflow (content scrolled under a footer is hidden).
-//   - Layer: the nearest fixed-position ancestor (#ui for pages, the HUD, a splash or toast). An overlay is meant to
+//   - Layer: the nearest fixed-position ancestor (#ui for pages, the HUD, a toast). An overlay is meant to
 //     cover the layer under it, so controls of different layers are not compared. An open modal dialog covers the
 //     page, so only its controls are compared.
 //   - Skipped: the leaving screen of a crossfade (inert), controls with opacity 0 (a file input kept under its label).
@@ -341,7 +340,6 @@ async function hoverFocusActions() {
 const home = async (c) => {
   await gotoApp(c.page, c.base);
   await menuName(c.page).waitFor();
-  await dismissPhoneSplash(c.page);
 };
 const to = (label) => async (c) => {
   await home(c);
@@ -571,7 +569,6 @@ async function tourCase(s, base, vp, engine, tag) {
   await signUp(h, base, name);
   await gotoApp(h.page, base);
   await menuName(h.page).waitFor();
-  await dismissPhoneSplash(h.page);
   const ctx = { ref: null, engine, tag, offlineFrom: null };
   const results = await runSurfaces({ page: h.page, base, h }, TOUR, ctx);
   // Requests refused while offline are the state under test; entries logged before it are kept.
@@ -592,11 +589,9 @@ async function matchCase(s, base, vp, engine, tag) {
   const roomName = uniqueName("room");
   const host = await openShiftContext(s, base, "host", vp, hostName);
   const code = await createRoom(host, base, roomName, { isPublic: true });
-  await dismissPhoneSplash(host.page);
   const guest = await openShiftContext(s, base, "guest", vp, guestName);
   await joinByInvite(guest, base, code, roomName);
   await roomTitle(guest.page, roomName).waitFor();
-  await dismissPhoneSplash(guest.page);
   await host.page.locator("li.room-player").filter({ hasText: guestName }).waitFor();
   await startMatch(host, [guest]);
   const results = await runSurfaces({ page: host.page, base, h: host }, MATCH, { ref: null, engine, tag });

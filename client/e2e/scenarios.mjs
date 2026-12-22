@@ -36,7 +36,6 @@ import {
   ensureRoomMap,
   startMatch,
   signUp,
-  dismissPhoneSplash,
   ipIn,
   geoServer,
   regionServers,
@@ -964,9 +963,7 @@ async function jukeboxInMatch(s) {
     const h = await s.open(`jbp-${label}`, { phone, viewport, name: uniqueName("jp") });
     const { page } = h;
     await allowYouTube(h, s.base);
-    await dismissPhoneSplash(page);
     await createRoom(h, s.base, uniqueName("jbp"), { isPublic: true });
-    await dismissPhoneSplash(page);
     await button(page, "Jukebox").click();
     const link = page.getByLabel("YouTube link", { exact: true });
     await link.fill("https://youtu.be/dQw4w9WgXcQ");
@@ -975,7 +972,6 @@ async function jukeboxInMatch(s) {
     await jukeboxDialog(page).getByRole("button", { name: "Close", exact: true }).click();
 
     await startMatch(h, []);
-    await dismissPhoneSplash(page);
     await jukeboxReaches(page, 1, `${label} match`);
     check((await page.locator("dialog[open]").count()) === 0, `${label}: a dialog lies over the match`);
     await page.locator(".hud-menu-btn").click();
@@ -1084,7 +1080,6 @@ async function openWipScreen(h, s, screen, label) {
   const { page } = h;
   await gotoApp(page, s.base);
   await menuName(page).waitFor();
-  await dismissPhoneSplash(page);
   if (screen === "lobby" || screen === "hud") await createRoom(h, s.base, uniqueName("wip"));
   else if (label) await navTo(page, label);
   if (screen === "hud") await startMatch(h, []);
@@ -1230,7 +1225,6 @@ async function phone(s) {
   const h = await s.open("phone", { phone: true, name: uniqueName("ph") });
   const { page } = h;
   await page.goto(s.base);
-  await dismissPhoneSplash(page);
   await menuName(page).waitFor();
   await expectNoOverflow(page, "menu");
   await navTo(page, "Practice");
@@ -1250,7 +1244,6 @@ async function phone(s) {
   await createRoom(host, s.base, uniqueName("pr"), { isPublic: true });
   const code = await roomCode(host.page);
   await page.goto(`${s.base}/${code}`);
-  await dismissPhoneSplash(page);
   await answerInvite(page);
   await page.locator("h1.room-title").waitFor();
   await expectNoOverflow(page, "room");
@@ -1348,7 +1341,6 @@ async function touchMatch(s, map) {
   const guest = await s.open("guest", { phone: true, viewport: { width: 844, height: 390 }, name: uniqueName("touch") });
   const { page } = guest;
   await joinByInvite(guest, s.base, code, roomName);
-  await dismissPhoneSplash(page);
   await roomTitle(page, roomName).waitFor();
   if (map) {
     await button(host.page, "Change map").click();
@@ -1361,7 +1353,6 @@ async function touchMatch(s, map) {
   // Frames freeze during the start countdown; wait it out before touching the controls. The first match on a phone
   // opens the welcome sheet over the bottom right (the Jump button), so it goes after the countdown.
   await sleep(4000);
-  await dismissPhoneSplash(page);
   await ensureProbe(page);
   const send = await touchDriver(page, s.env.browser);
   return { page, send, jump: await centre(page, '.hud-touch[data-action="up"]') };
@@ -1373,7 +1364,7 @@ async function phoneLandscapeTouch(s) {
   const stick = await centre(page, ".hud-stick");
   const actions = await centre(page, ".hud-actions");
   const geom = (c) => `${Math.round(c.box.x)},${Math.round(c.box.y)} ${Math.round(c.box.width)}x${Math.round(c.box.height)}`;
-  // Live size, not the emulated one: entering fullscreen (the landscape splash) makes headless Firefox use the screen size.
+  // Live size, not the emulated one: entering fullscreen makes headless Firefox use the screen size.
   const vp = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   check(stick.box.x + stick.box.width <= actions.box.x, "touch stick and action buttons overlap");
   check(
@@ -1616,7 +1607,6 @@ async function editorPhone(s) {
   const h = await s.open("editor-phone", { phone: true });
   const { page } = h;
   await page.goto(s.base);
-  await dismissPhoneSplash(page);
   await menuName(page).waitFor();
   await navTo(page, "Map editor");
   const canvas = page.locator("canvas.editor-canvas");
@@ -1810,17 +1800,6 @@ async function quickPlayShowsName(s) {
   await page.getByRole("alert").filter({ hasText: "Names are 1 to 15" }).waitFor();
   check(await page.locator("button.quick-choose").first().isDisabled(), "Play is enabled with an empty name");
   return "Quick play shows the menu name; an empty name disables Play and says why";
-}
-
-/** The phone welcome is about play, which is in a match: the menu of a first phone visit shows no welcome sheet. */
-async function phoneMenuNoWelcome(s) {
-  const h = await s.open("phone-menu", { phone: true });
-  const { page } = h;
-  await page.goto(s.base);
-  await menuName(page).waitFor();
-  await drumOption(page, "Quick play").waitFor();
-  check((await page.getByRole("dialog", { name: "Welcome", exact: true }).count()) === 0, "phone menu shows the welcome sheet");
-  return "first phone visit: the menu has no welcome sheet";
 }
 
 /** Home drum: after a click on another home control, the arrows still roll the drum and Enter opens the front option. */
@@ -2507,7 +2486,6 @@ async function olderBrowser(s) {
     await menuName(page).waitFor();
     const h = { page };
     await createRoom(h, s.base, uniqueName("old"), { isPublic: true });
-    await dismissPhoneSplash(page);
     await button(page, "Start").click();
     await page.getByRole("button", { name: "Play in portrait anyway" }).click();
     await page.getByRole("button", { name: "End match" }).first().click();
@@ -2619,7 +2597,6 @@ export const scenarios = [
   { name: "pinned parts hold still", run: pinnedPartsHoldStill },
   { name: "game view fills window", run: gameViewFillsWindow },
   { name: "quick play shows name", run: quickPlayShowsName },
-  { name: "phone menu no welcome", run: phoneMenuNoWelcome },
   { name: "editor keeps map name", run: editorKeepsMapName },
   { name: "editor guest save note", run: editorGuestSaveNote },
   { name: "quick leave repeat", run: quickLeaveRepeat },

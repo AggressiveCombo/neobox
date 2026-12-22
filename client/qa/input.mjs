@@ -36,7 +36,6 @@ import {
   Results,
   button,
   cdpOf,
-  dismissPhoneSplash,
   launchEngine,
   menuName,
   muteAudio,
@@ -552,7 +551,6 @@ async function practicePhone(s, base, extra) {
 /** From the menu of a phone page into a started practice match. */
 async function startPhonePractice(page, base) {
   await page.goto(base);
-  await dismissPhoneSplash(page);
   await menuName(page).waitFor();
   await navTo(page, "Practice");
   await page.locator(".offline-list .offline-choice").first().click();
@@ -1051,7 +1049,6 @@ const savedTouchLayout = (page) =>
 /** Phone settings on the Touch section. */
 async function phoneTouchSettings(page, base) {
   await page.goto(base);
-  await dismissPhoneSplash(page);
   await menuName(page).waitFor();
   await navTo(page, "Settings");
   await page.locator(".settings-nav-item", { hasText: "Touch" }).click();

@@ -111,7 +111,6 @@ Transition settle time (RUBRIC D20 `motion.transition.ms`): menu modal open and 
 - Engines: chromium (webgpu and webgl2), firefox and webkit (webgl2), both palettes (default and deuteranopia) at every tier viewport (T1-M to T11-T).
 - Ground truth is engine state, not screenshots: a read-only init-script hook on the wasm frame exports (`window.__qaPF`) and the camera's published view (`globalThis.__qaCam`, src/camera.ts). The sprite contrast sample (T1-M, T5-T) reads the match canvas.
 - Cases: `tier.<palette>.<renderer>` (HUD overlap, spawn points, contrast); `camera.<map>` (every live player in view on the four reference maps); `feedback.hit.frames` (hit feedback latency in engine ticks).
-- Phone tiers: a touch-only phone welcome is dismissed after load (`dismissPhoneSplash`), since it covers the Start button.
 - Outputs: `playfield-<engine>.{json,md}`; screenshots under `evidence/playfield-<engine>/`.
 - Self-tests (`QA_SELF_TEST`, use a separate `QA_OUT`; each must FAIL): `hud` (a fixed box over the local sprite before each HUD sample), `contrast` (sprite fill replaced by its background before the ratio), `camera` (a fake live player in the far corner of the in-view check), `feedback` (synthetic 5-tick delay, no browser).
 
@@ -170,7 +169,6 @@ Inventory coverage, copy placeholders, design token spread, dead controls and pr
 - Cases: `QA_ONLY=copy,coverage,dead,tokens,persist,accountSync` (default all). Keys: `coverage.inventory.missing`, `copy.placeholderHits`, `tokens.distinct.<fontSize|radius|padding|color>.<role>`, `tokens.distinct.fontSize.body`, `deadControl.count`, `persist.roundTrip`, `persist.accountSync` (info).
 - Pass rules: coverage and copy pass at 0; tokens pass when every role/property has one value and body font sizes are <= 6; dead controls pass at 0; persist passes at 1.0.
 - Self-test (`QA_SELF_TEST`): `placeholder` (copy), `inventory` (coverage), `dead` (dead controls: a control whose click only flips an attribute), `tokens` (stray button with its own radius/size), `persist` (wipes `neobox.prefs` before reload). Each runs only its own case and must FAIL.
-- Phone states open with `neobox.phoneSplashSeen` set (`phoneOf`): the welcome's Play requests fullscreen, which resizes headless Firefox away from the phone viewport. The welcome keeps its own coverage in `e2e` "inv match phone splash".
 - Persist selectors (radiogroups by aria-label, `label.check` switches, `.settings-nav-item`) are checked against `src/ui/screens/settings.ts`. `accountSync` is info only.
 - Dead controls (`deadControl.count`, RUBRIC D14): a click is alive only when a player can see, hear or use the result within 1 s: a visible change of the viewport (changed pixels after the screen's own motion is masked out, read from screenshots at 340 to 1000 ms), a navigation, a request the click causes (a fetch, an XHR send, or a text WebSocket send made while that click's event dispatch runs, or in the promise jobs it queues; timers, pings, presence polls and binary input frames never credit a click), a download, a sound, or a focus move to a focus-visible control. A DOM, attribute or state change with nothing on screen is dead. Each state runs desktop and phone. Before the first click the screen is warmed up: reduced motion (emulated) holds the menu's recorded clip on one still frame so its motion is not read as an effect. A click runs only on a screen at rest (two frames 250 ms apart, no change outside the idle mask); a screen that is moving or was changed by the previous click is reopened first, so a toggle such as Pause clip / Play clip cannot leave the next control clicked on a moving screen. Skipped controls name their reason; a control whose effect is invisible by design goes in `INVISIBLE` with a reason and is reported as invisible, not dead.
 
@@ -189,7 +187,7 @@ One capture is a page state at one (engine, theme, row, axis, renderer). `measur
 
 ## states.mjs (data)
 
-Page states the sweep captures. Each entry has `prepare(s)` that builds the state on a scenario and returns the handle to measure, plus flags: `fit` (no vertical scroll), `dialog` (modal open, focus-trap audit), `splash` (keep the phone splash). Ids include `menu-anon`, `menu-user`, `menu-news`, `menu-quick`, `browse`, `create-room`, `password-prompt-list`, `password-prompt-invite`, `error-toast`, `room-host` and others (see the file).
+Page states the sweep captures. Each entry has `prepare(s)` that builds the state on a scenario and returns the handle to measure, plus flags: `fit` (no vertical scroll), `dialog` (modal open, focus-trap audit). Ids include `menu-anon`, `menu-user`, `menu-news`, `menu-quick`, `browse`, `create-room`, `password-prompt-list`, `password-prompt-invite`, `error-toast`, `room-host` and others (see the file).
 
 ## presets.mjs (data)
 

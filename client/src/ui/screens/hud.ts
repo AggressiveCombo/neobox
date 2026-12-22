@@ -19,7 +19,6 @@ import { h } from "../dom";
 import { icon, type IconName } from "../icons";
 import { openJukebox } from "../jukebox";
 import { confirmDialog, contrastRatio } from "../kit";
-import { showPhoneSplash } from "../phone-splash";
 import { createScoreboard } from "../scoreboard";
 import { stickBits, stickOctant } from "../../touch-stick";
 
@@ -291,9 +290,6 @@ export const hudScreen: HudFactory = (ctx) => {
   let xpTimer: number | undefined;
   let typingLine = "";
 
-  // Phone welcome, once per device, in the first landscape match (in portrait the rotate gate below asks instead).
-  showPhoneSplash();
-
   // Touch controls. The Chat button sits in the top-right bar (shown on touch devices).
   const touch = touchControls(ctx);
   const chatBtn = h(
@@ -420,6 +416,34 @@ export const hudScreen: HudFactory = (ctx) => {
     icon("music", 18),
     h("span", null, "Jukebox"),
   );
+  const feedbackItem = (kind: "bug" | "suggestion", glyph: IconName, label: string): HTMLButtonElement =>
+    h(
+      "button",
+      {
+        type: "button",
+        onclick: () => {
+          setMenu(false);
+          ctx.openFeedback(kind);
+        },
+      },
+      icon(glyph, 18),
+      h("span", null, label),
+    );
+  // Where the bar has no room for labels, End match is here by name instead of a red flag beside Leave (hud.css).
+  const endItem = h(
+    "button",
+    {
+      type: "button",
+      class: "hud-end-item",
+      hidden: true,
+      onclick: () => {
+        setMenu(false);
+        void endMatch();
+      },
+    },
+    icon("flag", 18),
+    h("span", null, "End match"),
+  );
   const signOutItem = h("button", { type: "button", onclick: () => void signOut() }, icon("log-out", 18), h("span", null, "Sign out"));
   const menuPanel = h(
     "div",
@@ -430,6 +454,9 @@ export const hudScreen: HudFactory = (ctx) => {
     h("label", { class: "hud-menu-volume" }, icon("volume-2", 18), h("span", null, "Volume"), volumeInput),
     muteItem,
     h("button", { type: "button", onclick: () => ctx.store.set({ screen: "settings" }) }, icon("keyboard", 18), h("span", null, "Change controls")),
+    feedbackItem("bug", "bug", "Report a bug"),
+    feedbackItem("suggestion", "lightbulb", "Send a suggestion"),
+    endItem,
     signOutItem,
   );
   const menuBtn = h(
@@ -457,7 +484,9 @@ export const hudScreen: HudFactory = (ctx) => {
   }
 
   function syncMenu(): void {
-    fullscreenLabel.textContent = document.fullscreenElement !== null ? "Exit fullscreen" : "Fullscreen";
+    const full = document.fullscreenElement !== null;
+    fullscreenLabel.textContent = full ? "Exit fullscreen" : "Fullscreen";
+    fullBtn.hidden = full || !isTouchDevice() || !document.fullscreenEnabled;
     muteLabel.textContent = prefs.value.musicMuted ? "Unmute music" : "Mute music";
     muteItem.replaceChildren(icon(prefs.value.musicMuted ? "volume-x" : "volume-2", 18), muteLabel);
     volumeInput.value = String(Math.round(prefs.value.volume * 100));
@@ -487,11 +516,19 @@ export const hudScreen: HudFactory = (ctx) => {
   document.addEventListener("fullscreenchange", syncMenu);
 
   const endBtn = h("button", { type: "button", class: "hud-end", hidden: true, onclick: endMatch }, icon("flag", 16), h("span", { class: "hud-chip-label" }, "End match"));
+  // A phone's browser bars take a fifth of a landscape screen: full screen is one tap away until it is on.
+  const fullBtn = h(
+    "button",
+    { type: "button", class: "hud-full", title: "Fullscreen", hidden: true, onclick: toggleFullscreen },
+    icon("maximize", 18),
+    h("span", { class: "hud-chip-label" }, "Fullscreen"),
+  );
+  syncMenu();
   const barLeft = h("div", { class: "hud-bar hud-bar-left" }, menuBtn, linkEl, menuPanel);
   const objectiveBody = h("div", { class: "hud-objective-body" });
   const objectiveRule = h("div", { class: "hud-objective-rule" });
   const objectiveEl = h("div", { class: "hud-objective" }, objectiveBody, objectiveRule);
-  const barRight = h("div", { class: "hud-bar hud-bar-right" }, chatBtn, endBtn, leaveBtn);
+  const barRight = h("div", { class: "hud-bar hud-bar-right" }, fullBtn, chatBtn, endBtn, leaveBtn);
   // Thin top bar above the playfield (.playfield-clear via reserveTop) combining Menu, ping,
   // objective/lives readout, End match and Leave in one unified strip outside the arena.
   const topBar = h("header", { class: "hud-topbar" }, barLeft, objectiveEl, barRight);
@@ -901,7 +938,7 @@ export const hudScreen: HudFactory = (ctx) => {
       connEl.hidden = !(state.inMatch && state.connection === "closed");
     }
     if (!same("room") || !same("myId")) {
-      endBtn.hidden = state.room?.players.find((p) => p.id === state.myId)?.host !== true;
+      endBtn.hidden = endItem.hidden = state.room?.players.find((p) => p.id === state.myId)?.host !== true;
     }
   }
 

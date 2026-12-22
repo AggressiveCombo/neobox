@@ -18,7 +18,7 @@ import path from "node:path";
 import { cliArg, requireDist } from "./sweep.mjs";
 
 requireDist();
-const { startServer, launchEngine, runCleanups, dismissPhoneSplash, sleep } = await import("../e2e/lib.mjs");
+const { startServer, launchEngine, runCleanups, sleep } = await import("../e2e/lib.mjs");
 const { QaScenario, THEMES } = await import("./capture.mjs");
 const { stateById } = await import("./states.mjs");
 const { rowById, isTouch } = await import("./presets.mjs");
@@ -89,10 +89,9 @@ function reasons(P0, L, P1) {
   return out;
 }
 
-/** Prepares a state on one row and returns its handle's page, after the phone splash and boot settle. */
+/** Prepares a state on one row and returns its handle's page, after the boot settles. */
 async function prepareOn(state, scenario, row) {
   const h = await state.prepare(scenario);
-  if (isTouch(row) && !state.splash) await dismissPhoneSplash(h.page);
   await idle(h.page);
   await injectPortraitLock(h.page);
   return h.page;
