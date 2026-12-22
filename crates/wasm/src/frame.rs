@@ -1648,7 +1648,7 @@ mod tests {
             x,
             points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             outline_width: 4.0,
-            extra: neobox_sim::map::Extra::from_map(serde_json::json!({ "part": part }).as_object().unwrap()),
+            extra: neobox_sim::map::Extra::from_map([("part".to_owned(), part.into())].into_iter().collect()),
             ..MapShape::default()
         };
         let stroked = |part: bool, p: [f32; 2]| {
