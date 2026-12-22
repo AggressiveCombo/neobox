@@ -1437,10 +1437,11 @@
       "basis": "code",
       "source": { "file": "client/src/privacy.ts" },
       "truth": {
-        "check": "A report keeps up to 30 recent chat lines, and the reports table stores the reporter's and reported player's IP; feedback stores its author's name, account and IP.",
+        "check": "A report keeps up to 30 recent chat lines and the reported player's drawing, and the reports table stores the reporter's and reported player's IP; feedback stores its author's name, account and IP.",
         "value": true,
         "evidence": [
           { "file": "crates/store/src/reports.rs", "contains": "MAX_REPORT_CHAT: usize = 30;" },
+          { "file": "crates/store/src/lib.rs", "contains": "ALTER TABLE reports ADD COLUMN player_drawing TEXT;" },
           { "file": "crates/store/src/lib.rs", "contains": "    player_ip TEXT," }
         ]
       }

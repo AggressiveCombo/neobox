@@ -3,6 +3,7 @@
 // server stores the JSON as-is). Every module reads `prefs.value` and
 // subscribes for changes; only the settings screen writes.
 
+import { DEFAULT_LOOK, sanitizeLook, type Look } from "./looks";
 import { PREFS_KEY } from "./storage-keys";
 import { local } from "./storage";
 
@@ -88,6 +89,10 @@ export interface Prefs {
   showStats: boolean;
   /** Appearance colour (0xRRGGBB); null until the player picks one (the server assigns one meanwhile). */
   color: number | null;
+  /** The rest of the look: second colour, pattern or drawing, title and banner. */
+  look: Look;
+  /** Show the drawings other players made of their blocks. */
+  showDrawings: boolean;
   /** Main-menu music off. */
   musicMuted: boolean;
   /** Match music off (the in-game playlist). */
@@ -128,6 +133,8 @@ export const DEFAULT_PREFS: Prefs = {
   touchLayout: DEFAULT_TOUCH_LAYOUT,
   showStats: false,
   color: null,
+  look: DEFAULT_LOOK,
+  showDrawings: true,
   musicMuted: false,
   matchMusicMuted: false,
   musicVolume: 0.6,
@@ -186,6 +193,8 @@ export function sanitizePrefs(raw: unknown): Prefs {
     showStats: typeof o.showStats === "boolean" ? o.showStats : DEFAULT_PREFS.showStats,
     color:
       typeof o.color === "number" && Number.isInteger(o.color) && o.color >= 0 && o.color <= 0xffffff ? o.color : DEFAULT_PREFS.color,
+    look: sanitizeLook(o.look),
+    showDrawings: typeof o.showDrawings === "boolean" ? o.showDrawings : DEFAULT_PREFS.showDrawings,
     musicMuted: typeof o.musicMuted === "boolean" ? o.musicMuted : DEFAULT_PREFS.musicMuted,
     matchMusicMuted: typeof o.matchMusicMuted === "boolean" ? o.matchMusicMuted : DEFAULT_PREFS.matchMusicMuted,
     musicVolume: clamp(o.musicVolume, 0, 1, DEFAULT_PREFS.musicVolume),

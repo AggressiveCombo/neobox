@@ -5,6 +5,7 @@ use crate::hub::AccountRef;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use hmac::{Hmac, KeyInit, Mac};
+use neobox_net::DrawingRule;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,6 +23,9 @@ struct Claims {
     n: String,
     /// account XP
     x: u64,
+    /// what a moderator took away from the account's drawing
+    #[serde(default)]
+    d: DrawingRule,
     /// expiry, unix seconds
     e: u64,
 }
@@ -35,17 +39,17 @@ fn mac(secret: &str) -> HmacSha256 {
 }
 
 /// A ticket for `account`, valid for [`LIFETIME`] seconds from `now`.
-pub fn issue(secret: &str, account: &AccountRef, xp: u64, now: u64) -> String {
-    let claims = Claims { a: account.id, n: account.name.clone(), x: xp, e: now + LIFETIME };
+pub fn issue(secret: &str, account: &AccountRef, xp: u64, drawing: DrawingRule, now: u64) -> String {
+    let claims = Claims { a: account.id, n: account.name.clone(), x: xp, d: drawing, e: now + LIFETIME };
     let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap_or_default());
     let mut m = mac(secret);
     m.update(payload.as_bytes());
     format!("{payload}.{}", URL_SAFE_NO_PAD.encode(m.finalize().into_bytes()))
 }
 
-/// The account and its XP behind a ticket, if the signature is genuine and the
+/// The account, its XP and its drawing rule behind a ticket, if the signature is genuine and the
 /// ticket has not expired.
-pub fn verify(secret: &str, ticket: &str, now: u64) -> Option<(AccountRef, u64)> {
+pub fn verify(secret: &str, ticket: &str, now: u64) -> Option<(AccountRef, u64, DrawingRule)> {
     let (payload, sig) = ticket.split_once('.')?;
     let sig = URL_SAFE_NO_PAD.decode(sig).ok()?;
     let mut m = mac(secret);
@@ -56,5 +60,5 @@ pub fn verify(secret: &str, ticket: &str, now: u64) -> Option<(AccountRef, u64)>
     if claims.e < now {
         return None;
     }
-    Some((AccountRef { id: claims.a, name: claims.n }, claims.x))
+    Some((AccountRef { id: claims.a, name: claims.n }, claims.x, claims.d))
 }

@@ -1,6 +1,7 @@
 //! Where accounts, XP and the map library live. The main server owns the
 //! store; a regional game node has none and asks the main server over HTTP.
 
+use neobox_net::DrawingRule;
 use neobox_store::{MatchStats, RoomMap, Store, XpGrant};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::net::IpAddr;
@@ -112,11 +113,12 @@ impl Backend {
         }
     }
 
-    pub async fn account_xp(&self, account: i64) -> Result<u64, String> {
+    /// The account's experience and drawing rule, for a hello on the main server.
+    pub async fn account_standing(&self, account: i64) -> Result<(u64, DrawingRule), String> {
         match self {
             Backend::Local(s) => {
                 let s = s.clone();
-                blocking(move || s.account_xp(account)).await
+                blocking(move || Ok((s.account_xp(account)?, s.drawing_rule(account)?))).await
             }
             Backend::Remote(_) => Err("accounts live on the main server".into()),
         }

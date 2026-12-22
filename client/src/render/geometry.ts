@@ -9,6 +9,7 @@ import { backdropBounds, claimedSpawn, stageMap, type Bounds, type Camera, type 
 import { TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR } from "../protocol";
 import { prefs, type Palette } from "../prefs";
 import { BIT } from "../input";
+import { lookGrid, patternRects, type Look } from "../looks";
 
 /** Bytes per vertex. */
 export const VERTEX_BYTES = 12;
@@ -19,6 +20,10 @@ const INITIAL_CAPACITY = 1024;
 const BACKGROUND_VERTICES = 18;
 /** Body (6), launcher (90), egg (6) and highlight ring (24). */
 const PLAYER_MAX_VERTICES = 126;
+/** A pattern's most quads: one per cell of its 8x8 grid. */
+const PATTERN_MAX_VERTICES = 384;
+/** How much lighter (positive) or darker than the block's own colour each ink is where only shades of it may show. */
+const SHADES = [0, 0.22, -0.35, 0.42];
 
 /** Clip transform (sx, sy, ox, oy): clip = (x*sx + ox, y*sy + oy). */
 export type Xf = [number, number, number, number];
@@ -89,9 +94,43 @@ export function scaledSize(widthPx: number, heightPx: number): [number, number] 
 /** Colours the room gave its players (id to 0xRRGGBB); used for FFA players on the default palette. */
 let playerColours = new Map<number, number>();
 
+/** What a player's block shows besides its own colour: the second colour and [x0, y0, x1, y1, ink] per rectangle,
+ *  in cells of the 8x8 grid. */
+export interface PlayerPattern {
+  color2: number;
+  rects: readonly number[];
+}
+let playerPatterns = new Map<number, PlayerPattern>();
+/** `playerColourWords` until the colours, looks or palette change. */
+let colourWords: { palette: Palette; words: Uint32Array } | null = null;
+
 /** Replace the room's player colours; players without one keep the palette colour. */
 export function setPlayerColors(colours: ReadonlyMap<number, number>): void {
   playerColours = new Map(colours);
+  colourWords = null;
+}
+
+/** Replace the room's player looks; a look that draws a plain block gives no pattern. */
+export function setPlayerLooks(looks: ReadonlyMap<number, Look>): void {
+  playerPatterns = new Map();
+  for (const [id, look] of looks) {
+    const inks = lookGrid(look);
+    if (inks) playerPatterns.set(id, { color2: look.color2, rects: patternRects(inks) });
+  }
+  colourWords = null;
+}
+
+export const playerPattern = (id: number): PlayerPattern | undefined => playerPatterns.get(id);
+
+/** Whether a block of `team` shows only shades of its colour: in team modes and with colour-blind palettes, so the
+ *  side a player is on stays plain to see. */
+export const inkShaded = (team: number): boolean => team !== TEAM_FFA || prefs.value.palette !== "default";
+
+/** The colour of `ink` on a block of colour `base`. */
+export function inkRgb(ink: number, base: number, color2: number, shaded: boolean): number {
+  if (ink === 0) return base;
+  if (shaded) return mixRgb(base, SHADES[ink] < 0 ? 0 : 0xffffff, Math.abs(SHADES[ink]));
+  return ink === 1 ? color2 : ink === 2 ? 0x141414 : 0xf4f4f4;
 }
 
 /** Team colour (red, blue) or the per-id FFA colour, from the palette pref, as 0xRRGGBB. */
@@ -109,13 +148,32 @@ export function playerRgb(team: number, id: number): number {
 Object.assign(globalThis, { __qaPlayerRgb: playerRgb });
 
 /** The colours `playerRgb` draws players with, as the words `nb_set_colours` reads (see `PlayerColours::from_words`): red, blue,
- *  the FFA palette (count, colours), then the room's colours (count, id and colour pairs; default palette only). */
+ *  the FFA palette (count, colours), the room's colours (count, id and colour pairs; default palette only), then the
+ *  patterns. The same array until something changes. */
 export function playerColourWords(): Uint32Array {
-  const c = PALETTES[prefs.value.palette];
-  const room = prefs.value.palette === "default" ? [...playerColours] : [];
+  const palette = prefs.value.palette;
+  if (colourWords?.palette === palette) return colourWords.words;
+  const c = PALETTES[palette];
+  const room = palette === "default" ? [...playerColours] : [];
   const words = [c.red, c.blue, c.ffa.length, ...c.ffa, room.length];
   for (const [id, rgb] of room) words.push(id, rgb);
-  return new Uint32Array(words);
+  words.push(playerPatterns.size);
+  for (const [id, { color2, rects }] of playerPatterns) {
+    const count = words.push(id, 0) - 1;
+    for (let i = 0; i < rects.length; i += 5) {
+      const ink = rects[i + 4];
+      if (ink === 0) continue;
+      words.push(
+        rects[i] | (rects[i + 1] << 4) | (rects[i + 2] << 8) | (rects[i + 3] << 12),
+        inkRgb(ink, playerRgb(TEAM_FFA, id), color2, inkShaded(TEAM_FFA)),
+        inkRgb(ink, c.red, color2, true),
+        inkRgb(ink, c.blue, color2, true),
+      );
+      words[count]++;
+    }
+  }
+  colourWords = { palette, words: new Uint32Array(words) };
+  return colourWords.words;
 }
 
 /** Linear blend of two 0xRRGGBB colours. */
@@ -294,7 +352,8 @@ export class Geometry {
 
   private putPlayers(scene: Scene): void {
     const players = scene.players;
-    this.reserve(players.length * PLAYER_MAX_VERTICES + SPAWN_VERTICES);
+    const perPlayer = PLAYER_MAX_VERTICES + (playerPatterns.size > 0 ? PATTERN_MAX_VERTICES : 0);
+    this.reserve(players.length * perPlayer + SPAWN_VERTICES + PATTERN_MAX_VERTICES);
     this.players.first = this.used;
     this.putSpawn(scene);
     for (let i = 0; i < players.length; i++) {
@@ -306,7 +365,14 @@ export class Geometry {
 
   private putPlayer(scene: Scene, p: PlayerRec): void {
     const rgb = playerRgb(p.team, p.id);
-    this.putBody(p, rgb);
+    const pattern = playerPatterns.get(p.id);
+    const ghost = (p.flags & FLAG_GHOST) !== 0;
+    // a see-through block takes its whole pattern instead of a body under it, so no cell is drawn twice
+    if (!pattern || !ghost) this.putBody(p, rgb);
+    if (pattern) {
+      setPose(p.x, p.y, p.angle, 1, 0, 0, p.size);
+      this.putCells(pattern, rgb, p.team, p.flags, ghost ? GHOST_ALPHA : 1, ghost);
+    }
     // The launcher and egg aim are drawn over the body, as the original's are (its bar crosses the body).
     this.putLauncher(p);
     this.putEgg(p);
@@ -414,6 +480,18 @@ export class Geometry {
     this.put(at.x, at.y, colour);
   }
 
+  /** A block's pattern in the current pose; the main colour's cells only with `whole`, where no body is under them. */
+  private putCells(pattern: PlayerPattern, rgb: number, team: number, flags: number, alpha: number, whole: boolean): void {
+    const shaded = inkShaded(team);
+    const r = pattern.rects;
+    for (let i = 0; i < r.length; i += 5) {
+      const ink = r[i + 4];
+      if (ink === 0 && !whole) continue;
+      const colour = packRgba(bodyRgb(flags, inkRgb(ink, rgb, pattern.color2, shaded)), alpha);
+      this.rectLocal(r[i] / 8 - 0.5, r[i + 1] / 8 - 0.5, r[i + 2] / 8 - 0.5, r[i + 3] / 8 - 0.5, colour);
+    }
+  }
+
   /** Square of side `size` centred on the player, rotated by `angle`. */
   private putBody(p: PlayerRec, rgb: number): void {
     const colour = packRgba(bodyRgb(p.flags, rgb), (p.flags & FLAG_GHOST) !== 0 ? GHOST_ALPHA : 1);
@@ -449,7 +527,14 @@ export class Geometry {
     const h = scene.playerSize / 2;
     const x = row.spawnX;
     const y = row.spawnY;
-    const colour = packRgba(playerRgb(row.team, row.id), SPAWN_ALPHA);
+    const rgb = playerRgb(row.team, row.id);
+    const pattern = playerPatterns.get(row.id);
+    if (pattern) {
+      setPose(x, y, 0, 1, 0, 0, scene.playerSize);
+      this.putCells(pattern, rgb, row.team, 0, SPAWN_ALPHA, true);
+      return;
+    }
+    const colour = packRgba(rgb, SPAWN_ALPHA);
     this.put(x - h, y - h, colour);
     this.put(x + h, y - h, colour);
     this.put(x + h, y + h, colour);

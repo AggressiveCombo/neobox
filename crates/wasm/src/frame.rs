@@ -51,6 +51,19 @@ pub struct PlayerColours {
     blue: u32,
     ffa: Vec<u32>,
     room: Vec<(u32, u32)>,
+    /// Block patterns by player id, drawn on the halves a dead player's block leaves.
+    patterns: Vec<(u32, Vec<PatternRect>)>,
+}
+
+/// A rectangle of a block pattern, in cells of its 8x8 grid from the top left, with its colour on an FFA, a red and
+/// a blue block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PatternRect {
+    min: [u32; 2],
+    max: [u32; 2],
+    ffa: u32,
+    red: u32,
+    blue: u32,
 }
 
 impl Default for PlayerColours {
@@ -61,24 +74,61 @@ impl Default for PlayerColours {
             blue: 0x347bd4,
             ffa: vec![0xf9fc91, 0x33658a, 0xe34a6f, 0x3acf60, 0xbc56d5, 0xeea210],
             room: Vec::new(),
+            patterns: Vec::new(),
         }
     }
 }
 
 impl PlayerColours {
-    /// Decode the words of `nb_set_colours`: red, blue, FFA count, FFA colours, room count, then (id, colour) pairs.
+    /// Decode the words of `nb_set_colours`: red, blue, FFA count, FFA colours, room count, then (id, colour) pairs,
+    /// pattern count, then per pattern the player id, a rectangle count and per rectangle its cells
+    /// (x0 | y0 << 4 | x1 << 8 | y1 << 12) and its FFA, red and blue colour.
     pub fn from_words(w: &[u32]) -> Option<Self> {
         let [red, blue, n, rest @ ..] = w else { return None };
         let n = *n as usize;
-        if n == 0 || rest.len() < n {
+        if n == 0 {
             return None;
         }
-        let (ffa, rest) = rest.split_at(n);
-        let [m, pairs @ ..] = rest else { return None };
-        if pairs.len() != 2 * *m as usize {
+        let (ffa, rest) = rest.split_at_checked(n)?;
+        let [m, rest @ ..] = rest else { return None };
+        let (pairs, rest) = rest.split_at_checked(2 * *m as usize)?;
+        let [k, rest @ ..] = rest else { return None };
+        let mut rest = rest;
+        let mut patterns = Vec::new();
+        for _ in 0..*k {
+            let [id, count, tail @ ..] = rest else { return None };
+            let (rects, tail) = tail.split_at_checked(4 * *count as usize)?;
+            let rect = |r: &[u32]| {
+                let cell = |shift: u32| (r[0] >> shift) & 0xf;
+                PatternRect { min: [cell(0), cell(4)], max: [cell(8), cell(12)], ffa: r[1], red: r[2], blue: r[3] }
+            };
+            patterns.push((*id, rects.chunks_exact(4).map(rect).collect()));
+            rest = tail;
+        }
+        if !rest.is_empty() {
             return None;
         }
-        Some(Self { red: *red, blue: *blue, ffa: ffa.to_vec(), room: pairs.chunks_exact(2).map(|p| (p[0], p[1])).collect() })
+        let room = pairs.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+        Some(Self { red: *red, blue: *blue, ffa: ffa.to_vec(), room, patterns })
+    }
+
+    /// Append player `id`'s pattern as it lies on `shape`, a convex piece of that player's block (the block is a square
+    /// about the body's origin, and the piece reaches its edges).
+    fn push_pattern(&self, id: f64, shape: &MapShape, out: &mut Vec<Mesh>) {
+        let Some((_, rects)) = self.patterns.iter().find(|(pid, _)| f64::from(*pid) == id) else { return };
+        let piece: Vec<[f32; 2]> = shape.points.iter().map(|p| [p[0] as f32, p[1] as f32]).collect();
+        let half = piece.iter().flatten().fold(0.0f32, |h, v| h.max(v.abs()));
+        let at = |cell: u32| cell as f32 * half / 4.0 - half;
+        for r in rects {
+            let mut tris = Vec::new();
+            clip_to_rect(&piece, r.min.map(at), r.max.map(at), &mut tris);
+            let color = match shape.color {
+                2.0 => r.red,
+                3.0 => r.blue,
+                _ => r.ffa,
+            };
+            out.push(Mesh { tris, color, z: shape.z_index, outline: Vec::new(), outline_color: 0, part: None });
+        }
     }
 
     /// Team colour of `team` (red 2, blue 3), if it is a team.
@@ -322,6 +372,31 @@ fn stroke_tris(pts: &[[f32; 2]], closed: bool, w: f32, out: &mut Vec<[f32; 2]>) 
     }
     for v in pts {
         circle_points(f64::from(v[0]), f64::from(v[1]), f64::from(w) * 0.5, out);
+    }
+}
+
+/// The part of the convex polygon `poly` inside the axis-aligned rectangle from `min` to `max`, as triangles.
+fn clip_to_rect(poly: &[[f32; 2]], min: [f32; 2], max: [f32; 2], out: &mut Vec<[f32; 2]>) {
+    let mut pts = poly.to_vec();
+    // keep the inner side of each of the rectangle's edges in turn
+    for (axis, bound, sign) in [(0, min[0], 1.0), (0, max[0], -1.0), (1, min[1], 1.0), (1, max[1], -1.0)] {
+        let inside = |p: [f32; 2]| sign * (p[axis] - bound);
+        let mut kept = Vec::with_capacity(pts.len() + 1);
+        for (i, &a) in pts.iter().enumerate() {
+            let b = pts[(i + 1) % pts.len()];
+            let (da, db) = (inside(a), inside(b));
+            if da >= 0.0 {
+                kept.push(a);
+            }
+            if (da >= 0.0) != (db >= 0.0) {
+                let t = da / (da - db);
+                kept.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            }
+        }
+        pts = kept;
+    }
+    for i in 2..pts.len() {
+        out.extend([pts[0], pts[i - 1], pts[i]]);
     }
 }
 
@@ -793,14 +868,15 @@ impl FrameBuilder {
                 .filter_map(|s| part_look(s).map(|look| edges(s).map(move |(a, b)| (look, a, b))))
                 .flatten()
                 .collect();
-            let mut v: Vec<Mesh> = def
-                .shapes
-                .iter()
-                .map(|s| {
-                    let c = if def.source_player > -1.0 { self.colours.of(def.source_player, s.color) } else { s.color as u32 & 0xffffff };
-                    shape_mesh(s, c, px, def.no_physics, &seams)
-                })
-                .collect();
+            let mut v: Vec<Mesh> = Vec::with_capacity(def.shapes.len());
+            for s in &def.shapes {
+                if def.source_player > -1.0 {
+                    v.push(shape_mesh(s, self.colours.of(def.source_player, s.color), px, def.no_physics, &seams));
+                    self.colours.push_pattern(def.source_player, s, &mut v);
+                } else {
+                    v.push(shape_mesh(s, s.color as u32 & 0xffffff, px, def.no_physics, &seams));
+                }
+            }
             v.sort_by(|a, b| a.z.partial_cmp(&b.z).unwrap_or(std::cmp::Ordering::Equal));
             // pieces of one outline drawn one after another are outlined after the last fill, so no fill covers the
             // outline beside a seam
@@ -1857,15 +1933,35 @@ mod tests {
         let colour = |f: &mut FrameBuilder, def: &std::sync::Arc<BodyDef>| f.meshes(def)[0].color;
         let mut f = FrameBuilder::default();
         // the room gave player 40 its own FFA colour; other FFA ids cycle the palette
-        f.set_colours(PlayerColours::from_words(&[0xff5252, 0x4d9bff, 2, 0x111111, 0x222222, 1, 40, 0xabcdef]).expect("valid colours"));
+        f.set_colours(PlayerColours::from_words(&[0xff5252, 0x4d9bff, 2, 0x111111, 0x222222, 1, 40, 0xabcdef, 0]).expect("valid colours"));
         assert_eq!(colour(&mut f, &debris(40.0, 1.0)), 0xabcdef);
         assert_eq!(colour(&mut f, &debris(41.0, 1.0)), 0x222222);
         assert_eq!(colour(&mut f, &debris(40.0, 2.0)), 0xff5252);
         assert_eq!(colour(&mut f, &debris(40.0, 3.0)), 0x4d9bff);
         // a new palette replaces the colours of meshes already cached
-        f.set_colours(PlayerColours::from_words(&[0x010101, 0x020202, 1, 0x030303, 0]).expect("valid colours"));
+        f.set_colours(PlayerColours::from_words(&[0x010101, 0x020202, 1, 0x030303, 0, 0]).expect("valid colours"));
         assert_eq!(colour(&mut f, &debris(40.0, 1.0)), 0x030303);
         assert_eq!(colour(&mut f, &debris(40.0, 2.0)), 0x010101);
+    }
+
+    #[test]
+    fn a_dead_players_block_keeps_its_pattern_inside_each_half() {
+        // player 7's pattern is the right half of the grid
+        let rect = 4 | 8 << 8 | 8 << 12;
+        let mut f = FrameBuilder::default();
+        f.set_colours(PlayerColours::from_words(&[1, 2, 1, 3, 0, 1, 7, 1, rect, 0x111111, 0x222222, 0x333333]).expect("valid colours"));
+        // a red debris piece: the top of a 2x2 block, cut from y = -0.2 on the left to 0.4 on the right
+        let points = vec![[-1.0, -0.2], [-1.0, -1.0], [1.0, -1.0], [1.0, 0.4]];
+        let mut def = BodyDef::default();
+        def.source_player = 7.0;
+        def.shapes = vec![MapShape { kind: 0.0, color: 2.0, points, ..MapShape::default() }];
+        let def = std::sync::Arc::new(def);
+        let meshes = f.meshes(&def);
+        let [_, pattern] = &meshes[..] else { panic!("the piece and its pattern") };
+        assert_eq!(pattern.color, 0x222222);
+        assert!(pattern.tris.iter().all(|p| p[0] >= -1e-6 && p[1] <= 0.4 + 1e-6));
+        let area: f32 = pattern.tris.chunks(3).map(|t| area2(t).abs() / 2.0).sum();
+        assert!((area - 1.25).abs() < 1e-5, "the right half of the piece: {area}");
     }
 
     #[test]

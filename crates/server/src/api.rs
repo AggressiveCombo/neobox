@@ -12,7 +12,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use neobox_net::level_of;
+use neobox_net::{level_of, DrawingRule, Look};
 use neobox_store::{
     Account, Error, FeedbackKind, FriendState, MapDetail, MapSummary, MapVersion, MatchStats, NewFeedback, NewReport, Notification,
     Profile, ProfileMap, Record,
@@ -241,9 +241,9 @@ async fn password_check<T: Send + 'static>(
 async fn sign_in(hub: &Hub, headers: &HeaderMap, acc: Account, remember: bool) -> Result<Response, Fail> {
     let id = acc.id;
     let token = db(hub, move |s| s.create_session(id)).await?;
-    let xp = db(hub, move |s| s.account_xp(id)).await?;
+    let account = db(hub, move |s| AccountJson::read(s, acc)).await?;
     let cookie = session_cookie(hub, headers, &token, remember.then_some(SESSION_TTL));
-    Ok(([(header::SET_COOKIE, cookie)], Json(AccountJson::new(acc, xp))).into_response())
+    Ok(([(header::SET_COOKIE, cookie)], Json(account)).into_response())
 }
 
 /// Clear the session cookie.
@@ -257,11 +257,15 @@ pub struct AccountJson {
     pub name: String,
     pub xp: u64,
     pub level: u32,
+    /// What a moderator took away from the account's drawing.
+    pub drawing: DrawingRule,
 }
 
 impl AccountJson {
-    fn new(a: Account, xp: u64) -> AccountJson {
-        AccountJson { id: a.id, name: a.name, xp, level: level_of(xp) }
+    fn read(s: &Store, a: Account) -> neobox_store::Result<AccountJson> {
+        let xp = s.account_xp(a.id)?;
+        let drawing = s.drawing_rule(a.id)?;
+        Ok(AccountJson { id: a.id, name: a.name, xp, level: level_of(xp), drawing })
     }
 }
 
@@ -314,9 +318,7 @@ async fn rotation(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
 async fn me(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json<Option<AccountJson>>, Fail> {
     let Some(token) = session_token(&headers) else { return Ok(Json(None)) };
     let Some(account) = db(&hub, move |s| s.session_account(&token)).await? else { return Ok(Json(None)) };
-    let id = account.id;
-    let xp = db(&hub, move |s| s.account_xp(id)).await?;
-    Ok(Json(Some(AccountJson::new(account, xp))))
+    Ok(Json(Some(db(&hub, move |s| AccountJson::read(s, account)).await?)))
 }
 
 #[derive(Deserialize)]
@@ -335,9 +337,9 @@ async fn ticket(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json<
     }
     let account = signed_in(&hub, &headers).await?;
     let id = account.id;
-    let xp = db(&hub, move |s| s.account_xp(id)).await?;
+    let (xp, drawing) = db(&hub, move |s| Ok((s.account_xp(id)?, s.drawing_rule(id)?))).await?;
     let who = AccountRef { id, name: account.name };
-    let token = crate::ticket::issue(&hub.cfg.cluster_secret, &who, xp, crate::ticket::now());
+    let token = crate::ticket::issue(&hub.cfg.cluster_secret, &who, xp, drawing, crate::ticket::now());
     Ok(Json(serde_json::json!({ "ticket": token })))
 }
 
@@ -458,6 +460,8 @@ struct RoomRef {
 #[derive(Serialize)]
 struct FriendJson {
     name: String,
+    color: Option<u32>,
+    look: Look,
     state: &'static str,
     online: bool,
     room: Option<RoomRef>,
@@ -466,7 +470,10 @@ struct FriendJson {
 /// Friends with their presence. Pending requests show no presence or room.
 async fn friends(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json<Vec<FriendJson>>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    let list = db(&hub, move |s| s.friends(me)).await?;
+    let list = db(&hub, move |s| {
+        s.friends(me)?.into_iter().map(|f| Ok((s.appearance(f.account.id)?, f))).collect::<neobox_store::Result<Vec<_>>>()
+    })
+    .await?;
     let nodes = cluster::live_nodes(&hub);
     let mut rooms: HashMap<i64, RoomRef> = HashMap::new();
     for r in hub.summaries().into_iter().chain(nodes.iter().flat_map(|n| n.rooms.iter().cloned())) {
@@ -479,11 +486,13 @@ async fn friends(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json
     let node_online: HashSet<i64> = nodes.iter().flat_map(|n| n.online.iter().copied()).collect();
     let out = list
         .into_iter()
-        .map(|f| {
+        .map(|((color, look), f)| {
             let id = f.account.id;
             let is_friend = f.state == FriendState::Friend;
             FriendJson {
                 name: f.account.name,
+                color,
+                look,
                 state: match f.state {
                     FriendState::Friend => "friend",
                     FriendState::Incoming => "incoming",
@@ -899,6 +908,8 @@ struct PlayerJson {
     joined: String,
     /// The appearance colour (0xRRGGBB) the player shows in rooms; null when unset.
     color: Option<u32>,
+    /// The rest of the look as others see it.
+    look: Look,
     stats: MatchStats,
     friends: i64,
     published: i64,
@@ -907,7 +918,7 @@ struct PlayerJson {
 }
 
 impl PlayerJson {
-    fn new(p: Profile, color: Option<u32>) -> PlayerJson {
+    fn new(p: Profile, (color, look): (Option<u32>, Look)) -> PlayerJson {
         PlayerJson {
             name: p.name,
             role: p.role,
@@ -915,6 +926,7 @@ impl PlayerJson {
             xp: p.xp,
             joined: iso_time(p.joined),
             color,
+            look,
             stats: p.stats,
             friends: p.friends,
             published: p.published,
@@ -922,13 +934,6 @@ impl PlayerJson {
             records: p.records,
         }
     }
-}
-
-/// The appearance colour from a player's stored preferences (already public: rooms show it).
-fn pref_color(prefs: &str) -> Option<u32> {
-    let v: serde_json::Value = serde_json::from_str(prefs).ok()?;
-    let c = v.get("color")?.as_u64()?;
-    u32::try_from(c).ok().filter(|c| *c <= 0xff_ffff)
 }
 
 /// A player's public profile by name (ignoring case). Guests have none.
@@ -943,14 +948,14 @@ async fn player(
     }
     let found = db(&hub, move |s| {
         let Some(p) = s.profile(&name)? else { return Ok(None) };
-        let color = pref_color(&s.get_prefs(p.id)?);
-        Ok(Some((p, color)))
+        let appearance = s.appearance(p.id)?;
+        Ok(Some((p, appearance)))
     })
     .await?;
-    let Some((p, color)) = found else {
+    let Some((p, appearance)) = found else {
         return Err(Fail::new(StatusCode::NOT_FOUND, "No such player"));
     };
-    Ok(Json(PlayerJson::new(p, color)))
+    Ok(Json(PlayerJson::new(p, appearance)))
 }
 
 // Reports

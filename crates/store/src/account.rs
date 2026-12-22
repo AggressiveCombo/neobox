@@ -2,9 +2,11 @@
 //! the per-account player preferences.
 
 use crate::notifications::notify_decision;
+use crate::reports::Drawing;
 use crate::sanctions::reason_text;
 use crate::{Error, NEXT_ACCOUNT_ID, Result, Store, is_constraint, now};
 use argon2::Argon2;
+use neobox_net::DrawingRule;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use rusqlite::{OptionalExtension, Row, params};
@@ -55,6 +57,10 @@ pub struct AccountSummary {
     /// Optional admin-assigned profile role badge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<AccountRole>,
+    /// The account may not show a drawing.
+    pub drawing_blocked: bool,
+    /// The drawing others see, if any.
+    pub drawing: Option<Drawing>,
 }
 
 /// Reads `id, name` (in that order).
@@ -300,16 +306,22 @@ impl Store {
         let escaped = escaped.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let db = self.db();
         let mut stmt = db.prepare(
-            "SELECT id, name, xp, created, role, role_color FROM accounts WHERE name_key LIKE ?1 ESCAPE '\\' \
+            "SELECT id, name, xp, created, role, role_color, drawing_blocked, drawing_removed, \
+             (SELECT json FROM prefs WHERE account_id = accounts.id) FROM accounts WHERE name_key LIKE ?1 ESCAPE '\\' \
              ORDER BY created DESC, id DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![format!("%{escaped}%"), limit as i64], |r| {
+            let xp: i64 = r.get(2)?;
+            let rule = DrawingRule { blocked: r.get(6)?, removed: r.get(7)? };
+            let (color, look) = crate::looks::shown(r.get::<_, Option<String>>(8)?.as_deref(), xp, &rule);
             Ok(AccountSummary {
                 id: r.get(0)?,
                 name: r.get(1)?,
-                xp: r.get::<_, i64>(2)?.max(0) as u64,
+                xp: xp.max(0) as u64,
                 created: r.get(3)?,
                 role: role_from_columns(r.get(4)?, r.get(5)?),
+                drawing_blocked: rule.blocked,
+                drawing: look.cells.map(|cells| Drawing { color: color.unwrap_or(0x888888), color2: look.color2, cells }),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -511,7 +523,7 @@ mod tests {
             reporter: Reporter { account: Some(a.id), name: "Ivy".into(), ip: "203.0.113.5".into() },
             room_code: "ABCD".into(),
             room_name: "Room".into(),
-            player: Some(ReportedPlayer { id: 3, name: "loud".into(), account: None, ip: String::new() }),
+            player: Some(ReportedPlayer { id: 3, name: "loud".into(), account: None, ip: String::new(), drawing: None }),
             map: None,
             chat: Vec::new(),
         })

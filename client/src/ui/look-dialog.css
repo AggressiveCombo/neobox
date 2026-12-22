@@ -1,0 +1,357 @@
+/* The Look dialog (look-dialog.ts): the preview and tabs beside the chosen part's choices; stacked on a narrow
+   phone, and filling the screen on a small one so the drawing pad's cells stay big enough for a finger. */
+
+dialog.modal:has(.look) {
+  width: min(calc(100vw - 32px), 760px);
+}
+
+.look {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+/* The preview and tabs stay in view while the choices scroll. */
+.look-side {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--ground);
+}
+
+.look-tabs {
+  flex-direction: column;
+}
+
+.look-tabs .seg-option {
+  justify-content: flex-start;
+}
+
+.look-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 420px;
+}
+
+.look-panel h3 {
+  margin: 0;
+  font-size: var(--step-body);
+}
+
+.look-note {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------------ colours and inks */
+
+.look-swatches,
+.look-inks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 8px;
+}
+
+button.look-swatch {
+  width: 100%;
+  min-height: 44px;
+  aspect-ratio: 1;
+  padding: 0;
+  box-shadow: inset 0 0 0 1px rgb(128 128 128 / 0.45);
+  font-size: var(--step-small);
+}
+
+button.look-swatch svg {
+  visibility: hidden;
+}
+
+button.look-swatch[aria-checked="true"] {
+  box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 5px var(--ink);
+}
+
+button.look-swatch[aria-checked="true"] svg {
+  visibility: visible;
+}
+
+.look-custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--step-small);
+}
+
+.look-custom {
+  width: 56px;
+  height: 44px;
+  padding: 2px;
+  border: 0;
+  border-bottom: 2px solid var(--line-strong);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+/* ------------------------------------------------------------------ pattern, title, banner */
+
+.look-tiles,
+.look-options,
+.look-banners {
+  display: grid;
+  gap: 8px;
+}
+
+.look-tiles {
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+}
+
+.look-options {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+
+.look-banners {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+
+button.look-tile,
+button.look-banner {
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 6px;
+  font-size: var(--step-small);
+}
+
+button.look-banner {
+  align-items: stretch;
+}
+
+button.look-option {
+  justify-content: space-between;
+  padding: 0 12px;
+}
+
+.look-art .avatar {
+  width: 48px;
+  height: 48px;
+  font-size: 0;
+}
+
+.look-banner-art {
+  height: 32px;
+  background: var(--ground);
+}
+
+.look-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: var(--step-small);
+  font-weight: 400;
+}
+
+.look [aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.look [aria-disabled="true"]:active {
+  transform: none;
+}
+
+.look [aria-disabled="true"] :is(.look-art, .look-banner-art) {
+  opacity: 0.45;
+}
+
+button:is(.look-tile, .look-option, .look-banner)[aria-checked="true"] {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+/* ------------------------------------------------------------------ drawing */
+
+.look-draw {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.look-pad {
+  display: grid;
+  grid-template-rows: repeat(8, 1fr);
+  flex: none;
+  gap: 1px;
+  width: min(100%, 360px);
+  aspect-ratio: 1;
+  padding: 1px;
+  background: var(--line-strong);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.look-pad [role="row"] {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 1px;
+  min-height: 0;
+}
+
+button.look-cell {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  transition: none;
+}
+
+button.look-cell:active {
+  transform: none;
+}
+
+button.look-cell:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.look-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(100%, 360px);
+}
+
+.look-inks {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.look-inks button.look-swatch {
+  aspect-ratio: auto;
+}
+
+.look-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.look-actions button {
+  flex: 1;
+  padding: 0 10px;
+}
+
+.look-actions button[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--ground);
+}
+
+/* A portrait phone: the whole screen, the preview and tabs above the choices. */
+@media (max-width: 600px) {
+  dialog.modal:has(.look) {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+
+  dialog.modal:has(.look) .modal-head,
+  dialog.modal:has(.look) .modal-body {
+    padding-inline: 16px;
+  }
+
+  .look {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .look-side {
+    top: -16px;
+    margin-top: -16px;
+    padding-top: 16px;
+  }
+
+  .look-tabs {
+    flex-direction: row;
+  }
+
+  .look-tabs .seg-option {
+    flex: 1;
+    justify-content: center;
+    padding: 0 6px;
+  }
+
+  .look-panel {
+    min-height: 0;
+  }
+}
+
+/* A phone on its side: the whole screen, the title and actions on one row, the pad beside its tools. */
+@media (max-height: 500px) {
+  dialog.modal:has(.look) {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+
+  dialog.modal:has(.look)[open] {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  dialog.modal:has(.look) .modal-head {
+    align-self: center;
+    padding: 8px 16px;
+  }
+
+  dialog.modal:has(.look) .modal-actions {
+    grid-area: 1 / 2;
+    padding: 8px 16px;
+  }
+
+  dialog.modal:has(.look) .modal-body {
+    grid-area: 2 / 1 / auto / -1;
+    padding: 8px 16px;
+  }
+
+  .look {
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .look-tabs {
+    flex-direction: column;
+  }
+
+  .look-tabs .seg-option {
+    min-height: 40px;
+  }
+
+  .look-panel {
+    min-height: 0;
+  }
+
+  .look-draw {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+
+  .look-pad {
+    width: min(55%, calc(100dvh - 92px));
+  }
+
+  .look-tools {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .look-inks {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

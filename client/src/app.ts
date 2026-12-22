@@ -525,11 +525,11 @@ export function start(): Store<AppState> {
   mountFeedbackBar(ctx);
   startNotifications(ctx);
 
-  // The appearance colour follows the preference into the room.
+  // The appearance colour and look follow the preferences into the room.
   prefs.subscribe((next, prev) => {
-    if (next.color !== prev.color && next.color !== null && net.status === "open" && store.state.serverName !== "") {
-      net.send({ t: "set_color", color: next.color });
-    }
+    if (net.status !== "open" || store.state.serverName === "") return;
+    if (next.color !== prev.color && next.color !== null) net.send({ t: "set_color", color: next.color });
+    if (JSON.stringify(next.look) !== JSON.stringify(prev.look)) net.send({ t: "set_look", look: next.look });
   });
   prefs.subscribe((next, prev) => {
     if (next.touchScale !== prev.touchScale || next.touchLeftHanded !== prev.touchLeftHanded) scheduleResize();
@@ -1070,7 +1070,7 @@ export function start(): Store<AppState> {
     // guests have no account to vouch for: no ticket (asking would only get a 401)
     const ticket = server === null || store.state.account === null ? null : await fetchTicket();
     if (seq !== linkSeq || net.status !== "open") return;
-    net.send({ t: "hello", version: PROTOCOL_VERSION, name, color: prefs.value.color, ticket, build: buildId ?? null });
+    net.send({ t: "hello", version: PROTOCOL_VERSION, name, color: prefs.value.color, look: prefs.value.look, ticket, build: buildId ?? null });
   }
 
   function handleServer(msg: ServerMsg): void {

@@ -12,11 +12,14 @@ import {
   type Friend,
 } from "../../account";
 import type { AppCtx, ScreenFactory } from "../../ctx";
+import { shownLook, titleName } from "../../looks";
+import { prefs } from "../../prefs";
 import { MAX_NAME_LEN, NAME_RE } from "../../protocol";
 import type { AppState } from "../../state";
 import { h, type Child } from "../dom";
 import { icon, type IconName } from "../icons";
-import { avatar, iconButton, page, pageHead } from "../kit";
+import { iconButton, page, pageHead } from "../kit";
+import { lookAvatar } from "../look";
 import { showProfile } from "../profile";
 import { signInPrompt } from "./account";
 
@@ -94,16 +97,16 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     }
   }
 
-  /** A friend's avatar, with a green dot at its corner while they are online. */
+  /** A friend's block, with a green dot at its corner while they are online. */
   function presence(f: Friend): HTMLElement {
     const dot = f.online ? h("span", { class: "friend-presence", role: "img", "aria-label": "online" }) : null;
-    return h("span", { class: "friend-avatar" }, avatar(f.name, null), dot);
+    return h("span", { class: "friend-avatar" }, lookAvatar(f.name, f.color, shownLook(f.look, false, prefs.value.showDrawings)), dot);
   }
 
-  function row(main: Child[], actions: Child[], online = false): HTMLElement {
+  function row(f: Friend, main: Child[], actions: Child[]): HTMLElement {
     return h(
       "li",
-      { class: online ? "friend-row online" : "friend-row" },
+      { class: f.online ? "friend-row online" : "friend-row", "data-banner": f.look.banner || null },
       h("div", { class: "row-main" }, main),
       h("div", { class: "row-actions" }, actions),
     );
@@ -112,21 +115,23 @@ export const friendsScreen: ScreenFactory = (ctx) => {
   function friendRow(f: Friend): HTMLElement {
     const room = f.room ?? null;
     const where = f.online ? (room ? `in ${room.name}` : "online") : "offline";
+    const sub = f.look.title ? `${titleName(f.look.title)} · ${where}` : where;
     const actions: Child[] = [];
     if (room) {
       actions.push(h("button", { type: "button", class: "ink friend-join", onclick: () => ctx.joinRoom(room.code) }, icon("door-open", 18), "Join"));
     }
     actions.push(iconButton("user-minus", "Remove friend", () => void act(() => removeFriend(f.name), `Removed ${f.name}.`), "friend-remove"));
     return row(
-      [presence(f), h("span", { class: "friend-who" }, h("button", { type: "button", class: "friend-name", "aria-label": `${f.name} profile`, onclick: () => showProfile(ctx, f.name) }, f.name), h("span", { class: "row-sub" }, where))],
+      f,
+      [presence(f), h("span", { class: "friend-who" }, h("button", { type: "button", class: "friend-name", "aria-label": `${f.name} profile`, onclick: () => showProfile(ctx, f.name) }, f.name), h("span", { class: "row-sub" }, sub))],
       actions,
-      f.online,
     );
   }
 
   function requestRow(f: Friend): HTMLElement {
     if (f.state === "incoming") {
       return row(
+        f,
         [presence(f), h("span", { class: "friend-who" }, h("strong", null, f.name), h("span", { class: "row-sub" }, "wants to be friends"))],
         [
           h("button", { type: "button", class: "friend-accept", onclick: () => void act(() => acceptFriend(f.name), `You are now friends with ${f.name}.`) }, icon("check", 18), "Accept"),
@@ -135,6 +140,7 @@ export const friendsScreen: ScreenFactory = (ctx) => {
       );
     }
     return row(
+      f,
       [presence(f), h("span", { class: "friend-who" }, h("strong", null, f.name), h("span", { class: "row-sub" }, "request sent"))],
       [iconButton("x", "Cancel request", () => void act(() => removeFriend(f.name), `Cancelled ${f.name}.`), "friend-remove")],
     );
@@ -185,7 +191,7 @@ export const friendsScreen: ScreenFactory = (ctx) => {
       list.map((f) => {
         const key = `${f.state}:${f.name}`;
         seen.add(key);
-        return rowFor(key, `${f.online}|${f.room?.code ?? ""}|${f.room?.name ?? ""}`, () => build(f));
+        return rowFor(key, JSON.stringify([f.online, f.room, f.color, f.look]), () => build(f));
       });
     const group = (title: string, name: IconName, items: HTMLElement[], empty: string): void => {
       const s = sectionFor(title, name);

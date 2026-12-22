@@ -10,7 +10,8 @@
 @import "./ui/screens/library.css";
 @import "./ui/news.css";
 @import "./ui/screens/account.css";
-@import "./ui/color-picker.css";
+@import "./ui/look.css";
+@import "./ui/look-dialog.css";
 @import "./ui/postgame.css";
 @import "./ui/jukebox.css";
 @import "./ui/screens/training.css";
@@ -1105,7 +1106,8 @@ input[type="range"]::-moz-range-thumb {
 
 /* A colour close to the ground: the ink edge keeps the square's outline visible. */
 .avatar.is-edged {
-  box-shadow: inset 0 0 0 1px var(--ink);
+  outline: 1px solid var(--ink);
+  outline-offset: -1px;
 }
 
 /* Keyboard key, shown in the text face inside a box. */

@@ -13,6 +13,7 @@ mod export;
 mod feedback;
 mod friends;
 mod library;
+mod looks;
 mod notifications;
 mod records;
 mod reports;
@@ -35,7 +36,7 @@ pub use session::{ADMIN_SESSION_TTL, MAX_SESSIONS_PER_ACCOUNT, SESSION_TTL};
 pub use xp::{XP_PER_DAY, XP_PER_HOUR, XpGrant, XpLimit};
 pub use records::{Record, MAX_RECORDS};
 pub use reports::{
-    NewReport, Report, ReportCategory, ReportChat, ReportKind, ReportStatus, ReportedMap, ReportedPlayer, Reporter,
+    Drawing, NewReport, Report, ReportCategory, ReportChat, ReportKind, ReportStatus, ReportedMap, ReportedPlayer, Reporter,
     MAX_REASON_CHARS, MAX_REPORT_CHAT,
 };
 pub use stats::{MatchStats, Profile, ProfileMap};
@@ -370,7 +371,12 @@ CREATE INDEX map_versions_map ON map_versions (map_id, id);
 
 -- IP addresses are not kept banned for more than a year.
 UPDATE ip_bans SET until = created + 31536000 WHERE until - created > 31536000;
-"#), Migration::Code(clips::anonymise_stored_clips)];
+"#), Migration::Code(clips::anonymise_stored_clips), Migration::Sql(r#"
+-- What a moderator took away from an account's drawing, and the drawing a report keeps as evidence.
+ALTER TABLE accounts ADD COLUMN drawing_blocked INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN drawing_removed TEXT NOT NULL DEFAULT '';
+ALTER TABLE reports ADD COLUMN player_drawing TEXT;
+"#)];
 
 /// High-level database counts for the admin insights dashboard.
 #[derive(Debug, Clone, Default, serde::Serialize)]

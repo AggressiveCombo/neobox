@@ -6,6 +6,7 @@
 //!   (a few bytes per tick). Ticks are absolute `u32`s encoded as LEB128
 //!   varints.
 
+use crate::look::Look;
 use neobox_sim::GameSettings;
 use serde::{Deserialize, Serialize};
 
@@ -94,11 +95,14 @@ pub enum ClientMsg {
     /// server picks one. `ticket`: on a regional game server, the signed
     /// account ticket from the main server's `GET /api/ticket` (absent:
     /// guest, or the page's own server, which reads the session cookie).
+    /// `look`: the rest of the player's look (absent: the default).
     Hello {
         version: u16,
         name: String,
         #[serde(default)]
         color: Option<u32>,
+        #[serde(default)]
+        look: Option<Look>,
         #[serde(default)]
         ticket: Option<String>,
         /// The client build's id (`build-id.txt` of its static files). A server on another build refuses the game
@@ -164,6 +168,8 @@ pub enum ClientMsg {
     SetLock { locked: bool },
     /// Appearance colour (0xRRGGBB).
     SetColor { color: u32 },
+    /// Second colour, block pattern or drawing, title and banner. Others see what the player's level allows.
+    SetLook { look: Look },
     /// The player is typing a chat line (sent at most once a second).
     Typing,
     /// The player opened (`true`) or closed the map editor from the room.
@@ -258,6 +264,8 @@ pub struct PlayerInfo {
     pub level: u32,
     /// Appearance colour (0xRRGGBB).
     pub color: u32,
+    /// The rest of the look, as the player's level and account allow it.
+    pub look: Look,
     /// In the map editor.
     pub editing: bool,
 }

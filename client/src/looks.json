@@ -1,0 +1,53 @@
+{
+  "drawLevel": 3,
+  "patterns": [
+    { "id": "plain", "name": "Plain", "level": 1, "grid": ["00000000", "00000000", "00000000", "00000000", "00000000", "00000000", "00000000", "00000000"] },
+    { "id": "halves", "name": "Halves", "level": 1, "grid": ["00000000", "00000000", "00000000", "00000000", "11111111", "11111111", "11111111", "11111111"] },
+    { "id": "split", "name": "Split", "level": 1, "grid": ["00001111", "00001111", "00001111", "00001111", "00001111", "00001111", "00001111", "00001111"] },
+    { "id": "diagonal", "name": "Diagonal", "level": 1, "grid": ["00000000", "00000001", "00000011", "00000111", "00001111", "00011111", "00111111", "01111111"] },
+    { "id": "frame", "name": "Frame", "level": 2, "grid": ["11111111", "10000001", "10000001", "10000001", "10000001", "10000001", "10000001", "11111111"] },
+    { "id": "smile", "name": "Smile", "level": 4, "grid": ["00000000", "00200200", "00200200", "00000000", "02000020", "00222200", "00000000", "00000000"] },
+    { "id": "stripes", "name": "Stripes", "level": 6, "grid": ["00000000", "00000000", "11111111", "11111111", "00000000", "00000000", "11111111", "11111111"] },
+    { "id": "checker", "name": "Checker", "level": 7, "grid": ["00110011", "00110011", "11001100", "11001100", "00110011", "00110011", "11001100", "11001100"] },
+    { "id": "cross", "name": "Cross", "level": 9, "grid": ["00011000", "00011000", "00011000", "11111111", "11111111", "00011000", "00011000", "00011000"] },
+    { "id": "dot", "name": "Dot", "level": 11, "grid": ["00000000", "00000000", "00011000", "00111100", "00111100", "00011000", "00000000", "00000000"] },
+    { "id": "wink", "name": "Wink", "level": 12, "grid": ["00000000", "00200000", "00200220", "00000000", "02000020", "00222200", "00000000", "00000000"] },
+    { "id": "ninja", "name": "Ninja", "level": 14, "grid": ["00000000", "22222222", "23322332", "22222222", "00000000", "00000000", "00000000", "00000000"] },
+    { "id": "heart", "name": "Heart", "level": 15, "grid": ["00000000", "01100110", "11111111", "11111111", "01111110", "00111100", "00011000", "00000000"] },
+    { "id": "grumpy", "name": "Grumpy", "level": 18, "grid": ["00000000", "02000020", "00200200", "00200200", "00000000", "00222200", "02000020", "00000000"] },
+    { "id": "bolt", "name": "Bolt", "level": 22, "grid": ["00001110", "00011100", "00111000", "01111110", "00011100", "00111000", "00110000", "00100000"] },
+    { "id": "target", "name": "Target", "level": 26, "grid": ["11111111", "10000001", "10111101", "10100101", "10100101", "10111101", "10000001", "11111111"] },
+    { "id": "star", "name": "Star", "level": 35, "grid": ["00033000", "00033000", "33333333", "03333330", "00333300", "03333330", "03300330", "33000033"] },
+    { "id": "crown", "name": "Crown", "level": 45, "grid": ["00000000", "10011001", "11011011", "11111111", "13111131", "11111111", "22222222", "00000000"] }
+  ],
+  "banners": [
+    { "id": "sky", "name": "Sky", "level": 1 },
+    { "id": "meadow", "name": "Meadow", "level": 2 },
+    { "id": "sunset", "name": "Sunset", "level": 6 },
+    { "id": "dots", "name": "Dots", "level": 7 },
+    { "id": "candy", "name": "Candy", "level": 9 },
+    { "id": "checkers", "name": "Checkers", "level": 11 },
+    { "id": "ocean", "name": "Ocean", "level": 13 },
+    { "id": "night", "name": "Night", "level": 15 },
+    { "id": "lava", "name": "Lava", "level": 17 },
+    { "id": "forest", "name": "Forest", "level": 21 },
+    { "id": "aurora", "name": "Aurora", "level": 26 },
+    { "id": "circuit", "name": "Circuit", "level": 28 },
+    { "id": "gold", "name": "Gold", "level": 32 },
+    { "id": "galaxy", "name": "Galaxy", "level": 50 }
+  ],
+  "titles": [
+    { "id": "newcomer", "name": "Newcomer", "level": 1 },
+    { "id": "regular", "name": "Regular", "level": 3 },
+    { "id": "brawler", "name": "Brawler", "level": 5 },
+    { "id": "batter", "name": "Batter", "level": 8 },
+    { "id": "grappler", "name": "Grappler", "level": 10 },
+    { "id": "rocketeer", "name": "Rocketeer", "level": 13 },
+    { "id": "wall-jumper", "name": "Wall jumper", "level": 16 },
+    { "id": "arena-veteran", "name": "Arena veteran", "level": 20 },
+    { "id": "heavyweight", "name": "Heavyweight", "level": 25 },
+    { "id": "untouchable", "name": "Untouchable", "level": 30 },
+    { "id": "legend", "name": "Legend", "level": 40 },
+    { "id": "boxmaster", "name": "Boxmaster", "level": 50 }
+  ]
+}

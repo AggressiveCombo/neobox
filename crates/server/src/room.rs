@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
 use crate::backend::{MapAction, MapCommandBody, RecordBody};
-use neobox_store::{ReportChat, ReportedMap, ReportedPlayer, RoomMap, XpGrant, MAX_REPORT_CHAT};
+use neobox_store::{Drawing, ReportChat, ReportedMap, ReportedPlayer, RoomMap, XpGrant, MAX_REPORT_CHAT};
 
 /// Longest map code accepted from clients (characters).
 pub const MAX_MAP_CODE: usize = 2 * 1024 * 1024;
@@ -115,6 +115,8 @@ pub enum RoomCmd {
     RecordSaved { name: String, ticks: i64, result: Result<bool, String> },
     /// Free the held seats of an evicted account or address (its open sockets leave by themselves).
     Evict(Evict),
+    /// What a player may draw changed (see `Hub::set_drawing_rule`).
+    LooksChanged,
 }
 
 /// An award waiting for the store's answer.
@@ -277,6 +279,10 @@ struct RPlayer {
     in_match: bool,
     /// Appearance colour (0xRRGGBB).
     color: u32,
+    /// The rest of the look as the player sent it; others see `Room::shown_look` of it.
+    look: Look,
+    /// The account's drawing rule when it said hello.
+    drawing: DrawingRule,
     /// In the map editor.
     editing: bool,
     /// Last input change or chat line (quick-play idle check).
@@ -835,6 +841,7 @@ impl Room {
                 }
             }
             RoomCmd::Admin(a) => self.admin(a),
+            RoomCmd::LooksChanged => self.room_changed(),
             RoomCmd::Evidence { player, reporter, reply } => {
                 if let (Some(id), Some(voter)) = (player, reporter) {
                     self.count_report(id, voter);
@@ -924,13 +931,23 @@ impl Room {
         self.players.iter_mut().find(|p| p.id == id)
     }
 
+    /// What others see of a player's look: what the level and the account's drawing rule allow.
+    fn shown_look(&self, p: &RPlayer) -> Look {
+        let changed = p.account.as_ref().and_then(|a| self.hub.drawing_rule(a.id));
+        p.look.allowed(p.xp.map_or(0, level_of), changed.as_ref().unwrap_or(&p.drawing))
+    }
+
     /// What a report keeps of this room: the reported player (if still here), the map and the recent chat.
     fn evidence(&self, player: Option<u32>) -> Evidence {
-        let player = player.and_then(|id| self.player(id)).map(|p| ReportedPlayer {
-            id: p.id as i64,
-            name: p.name.clone(),
-            account: p.account.as_ref().map(|a| a.id),
-            ip: p.ip.to_string(),
+        let player = player.and_then(|id| self.player(id)).map(|p| {
+            let look = self.shown_look(p);
+            ReportedPlayer {
+                id: p.id as i64,
+                name: p.name.clone(),
+                account: p.account.as_ref().map(|a| a.id),
+                ip: p.ip.to_string(),
+                drawing: look.cells.map(|cells| Drawing { color: p.color, color2: look.color2, cells }),
+            }
         });
         let map = ReportedMap {
             id: self.map_meta.as_ref().map(|m| m.id),
@@ -1088,6 +1105,8 @@ impl Room {
             account: conn.account.clone(),
             xp,
             ip: conn.ip,
+            look: conn.look.clone(),
+            drawing: conn.drawing.clone(),
             token: token.clone(),
             link: Link::Live(conn),
             team,
@@ -1165,6 +1184,8 @@ impl Room {
         }
         let p = &mut self.players[i];
         p.ip = conn.ip;
+        p.look = conn.look.clone();
+        p.drawing = conn.drawing.clone();
         p.link = Link::Live(conn);
         let (id, token) = (p.id, p.token.clone());
         info!(room = %self.code, player = id, name = %p.name, "resumed");
@@ -1296,6 +1317,7 @@ impl Room {
                     connected: p.live().is_some(),
                     level: p.xp.map_or(0, level_of),
                     color: p.color,
+                    look: self.shown_look(p),
                     editing: p.editing,
                 })
                 .collect(),
@@ -1683,6 +1705,12 @@ impl Room {
             ClientMsg::SetColor { color } => {
                 if let Some(p) = self.player_mut(id) {
                     p.color = color & 0xffffff;
+                    self.room_changed();
+                }
+            }
+            ClientMsg::SetLook { look } => {
+                if let Some(p) = self.player_mut(id) {
+                    p.look = look.known();
                     self.room_changed();
                 }
             }
@@ -2560,7 +2588,9 @@ mod tests {
             connected: Instant::now(),
             account: None,
             color: None,
+            look: Look::default(),
             xp: None,
+            drawing: DrawingRule::default(),
         };
         (info, rx)
     }

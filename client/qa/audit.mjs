@@ -858,9 +858,9 @@ async function persistCase(s) {
   await sw(page, "Anti-aliasing");
   await sw(page, "Show stats");
   await page.locator('input[name="palette"][value="tritanopia"]').check({ force: true });
-  await page.getByRole("button", { name: "Choose colour" }).click();
-  await page.locator(".color-custom").fill("#3366cc");
-  await page.getByRole("button", { name: "Save colour" }).click();
+  await page.getByRole("button", { name: "Change look" }).click();
+  await page.locator(".look-custom").first().fill("#3366cc");
+  await page.getByRole("button", { name: "Save look" }).click();
   await sec(page, "Accessibility");
   await pick(page, "Motion", "Reduce");
   await pick(page, "Text size", "130%");

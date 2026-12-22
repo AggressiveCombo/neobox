@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use neobox_store::Store;
 use crate::backend::{Backend, Remote};
+use neobox_net::{DrawingRule, Look};
 use tokio::sync::{mpsc, Semaphore};
 
 #[derive(Clone, Debug)]
@@ -263,8 +264,12 @@ pub struct ConnInfo {
     pub account: Option<AccountRef>,
     /// Appearance colour the player chose (`None`: the room assigns one).
     pub color: Option<u32>,
+    /// The rest of the look, as sent (known ids only); the room shows what the level allows.
+    pub look: Look,
     /// The account's XP as the ticket or main server gave it (`None`: guest or unknown).
     pub xp: Option<u64>,
+    /// What a moderator took away from the account's drawing.
+    pub drawing: DrawingRule,
 }
 
 /// A signed-in account as rooms see it.
@@ -365,6 +370,8 @@ pub struct Hub {
     pub counts: Mutex<Option<(Instant, neobox_store::AdminCounts)>>,
     /// Signed-in accounts with an open WebSocket, with the number of sockets.
     pub online: Mutex<HashMap<i64, usize>>,
+    /// Drawing rules an admin changed since this server started: they replace what a connection said hello with.
+    drawing_rules: Mutex<HashMap<i64, DrawingRule>>,
     /// Regional game nodes that beat at this (main) server, by public URL.
     pub nodes: Mutex<HashMap<String, crate::cluster::NodeInfo>>,
     /// Wakes the heartbeat early: a room was created or closed.
@@ -412,6 +419,7 @@ impl Hub {
             sockets: Mutex::new(HashMap::new()),
             counts: Mutex::new(None),
             online: Mutex::new(HashMap::new()),
+            drawing_rules: Mutex::new(HashMap::new()),
             nodes: Mutex::new(HashMap::new()),
             beat: tokio::sync::Notify::new(),
             backend,
@@ -445,6 +453,19 @@ impl Hub {
 
     pub fn forget_socket(&self, conn_id: u64) {
         self.sockets.lock().unwrap().remove(&conn_id);
+    }
+
+    /// An admin changed what `account` may draw: every room here shows it at once.
+    pub fn set_drawing_rule(&self, account: i64, rule: DrawingRule) {
+        self.drawing_rules.lock().unwrap().insert(account, rule);
+        for room in self.rooms.lock().unwrap().values() {
+            let _ = room.tx.send(RoomCmd::LooksChanged);
+        }
+    }
+
+    /// The account's drawing rule, if an admin changed it since this server started.
+    pub fn drawing_rule(&self, account: i64) -> Option<DrawingRule> {
+        self.drawing_rules.lock().unwrap().get(&account).cloned()
     }
 
     /// Closes this server's sockets of `who`, telling them `reason` (`None`: the player did it, nothing to tell),

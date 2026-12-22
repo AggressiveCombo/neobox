@@ -1,5 +1,6 @@
 // Minimal observable store for app-level state (screen, identity, room, stats).
 
+import type { DrawingRule } from "./looks";
 import type { QuickQueue, RoomInfo, RoomState, XpAward } from "./protocol";
 import type { NetStatus, Transport } from "./net";
 
@@ -54,6 +55,8 @@ export interface Account {
   name: string;
   /** Experience total (see levels.ts). */
   xp: number;
+  /** What a moderator has taken away from the account's drawing. */
+  drawing: DrawingRule;
 }
 
 /**

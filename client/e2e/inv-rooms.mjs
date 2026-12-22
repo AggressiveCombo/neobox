@@ -480,17 +480,17 @@ async function roomSettings(s) {
   return `Match settings opens to ${count} rows; host inputs enabled; guest inputs disabled`;
 }
 
-/** room-appearance: the Appearance palette button opens the colour dialog, Cancel closes it. */
+/** room-appearance: the room's palette button opens the Look dialog, Cancel closes it. */
 async function roomAppearance(s) {
   const { h } = await openHostRoomNamed(s);
   const { page } = h;
-  await button(page, "Appearance").click();
-  const dialog = page.getByRole("dialog").filter({ hasText: "Custom colour" });
+  await button(page, "Your look").click();
+  const dialog = page.getByRole("dialog", { name: "Your look" });
   await dialog.waitFor({ state: "visible" });
-  check(await dialog.getByRole("button", { name: "Save colour", exact: true }).isVisible(), "the colour dialog has no Save colour");
+  check(await dialog.getByRole("button", { name: "Save look", exact: true }).isVisible(), "the Look dialog has no Save look");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  return `Appearance dialog: Custom colour, Cancel, Save colour`;
+  return `Look dialog: opens from the room, Cancel, Save look`;
 }
 
 /** room-dock, room-starting: the dock says how many are ready; Start shows Match starting with Abort start; Abort ends it. */

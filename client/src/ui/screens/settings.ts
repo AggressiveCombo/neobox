@@ -25,7 +25,8 @@ import {
 } from "../../prefs";
 import { PALETTES, cssHex } from "../../render/geometry";
 import type { Screen } from "../../state";
-import { openColorPicker } from "../color-picker";
+import { openLookDialog } from "../look-dialog";
+import { lookAvatar } from "../look";
 import { TOUCH_BUTTONS } from "./hud";
 import { reducedMotion } from "../a11y";
 import { h, type Child } from "../dom";
@@ -80,7 +81,7 @@ const SECTION_PREFS: Record<SectionId, (keyof Prefs)[]> = {
   controls: ["keys"],
   touch: ["touchScale", "touchLeftHanded", "touchLayout"],
   sound: ["volume", "muted", "musicVolume", "musicMuted", "matchMusicMuted", "sfxVolume", "uiSounds", "jukeboxVolume"],
-  display: ["theme", "renderScale", "antialias", "stageMap", "showStats", "color"],
+  display: ["theme", "renderScale", "antialias", "stageMap", "showStats", "color", "look", "showDrawings"],
   access: ["motion", "textScale", "readableFont", "captions", "palette"],
   chat: ["filterProfanity"],
 };
@@ -236,23 +237,25 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     prefs.set({ captions: on }),
   );
 
-  const colorSwatch = h("span", { class: "swatch", "aria-hidden": "true" });
+  const lookBlock = h("span", { class: "settings-look" });
   const colorNote = h("p", { class: "field-hint" });
-  /** The colour picker opened from this screen, closed again when the screen is left. */
-  let closePicker: (() => void) | null = null;
-  const chooseColor = h(
+  /** The Look dialog opened from this screen, closed again when the screen is left. */
+  let closeLook: (() => void) | null = null;
+  const changeLook = h(
     "button",
     {
       type: "button",
       onclick: () => {
-        closePicker?.();
-        closePicker = openColorPicker(prefs.value.color ?? 0x888888, (color) => prefs.set({ color }));
+        closeLook?.();
+        closeLook = openLookDialog(ctx);
       },
     },
     icon("palette", 18),
-    "Choose colour",
+    "Change look",
   );
-  const autoColor = h("button", { type: "button", onclick: () => prefs.set({ color: null }) }, "Automatic");
+  const showDrawings = switchField("Show other players' drawings", "Off shows their two colours instead.", (on) =>
+    prefs.set({ showDrawings: on }),
+  );
 
   // Touch: a small drawing of the on-screen controls that follows the size, side and button layout.
   const touchSize = rangeField("Control size", 70, 150, 5, (v) => prefs.set({ touchScale: v / 100 }));
@@ -315,12 +318,10 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     prefs.set({ filterProfanity: on }),
   );
 
-  function syncColor(): void {
-    const color = prefs.value.color;
-    colorSwatch.classList.toggle("is-auto", color === null);
-    autoColor.setAttribute("aria-pressed", String(color === null));
-    colorSwatch.style.background = color !== null ? cssHex(color) : "";
-    colorNote.textContent = color === null ? "The server picks a colour until you choose one." : "Your colour in rooms.";
+  function syncLook(): void {
+    const { color, look } = prefs.value;
+    lookBlock.replaceChildren(lookAvatar(ctx.store.state.account?.name ?? (ctx.store.state.name || "You"), color, look));
+    colorNote.textContent = color === null ? "The server picks a colour until you choose one." : "Your colour and pattern in rooms.";
   }
 
   /** Cancel a pending key capture (if any) and make its waiter a no-op. */
@@ -571,7 +572,8 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     // Nothing to reset when every button already has its default action.
     resetLayout.disabled = TOUCH_SLOTS.every((slot) => p.touchLayout[slot] === DEFAULT_TOUCH_LAYOUT[slot]);
     filterProfanity.set(p.filterProfanity);
-    syncColor();
+    showDrawings.set(p.showDrawings);
+    syncLook();
   }
 
   /** Back to the screen settings opened from; a match that ended meanwhile returns to its room. */
@@ -677,8 +679,9 @@ export const settingsScreen: ScreenFactory = (ctx) => {
           antialias.el,
           stageMap.el,
           stats.el,
-          h("div", { class: "settings-group" }, h("span", { class: "field-label" }, "Your colour"), colorSwatch, chooseColor, autoColor),
+          h("div", { class: "settings-group" }, h("span", { class: "field-label" }, "Your look"), lookBlock, changeLook),
           colorNote,
+          showDrawings.el,
         ),
         section(
           "access",
@@ -728,7 +731,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
       destroyed = true;
       window.removeEventListener("scroll", markCurrentSection, { capture: true });
       stopCapture();
-      closePicker?.();
+      closeLook?.();
       unsubscribe();
       el.remove();
     },

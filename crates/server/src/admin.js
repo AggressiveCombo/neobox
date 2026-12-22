@@ -1166,6 +1166,57 @@ function showReport(rep) {
   lines.push("Room: " + rep.room_name + " (" + rep.room_code + ")", "Chat:");
   for (const ch of rep.chat) lines.push("  " + new Date(ch.at * 1000).toLocaleTimeString() + " " + ch.name + ": " + ch.text);
   $("#repdetail").textContent = lines.join("\n");
+  const drawing = rep.player && rep.player.drawing;
+  if (!drawing) return;
+  const box = document.createElement("div");
+  box.append("Drawing at the time of the report: ", drawingCanvas(drawing));
+  const account = rep.player.account;
+  if (account !== null) {
+    for (const [label, block] of [["Remove drawing", false], ["Block drawing", true]]) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.className = "bad";
+      b.onclick = () => removeDrawing({ id: account, name: rep.player.name }, block, drawing.cells, $("#repmsg"));
+      box.append(" ", b);
+    }
+  }
+  $("#repdetail").append("\n", box);
+}
+
+// A drawing is 8x8 cells of 2 bits (main colour, second colour, near-black, near-white), row by row from the top left.
+function drawingCanvas(d) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 8;
+  c.className = "drawing";
+  c.setAttribute("role", "img");
+  c.setAttribute("aria-label", "Drawing");
+  const g = c.getContext("2d");
+  const hex = (n) => "#" + n.toString(16).padStart(6, "0");
+  const inks = [hex(d.color), hex(d.color2), "#141414", "#f4f4f4"];
+  for (let i = 0; i < 64; i++) {
+    g.fillStyle = inks[(parseInt(d.cells[i >> 1], 16) >> (i % 2 ? 0 : 2)) & 3];
+    g.fillRect(i % 8, i >> 3, 1, 1);
+  }
+  return c;
+}
+
+// `cells`: the drawing to take down (a report's evidence); without it, the one the account has now.
+async function removeDrawing(a, block, cells, msg) {
+  const why = await askReason({
+    title: (block ? "Stop " + a.name + " drawing" : "Remove the drawing of " + a.name),
+    action: block ? "Block drawing" : "Remove drawing",
+  });
+  if (!why) return;
+  const r = await api("/admin/api/accounts/" + a.id + "/drawing", { ...why, block, ...(cells ? { cells } : {}) });
+  msg.textContent = r.ok
+    ? (block ? a.name + " can no longer draw." : "Removed the drawing of " + a.name + ".")
+    : "Could not remove the drawing of " + a.name + ": " + (await errorText(r)) + ".";
+  loadAccounts();
+}
+async function allowDrawing(a) {
+  const r = await api("/admin/api/accounts/" + a.id + "/drawing/allow", {});
+  $("#accmsg").textContent = r.ok ? a.name + " can draw again." : "Could not change " + a.name + ": " + (await errorText(r)) + ".";
+  loadAccounts();
 }
 async function setReportStatus(rep, status) {
   const r = await api("/admin/api/reports/" + rep.id + "/status", { status });
@@ -1197,12 +1248,17 @@ async function loadAccounts() {
         const style = bg ? ` style="background:${bg};color:${roleInk(bg)}"` : "";
         roleHtml = `<span class="pill"${style}>${esc(a.role.label)}</span>`;
       }
-      tr.innerHTML = `<td><b>${esc(a.name)}</b></td><td>${roleHtml}</td><td class="num">${a.xp}</td><td>${esc(fmtShortDate(a.created))}</td><td></td>`;
+      tr.innerHTML = `<td><b>${esc(a.name)}</b></td><td>${roleHtml}</td><td></td><td class="num">${a.xp}</td><td>${esc(fmtShortDate(a.created))}</td><td></td>`;
+      if (a.drawing) tr.children[2].append(drawingCanvas(a.drawing));
+      if (a.drawing_blocked) tr.children[2].append(" Blocked");
       const actions = tr.lastChild;
       const mk = (label, fn, cls) => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; actions.appendChild(b); };
       mk("Set role", () => setRole(a));
       mk("Set password", () => setPassword(a));
       mk("Rename", () => renameAccount(a));
+      if (a.drawing) mk("Remove drawing", () => removeDrawing(a, false, null, $("#accmsg")), "bad");
+      if (a.drawing_blocked) mk("Allow drawing", () => allowDrawing(a));
+      else mk("Block drawing", () => removeDrawing(a, true, null, $("#accmsg")), "bad");
       mk("Suspend", () => suspendAccount(a), "bad");
       mk("Delete", () => deleteAccount(a), "bad");
       tb.appendChild(tr);

@@ -11,7 +11,8 @@ pub const MAX_REASON_CHARS: usize = 500;
 pub const MAX_REPORT_CHAT: usize = 30;
 
 const COLUMNS: &str = "id, kind, status, reason, reporter_account, reporter_name, reporter_ip, room_code, room_name, \
-     player_id, player_name, player_account, player_ip, map_id, map_name, map_author, chat, created, resolved, category";
+     player_id, player_name, player_account, player_ip, map_id, map_name, map_author, chat, created, resolved, category, \
+     player_drawing";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -110,6 +111,14 @@ pub struct Reporter {
     pub ip: String,
 }
 
+/// A reported player's drawing as the room showed it, kept as evidence.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Drawing {
+    pub color: u32,
+    pub color2: u32,
+    pub cells: String,
+}
+
 /// The reported player as they were in the room when reported.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReportedPlayer {
@@ -118,6 +127,8 @@ pub struct ReportedPlayer {
     pub name: String,
     pub account: Option<i64>,
     pub ip: String,
+    #[serde(default)]
+    pub drawing: Option<Drawing>,
 }
 
 /// The reported map. `id` is the library id, or `None` for a built-in map.
@@ -191,6 +202,11 @@ fn report_row(r: &Row<'_>) -> rusqlite::Result<Report> {
             name,
             account: r.get(11)?,
             ip: r.get::<_, Option<String>>(12)?.unwrap_or_default(),
+            drawing: r
+                .get::<_, Option<String>>(20)?
+                .map(|d| serde_json::from_str(&d))
+                .transpose()
+                .map_err(|e| conv(20, Box::new(e)))?,
         }),
         None => None,
     };
@@ -245,11 +261,18 @@ impl Store {
             Some(m) => (m.id, Some(m.name.as_str()), Some(m.author.as_str())),
             None => (None, None, None),
         };
+        let drawing = report
+            .player
+            .as_ref()
+            .and_then(|p| p.drawing.as_ref())
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| Error::Internal(e.to_string()))?;
         let db = self.db();
         db.execute(
             "INSERT INTO reports (kind, status, reason, reporter_account, reporter_name, reporter_ip, room_code, room_name, \
-             player_id, player_name, player_account, player_ip, map_id, map_name, map_author, chat, created, resolved, category) \
-             VALUES (?1, 'open', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0, ?17)",
+             player_id, player_name, player_account, player_ip, map_id, map_name, map_author, chat, created, resolved, category, \
+             player_drawing) VALUES (?1, 'open', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0, ?17, ?18)",
             params![
                 report.kind.as_str(),
                 reason,
@@ -268,6 +291,7 @@ impl Store {
                 chat_json,
                 now(),
                 report.category.as_str(),
+                drawing,
             ],
         )?;
         Ok(db.last_insert_rowid())
@@ -326,7 +350,13 @@ mod tests {
             reporter: Reporter { account: None, name: "guest".into(), ip: "10.0.0.1".into() },
             room_code: "ABCD".into(),
             room_name: "Room".into(),
-            player: Some(ReportedPlayer { id: 3, name: "cheat".into(), account: Some(7), ip: "10.0.0.2".into() }),
+            player: Some(ReportedPlayer {
+                id: 3,
+                name: "cheat".into(),
+                account: Some(7),
+                ip: "10.0.0.2".into(),
+                drawing: Some(Drawing { color: 0xff0000, color2: 1, cells: "0".repeat(32) }),
+            }),
             map: None,
             chat: vec![ReportChat { name: "cheat".into(), text: "hi".into(), at: 5 }],
         }
@@ -339,7 +369,8 @@ mod tests {
         let r = s.report(id).unwrap().unwrap();
         assert_eq!((r.kind, r.status, r.reason.as_str()), (ReportKind::Player, ReportStatus::Open, "spam"));
         assert_eq!(r.reporter, Reporter { account: None, name: "guest".into(), ip: "10.0.0.1".into() });
-        assert_eq!(r.player.unwrap().name, "cheat");
+        let player = r.player.unwrap();
+        assert_eq!((player.name.as_str(), player.drawing), ("cheat", Some(Drawing { color: 0xff0000, color2: 1, cells: "0".repeat(32) })));
         assert!(r.map.is_none());
         assert_eq!(r.chat, vec![ReportChat { name: "cheat".into(), text: "hi".into(), at: 5 }]);
         assert_eq!(r.resolved, 0);

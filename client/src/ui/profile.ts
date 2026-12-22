@@ -4,13 +4,16 @@
 // error states.
 
 import "./profile.css";
-import { ApiError, errorText, getPlayer, type PlayerMap, type PlayerProfile, type PlayerRole } from "../account";
+import { ApiError, errorText, getPlayer, lastAccountName, type PlayerMap, type PlayerProfile, type PlayerRole } from "../account";
 import type { AppCtx } from "../ctx";
 import { xpForLevel } from "../levels";
+import { shownLook } from "../looks";
+import { prefs } from "../prefs";
 import { reducedMotion } from "./a11y";
 import { h } from "./dom";
 import { icon, type IconName } from "./icons";
-import { avatar, openModal } from "./kit";
+import { openModal } from "./kit";
+import { lookAvatar, titleEl } from "./look";
 
 /** How long the numbers take to count up to their values (once per card). */
 const COUNT_MS = 700;
@@ -85,12 +88,13 @@ function card(p: PlayerProfile): HTMLElement {
     { class: "profile enter" },
     h(
       "div",
-      { class: "profile-head" },
-      avatar(p.name, p.color),
+      { class: "profile-head", "data-banner": p.look.banner || null },
+      lookAvatar(p.name, p.color, shownLook(p.look, p.name === lastAccountName(), prefs.value.showDrawings)),
       h(
         "div",
         { class: "profile-id" },
         h("div", { class: "profile-name-row" }, h("p", { class: "profile-name" }, p.name), p.role ? roleBadge(p.role) : null),
+        titleEl(p.look.title),
         h("div", { class: "profile-level" }, h("span", {}, `Level ${p.level}`), h("span", { class: "num" }, `${p.xp.toLocaleString()} xp`)),
         meter,
         h("p", { class: "profile-xp" }, `${(to - p.xp).toLocaleString()} xp to level ${p.level + 1}`),
