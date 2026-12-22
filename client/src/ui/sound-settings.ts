@@ -5,7 +5,7 @@
 import { prefs, type Prefs } from "../prefs";
 import { h } from "./dom";
 import { toggle } from "./kit";
-import { onYouTubeAllowed, setYouTubeAllowed, youtubeAllowed } from "../youtube-consent";
+import { onYouTubeAllowed, setYouTubeAllowed, youtubeAllowed, youtubeLegalLinks } from "../youtube-consent";
 
 interface Level {
   el: HTMLElement;
@@ -61,13 +61,12 @@ export function soundSettingsSection(): HTMLElement {
     flag("Mute menu music", null, (p) => p.musicMuted, (on) => prefs.set({ musicMuted: on })),
     flag("Mute match music", "The in-game playlist.", (p) => p.matchMusicMuted, (on) => prefs.set({ matchMusicMuted: on })),
     flag("Interface sounds", "Hovers, clicks, switches, tabs, dialogs and toasts.", (p) => p.uiSounds, (on) => prefs.set({ uiSounds: on })),
-    flag("Jukebox popup", "Show the floating jukebox controls when a song plays (audio plays either way).", (p) => p.jukeboxPopup, (on) => prefs.set({ jukeboxPopup: on })),
   ];
   const youtube = toggle(
     "Allow YouTube",
     youtubeAllowed(),
     (on) => setYouTubeAllowed(on),
-    "Jukebox videos load YouTube's player only while this is on. The player receives your IP address and may store cookies.",
+    "Lets the jukebox load YouTube's player and room lists show thumbnails. Google receives your IP address and may store cookies.",
   );
   const youtubeBox = youtube.querySelector("input");
   if (!youtubeBox) throw new Error("toggle without a switch");
@@ -84,7 +83,7 @@ export function soundSettingsSection(): HTMLElement {
     music.el,
     effects.el,
     jukebox.el,
-    youtube,
+    h("div", { class: "settings-field" }, youtube, youtubeLegalLinks()),
     ...switches.map((s) => s.el),
   );
 

@@ -3,6 +3,20 @@
 
 import { local } from "./storage";
 import { YOUTUBE_ALLOWED_KEY } from "./storage-keys";
+import { h } from "./ui/dom";
+
+/** Shown in the jukebox panel until the player allows YouTube. */
+export const YOUTUBE_PROMPT =
+  "This room plays music from YouTube. If you allow it, your browser loads YouTube's player. Google receives your IP address and may store cookies. You can turn this off in Settings. If you're under 16, ask a parent or guardian first.";
+
+export const YOUTUBE_TERMS_URL = "https://www.youtube.com/t/terms";
+export const GOOGLE_PRIVACY_URL = "https://policies.google.com/privacy";
+
+/** YouTube's Terms of Service and Google's privacy policy, linked wherever the player allows YouTube. */
+export function youtubeLegalLinks(): HTMLElement {
+  const link = (href: string, text: string): HTMLElement => h("a", { href, target: "_blank", rel: "noopener" }, text);
+  return h("p", { class: "youtube-legal" }, link(YOUTUBE_TERMS_URL, "YouTube Terms of Service"), " · ", link(GOOGLE_PRIVACY_URL, "Google privacy policy"));
+}
 
 type Listener = (on: boolean) => void;
 

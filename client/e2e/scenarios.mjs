@@ -23,7 +23,6 @@ import {
   waitQuiet,
   roomCode,
   allowYouTube,
-  showJukeboxPopup,
   roomTitle,
   signedIn,
   sleep,
@@ -899,31 +898,10 @@ async function clipsLeaveQuietly(s) {
   return "no clip request once the page began to leave";
 }
 
-/** Jukebox: a pasted YouTube link becomes a suggestion; the host plays it for the room. */
-async function jukebox(s) {
-  const roomName = uniqueName("jb");
-  const host = await s.open("jb-host", { name: uniqueName("jh") });
-  await allowYouTube(host, s.base);
-  const code = await createRoom(host, s.base, roomName, { isPublic: true });
-  const guest = await s.open("jb-guest", { name: uniqueName("jg") });
-  await allowYouTube(guest, s.base);
-  await joinByInvite(guest, s.base, code, roomName);
-  const chat = guest.page.getByLabel("Chat message", { exact: true });
-  await chat.fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
-  await chat.press("Enter");
-  const play = host.page.getByRole("button", { name: "Play on jukebox" });
-  await play.waitFor({ timeout: 15_000 });
-  await play.click();
-  for (const page of [host.page, guest.page]) {
-    await page.locator(".jukebox-audio-host iframe").waitFor({ state: "attached", timeout: 15_000 });
-    await page.getByLabel("Jukebox", { exact: true }).waitFor({ state: "hidden" });
-  }
-  return "suggestion line, host play, audio plays on both pages with the popup off";
-}
-
-/** The page area of an element that is on screen: its box clipped by the viewport and every overflow ancestor. */
-const shownArea = (locator) =>
-  locator.evaluate((node) => {
+/** The jukebox player as the listener sees it: its size, the part of it on screen, whether something lies over its
+ *  middle, and the stub player's state (1 playing, 2 paused). */
+const jukeboxPlayer = (page) =>
+  page.locator(".jukebox-screen iframe").evaluate((node) => {
     const box = node.getBoundingClientRect();
     let left = Math.max(box.left, 0);
     let top = Math.max(box.top, 0);
@@ -938,22 +916,34 @@ const shownArea = (locator) =>
       right = Math.min(right, clip.right);
       bottom = Math.min(bottom, clip.bottom);
     }
-    return Math.max(0, right - left) * Math.max(0, bottom - top);
+    return {
+      width: box.width,
+      height: box.height,
+      shown: (Math.max(0, right - left) * Math.max(0, bottom - top)) / Math.max(1, box.width * box.height),
+      onTop: document.elementFromPoint((left + right) / 2, (top + bottom) / 2) === node,
+      state: node.dataset.state,
+    };
   });
 
-/** Jukebox panel with the popup opted in: by default the room's video plays with no picture on screen and its state reads
- *  playing; "Show video" shows it at 16:9 and that choice is kept on this device across a reload. */
-async function jukeboxPanel(s) {
-  const need = (ok, message) => {
-    if (!ok) throw new Error(message);
-  };
-  const roomName = uniqueName("jbp");
-  const host = await s.open("jbp-host", { name: uniqueName("jph") });
-  await showJukeboxPopup(host, s.base);
+/** Waits until the stub player reports `state`, then checks that a playing one is a visible player of YouTube's size. */
+async function jukeboxReaches(page, state, where) {
+  await page.locator(`.jukebox-screen iframe[data-state="${state}"]`).waitFor({ state: "attached", timeout: 15_000 });
+  if (state !== 1) return;
+  const at = await jukeboxPlayer(page);
+  check(at.width >= 200 && at.height >= 200, `${where}: the playing player is ${at.width}x${at.height}, under YouTube's 200x200`);
+  check(at.shown > 0.5 && at.onTop, `${where}: the playing player is ${Math.round(at.shown * 100)}% on screen${at.onTop ? "" : " and covered"}`);
+}
+
+/** Jukebox: a pasted YouTube link becomes a suggestion; the host plays it and everyone's player opens. A listener who
+ *  closes it hears nothing until they open it again. */
+async function jukebox(s) {
+  const roomName = uniqueName("jb");
+  const host = await s.open("jb-host", { name: uniqueName("jh") });
   await allowYouTube(host, s.base);
   const code = await createRoom(host, s.base, roomName, { isPublic: true });
-  const guestName = uniqueName("jpg");
-  const guest = await s.open("jbp-guest", { name: guestName });
+  const guestName = uniqueName("jg");
+  const guest = await s.open("jb-guest", { name: guestName });
+  await allowYouTube(guest, s.base);
   await joinByInvite(guest, s.base, code, roomName);
   const chat = guest.page.getByLabel("Chat message", { exact: true });
   await chat.fill("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
@@ -961,26 +951,60 @@ async function jukeboxPanel(s) {
   const play = host.page.getByRole("button", { name: "Play on jukebox" });
   await play.waitFor({ timeout: 15_000 });
   await play.click();
-  const panel = host.page.getByLabel("Jukebox", { exact: true });
-  await panel.waitFor({ state: "visible" });
-  const frame = host.page.locator(".jukebox-screen iframe");
-  await frame.waitFor({ state: "attached", timeout: 15_000 });
-  await panel.getByText(`suggested by ${guestName}`, { exact: true }).waitFor({ state: "visible" });
-  const quiet = await shownArea(frame);
-  need(quiet <= 1, `by default ${quiet} px² of the video shows; the room should hear music only`);
-  const playing = host.page.locator('section.jukebox[aria-label="Jukebox"][data-player-state="1"]');
-  await playing.waitFor({ state: "attached", timeout: 15_000 });
-  await host.page.getByRole("button", { name: "Show video", exact: true }).click();
-  const big = await frame.boundingBox();
-  need(big !== null && big.width > 200 && Math.abs(big.width / big.height - 16 / 9) < 0.02, `Show video made the player ${big?.width}x${big?.height}, not 16:9`);
-  need((await shownArea(frame)) >= 0.95 * big.width * big.height, "Show video did not show the 16:9 player on screen");
-  await host.page.reload();
-  await panel.waitFor({ state: "visible", timeout: 30_000 });
-  await frame.waitFor({ state: "attached", timeout: 15_000 });
-  const again = await frame.boundingBox();
-  need(again !== null && Math.abs(again.width / again.height - 16 / 9) < 0.02, "the 16:9 choice was not kept after a reload");
-  need((await shownArea(frame)) >= 0.95 * again.width * again.height, "the 16:9 player is not on screen after a reload");
-  return `no video shows by default while the player reads playing; Show video goes 16:9 and stays after a reload (suggested by ${guestName})`;
+  await jukeboxReaches(host.page, 1, "host");
+  await jukeboxReaches(guest.page, 1, "guest");
+  const panel = guest.page.getByRole("region", { name: "Jukebox", exact: true });
+  await panel.getByText(`suggested by ${guestName}`, { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Close player", exact: true }).click();
+  await panel.waitFor({ state: "hidden" });
+  await jukeboxReaches(guest.page, 2, "guest, closed");
+  await button(guest.page, "Jukebox").click();
+  await jukeboxReaches(guest.page, 1, "guest, reopened");
+  return "suggestion line, host play, the player opens on both pages; closing it pauses and the Jukebox button brings it back";
+}
+
+/** The player is visible at YouTube's size wherever it plays: in the lobby and the match dock, on desktop and both phone
+ *  shapes; closing it stops it, and the match menu brings it back. */
+async function jukeboxPanel(s) {
+  const viewports = [
+    { label: "desktop", phone: false, viewport: { width: 1280, height: 800 } },
+    { label: "portrait", phone: true, viewport: { width: 390, height: 844 } },
+    { label: "landscape", phone: true, viewport: { width: 844, height: 390 } },
+  ];
+  for (const { label, phone, viewport } of viewports) {
+    const h = await s.open(`jbp-${label}`, { phone, viewport, name: uniqueName("jp") });
+    const { page } = h;
+    await allowYouTube(h, s.base);
+    await dismissPhoneSplash(page);
+    await createRoom(h, s.base, uniqueName("jbp"), { isPublic: true });
+    await dismissPhoneSplash(page);
+    await button(page, "Jukebox").click();
+    const link = page.getByLabel("YouTube link", { exact: true });
+    await link.fill("https://youtu.be/dQw4w9WgXcQ");
+    await link.press("Enter");
+    await jukeboxReaches(page, 1, `${label} lobby`);
+    const panel = page.getByRole("region", { name: "Jukebox", exact: true });
+    await panel.getByRole("button", { name: "Close player", exact: true }).click();
+    await jukeboxReaches(page, 2, `${label} lobby, closed`);
+    await button(page, "Jukebox").click();
+    await jukeboxReaches(page, 1, `${label} lobby, reopened`);
+
+    await startMatch(h, []);
+    await dismissPhoneSplash(page);
+    await jukeboxReaches(page, 1, `${label} match`);
+    const before = await panel.boundingBox();
+    await panel.getByRole("button", { name: "Move player", exact: true }).click();
+    const after = await panel.boundingBox();
+    check(before.x !== after.x || before.y !== after.y, `${label}: Move player left the dock where it was`);
+    await jukeboxReaches(page, 1, `${label} match, moved`);
+    await panel.getByRole("button", { name: "Close player", exact: true }).click();
+    await jukeboxReaches(page, 2, `${label} match, closed`);
+    await page.locator(".hud-menu-btn").click();
+    await page.locator("#hud-menu").getByRole("button", { name: "Jukebox", exact: true }).click();
+    await page.getByRole("dialog", { name: "Jukebox", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
+    await jukeboxReaches(page, 1, `${label} match, back from the menu`);
+  }
+  return "200x200 or more and on top while playing in lobby and match on 3 viewports; closing pauses, the match menu brings it back";
 }
 
 /** The WIP strip: one full-width band across the top of every screen, reserved in layout, hiding no control and moving nothing. */

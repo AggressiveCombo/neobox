@@ -60,13 +60,14 @@ const RELOAD_SOCKET_RE = /(The connection to wss?:\/\/\S+ was interrupted while 
 const YOUTUBE_ORIGIN_RE = /^https:\/\/(www\.)?youtube\.com\//;
 /** A stand-in for YouTube's IFrame API: `YT.Player` replaces its target with an iframe and reports ready on the next
  *  tick. Its state follows its calls, as YouTube's does: loading or playing reports playing (1), pausing paused (2),
- *  cueing cued (5); it starts unstarted (-1). */
+ *  cueing cued (5); it starts unstarted (-1). The state is also on the iframe (data-state), which stays readable
+ *  while the panel around it is hidden. */
 const YOUTUBE_API_STUB = `window.YT = { Player: function (el, opts) {
   const noop = () => {};
   let state = -1;
-  const change = (next) => { state = next; opts.events.onStateChange({ data: next }); };
+  const frame = document.createElement("iframe");
+  const change = (next) => { state = next; frame.dataset.state = String(next); opts.events.onStateChange({ data: next }); };
   setTimeout(() => {
-    const frame = document.createElement("iframe");
     frame.width = opts.width;
     frame.height = opts.height;
     el.replaceWith(frame);
@@ -74,7 +75,7 @@ const YOUTUBE_API_STUB = `window.YT = { Player: function (el, opts) {
   }, 0);
   return { cueVideoById: () => change(5), loadVideoById: () => change(1), playVideo: () => change(1),
     pauseVideo: () => change(2), seekTo: noop, getCurrentTime: () => 0, getPlayerState: () => state,
-    setVolume: noop, mute: noop, unMute: noop };
+    setVolume: noop, mute: noop, unMute: noop, destroy: () => frame.remove() };
 } };
 window.onYouTubeIframeAPIReady();`;
 
@@ -838,16 +839,6 @@ export async function joinByInvite(h, base, code, roomName, name = null) {
   await gotoApp(h.page, `${base}/${code}`);
   await answerInvite(h.page, name);
   await roomTitle(h.page, roomName).waitFor();
-}
-
-/** Turns the jukebox popup on (it is off by default; the audio plays either way). Loads the app first so its localStorage is readable. */
-export async function showJukeboxPopup(h, base) {
-  await gotoApp(h.page, base);
-  await h.page.evaluate(() => {
-    const prefs = JSON.parse(localStorage.getItem("neobox.prefs") || "{}");
-    localStorage.setItem("neobox.prefs", JSON.stringify({ ...prefs, jukeboxPopup: true }));
-  });
-  await gotoApp(h.page, base);
 }
 
 /** Allows YouTube for this browser, as the player does once in the jukebox panel or Settings. Loads the app first so its localStorage is readable. */

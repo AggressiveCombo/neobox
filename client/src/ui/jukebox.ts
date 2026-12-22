@@ -1,17 +1,16 @@
-// Jukebox: a YouTube video the whole room hears together. A small panel shows when opened from the
-// lobby, when a song plays with "Jukebox popup" enabled, or when YouTube consent is needed. The host
-// plays a link, pauses, resumes or stops it. Everyone hears it at master volume × jukebox volume.
-// The YouTube iframe lives permanently inside one container on document.body (never reparented in the
-// DOM, because moving an iframe reloads it and severs the YT IFrame API postMessage channel).
+// Jukebox: a YouTube video the whole room hears together, in a floating panel that opens when a song plays or from
+// the lobby. The host plays a link, pauses, resumes or stops it. Everyone hears it at master volume × jukebox volume.
+// YouTube's terms allow no hidden or background player, so it plays only while its picture is on screen: closing the
+// panel pauses it. In a match the panel is a small dock the player can move to another corner or close.
+// The iframe stays where it is created inside the panel, which is mounted once on document.body: moving an iframe
+// reloads it and severs the YT IFrame API's postMessage channel.
 
 import type { AppCtx } from "../ctx";
 import { music } from "../music";
 import { prefs } from "../prefs";
 import type { JukeboxState } from "../protocol";
 import type { AppState } from "../state";
-import { local } from "../storage";
-import { JUKEBOX_VIDEO_KEY } from "../storage-keys";
-import { onYouTubeAllowed, setYouTubeAllowed, youtubeAllowed } from "../youtube-consent";
+import { onYouTubeAllowed, setYouTubeAllowed, YOUTUBE_PROMPT, youtubeAllowed, youtubeLegalLinks } from "../youtube-consent";
 import { h } from "./dom";
 import { icon } from "./icons";
 import {
@@ -30,9 +29,8 @@ const API_SRC = "https://www.youtube.com/iframe_api";
 const PLAYER_READY_MS = 15000;
 /** YouTube player states that mean "not playing yet": unstarted, paused, cued (excludes 0 = ENDED). */
 const NOT_PLAYING = new Set([-1, 2, 5]);
-/** Shown in the jukebox panel until the player allows YouTube. */
-const YOUTUBE_PROMPT =
-  "This room plays music from YouTube. Turning it on loads YouTube's player, which receives your IP address and may store cookies. If you're under 16, ask a parent or guardian first.";
+/** The corners the move button steps through, clockwise from the top right. */
+const CORNERS = ["top-right", "top-left", "bottom-left", "bottom-right"] as const;
 
 interface YtPlayer {
   cueVideoById(id: string, start: number): void;
@@ -92,28 +90,16 @@ function isHost(state: AppState): boolean {
   return room !== null && room.quick === null && room.players.some((p) => p.id === state.myId && p.host);
 }
 
-/** Whether the video's picture is shown at 16:9 (the "Show video" choice). Off by default; remembered on this device. */
-function readLarge(): boolean {
-  try {
-    return local.getItem(JUKEBOX_VIDEO_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
+let controls: { toggle(): void; show(): void } | null = null;
 
-function writeLarge(large: boolean): void {
-  try {
-    local.setItem(JUKEBOX_VIDEO_KEY, large ? "1" : "0");
-  } catch {
-    // Storage blocked: the choice simply resets on the next visit.
-  }
-}
-
-let togglePanelImpl: (() => void) | null = null;
-
-/** Toggle the floating jukebox panel from the lobby header (lets players adjust volume or control playback anytime). */
+/** Opens or closes the floating jukebox panel: the lobby header's Jukebox button. */
 export function toggleJukeboxPanel(): void {
-  togglePanelImpl?.();
+  controls?.toggle();
+}
+
+/** Brings back a closed player: the match menu's Jukebox opens it along with its dialog. */
+export function showJukeboxPlayer(): void {
+  controls?.show();
 }
 
 /** Mounts the jukebox panel on the page and keeps the player in step with the room. */
@@ -133,46 +119,44 @@ export function mountJukebox(ctx: AppCtx): void {
   let lastSeekAt = 0;
   /** The player could not load: the panel says so, and the room's music is not silenced for it. */
   let unavailable = false;
-  /** The video's picture is shown at 16:9 (the "Show video" choice); otherwise the player runs hidden. */
-  let large = readLarge();
   /** The player's YouTube state: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued. */
   let playerState = -1;
-  /** Explicit open/close override from the lobby Jukebox button or panel Close button; null follows prefs.jukeboxPopup. */
+  /** Opened or closed by hand, for the current room; null lets a playing song open the panel. */
   let panelOverride: boolean | null = null;
+  /** The corner the move button left the panel in (an index into CORNERS); null puts it in its mode's usual corner. */
+  let corner: number | null = null;
   /** Tracks which room code the override belongs to, so leaving or changing rooms resets it. */
   let lastRoomCode: string | null = null;
+  /** The same query as the panel's compact match layout (jukebox.css). */
+  const shortScreen = matchMedia("(max-height: 500px)");
 
-  // Permanent container on document.body: the iframe NEVER moves between DOM parents, so toggling video
-  // or opening/closing the panel never reloads the iframe or breaks YT.Player postMessage volume control.
-  const audioHost = h("div", { class: "jukebox-audio-host", "aria-hidden": "true" });
   const playerMount = h("div", { class: "jukebox-screen" });
-  audioHost.append(playerMount);
-
-  const videoSlot = h("div", { class: "jukebox-slot", hidden: true });
   const title = h("strong", { class: "jukebox-title" });
   const by = h("p", { class: "jukebox-by", hidden: true });
   const note = h("p", { class: "jukebox-note", hidden: true }, "The video player could not load, so the jukebox is silent.");
   const stateChip = h("span", { class: "chip", role: "status", "aria-live": "polite" });
-  const sizeBtn = h("button", {
-    type: "button",
-    class: "jukebox-size",
-    onclick: () => {
-      large = !large;
-      writeLarge(large);
-      render(ctx.store.state);
+  const moveBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "icon quiet jukebox-move",
+      "aria-label": "Move player",
+      title: "Move player to another corner",
+      onclick: () => {
+        corner = (CORNERS.indexOf(panel.dataset.corner as (typeof CORNERS)[number]) + 1) % CORNERS.length;
+        render(ctx.store.state);
+      },
     },
-  });
+    icon("move", 18),
+  );
   const closeBtn = h(
     "button",
     {
       type: "button",
       class: "icon quiet jukebox-close",
-      "aria-label": "Hide jukebox panel",
-      title: "Hide jukebox panel (audio keeps playing)",
-      onclick: () => {
-        panelOverride = false;
-        render(ctx.store.state);
-      },
+      "aria-label": "Close player",
+      title: "Close player and stop the music for you",
+      onclick: () => close(),
     },
     icon("x", 18),
   );
@@ -193,14 +177,20 @@ export function mountJukebox(ctx: AppCtx): void {
     "Tap to play",
   );
 
+  /** Hides the panel and so pauses the song; a panel closed with nothing playing still opens for the next song. */
+  function close(): void {
+    panelOverride = current !== null ? false : null;
+    update();
+  }
+
   function roomPositionNow(): number {
     if (current === null) return 0;
     return current.position + (current.playing ? Math.max(0, (performance.now() - heardAt) / 1000) : 0);
   }
 
+  /** The game's music gives way only while the song can be heard. */
   function syncMusic(): void {
-    const active = current?.playing === true && !ended && !unavailable && youtubeAllowed();
-    music.setJukebox(active);
+    music.setJukebox(current?.playing === true && !panel.hidden && !ended && !unavailable && youtubeAllowed());
   }
 
   function applyVolume(): void {
@@ -221,27 +211,6 @@ export function mountJukebox(ctx: AppCtx): void {
     } catch {
       // Player not ready yet; volume will be re-applied on the next state change.
     }
-  }
-
-  /** Aligns the permanent iframe host over the panel's 16:9 slot when video is visible, or clips it to 0x0. */
-  function syncVideoHost(): void {
-    const visible = !panel.hidden && !videoSlot.hidden;
-    audioHost.classList.toggle("is-visible", visible);
-    audioHost.setAttribute("aria-hidden", String(!visible));
-    playerMount.toggleAttribute("inert", !visible);
-    if (!visible) {
-      audioHost.style.left = "";
-      audioHost.style.top = "";
-      audioHost.style.width = "";
-      audioHost.style.height = "";
-      return;
-    }
-    const r = videoSlot.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return;
-    audioHost.style.left = `${r.left}px`;
-    audioHost.style.top = `${r.top}px`;
-    audioHost.style.width = `${r.width}px`;
-    audioHost.style.height = `${r.height}px`;
   }
 
   /** Creates the player once the API has loaded; it applies the room's state when ready. A load that fails, or a
@@ -275,6 +244,9 @@ export function mountJukebox(ctx: AppCtx): void {
                 if (isHost(ctx.store.state) && current?.playing === true && current.video === loadedId) {
                   ctx.send({ t: "jukebox", action: "stop" });
                 }
+              } else if (e.data === 1 && panel.hidden) {
+                // A start that was still loading when the player was closed.
+                player?.pauseVideo();
               } else if (e.data === 1) {
                 // Re-apply volume once playback actually begins (YouTube can reset volume on loadVideoById).
                 applyVolume();
@@ -307,7 +279,7 @@ export function mountJukebox(ctx: AppCtx): void {
         player = p;
         unavailable = false;
         applyVolume();
-        apply("load");
+        update("load");
       },
       () => {
         clearTimeout(readyTimer);
@@ -338,10 +310,10 @@ export function mountJukebox(ctx: AppCtx): void {
   function apply(transition: JukeboxTransition): void {
     if (player === null) return;
     const jb = current;
-    if (jb === null || transition === "stop") {
+    // Nothing plays while there is no song or the player is off screen. Coming back loads the room's position again.
+    if (jb === null || panel.hidden) {
+      if (loadedId !== null) player.pauseVideo();
       loadedId = null;
-      ended = false;
-      player.pauseVideo();
       return;
     }
     const at = roomPositionNow();
@@ -396,7 +368,7 @@ export function mountJukebox(ctx: AppCtx): void {
 
   // A click or key press is a gesture: the browser lets the player start then, so a playing room's video starts.
   function onGesture(): void {
-    if (player !== null && current?.playing === true && !ended && NOT_PLAYING.has(playerState)) {
+    if (player !== null && !panel.hidden && current?.playing === true && !ended && NOT_PLAYING.has(playerState)) {
       applyVolume();
       player.playVideo();
     }
@@ -432,7 +404,14 @@ export function mountJukebox(ctx: AppCtx): void {
   });
   const stopBtn = h(
     "button",
-    { type: "button", onclick: () => ctx.send({ t: "jukebox", action: "stop" }) },
+    {
+      type: "button",
+      onclick: () => {
+        // The host keeps the panel to start the next song.
+        panelOverride = true;
+        ctx.send({ t: "jukebox", action: "stop" });
+      },
+    },
     icon("square", 18),
     "Stop",
   );
@@ -460,17 +439,24 @@ export function mountJukebox(ctx: AppCtx): void {
   const topRow = h(
     "div",
     { class: "jukebox-top" },
-    h("div", { class: "jukebox-info" }, title, by, h("div", { class: "jukebox-meta" }, stateChip, sizeBtn)),
+    h("div", { class: "jukebox-info" }, title, by, h("div", { class: "jukebox-meta" }, stateChip)),
+    moveBtn,
     closeBtn,
-    videoSlot,
-    note,
   );
   const consentBtn = h("button", { type: "button", onclick: () => setYouTubeAllowed(true) }, icon("play", 18), "Allow YouTube");
-  const consent = h("div", { class: "jukebox-consent" }, h("p", { class: "jukebox-note" }, YOUTUBE_PROMPT), consentBtn);
+  const consent = h(
+    "div",
+    { class: "jukebox-consent" },
+    h("p", { class: "jukebox-note" }, YOUTUBE_PROMPT),
+    youtubeLegalLinks(),
+    consentBtn,
+  );
   const panel = h(
     "section",
     { class: "jukebox", "aria-label": "Jukebox", hidden: true },
     topRow,
+    playerMount,
+    note,
     consent,
     tapBtn,
     hostRow,
@@ -479,23 +465,23 @@ export function mountJukebox(ctx: AppCtx): void {
 
   function render(state: AppState): void {
     const room = state.room;
-    const jb = room?.jukebox ?? null;
-    const inCustomRoom = room !== null && room.quick === null;
+    const jb = current;
     const allowed = youtubeAllowed();
-    // Auto-show when consent is needed for an active track, when opted into jukeboxPopup, or when manually opened.
-    const defaultShow = jb !== null && (prefs.value.jukeboxPopup || !allowed);
-    const showPanel = inCustomRoom && (panelOverride !== null ? panelOverride : defaultShow);
-    panel.hidden = !showPanel;
+    const docked = state.screen === "match";
+    // A song opens the panel by itself; in a match only once YouTube is allowed, so no consent prompt lands on a game.
+    // The match dock holds nothing but the player, so it needs a song.
+    const wanted = docked ? jb !== null && (panelOverride ?? allowed) : (panelOverride ?? jb !== null);
+    const shown = room !== null && room.quick === null && wanted;
+    panel.hidden = !shown;
+    if (!shown) return;
 
-    const showVideo = showPanel && jb !== null && large && !unavailable && allowed;
-    videoSlot.hidden = !showVideo;
-    playerMount.hidden = unavailable || !allowed;
-    consent.hidden = allowed || (jb === null && panelOverride !== true);
-    if (!showPanel) {
-      syncVideoHost();
-      return;
-    }
-
+    panel.classList.toggle("is-docked", docked);
+    // Bottom left stays clear of the lobby's Start button; in a match the top right, but on a short landscape phone the
+    // top left, as the action buttons are on the right there.
+    const home = !docked ? "bottom-left" : shortScreen.matches ? "top-left" : "top-right";
+    panel.dataset.corner = CORNERS[corner ?? CORNERS.indexOf(home)];
+    playerMount.hidden = unavailable || !allowed || jb === null;
+    consent.hidden = allowed;
     title.textContent = jb !== null ? jb.title : "Jukebox";
     const suggests = jb !== null ? state.chat.filter((line) => line.suggest?.video === jb.video) : [];
     const suggester = suggests.length > 0 ? suggests[suggests.length - 1].name : null;
@@ -511,42 +497,44 @@ export function mountJukebox(ctx: AppCtx): void {
       stateChip.replaceChildren(icon(glyph, 14), label);
       stateChip.className = jb.playing && !ended && !unavailable && allowed ? "chip ink" : "chip";
     }
-    panel.classList.toggle("is-large", showVideo);
     panel.dataset.playerState = String(playerState);
-    sizeBtn.textContent = large ? "Hide video" : "Show video";
-    sizeBtn.hidden = !allowed || jb === null;
     note.hidden = !unavailable || jb === null;
     tapBtn.hidden = unavailable || !allowed || jb === null || ended || !jb.playing || !NOT_PLAYING.has(playerState);
     toggleBtn.replaceChildren(icon(jb?.playing ? "pause" : "play", 18), jb?.playing ? "Pause" : "Resume");
     transportRow.hidden = jb === null;
     hostRow.hidden = !isHost(state);
-    requestAnimationFrame(syncVideoHost);
   }
 
-  togglePanelImpl = () => {
-    const st = ctx.store.state;
-    if (st.room === null || st.room.quick !== null) return;
-    panelOverride = panel.hidden;
-    render(st);
+  /** Renders the panel, then brings the player in line with the room and with what is on screen. */
+  function update(transition: JukeboxTransition = "sync"): void {
+    render(ctx.store.state);
+    // YouTube loads only for a player the listener can see.
+    if (current !== null && !panel.hidden && !ended) ensurePlayer();
+    apply(transition);
+    syncMusic();
+  }
+
+  controls = {
+    toggle() {
+      const room = ctx.store.state.room;
+      if (room === null || room.quick !== null) return;
+      if (!panel.hidden) return close();
+      panelOverride = true;
+      update();
+    },
+    show() {
+      if (current === null) return;
+      panelOverride = true;
+      update();
+    },
   };
 
-  document.body.append(audioHost, panel);
-  const slotObserver = new ResizeObserver(syncVideoHost);
-  slotObserver.observe(panel);
-  slotObserver.observe(videoSlot);
-  window.addEventListener("resize", syncVideoHost);
+  document.body.append(panel);
 
-  prefs.subscribe((next, prev) => {
-    if (next.jukeboxPopup !== prev.jukeboxPopup) panelOverride = null;
-    applyVolume();
-    render(ctx.store.state);
-  });
+  prefs.subscribe(() => applyVolume());
   onYouTubeAllowed((on) => {
     if (!on) dropPlayer();
-    else if (current !== null) ensurePlayer();
-    apply(current === null ? "stop" : "load");
-    syncMusic();
-    render(ctx.store.state);
+    update("load");
   });
   ctx.store.subscribe((next, prev) => {
     const roomCode = next.room?.code ?? null;
@@ -555,40 +543,26 @@ export function mountJukebox(ctx: AppCtx): void {
       panelOverride = null;
     }
     const jb = next.room?.jukebox ?? null;
+    let transition: JukeboxTransition = "none";
     if (jb !== (prev.room?.jukebox ?? null)) {
       const now = performance.now();
-      const transition = classifyJukeboxUpdate(current, heardAt, jb, now);
-      if (transition === "stop") {
-        current = null;
+      transition = classifyJukeboxUpdate(current, heardAt, jb, now);
+      if (transition !== "none") {
+        current = jb;
         heardAt = now;
+      }
+      if (transition === "stop") {
         ended = false;
         unavailable = false;
-        apply("stop");
-        syncMusic();
       } else if (transition === "load" || transition === "restart") {
-        current = jb;
-        heardAt = now;
         ended = false;
-        if (prefs.value.jukeboxPopup) panelOverride = null;
-        ensurePlayer();
-        apply(transition);
-        syncMusic();
-      } else if (transition === "toggle") {
-        current = jb;
-        heardAt = now;
-        ensurePlayer();
-        apply("toggle");
-        syncMusic();
-      } else if (transition === "sync" && jb !== null) {
-        // Routine 1-second lobby room broadcast or oEmbed title update: keep clock fresh without
-        // restarting playback or re-triggering an already-finished video.
-        current = jb;
-        heardAt = now;
-        if (player === null && !ended) ensurePlayer();
-        apply("sync");
+        // Only the host starts songs, so a new one reopens a player the host had closed.
+        if (isHost(next)) panelOverride = null;
       }
     }
-    if (next.room !== prev.room || next.myId !== prev.myId || next.chat !== prev.chat) render(next);
+    if (transition !== "none" || next.room !== prev.room || next.myId !== prev.myId || next.chat !== prev.chat || next.screen !== prev.screen) {
+      update(transition === "none" ? "sync" : transition);
+    }
   });
   render(ctx.store.state);
 }

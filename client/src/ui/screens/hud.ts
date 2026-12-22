@@ -17,7 +17,7 @@ import { CHAT_LIMIT, type AppState, type ChatLine, type Stats } from "../../stat
 import { chatPlaceholder } from "../chat-hint";
 import { h } from "../dom";
 import { icon, type IconName } from "../icons";
-import { parseYouTubeId } from "../jukebox";
+import { parseYouTubeId, showJukeboxPlayer } from "../jukebox";
 import { confirmDialog, contrastRatio, openModal } from "../kit";
 import { showPhoneSplash } from "../phone-splash";
 import { createScoreboard } from "../scoreboard";
@@ -410,6 +410,7 @@ export const hudScreen: HudFactory = (ctx) => {
 
   function openJukeboxModal(): void {
     setMenu(false);
+    showJukeboxPlayer();
     const input = h("input", {
       type: "url",
       placeholder: "Paste a YouTube link or video ID",
