@@ -10,6 +10,7 @@ Wants=network-online.target
 Type=oneshot
 User=neobox
 StateDirectory=neobox
+StateDirectoryMode=0700
 ExecStart=/opt/neobox/geoip-update.sh /var/lib/neobox/dbip-city-lite.mmdb
 NoNewPrivileges=true
 ProtectSystem=strict

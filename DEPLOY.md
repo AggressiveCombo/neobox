@@ -217,14 +217,15 @@ and merge by hand.
 Everything players create is in one SQLite database,
 `/var/lib/neobox/neobox.db`. The server keeps it in WAL mode, so copying the
 file while the server runs can give a broken copy; use SQLite's online backup
-instead. A daily backup that keeps the last 14 days:
+instead. A daily backup that keeps the last 14 days (copies made by hand before a
+deploy go in the same directory, so they expire with it):
 
 ```sh
-mkdir -p /var/backups/neobox
+install -d -m 700 /var/backups/neobox
 cat > /etc/cron.daily/neobox-backup <<'EOF'
 #!/bin/sh
 sqlite3 /var/lib/neobox/neobox.db ".backup '/var/backups/neobox/neobox-$(date +%F).db'"
-find /var/backups/neobox -name 'neobox-*.db' -mtime +14 -delete
+find /var/backups/neobox -name '*.db*' -mtime +14 -delete
 EOF
 chmod 755 /etc/cron.daily/neobox-backup
 ```

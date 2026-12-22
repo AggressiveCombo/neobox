@@ -13,8 +13,10 @@ Environment=NEOBOX_BIND=127.0.0.1:8080
 Environment=NEOBOX_STATIC=/opt/neobox/client
 Environment=NEOBOX_MAPS=/opt/neobox/maps
 # accounts, friends and the map library (SQLite); systemd creates the directory
-# owned by the neobox user, and it stays writable under ProtectSystem=strict
+# owned by the neobox user and closed to every other, and it stays writable under
+# ProtectSystem=strict (neobox-geoip.service sets the same mode on it)
 StateDirectory=neobox
+StateDirectoryMode=0700
 Environment=NEOBOX_DATA=/var/lib/neobox/neobox.db
 # room list distances and flags, kept current by neobox-geoip.timer
 Environment=NEOBOX_GEOIP=/var/lib/neobox/dbip-city-lite.mmdb
