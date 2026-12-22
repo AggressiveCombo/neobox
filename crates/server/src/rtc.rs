@@ -15,6 +15,7 @@
 //! with a single host candidate: the public address).
 
 use crate::hub::ConnStats;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -33,6 +34,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DISCONNECT_GRACE: Duration = Duration::from_secs(8);
 /// Largest datagram accepted.
 const MAX_DATAGRAM: usize = 2048;
+/// Datagrams and commands taken in one go before timers get their turn again.
+const BATCH: usize = 256;
 
 enum Cmd {
     Offer { conn_id: u64, sdp: String, stats: Arc<ConnStats>, inbound: mpsc::UnboundedSender<Vec<u8>>, reply: oneshot::Sender<Result<String, String>> },
@@ -82,17 +85,20 @@ struct Peer {
     inbound: mpsc::UnboundedSender<Vec<u8>>,
     created: Instant,
     disconnected_since: Option<Instant>,
+    /// When the peer next needs a timeout input.
+    timeout: Instant,
 }
 
 impl Peer {
-    /// Flush output; returns when the peer next needs a timeout input.
-    fn drive(&mut self, socket: &UdpSocket) -> Instant {
-        loop {
-            if !self.rtc.is_alive() {
-                return Instant::now();
-            }
+    /// Moves the peer's clock to `now` and flushes its output. Called after anything is put into the peer, and when
+    /// its `timeout` is due; no other peer needs a look.
+    fn drive(&mut self, socket: &UdpSocket, now: Instant) {
+        if self.rtc.is_alive() && self.rtc.handle_input(Input::Timeout(now)).is_err() {
+            self.rtc.disconnect();
+        }
+        while self.rtc.is_alive() {
             match self.rtc.poll_output() {
-                Ok(Output::Timeout(t)) => return t,
+                Ok(Output::Timeout(t)) => return self.timeout = t,
                 Ok(Output::Transmit(t)) => {
                     // UDP sends only fail when the kernel buffer is full: drop
                     // (the protocol tolerates loss)
@@ -146,10 +152,10 @@ impl Peer {
         }
     }
 
-    fn alive(&self) -> bool {
+    fn alive(&self, now: Instant) -> bool {
         self.rtc.is_alive()
-            && (self.channel.is_some() || self.created.elapsed() < CONNECT_TIMEOUT)
-            && self.disconnected_since.is_none_or(|t| t.elapsed() < DISCONNECT_GRACE)
+            && (self.channel.is_some() || now.duration_since(self.created) < CONNECT_TIMEOUT)
+            && self.disconnected_since.is_none_or(|t| now.duration_since(t) < DISCONNECT_GRACE)
     }
 }
 
@@ -168,54 +174,103 @@ fn accept(public: SocketAddr, sdp: &str) -> Result<(Rtc, String), String> {
     Ok((rtc, answer.to_sdp_string()))
 }
 
+/// The peers of the one UDP port.
+struct Peers {
+    socket: UdpSocket,
+    /// The advertised address, which str0m pairs packets with.
+    public: SocketAddr,
+    peers: HashMap<u64, Peer>,
+    /// The peer each remote address last reached, so a datagram is not offered to every peer.
+    sources: HashMap<SocketAddr, u64>,
+}
+
+impl Peers {
+    fn receive(&mut self, source: SocketAddr, datagram: &[u8]) {
+        let Ok(contents) = datagram.try_into() else { return };
+        let now = Instant::now();
+        // str0m pairs packets with the local candidate by destination; the socket may be bound to 0.0.0.0 or sit
+        // behind NAT, so name the advertised address
+        let input = Input::Receive(now, Receive { proto: Protocol::Udp, source, destination: self.public, contents });
+        let known = self.sources.get(&source).copied().filter(|id| self.peers.get(id).is_some_and(|p| p.rtc.accepts(&input)));
+        let found = known.or_else(|| self.peers.values().find(|p| p.rtc.accepts(&input)).map(|p| p.conn_id));
+        let Some(p) = found.and_then(|id| self.peers.get_mut(&id)) else { return };
+        self.sources.insert(source, p.conn_id);
+        if let Err(e) = p.rtc.handle_input(input) {
+            debug!(conn = p.conn_id, "rtc input: {e:?}");
+            p.rtc.disconnect();
+        }
+        p.drive(&self.socket, now);
+    }
+
+    fn command(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::Offer { conn_id, sdp, stats, inbound, reply } => {
+                self.peers.remove(&conn_id);
+                let now = Instant::now();
+                let r = accept(self.public, &sdp).map(|(rtc, answer)| {
+                    let peer = Peer { conn_id, rtc, channel: None, stats, inbound, created: now, disconnected_since: None, timeout: now };
+                    self.peers.insert(conn_id, peer);
+                    answer
+                });
+                let _ = reply.send(r);
+            }
+            Cmd::Send { conn_id, data } => {
+                if let Some(p) = self.peers.get_mut(&conn_id) {
+                    p.send(&data);
+                    p.drive(&self.socket, Instant::now());
+                }
+            }
+            Cmd::Close { conn_id } => {
+                self.peers.remove(&conn_id);
+                self.sources.retain(|_, id| *id != conn_id);
+            }
+        }
+    }
+
+    /// Drives the peers whose timers are due, drops the dead ones and says when to look again.
+    fn tick(&mut self) -> Instant {
+        let now = Instant::now();
+        let mut wake = now + Duration::from_millis(500);
+        for p in self.peers.values_mut() {
+            if p.timeout <= now {
+                p.drive(&self.socket, now);
+            }
+            wake = wake.min(p.timeout);
+        }
+        let before = self.peers.len();
+        self.peers.retain(|_, p| p.alive(now));
+        if self.peers.len() != before {
+            self.sources.retain(|_, id| self.peers.contains_key(id));
+        }
+        wake
+    }
+}
+
 async fn run(socket: UdpSocket, public: SocketAddr, mut rx: mpsc::UnboundedReceiver<Cmd>) {
-    let mut peers: Vec<Peer> = Vec::new();
+    let mut peers = Peers { socket, public, peers: HashMap::new(), sources: HashMap::new() };
     let mut buf = vec![0u8; MAX_DATAGRAM];
     loop {
-        let mut wake = Instant::now() + Duration::from_millis(500);
-        for p in &mut peers {
-            wake = wake.min(p.drive(&socket));
-        }
-        peers.retain(Peer::alive);
+        let wake = peers.tick();
         tokio::select! {
-            r = socket.recv_from(&mut buf) => {
-                let Ok((n, source)) = r else { continue };
-                let Ok(contents) = buf[..n].try_into() else { continue };
-                // str0m pairs packets with the local candidate by destination; the
-                // socket may be bound to 0.0.0.0 or sit behind NAT, so name the
-                // advertised address
-                let input = Input::Receive(Instant::now(), Receive { proto: Protocol::Udp, source, destination: public, contents });
-                if let Some(p) = peers.iter_mut().find(|p| p.rtc.accepts(&input)) {
-                    if let Err(e) = p.rtc.handle_input(input) {
-                        debug!(conn = p.conn_id, "rtc input: {e:?}");
-                        p.rtc.disconnect();
-                    }
+            r = peers.socket.recv_from(&mut buf) => {
+                if let Ok((n, source)) = r {
+                    peers.receive(source, &buf[..n]);
                 }
             }
             c = rx.recv() => match c {
                 None => return,
-                Some(Cmd::Offer { conn_id, sdp, stats, inbound, reply }) => {
-                    peers.retain(|p| p.conn_id != conn_id);
-                    let r = accept(public, &sdp).map(|(rtc, answer)| {
-                        peers.push(Peer { conn_id, rtc, channel: None, stats, inbound, created: Instant::now(), disconnected_since: None });
-                        answer
-                    });
-                    let _ = reply.send(r);
-                }
-                Some(Cmd::Send { conn_id, data }) => {
-                    if let Some(p) = peers.iter_mut().find(|p| p.conn_id == conn_id) {
-                        p.send(&data);
-                    }
-                }
-                Some(Cmd::Close { conn_id }) => peers.retain(|p| p.conn_id != conn_id),
+                Some(c) => peers.command(c),
             },
             _ = tokio::time::sleep_until(wake.into()) => {}
         }
-        let now = Instant::now();
-        for p in &mut peers {
-            if p.rtc.is_alive() && p.rtc.handle_input(Input::Timeout(now)).is_err() {
-                p.rtc.disconnect();
-            }
+        // take what else is ready before looking at the timers again
+        for _ in 0..BATCH {
+            let Ok((n, source)) = peers.socket.try_recv_from(&mut buf) else { break };
+            peers.receive(source, &buf[..n]);
+        }
+        for _ in 0..BATCH {
+            let Ok(c) = rx.try_recv() else { break };
+            peers.command(c);
         }
     }
 }
