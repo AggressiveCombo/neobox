@@ -227,8 +227,8 @@ export function start(): Store<AppState> {
   let switching = false;
   /** Callers of ctx.roomMap() waiting for the server's `map_code`. */
   const mapWaiters: ((map: { code: string; name: string }) => void)[] = [];
-  /** The map change ctx.changeRoomMap is waiting on: `library` is the map id for set_library_map, null for a code. */
-  let mapChange: { library: number | null; settle(refusal: string | null): void } | null = null;
+  /** The map change ctx.changeRoomMap is waiting on: `library` is the map id for set_library_map, `code` the code for set_map. */
+  let mapChange: { library: number | null; code: string | null; settle(refusal: string | null): void } | null = null;
   let reconnectTimer: number | null = null;
   let reconnectSince = 0;
   let reconnectAttempt = 0;
@@ -440,6 +440,7 @@ export function start(): Store<AppState> {
       const timer = window.setTimeout(() => mapChange?.settle("The server did not answer."), 5000);
       mapChange = {
         library: msg.t === "set_library_map" ? msg.id : null,
+        code: msg.t === "set_map" ? msg.code : null,
         settle: (refusal) => {
           mapChange = null;
           window.clearTimeout(timer);
@@ -859,7 +860,7 @@ export function start(): Store<AppState> {
   }
 
   /** Back to `screen` (the main menu by default), forgetting the room and any reconnect in progress. */
-  function resetToMenu(screen: Screen = "menu", pending: Pending = null): void {
+  function resetToMenu(screen: Screen = "menu", pending: Pending = null, keepEditor = true): void {
     stopReconnect();
     pendingMatch = null;
     roomCode = null;
@@ -868,7 +869,7 @@ export function start(): Store<AppState> {
     pendingThen = null;
     saveSeat();
     store.set({
-      screen: editingRoomMap() ? "editor" : screen,
+      screen: keepEditor && editingRoomMap() ? "editor" : screen,
       pending,
       myId: null,
       serverName: "",
@@ -1196,7 +1197,7 @@ export function start(): Store<AppState> {
       }
       case "map_code":
         for (const waiter of mapWaiters.splice(0)) waiter({ code: msg.code, name: msg.name });
-        if (mapChange !== null && mapChange.library === null) mapChange.settle(null);
+        if (mapChange !== null && msg.code === mapChange.code) mapChange.settle(null);
         return;
       case "match_start":
         startMatch(msg.start, msg.you, null);
@@ -1431,7 +1432,8 @@ export function start(): Store<AppState> {
     matching = null;
     store.set({ pending: null });
     net.close();
-    resetToMenu(screen);
+    // The player chose to leave, so the room editor goes with the room (its draft keeps the work).
+    resetToMenu(screen, null, false);
   }
 
   input.onKey = (code, down) => {
