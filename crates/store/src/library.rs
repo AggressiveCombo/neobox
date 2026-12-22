@@ -24,9 +24,9 @@ pub const MAX_MAPS_PER_ACCOUNT: i64 = 100;
 /// Favourites per account.
 pub const MAX_FAVOURITES: i64 = 500;
 /// Earlier codes kept per map.
-pub const MAX_MAP_VERSIONS: i64 = 10;
+const MAX_MAP_VERSIONS: i64 = 10;
 /// Bytes of earlier codes kept per map.
-pub const MAX_VERSION_BYTES: i64 = 4 * 1024 * 1024;
+const MAX_VERSION_BYTES: i64 = 4 * 1024 * 1024;
 const MAX_PAGE_SIZE: usize = 50;
 const MAX_SEARCH_CHARS: usize = 40;
 /// Largest review queue returned at once.

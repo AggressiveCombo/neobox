@@ -29,7 +29,7 @@ pub use notifications::{Notification, MAX_NOTIFICATION_CHARS};
 pub use friends::{Friend, FriendState, MAX_FRIENDS, MAX_INCOMING_REQUESTS, MAX_OUTGOING_REQUESTS};
 pub use library::{
     Listing, MapDetail, MapSummary, MapVersion, RoomMap, Sort, Status, Update, Verdict, Visibility, MAX_CODE_BYTES,
-    MAX_FAVOURITES, MAX_MAPS_PER_ACCOUNT, MAX_MAP_NAME_CHARS, MAX_MAP_VERSIONS, MAX_VERSION_BYTES,
+    MAX_FAVOURITES, MAX_MAPS_PER_ACCOUNT, MAX_MAP_NAME_CHARS,
 };
 pub use session::{ADMIN_SESSION_TTL, MAX_SESSIONS_PER_ACCOUNT, SESSION_TTL};
 pub use xp::{XP_PER_DAY, XP_PER_HOUR, XpGrant, XpLimit};
@@ -40,7 +40,7 @@ pub use reports::{
 };
 pub use stats::{MatchStats, Profile, ProfileMap};
 pub use retention::Purged;
-pub use sanctions::{IpBanEntry, Sanction, Sanctions, SuspensionEntry, MAX_IP_BAN_DAYS};
+pub use sanctions::{IpBanEntry, Sanction, Sanctions, SuspensionEntry};
 
 use rusqlite::{Connection, ErrorCode};
 use std::path::Path;

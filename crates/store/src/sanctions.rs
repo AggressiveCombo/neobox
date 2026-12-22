@@ -11,7 +11,7 @@ const PERMANENT: i64 = i64::MAX;
 /// Longest timed suspension, in days.
 pub const MAX_SANCTION_DAYS: i64 = 3650;
 /// Longest IP ban, in days.
-pub const MAX_IP_BAN_DAYS: i64 = 365;
+const MAX_IP_BAN_DAYS: i64 = 365;
 /// Longest sanction reason, in characters.
 const MAX_REASON_CHARS: usize = 500;
 
