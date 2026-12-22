@@ -1,13 +1,13 @@
 // Whether the player may load YouTube: jukebox videos and room thumbnails. Off until the player allows it, from the
-// jukebox panel or Settings; the choice is kept on this device. Nothing from YouTube loads while it is off.
+// jukebox dialog or Settings; the choice is kept on this device. Nothing from YouTube loads while it is off.
 
 import { local } from "./storage";
 import { YOUTUBE_ALLOWED_KEY } from "./storage-keys";
 import { h } from "./ui/dom";
 
-/** Shown in the jukebox panel until the player allows YouTube. */
+/** Shown in the jukebox dialog until the player allows YouTube. */
 export const YOUTUBE_PROMPT =
-  "This room plays music from YouTube. If you allow it, your browser loads YouTube's player. Google receives your IP address and may store cookies. You can turn this off in Settings. If you're under 16, ask a parent or guardian first.";
+  "The jukebox plays music from YouTube. If you allow it, your browser loads YouTube's player. Google receives your IP address and may store cookies. You can turn this off in Settings. If you're under 16, ask a parent or guardian first.";
 
 export const YOUTUBE_TERMS_URL = "https://www.youtube.com/t/terms";
 export const GOOGLE_PRIVACY_URL = "https://policies.google.com/privacy";

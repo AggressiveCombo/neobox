@@ -35,7 +35,7 @@ import { filterProfanity } from "../../profanity";
 import { prefs } from "../../prefs";
 import { openColorPicker } from "../color-picker";
 import { icon, type IconName } from "../icons";
-import { toggleJukeboxPanel } from "../jukebox";
+import { openJukebox } from "../jukebox";
 import { showProfile } from "../profile";
 
 interface TeamAction {
@@ -1323,7 +1323,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
                 class: room.jukebox?.playing ? "room-btn is-jukebox-playing" : "room-btn",
                 "data-focus-key": "jukebox",
                 title: room.jukebox ? `Jukebox: ${room.jukebox.title}` : "Open jukebox controls and volume",
-                onclick: toggleJukeboxPanel,
+                onclick: openJukebox,
               },
               icon("music", 16),
               "Jukebox",

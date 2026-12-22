@@ -667,7 +667,7 @@ async function matchSignOutError(s) {
 const back = (page) => button(page, "Back").first();
 const editorCanvas = (page) => page.locator("canvas.editor-canvas");
 
-/** jukebox-url-enter, jukebox-panel, jukebox-toasts and toast-host: a pasted link suggests a play; the panel opens; a bad link in the box toasts an error. */
+/** jukebox-url-enter, jukebox-panel, jukebox-toasts and toast-host: a pasted link suggests a play; the Jukebox button opens the controls; a bad link in the box toasts an error. */
 async function matchJukebox(s) {
   const roomName = uniqueName("jb");
   const host = await s.open("jb-host", { name: uniqueName("jh") });
@@ -682,15 +682,17 @@ async function matchJukebox(s) {
   const play = host.page.getByRole("button", { name: "Play on jukebox" });
   await play.waitFor({ timeout: 15_000 });
   await play.click();
-  await host.page.getByLabel("Jukebox", { exact: true }).waitFor({ state: "visible" });
-  await guest.page.getByLabel("Jukebox", { exact: true }).waitFor({ state: "visible" });
+  for (const { page } of [host, guest]) {
+    await button(page, "Jukebox").click();
+    await page.getByRole("dialog", { name: "Jukebox", exact: true }).waitFor();
+  }
   const url = host.page.getByLabel("YouTube link", { exact: true });
   await url.fill("hello");
   await url.press("Enter");
   const toast = host.page.locator(".toast.toast-error").filter({ hasText: "Paste a YouTube video link." });
   await toast.waitFor({ state: "visible" });
   check((await toast.getAttribute("role")) === "alert", "the error toast has no alert role");
-  return "suggestion, panel on both pages, and the bad-link error toast";
+  return "suggestion, the controls on both pages, and the bad-link error toast";
 }
 
 /** screen-transition: a menu change animates the entering screen and the frozen old one (document.getAnimations during the change). */

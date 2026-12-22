@@ -1,205 +1,66 @@
-/* Jukebox panel: what is playing (title, who suggested it), YouTube's player and the transport. Floats over the page in
-   a corner the move button steps through; mounted once on document.body. YouTube requires a player of at least 200 by
-   200 CSS pixels that stays on screen while it plays. */
+/* Jukebox: a player that is heard and never seen, and the dialog that controls it (jukebox.ts). */
 
-.jukebox {
+/* YouTube's player, clipped to nothing: it takes no space, no taps and covers nothing. The iframe keeps a small real size,
+   which YouTube uses to pick the lowest video quality. */
+.jukebox-player {
   position: fixed;
-  z-index: 40;
-  width: min(480px, calc(100vw - 32px));
-  max-height: calc(100dvh - var(--wip-h) - 16px);
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: var(--float-shadow);
+  left: 0;
+  bottom: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
-/* The player keeps its size in a panel short of room; the panel scrolls instead. */
-.jukebox > * {
-  flex: none;
-}
-
-.jukebox[hidden] {
-  display: none;
-}
-
-.jukebox[data-corner^="top"] {
-  top: calc(var(--wip-h) + 8px + env(safe-area-inset-top));
-}
-
-.jukebox[data-corner^="bottom"] {
-  bottom: calc(8px + env(safe-area-inset-bottom));
-}
-
-.jukebox[data-corner$="left"] {
-  left: calc(16px + env(safe-area-inset-left));
-}
-
-.jukebox[data-corner$="right"] {
-  right: calc(16px + env(safe-area-inset-right));
-}
-
-/* In a match: the title, two buttons and the player, so it covers as little of the arena as YouTube's size allows. */
-.jukebox.is-docked {
-  width: 248px;
-  gap: 4px;
-  padding: 4px;
-}
-
-.jukebox.is-docked :is(.jukebox-by, .jukebox-meta, .jukebox-host, .jukebox-volume) {
-  display: none;
-}
-
-.jukebox.is-docked .jukebox-info {
-  align-self: center;
-  padding-left: 4px;
-}
-
-.jukebox.is-docked .jukebox-title {
-  font-size: var(--step-small);
-}
-
-.jukebox.is-docked .jukebox-screen {
-  aspect-ratio: auto;
+.jukebox-player iframe {
+  width: 200px;
   height: 200px;
+  border: 0;
 }
 
-/* Below the match's top bar. */
-.jukebox.is-docked[data-corner^="top"] {
-  top: calc(var(--wip-h) + 40px + env(safe-area-inset-top));
-}
-
-/* Full width on a narrow phone: stay above the lobby's Start bar. */
-@media (max-width: 600px) {
-  .jukebox:not(.is-docked)[data-corner^="bottom"] {
-    bottom: calc(84px + env(safe-area-inset-bottom));
-    max-height: calc(100dvh - var(--wip-h) - 92px);
-  }
-}
-
-/* Short landscape phones: a narrower panel. In a match the player is exactly YouTube's 200px square with the buttons
-   beside it, so the dock stays clear of the touch controls below. */
-@media (max-height: 500px) {
-  .jukebox {
-    width: min(360px, calc(100vw - 32px));
-  }
-
-  .jukebox.is-docked {
-    width: auto;
-    flex-direction: row;
-  }
-
-  .jukebox.is-docked .jukebox-screen {
-    width: 200px;
-  }
-
-  .jukebox.is-docked .jukebox-top {
-    order: 1;
-    flex-direction: column;
-  }
-
-  .jukebox.is-docked .jukebox-info {
-    display: none;
-  }
-}
-
-/* On the panel's --surface, buttons step up one tone (as .panel does). */
-.jukebox button:not(.quiet) {
-  background: var(--surface-2);
-}
-
-.jukebox button:not(.quiet):hover:not(:disabled) {
-  background: var(--surface-3);
-}
-
-/* What is playing sits beside the move and close buttons. */
-.jukebox-top {
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  min-width: 0;
-}
-
-.jukebox-info {
-  flex: 1 1 0;
-  min-width: 0;
+.jukebox-now {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+  gap: 4px;
 }
 
-.jukebox-move,
-.jukebox-close {
+.jukebox-now p {
+  margin: 0;
+}
+
+.jukebox-track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.jukebox-track > :is(svg, .chip) {
   flex: none;
 }
 
 .jukebox-title {
-  max-width: 100%;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--step-body);
   font-weight: 500;
 }
 
 .jukebox-by {
-  margin: 0;
   color: var(--muted);
   font-size: var(--step-small);
   overflow-wrap: anywhere;
 }
 
-.jukebox-by[hidden] {
-  display: none;
-}
-
-.jukebox-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.jukebox-meta .chip {
-  flex: none;
-}
-
-/* YouTube's player, 16:9 but never under its 200px minimum height. */
-.jukebox-screen {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  min-height: 200px;
-  background: #000;
-}
-
-.jukebox-screen[hidden] {
-  display: none;
-}
-
-.jukebox-screen iframe {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 0;
-}
-
-/* Shown in place of the player when it could not load, and above Allow YouTube. */
+/* Why nothing is heard, and the text above Allow YouTube. */
 .jukebox-note {
   margin: 0;
-  padding: 16px 12px;
-  background: var(--surface-2);
-  text-align: center;
+  padding: 12px;
+  background: var(--surface);
   color: var(--muted);
   font-size: var(--step-small);
-}
-
-.jukebox-note[hidden] {
-  display: none;
 }
 
 .jukebox-consent {
@@ -207,38 +68,10 @@
   gap: 8px;
 }
 
-.jukebox-consent[hidden] {
-  display: none;
-}
-
 /* The links to YouTube's terms and Google's privacy policy, here and in Settings. */
 .youtube-legal {
   margin: 0;
   font-size: var(--step-small);
-}
-
-/* YouTube's state is not playing although the room is: the browser blocked the start, so a click starts it. */
-.jukebox-tap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: var(--control);
-  padding: 0 12px;
-}
-
-.jukebox-tap[hidden] {
-  display: none;
-}
-
-.jukebox-host {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.jukebox-host[hidden] {
-  display: none;
 }
 
 .jukebox-add,
@@ -248,50 +81,29 @@
   min-width: 0;
 }
 
-.jukebox-transport[hidden] {
-  display: none;
+.jukebox-add input {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-.jukebox-add button,
 .jukebox-transport button {
-  display: inline-flex;
   flex: 1 1 0;
+}
+
+:is(.jukebox-add, .jukebox-transport, .jukebox-consent, .jukebox-suggestion) button {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   min-height: var(--control);
-  padding: 0 12px;
   white-space: nowrap;
-}
-
-/* The link field is a plain surface with the ink underline, like every text input. */
-.jukebox-url {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: var(--control);
-  padding: 0 12px;
-  border: 0;
-  border-bottom: 2px solid var(--line-strong);
-  border-radius: 0;
-  background: var(--surface-2);
-  color: var(--ink);
-  font: inherit;
-  font-size: var(--step-small);
-}
-
-.jukebox-url:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-.jukebox svg {
-  flex: none;
 }
 
 .jukebox-volume {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-height: var(--control);
   color: var(--muted);
   font-size: var(--step-small);
 }
@@ -302,9 +114,41 @@
   accent-color: var(--ink);
 }
 
-.jukebox-vol-val {
+.jukebox-volume output {
   min-width: 3.2ch;
   text-align: right;
   color: var(--ink);
-  font-variant-numeric: tabular-nums;
+}
+
+.jukebox-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jukebox-suggestions p {
+  margin: 0;
+}
+
+.jukebox-suggestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: var(--control);
+  padding-left: 12px;
+  background: var(--surface);
+  font-size: var(--step-small);
+}
+
+.jukebox-suggestion span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.jukebox-now > *, .jukebox-note, .jukebox-consent, .jukebox-transport, .jukebox-suggestions)[hidden] {
+  display: none;
 }

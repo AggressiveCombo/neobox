@@ -17,8 +17,8 @@ import { CHAT_LIMIT, type AppState, type ChatLine, type Stats } from "../../stat
 import { chatPlaceholder } from "../chat-hint";
 import { h } from "../dom";
 import { icon, type IconName } from "../icons";
-import { parseYouTubeId, showJukeboxPlayer } from "../jukebox";
-import { confirmDialog, contrastRatio, openModal } from "../kit";
+import { openJukebox } from "../jukebox";
+import { confirmDialog, contrastRatio } from "../kit";
 import { showPhoneSplash } from "../phone-splash";
 import { createScoreboard } from "../scoreboard";
 import { stickBits, stickOctant } from "../../touch-stick";
@@ -408,165 +408,15 @@ export const hudScreen: HudFactory = (ctx) => {
     return r !== null && r.quick === null && r.players.some((p) => p.id === ctx.store.state.myId && p.host);
   };
 
-  function openJukeboxModal(): void {
-    setMenu(false);
-    showJukeboxPlayer();
-    const input = h("input", {
-      type: "url",
-      placeholder: "Paste a YouTube link or video ID",
-      autocomplete: "off",
-      spellcheck: "false",
-    });
-    const feedback = h("p", { class: "field-hint", role: "status", "aria-live": "polite" });
-    const nowPlaying = h("div", { class: "hud-jukebox-now" });
-    const suggestionsBox = h("div", { class: "hud-jukebox-suggests" });
-    const volOut = h("output", { class: "num" }, `${Math.round(prefs.value.jukeboxVolume * 100)}%`);
-    const onVol = (): void => {
-      const pct = Number(volSlider.value);
-      volOut.textContent = `${pct}%`;
-      prefs.set({ jukeboxVolume: pct / 100 });
-    };
-    const volSlider = h("input", {
-      type: "range",
-      min: 0,
-      max: 100,
-      step: 1,
-      value: String(Math.round(prefs.value.jukeboxVolume * 100)),
-      oninput: onVol,
-      onchange: onVol,
-    });
-
-    const submitUrl = (): void => {
-      const raw = input.value.trim();
-      const video = parseYouTubeId(raw);
-      if (video === null) {
-        feedback.textContent = "Paste a valid YouTube link or 11-character video ID.";
-        return;
-      }
-      if (isRoomHost()) {
-        ctx.send({ t: "jukebox", action: "play", video });
-        feedback.textContent = "Playing on the room jukebox.";
-      } else {
-        ctx.send({ t: "chat", text: `https://youtu.be/${video}` });
-        feedback.textContent = "Suggested in room chat for the host.";
-      }
-      input.value = "";
-    };
-
-    const form = h(
-      "form",
-      {
-        class: "hud-jukebox-form",
-        onsubmit: (e: Event) => {
-          e.preventDefault();
-          submitUrl();
-        },
-      },
-      input,
-      h("button", { type: "submit", class: "primary" }, icon("play", 16), isRoomHost() ? "Play" : "Suggest"),
-    );
-
-    const refreshModal = (): void => {
-      const st = ctx.store.state;
-      const host = isRoomHost();
-      const jb = st.room?.jukebox ?? null;
-      if (jb) {
-        const controls: Node[] = [];
-        if (host) {
-          controls.push(
-            h(
-              "button",
-              {
-                type: "button",
-                class: "quiet",
-                onclick: () => ctx.send({ t: "jukebox", action: jb.playing ? "pause" : "resume" }),
-              },
-              icon(jb.playing ? "pause" : "play", 16),
-              jb.playing ? "Pause" : "Resume",
-            ),
-            h(
-              "button",
-              { type: "button", class: "quiet", onclick: () => ctx.send({ t: "jukebox", action: "stop" }) },
-              icon("square", 16),
-              "Stop",
-            ),
-          );
-        }
-        nowPlaying.replaceChildren(
-          h("div", { class: "hud-jukebox-track" }, icon("music", 16), h("strong", null, jb.title), h("span", { class: "chip" }, jb.playing ? "Playing" : "Paused")),
-          ...(controls.length > 0 ? [h("div", { class: "hud-jukebox-controls" }, ...controls)] : []),
-        );
-      } else {
-        nowPlaying.replaceChildren(h("p", { class: "muted" }, "Nothing playing on the jukebox."));
-      }
-
-      const seen = new Set<string>();
-      const recent = st.chat
-        .filter((l) => l.suggest !== undefined)
-        .reverse()
-        .filter((l) => {
-          const id = l.suggest!.video;
-          if (seen.has(id)) return false;
-          seen.add(id);
-          return true;
-        })
-        .slice(0, 6);
-      if (recent.length > 0) {
-        suggestionsBox.replaceChildren(
-          h("p", { class: "field-label" }, "Recent suggestions"),
-          ...recent.map((l) =>
-            h(
-              "div",
-              { class: "hud-jukebox-sug-row" },
-              h("span", { class: "hud-jukebox-sug-title" }, `${l.suggest!.title} · ${l.name}`),
-              host
-                ? h(
-                    "button",
-                    {
-                      type: "button",
-                      class: "quiet",
-                      onclick: () => ctx.send({ t: "jukebox", action: "play", video: l.suggest!.video }),
-                    },
-                    icon("play", 14),
-                    "Play",
-                  )
-                : null,
-            ),
-          ),
-        );
-      } else {
-        suggestionsBox.replaceChildren();
-      }
-    };
-
-    refreshModal();
-    const unsub = ctx.store.subscribe(refreshModal);
-    const unsubPrefs = prefs.subscribe((p) => {
-      const pct = Math.round(p.jukeboxVolume * 100);
-      volSlider.value = String(pct);
-      volOut.textContent = `${pct}%`;
-    });
-    const modal = openModal({
-      title: "Jukebox",
-      body: [
-        nowPlaying,
-        form,
-        feedback,
-        h("label", { class: "hud-jukebox-vol" }, icon("volume-2", 16), h("span", null, "Jukebox volume"), volSlider, volOut),
-        suggestionsBox,
-      ],
-      actions: [h("button", { type: "button", onclick: () => modal.close() }, icon("x", 18), "Close")],
-      onclose: () => {
-        unsub();
-        unsubPrefs();
-      },
-    });
-    input.focus();
-  }
-
   const jukeboxItem = h(
     "button",
-    { type: "button", onclick: openJukeboxModal },
+    {
+      type: "button",
+      onclick: () => {
+        setMenu(false);
+        openJukebox();
+      },
+    },
     icon("music", 18),
     h("span", null, "Jukebox"),
   );

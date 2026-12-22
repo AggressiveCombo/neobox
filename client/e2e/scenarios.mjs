@@ -902,44 +902,21 @@ async function clipsLeaveQuietly(s) {
   return "no clip request once the page began to leave";
 }
 
-/** The jukebox player as the listener sees it: its size, the part of it on screen, whether something lies over its
- *  middle, and the stub player's state (1 playing, 2 paused). */
-const jukeboxPlayer = (page) =>
-  page.locator(".jukebox-screen iframe").evaluate((node) => {
-    const box = node.getBoundingClientRect();
-    let left = Math.max(box.left, 0);
-    let top = Math.max(box.top, 0);
-    let right = Math.min(box.right, innerWidth);
-    let bottom = Math.min(box.bottom, innerHeight);
-    for (let p = node.parentElement; p !== null; p = p.parentElement) {
-      const style = getComputedStyle(p);
-      if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-      const clip = p.getBoundingClientRect();
-      left = Math.max(left, clip.left);
-      top = Math.max(top, clip.top);
-      right = Math.min(right, clip.right);
-      bottom = Math.min(bottom, clip.bottom);
-    }
-    return {
-      width: box.width,
-      height: box.height,
-      shown: (Math.max(0, right - left) * Math.max(0, bottom - top)) / Math.max(1, box.width * box.height),
-      onTop: document.elementFromPoint((left + right) / 2, (top + bottom) / 2) === node,
-      state: node.dataset.state,
-    };
-  });
-
-/** Waits until the stub player reports `state`, then checks that a playing one is a visible player of YouTube's size. */
+/** Waits until the stub YouTube player reports `state` (1 playing, 2 paused) and checks that none of it is on screen. */
 async function jukeboxReaches(page, state, where) {
-  await page.locator(`.jukebox-screen iframe[data-state="${state}"]`).waitFor({ state: "attached", timeout: 15_000 });
-  if (state !== 1) return;
-  const at = await jukeboxPlayer(page);
-  check(at.width >= 200 && at.height >= 200, `${where}: the playing player is ${at.width}x${at.height}, under YouTube's 200x200`);
-  check(at.shown > 0.5 && at.onTop, `${where}: the playing player is ${Math.round(at.shown * 100)}% on screen${at.onTop ? "" : " and covered"}`);
+  const frame = page.locator(`.jukebox-player iframe[data-state="${state}"]`);
+  await frame.waitFor({ state: "attached", timeout: 15_000 });
+  const host = await page.locator(".jukebox-player").evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    return { area: box.width * box.height, clipped: getComputedStyle(node).overflow === "hidden" };
+  });
+  check(host.area === 0 && host.clipped, `${where}: the YouTube player covers ${host.area}px² of the page`);
 }
 
-/** Jukebox: a pasted YouTube link becomes a suggestion; the host plays it and everyone's player opens. A listener who
- *  closes it hears nothing until they open it again. */
+const jukeboxDialog = (page) => page.getByRole("dialog", { name: "Jukebox", exact: true });
+
+/** Jukebox: a pasted YouTube link becomes a suggestion; the host plays it and everyone hears it with nothing opening on
+ *  either page. The dialog behind the Jukebox button pauses, resumes and stops it. */
 async function jukebox(s) {
   const roomName = uniqueName("jb");
   const host = await s.open("jb-host", { name: uniqueName("jh") });
@@ -955,21 +932,29 @@ async function jukebox(s) {
   const play = host.page.getByRole("button", { name: "Play on jukebox" });
   await play.waitFor({ timeout: 15_000 });
   await play.click();
-  await jukeboxReaches(host.page, 1, "host");
-  await jukeboxReaches(guest.page, 1, "guest");
-  const panel = guest.page.getByRole("region", { name: "Jukebox", exact: true });
-  await panel.getByText(`suggested by ${guestName}`, { exact: true }).waitFor();
-  await panel.getByRole("button", { name: "Close player", exact: true }).click();
-  await panel.waitFor({ state: "hidden" });
-  await jukeboxReaches(guest.page, 2, "guest, closed");
+  for (const [h, who] of [[host, "host"], [guest, "guest"]]) {
+    await jukeboxReaches(h.page, 1, who);
+    check((await h.page.locator("dialog[open]").count()) === 0, `${who}: a dialog opened by itself`);
+  }
   await button(guest.page, "Jukebox").click();
-  await jukeboxReaches(guest.page, 1, "guest, reopened");
-  return "suggestion line, host play, the player opens on both pages; closing it pauses and the Jukebox button brings it back";
+  const heard = jukeboxDialog(guest.page);
+  await heard.getByText(`Suggested by ${guestName}`, { exact: true }).waitFor();
+  check((await heard.getByRole("button", { name: "Pause", exact: true }).count()) === 0, "a guest can pause the room's song");
+  await button(host.page, "Jukebox").click();
+  const controls = jukeboxDialog(host.page);
+  await controls.getByRole("button", { name: "Pause", exact: true }).click();
+  await jukeboxReaches(guest.page, 2, "guest, paused");
+  await controls.getByRole("button", { name: "Resume", exact: true }).click();
+  await jukeboxReaches(guest.page, 1, "guest, resumed");
+  await controls.getByRole("button", { name: "Stop", exact: true }).click();
+  await jukeboxReaches(guest.page, 2, "guest, stopped");
+  await heard.getByText("Nothing is playing.", { exact: true }).waitFor();
+  return "suggestion line, host play, heard on both pages with nothing opening; the dialog pauses, resumes and stops it";
 }
 
-/** The player is visible at YouTube's size wherever it plays: in the lobby and the match dock, on desktop and both phone
- *  shapes; closing it stops it, and the match menu brings it back. */
-async function jukeboxPanel(s) {
+/** The song plays on through a match with nothing over the game, on desktop and both phone shapes, and the match menu's
+ *  dialog controls it and fits the screen. */
+async function jukeboxInMatch(s) {
   const viewports = [
     { label: "desktop", phone: false, viewport: { width: 1280, height: 800 } },
     { label: "portrait", phone: true, viewport: { width: 390, height: 844 } },
@@ -987,28 +972,42 @@ async function jukeboxPanel(s) {
     await link.fill("https://youtu.be/dQw4w9WgXcQ");
     await link.press("Enter");
     await jukeboxReaches(page, 1, `${label} lobby`);
-    const panel = page.getByRole("region", { name: "Jukebox", exact: true });
-    await panel.getByRole("button", { name: "Close player", exact: true }).click();
-    await jukeboxReaches(page, 2, `${label} lobby, closed`);
-    await button(page, "Jukebox").click();
-    await jukeboxReaches(page, 1, `${label} lobby, reopened`);
+    await jukeboxDialog(page).getByRole("button", { name: "Close", exact: true }).click();
 
     await startMatch(h, []);
     await dismissPhoneSplash(page);
     await jukeboxReaches(page, 1, `${label} match`);
-    const before = await panel.boundingBox();
-    await panel.getByRole("button", { name: "Move player", exact: true }).click();
-    const after = await panel.boundingBox();
-    check(before.x !== after.x || before.y !== after.y, `${label}: Move player left the dock where it was`);
-    await jukeboxReaches(page, 1, `${label} match, moved`);
-    await panel.getByRole("button", { name: "Close player", exact: true }).click();
-    await jukeboxReaches(page, 2, `${label} match, closed`);
+    check((await page.locator("dialog[open]").count()) === 0, `${label}: a dialog lies over the match`);
     await page.locator(".hud-menu-btn").click();
     await page.locator("#hud-menu").getByRole("button", { name: "Jukebox", exact: true }).click();
-    await page.getByRole("dialog", { name: "Jukebox", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
-    await jukeboxReaches(page, 1, `${label} match, back from the menu`);
+    const dialog = jukeboxDialog(page);
+    const box = await dialog.boundingBox();
+    check(box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height, `${label}: the dialog leaves the screen (${JSON.stringify(box)})`);
+    await dialog.getByRole("button", { name: "Pause", exact: true }).click();
+    await jukeboxReaches(page, 2, `${label} match, paused`);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await jukeboxReaches(page, 2, `${label} match, closed`);
   }
-  return "200x200 or more and on top while playing in lobby and match on 3 viewports; closing pauses, the match menu brings it back";
+  return "heard in lobby and match with nothing over the game on 3 viewports; the match menu's dialog fits and pauses it";
+}
+
+/** Without Allow YouTube nothing loads: the lobby says once that music is playing, and allowing it in the dialog starts it. */
+async function jukeboxConsent(s) {
+  const h = await s.open("jb-consent", { name: uniqueName("jc") });
+  const { page } = h;
+  await createRoom(h, s.base, uniqueName("jbc"), { isPublic: true });
+  await button(page, "Jukebox").click();
+  const dialog = jukeboxDialog(page);
+  const link = dialog.getByLabel("YouTube link", { exact: true });
+  await link.fill("https://youtu.be/dQw4w9WgXcQ");
+  await link.press("Enter");
+  await page.locator(".toast").filter({ hasText: "The host is playing music. Open Jukebox to hear it." }).waitFor();
+  await dialog.getByText("Off for you", { exact: true }).waitFor();
+  check((await page.locator(".jukebox-player iframe, script[src*='youtube']").count()) === 0, "YouTube loaded before it was allowed");
+  await dialog.getByRole("button", { name: "Allow YouTube", exact: true }).click();
+  await jukeboxReaches(page, 1, "allowed");
+  await dialog.getByText("Playing", { exact: true }).waitFor();
+  return "nothing from YouTube loads until Allow YouTube, a toast says music is playing, and allowing it starts the song";
 }
 
 /** The work-in-progress line: one thin band across the top, reserved in layout, hiding no control and moving nothing. The
@@ -2540,7 +2539,7 @@ async function trainingSlowEngine(s) {
   await page.getByText("Loading the training hall…", { exact: true }).waitFor();
   release();
   await page.locator(".training-text").waitFor();
-  // Visible text only: the app keeps hidden notes mounted (the jukebox's "could not load" note) that are not about the hall.
+  // Visible text only: the app keeps hidden notes mounted (a closed panel's text) that are not about the hall.
   check((await page.getByText("could not load", { exact: false }).filter({ visible: true }).count()) === 0, "the hall reported a load failure");
   await button(page, "Leave").click();
   await menuName(page).waitFor();
@@ -2638,7 +2637,8 @@ export const scenarios = [
   { name: "quick play name", run: quickPlayName },
   { name: "levels", run: levels },
   { name: "jukebox", run: jukebox },
-  { name: "jukebox panel", run: jukeboxPanel },
+  { name: "jukebox in match", run: jukeboxInMatch },
+  { name: "jukebox consent", run: jukeboxConsent },
   { name: "wip mark", run: wipMark },
   { name: "lobby signals", run: lobbySignals },
   { name: "training", run: training },
