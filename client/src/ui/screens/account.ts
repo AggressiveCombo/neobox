@@ -49,7 +49,7 @@ function levelMeter(xp: number): HTMLElement {
       { class: "meter", role: "progressbar", "aria-label": "Progress to the next level", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(Math.round(pct)) },
       fill,
     ),
-    h("p", { class: "field-hint num" }, `${xp - from} of ${to - from} XP to level ${level + 1}`),
+    h("p", { class: "field-hint num" }, `${xp - from} of ${to - from} xp to level ${level + 1}`),
   );
 }
 
@@ -179,9 +179,8 @@ export const accountScreen: ScreenFactory = (ctx) => {
           h("button", { type: "submit", class: "primary" }, icon("log-in", 18), "Sign in"),
           h("button", { type: "button", onclick: createAccount }, icon("user-plus", 18), "Create account"),
         ),
-        h("p", { class: "muted small" }, "By creating an account you agree to the ", termsLink(store), "."),
+        h("p", { class: "muted small account-legal" }, "By creating an account you agree to the ", termsLink(store), ". What we keep: ", privacyLink(store), "."),
         status,
-        h("div", { class: "account-foot" }, privacyLink(store)),
       ),
       h(
         "section",
@@ -277,7 +276,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
         h("h2", { class: "sr-only" }, "Profile"),
         profileSummary(account.name),
       ),
-      security,
+      // Before Security: Sign out is the everyday control, the password and delete forms are not.
       h(
         "section",
         { class: "panel account-session" },
@@ -290,6 +289,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
           signOutBtn,
         ),
       ),
+      security,
       status,
     );
   }
