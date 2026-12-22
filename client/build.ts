@@ -1,6 +1,7 @@
 // Production build: bundles index.html (and everything it imports from src/)
 // into dist/ (or $NEOBOX_CLIENT_OUT) and copies public/ next to it. dev/ is never imported here.
 import { cp, readdir, rm } from "node:fs/promises";
+import { brotliCompressSync } from "node:zlib";
 
 const root = import.meta.dir;
 const out = process.env.NEOBOX_CLIENT_OUT || `${root}/dist`;
@@ -38,6 +39,7 @@ await cp(`${root}/../LICENSE`, `${out}/licenses/AGPL-3.0.txt`);
 await writeOfflineMaps(out);
 await writeServiceWorker(out, id);
 await Bun.write(`${out}/build-id.txt`, `${id}\n`);
+await precompress(out);
 
 if (!(await Bun.file(`${out}/neobox.wasm`).exists())) {
   console.warn("warning: neobox.wasm is missing; the integrator must build crates/wasm into client/public/");
@@ -52,6 +54,20 @@ function runningSourceUrl(): string {
   const repo = "https://github.com/AggressiveCombo/neobox";
   const commit = process.env.NEOBOX_COMMIT || Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root }).stdout.toString().trim();
   return commit ? `${repo}/tree/${commit}` : repo;
+}
+
+/**
+ * `.br` and `.gz` copies of the text files and the engine. The server sends them as they are (crates/server main.rs),
+ * so its one core does not compress the same files for every visitor. Runs last: the copies are not precached.
+ */
+async function precompress(dir: string): Promise<void> {
+  for await (const f of new Bun.Glob("**/*.{js,css,wasm,json,svg,webmanifest}").scan({ cwd: dir })) {
+    const bytes = await Bun.file(`${dir}/${f}`).bytes();
+    // below about a packet there is nothing to gain
+    if (bytes.byteLength < 1024) continue;
+    await Bun.write(`${dir}/${f}.br`, brotliCompressSync(bytes));
+    await Bun.write(`${dir}/${f}.gz`, Bun.gzipSync(bytes, { level: 9 }));
+  }
 }
 
 /** The built-in maps the offline client needs, in the server's order: maps/*.json as {name, map} (the engine encodes them) and maps/*.txt as {name, code} (a map code). */
