@@ -4,7 +4,7 @@
 // relay can drop traffic both ways. The offline case cuts the real socket on chromium (CDP emulation, no routing); the
 // other engines hold the socket silent through the relay while context.setOffline is on, since setOffline leaves an open socket live.
 
-import { button, matchWithGuest, menuName, playFromMenu, setContextOffline, sleep } from "./lib.mjs";
+import { button, createRoom, joinByInvite, matchWithGuest, menuName, playFromMenu, setContextOffline, sleep, uniqueName } from "./lib.mjs";
 
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -236,7 +236,52 @@ async function dropClosesCreateRoom(s) {
   return "the drop closed Create room with a Connection lost toast; the typed name is still there when Create room reopens";
 }
 
+/**
+ * A screen reader reads a live region again whenever it is written, changed or not. In a lobby, through a dropped
+ * link, no region is rewritten with the text it already holds.
+ */
+async function liveRegions(s) {
+  const roomName = uniqueName("room");
+  const host = await s.open("host", { name: uniqueName("host") });
+  const code = await createRoom(host, s.base, roomName, { isPublic: true });
+  const guest = await s.open("guest", { name: uniqueName("guest") });
+  await joinByInvite(guest, s.base, code, roomName);
+  const { page } = guest;
+  await page.evaluate(() => {
+    const LIVE = '[aria-live]:not([aria-live="off"]), [role="status"], [role="alert"], [role="log"]';
+    const said = new Map([...document.querySelectorAll(LIVE)].map((el) => [el, el.textContent]));
+    window.__repeats = [];
+    new MutationObserver((records) => {
+      const touched = new Set();
+      for (const { target } of records) {
+        const region = (target instanceof Element ? target : target.parentElement)?.closest(LIVE);
+        if (region) touched.add(region);
+      }
+      for (const region of touched) {
+        const text = region.textContent;
+        if (text !== "" && said.get(region) === text && !region.closest("[hidden]")) window.__repeats.push(`${region.className}: ${text}`);
+        said.set(region, text);
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  // Pings arrive every second or so and re-render the room.
+  await sleep(3000);
+  const setOffline = await linkSetter(s, guest);
+  await setOffline(true);
+  await page.locator(BANNER).waitFor({ state: "visible", timeout: BANNER_MS + 6_000 });
+  await sleep(4000);
+  const repeats = await page.evaluate(() => window.__repeats);
+  await setOffline(false);
+  await page.locator(BANNER).waitFor({ state: "hidden", timeout: RECOVER_MS });
+  for (let i = guest.problems.length - 1; i >= 0; i--) {
+    if (OFFLINE_CONSOLE_RE.test(guest.problems[i])) guest.problems.splice(i, 1);
+  }
+  check(repeats.length === 0, `${repeats.length} repeated announcements, first: ${repeats.slice(0, 3).join(" | ")}`);
+  return "no live region repeats itself in a lobby or while reconnecting";
+}
+
 export const livenessScenarios = [
+  { name: "live regions", run: (s) => liveRegions(linked(s, { route: s.env.browser.browserType().name() !== "chromium" })) },
   { name: "liveness blackhole", run: (s) => blackhole(linked(s)) },
   { name: "liveness slow link", run: (s) => slowLink(linked(s)) },
   { name: "liveness offline", run: (s) => offlineLink(linked(s, { route: s.env.browser.browserType().name() !== "chromium" })) },

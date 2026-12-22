@@ -843,6 +843,63 @@ async function matchMenu(s) {
   return "lobby and controls during a match, back to the running game";
 }
 
+const hasFocus = (locator) => locator.evaluate((el) => el === document.activeElement);
+
+/**
+ * Keyboard only: a new screen takes focus and names the tab, the menu remembers its place, a dialog opened from a
+ * roster menu gives focus back, and in a match Enter on the focused Menu button opens the menu, not the chat.
+ */
+async function keyboardFocus(s) {
+  const solo = await s.open("menu", { name: uniqueName("kb") });
+  await gotoApp(solo.page, s.base);
+  await menuName(solo.page).waitFor();
+  await navTo(solo.page, "Settings");
+  const heading = solo.page.getByRole("heading", { name: "Settings", exact: true });
+  await heading.waitFor();
+  check(await hasFocus(heading), "the new screen's heading does not have focus");
+  check((await solo.page.title()) === "Settings · neobox", `the tab is called "${await solo.page.title()}"`);
+  await solo.page.keyboard.press("Escape");
+  await menuName(solo.page).waitFor();
+  check(await hasFocus(solo.page.getByRole("listbox", { name: "Destinations", exact: true })), "back on the menu, the destinations do not have focus");
+  check((await drumOption(solo.page, "Settings").getAttribute("aria-selected")) === "true", "the menu forgot the destination that was open");
+
+  const roomName = uniqueName("room");
+  const host = await s.open("host", { name: uniqueName("host") });
+  const code = await createRoom(host, s.base, roomName, { isPublic: true });
+  const guest = await s.open("guest", { name: uniqueName("guest") });
+  await joinByInvite(guest, s.base, code, roomName);
+  const { page } = host;
+  const trigger = page.locator("li.room-player").locator('button[aria-haspopup="menu"]').first();
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "Report", exact: true }).press("Enter");
+  await page.locator("dialog[open]").waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator("dialog[open]").waitFor({ state: "detached" });
+  check(await hasFocus(trigger), "closing the report dialog did not give focus back to the player's button");
+
+  await startMatch(host, [guest]);
+  // In a match Tab is the scoreboard until the keyboard is in the HUD: Escape opens the menu, which puts it there.
+  await page.keyboard.press("Escape");
+  await page.locator("#hud-menu").waitFor();
+  const menuButton = button(page, "Menu");
+  for (let i = 0; i < 20 && !(await hasFocus(menuButton)); i++) await page.keyboard.press("Shift+Tab");
+  check(await hasFocus(menuButton), "Shift+Tab does not reach the match menu button");
+  // Enter on the button presses it (closing, then reopening the menu) and does not open the chat.
+  await page.keyboard.press("Enter");
+  await page.locator("#hud-menu").waitFor({ state: "hidden" });
+  await page.keyboard.press("Enter");
+  await page.locator("#hud-menu").waitFor();
+  check(await page.locator(".hud-chat-input").isHidden(), "Enter on the Menu button opened chat");
+  await page.keyboard.press("Escape");
+  await page.locator("#hud-menu").waitFor({ state: "hidden" });
+  check(await hasFocus(menuButton), "closing the match menu did not give focus back to its button");
+  // Space presses the focused button too, instead of jumping.
+  await page.keyboard.press("Space");
+  await page.locator("#hud-menu").waitFor();
+  return "screen focus and title, menu place, dialog and match menu focus return";
+}
+
 /** Update news: opens, pages, closes; the menu shows players online. */
 async function news(s) {
   const h = await s.open("news", { name: uniqueName("nw") });
@@ -1110,7 +1167,7 @@ async function wipMark(s) {
           if (first.shown || first.want !== 0) bad.push(`the line shows, or takes ${first.want}px`);
           if (!second || first.layout !== second.layout) bad.push("layout moved within 1s after load");
           if (screen === "menu") {
-            for (const name of ["Report a bug", "Send a suggestion"]) {
+            for (const name of ["Report a bug", "Suggest an idea"]) {
               const box = await h.page.locator("header.home-top").getByRole("button", { name, exact: true }).boundingBox();
               if (!box || box.width < 44 || box.height < 44) bad.push(`${name} is ${box?.width}x${box?.height}, under 44px`);
             }
@@ -1398,6 +1455,26 @@ async function touchMatch(s, map) {
   await ensureProbe(page);
   const send = await touchDriver(page, s.env.browser);
   return { page, send, jump: await centre(page, '.hud-touch[data-action="up"]') };
+}
+
+/** A touch the system takes away (a notification, a gesture) leaves no button or stick held. */
+async function touchCancel(s) {
+  const { page, send, jump } = await touchMatch(s);
+  const stick = await centre(page, ".hud-stick");
+  const held = page.locator(".hud-touch-layer .hud-on");
+  const points = [
+    { x: jump.x, y: jump.y, id: 1 },
+    { x: stick.x + stick.r * 0.8, y: stick.y, id: 2 },
+  ];
+  // Chromium holds both thumbs at once; the mouse the other engines drive has one.
+  const thumbs = s.env.browser.browserType().name() === "chromium" ? [points] : points.map((p) => [p]);
+  for (const down of thumbs) {
+    await send("touchStart", down);
+    await held.nth(down.length - 1).waitFor();
+    await send("touchCancel", []);
+    await page.waitForFunction(() => document.querySelectorAll(".hud-touch-layer .hud-on").length === 0);
+  }
+  return "cancelled touches release Jump and the stick";
 }
 
 /** A landscape phone joins a match and drives the touch stick and Jump with real touch events. */
@@ -2651,6 +2728,8 @@ export const scenarios = [
   { name: "room lobby", run: roomLobby },
   { name: "room match", run: roomMatch },
   { name: "match menu", run: matchMenu },
+  { name: "keyboard focus", run: keyboardFocus },
+  { name: "touch cancel", run: touchCancel },
   { name: "reconnect", run: reconnect },
   { name: "reconnect slow engine", run: reconnectSlowEngine },
   { name: "quick play", run: quickPlay },
