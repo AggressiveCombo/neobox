@@ -13,6 +13,7 @@
 //! must only ever add new keys (never reinterpret existing ones).
 
 use crate::js::{to_number, truthy};
+use miniz_oxide::inflate::TINFLStatus;
 use serde_json::{Map, Value};
 use neobox_box2d::Shape;
 use std::sync::{Arc, OnceLock};
@@ -1463,8 +1464,15 @@ pub fn decode_code(code: &str) -> Result<String, MapError> {
     let b64 = percent_decode(code.trim())?;
     let deflated = base64_decode(&b64)?;
     let raw = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&deflated, MAX_JSON_LEN)
-        .or_else(|_| miniz_oxide::inflate::decompress_to_vec_with_limit(&deflated, MAX_JSON_LEN))
-        .map_err(|_| MapError::BadEncoding("bad compressed data"))?;
+        .or_else(|zlib| match zlib.status {
+            // over the limit: it is a zlib stream, so reading it as a raw one would only mislabel it
+            TINFLStatus::HasMoreOutput => Err(zlib),
+            _ => miniz_oxide::inflate::decompress_to_vec_with_limit(&deflated, MAX_JSON_LEN),
+        })
+        .map_err(|e| match e.status {
+            TINFLStatus::HasMoreOutput => MapError::TooLarge,
+            _ => MapError::BadEncoding("bad compressed data"),
+        })?;
     if raw.iter().filter(|&&b| matches!(b, b',' | b'[' | b'{')).count() > MAX_JSON_VALUES {
         return Err(MapError::TooLarge);
     }

@@ -2,7 +2,7 @@
 //! the physics engine's pair limit is hit deterministically and reported.
 
 use neobox_sim::input::{LEFT, RIGHT, UP};
-use neobox_sim::map::{encode_code, MapError, MAX_JSON_VALUES};
+use neobox_sim::map::{encode_code, MapError, MAX_JSON_LEN, MAX_JSON_VALUES};
 use neobox_sim::{advance, match_start, GameSettings, MapData, Sim, State};
 use serde_json::json;
 
@@ -13,6 +13,9 @@ fn a_small_code_that_expands_into_too_many_values_is_refused_before_parsing() {
     let code = encode_code(&format!(r#"{{"b":[],"j":[],"s":[],"set":{{}},"zz":[{zeros}0]}}"#));
     assert!(code.len() < 64 * 1024, "the bomb is {} bytes", code.len());
     assert!(matches!(MapData::from_code(&code), Err(MapError::TooLarge)));
+    // and so is one that inflates past the size limit, which the host is told the same way
+    let long = encode_code(&format!(r#"{{"b":[],"j":[],"s":[],"set":{{}},"zz":"{}"}}"#, "a".repeat(MAX_JSON_LEN)));
+    assert!(matches!(MapData::from_code(&long), Err(MapError::TooLarge)));
 }
 
 #[test]
