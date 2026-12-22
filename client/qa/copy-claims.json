@@ -1644,7 +1644,7 @@
     },
     {
       "id": "privacy-hitbox-search",
-      "text": "sending only your search query, sort order and page offset.",
+      "text": "sending only your search query, whether it searches map names, authors or both, the sort order and the page offset.",
       "basis": "code",
       "source": { "file": "client/src/privacy.ts" },
       "truth": {

@@ -43,6 +43,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
       "An account stores its name, a password hash (argon2id; your password is never stored), the creation date, your XP and level, your totals (games, wins, rounds won, kills, deaths, time played), a role badge if you have one, your settings (including accessibility choices), friends, favourites, votes and maps, messages we send you in the game, and any suspension with its reason. The game never asks for an email address or real name.",
       "For each of your maps, up to 10 earlier versions are kept, so you can get them back.",
       "Your profile is public: name, role, level, XP, join date, totals, colour, number of friends, published maps and records. Your fastest times are public with their dates. Clips are public and show the recorder's name; other players in a clip appear as Player 1, Player 2 and so on.",
+      "Friends you have accepted can also see whether you are online and which room you are in, with its name and code.",
     ],
   },
   {
@@ -87,7 +88,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
       "Hosting: neobox runs on a Vultr server (Vultr Holdings LLC, USA) in Chicago, USA. Your data is therefore transferred to the United States, a country outside the EU. The operator relies on the standard contractual clauses offered by the provider. Write to us for a copy of the clauses. DNS is served by Cloudflare (DNS only, not proxied).",
       "YouTube: the jukebox uses YouTube API Services, provided by Google. Nothing loads from YouTube until you turn on Allow YouTube. After that, your browser loads the player from www.youtube.com and www.youtube-nocookie.com and thumbnails from i.ytimg.com. Google receives your IP address, may store cookies and may process data in the United States. Google's privacy policy: https://policies.google.com/privacy. When a YouTube link is posted, the server asks YouTube's oEmbed service for the video's title, sending only the video id.",
       `Email: messages to ${PRIVACY_CONTACT} are stored on the same server in Chicago. Replies are sent through Resend (Plus Five Five, Inc., USA), which receives your address and the reply and keeps them for 30 days, under standard contractual clauses and the EU-U.S. Data Privacy Framework. We keep messages only as long as needed to handle the matter. Mail backups are kept as long as database backups.`,
-      "Hitbox.io map search: when you browse or search the Hitbox.io tab, the neobox server queries Hitbox.io's public map endpoints on your behalf, sending only your search query, sort order and page offset. Your browser does not contact Hitbox.io and your IP address and account are not sent to it.",
+      "Hitbox.io map search: when you browse or search the Hitbox.io tab, the neobox server queries Hitbox.io's public map endpoints on your behalf, sending only your search query, whether it searches map names, authors or both, the sort order and the page offset. Your browser does not contact Hitbox.io and your IP address and account are not sent to it.",
       "Regional game servers run by the operator receive a signed ticket with your account id, name and XP when you join, and they can see your IP address. Apart from YouTube, the browser loads nothing from outside services.",
     ],
   },
@@ -112,7 +113,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     heading: "Your rights and contact",
     paragraphs: [
-      "Under the GDPR you can ask for access to your data, correction, erasure, restriction of processing, objection to processing, and a copy of your data in a portable form. Signed-in players can download a JSON copy of the data stored about their account with the Download my data button on the Account screen (the same file is served at /api/account/export). Write to us for reports about you, or if your account is suspended and you want your data or want it deleted. Requests are answered without undue delay and within one month.",
+      "Under the GDPR you can ask for access to your data, correction, erasure, restriction of processing, objection to processing, and a copy of your data in a portable form. Signed-in players can download a JSON copy of the data stored about their account with the Download my data button on the Account screen (the same file is served at /api/account/export). It leaves out your sign-in sessions and the recordings of your clips (the clips themselves are listed); write to us for those. Write to us for reports about you, or if your account is suspended and you want your data or want it deleted. Requests are answered without undue delay and within one month.",
       "You can complain to a data protection authority, in particular in the EU country where you live, work, or where you think your data was misused.",
       `To use these rights or ask a question, write to ${PRIVACY_CONTACT}.`,
     ],
