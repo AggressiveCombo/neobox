@@ -58,25 +58,20 @@ export const VISIBILITY_LABELS: Record<Visibility, string> = {
   private: "Private",
 };
 
-/** Map codes by id, so lists and thumbnails fetch each once. `forgetMapCode` drops one that was saved over or deleted. */
-const codes = new Map<number, Promise<string>>();
+/** The code of each map at the revision it was fetched, so lists and thumbnails fetch each once. */
+const codes = new Map<number, { rev: number; code: Promise<string> }>();
 
-export function forgetMapCode(id: number): void {
-  codes.delete(id);
-}
-
-export function mapCode(id: number): Promise<string> {
-  let code = codes.get(id);
-  if (code === undefined) {
-    code = getMap(id).then(
-      (map) => map.code,
-      (err: unknown) => {
-        codes.delete(id);
-        throw err;
-      },
-    );
-    codes.set(id, code);
-  }
+export function mapCode({ id, rev }: Pick<LibraryMap, "id" | "rev">): Promise<string> {
+  const cached = codes.get(id);
+  if (cached?.rev === rev) return cached.code;
+  const code = getMap(id).then(
+    (map) => map.code,
+    (err: unknown) => {
+      codes.delete(id);
+      throw err;
+    },
+  );
+  codes.set(id, { rev, code });
   return code;
 }
 
@@ -128,9 +123,9 @@ export function lazyThumb(ctx: AppCtx, code: () => Promise<string>, class_ = "ma
   return box;
 }
 
-/** A preview thumbnail for library map `id`. */
-export function previewThumb(ctx: AppCtx, id: number, class_ = "map-thumb"): HTMLElement {
-  return lazyThumb(ctx, () => mapCode(id), class_);
+/** A preview thumbnail for a library map. */
+export function previewThumb(ctx: AppCtx, map: LibraryMap, class_ = "map-thumb"): HTMLElement {
+  return lazyThumb(ctx, () => mapCode(map), class_);
 }
 
 /** A preview thumbnail for a map whose code is already loaded (e.g. Hitbox.io search results). */
@@ -263,7 +258,7 @@ export function mapCard(
   return h(
     "li",
     { class: del !== null ? "map-card-wrap" : undefined },
-    h("button", { type: "button", class: "map-card", onclick: onOpen }, previewThumb(ctx, map.id), h("span", { class: "map-body" }, lines)),
+    h("button", { type: "button", class: "map-card", onclick: onOpen }, previewThumb(ctx, map), h("span", { class: "map-body" }, lines)),
     del,
   );
 }

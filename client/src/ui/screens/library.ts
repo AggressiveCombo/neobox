@@ -39,7 +39,6 @@ import {
   hitboxMapCard,
   UPDATE_PENDING_NOTE,
   descriptionInput,
-  forgetMapCode,
   loadTab,
   mapCard,
   mapCode,
@@ -295,7 +294,6 @@ export const libraryScreen: ScreenFactory = (ctx) => {
 
   function forget(ids: readonly number[]): void {
     for (const id of ids) {
-      forgetMapCode(id);
       cards.delete(id);
       selected.delete(id);
     }
@@ -536,7 +534,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
 
   async function copyCode(map: LibraryMap): Promise<void> {
     try {
-      const code = await mapCode(map.id);
+      const code = await mapCode(map);
       if (!navigator.clipboard) throw new Error("Copying needs a secure connection.");
       await navigator.clipboard.writeText(code);
       ctx.toast("Map code copied.");
@@ -716,7 +714,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
 
   function openDetail(map: LibraryMap): void {
     const info = h("div", { class: "map-info" });
-    let thumb = previewThumb(ctx, map.id, "detail-thumb");
+    let thumb = previewThumb(ctx, map, "detail-thumb");
     const body: Child[] = [thumb, info];
     let heading: Element | null = null;
     if (store.state.account?.name === map.author) {
@@ -724,7 +722,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
         ownSection(map, (saved, newCode) => {
           if (heading) heading.textContent = saved.name;
           if (!newCode) return;
-          const redrawn = previewThumb(ctx, map.id, "detail-thumb");
+          const redrawn = previewThumb(ctx, saved, "detail-thumb");
           thumb.replaceWith(redrawn);
           thumb = redrawn;
         }),
@@ -898,10 +896,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
           let saved: LibraryMap | undefined;
           const update = async (): Promise<void> => {
             saved = await updateMap(map.id, patch);
-            if (patch.code !== undefined) {
-              forgetMapCode(map.id);
-              cards.delete(map.id);
-            }
+            if (patch.code !== undefined) cards.delete(map.id);
           };
           if (!(await act(update, map.id)) || !saved) return;
           replacement.input.value = "";

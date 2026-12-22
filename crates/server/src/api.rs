@@ -538,6 +538,8 @@ pub struct MapJson {
     pub status: &'static str,
     pub description: String,
     pub pick: bool,
+    /// Changes with every save and every decision, so a client knows when a code it has is out of date.
+    pub rev: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub my_vote: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -567,6 +569,7 @@ impl MapJson {
             status: status_name(m.status),
             description: m.description.clone(),
             pick: m.pick > 0,
+            rev: m.rev,
             my_vote: None,
             favourite: None,
             reject_reason: None,

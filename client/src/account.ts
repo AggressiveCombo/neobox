@@ -132,6 +132,8 @@ export interface LibraryMap {
   description: string;
   /** Staff picks are listed first under "Staff picks". */
   pick: boolean;
+  /** Changes with every save and every review decision: the code loaded at another revision is out of date. */
+  rev: number;
   my_vote?: number | null;
   favourite?: boolean;
   /** Why an author's map was removed or its update refused; shown to the author only. */

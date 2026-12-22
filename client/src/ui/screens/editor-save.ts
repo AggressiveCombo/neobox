@@ -22,7 +22,7 @@ import type { Obj } from "../../editor/schema";
 import { h, type Child } from "../dom";
 import { icon } from "../icons";
 import { confirmDialog, field, openModal, seg, setFieldError, uid } from "../kit";
-import { UPDATE_PENDING_NOTE, VISIBILITY_LABELS, descriptionInput, forgetMapCode, lazyThumb, oneLine } from "../map-list";
+import { UPDATE_PENDING_NOTE, VISIBILITY_LABELS, descriptionInput, lazyThumb, oneLine } from "../map-list";
 import { signInPrompt } from "./account";
 
 /** The server's limit on a map name. */
@@ -131,7 +131,6 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
       const code = await encode(sent);
       try {
         const updated = await updateMap(link.id, { name, code });
-        forgetMapCode(link.id);
         if (doc.id === opened) doc.saved(sent, name, updated);
         ctx.toast(updated.update === "pending" ? `Saved. ${UPDATE_PENDING_NOTE}` : "Saved");
       } catch (err) {
@@ -224,7 +223,6 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
           let link: LibraryMap;
           if (replacing) {
             link = await updateMap(replacing.id, { ...fields, code });
-            forgetMapCode(replacing.id);
           } else {
             const { id } = await uploadMap({ ...fields, code });
             link = {
@@ -235,6 +233,7 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
               votes: 0,
               plays: 0,
               pick: false,
+              rev: 0,
               created: new Date().toISOString(),
             };
           }
@@ -352,7 +351,6 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
     if (!ok) return;
     await run(async () => {
       await deleteMap(map.id);
-      forgetMapCode(map.id);
       if (doc.link?.id === map.id) doc.unlink();
       ctx.toast("Map deleted.");
     });

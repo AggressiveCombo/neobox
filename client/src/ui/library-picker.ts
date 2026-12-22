@@ -201,7 +201,7 @@ export function openLibraryPicker(
       if (req === seq) status.textContent = errorText(err);
       return;
     }
-    grid.replaceChildren(...maps.map((m) => mapCard(ctx, m, () => void pick(m))));
+    grid.replaceChildren(...maps.map((m) => mapCard(ctx, m, () => void pick(m), tab === "mine")));
     status.textContent = maps.length === 0 ? (q === "" ? "No maps here yet." : "No maps match that search.") : "";
     moreBtn.hidden = !more;
   }

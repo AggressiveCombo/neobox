@@ -256,8 +256,8 @@ with `queueReplay(name, text)`; the screen opens it as soon as it mounts.
 
 JSON over HTTP; errors are `{"error": text}`. Signed-in calls use the session cookie.
 A map in an answer is `{id, name, author, votes, upvotes, downvotes, favourites, plays,
-created, visibility, status, description, pick}`, plus `my_vote` and `favourite` for
-signed-in viewers.
+created, visibility, status, description, pick, rev}`, plus `my_vote` and `favourite` for
+signed-in viewers. `rev` changes with every save and every review decision.
 
 An approved public map stays as it is while a newer name or code waits for review.
 Its author alone gets `update` (`"pending"`, or `"rejected"` with `reject_reason`) and sees
