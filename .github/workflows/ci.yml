@@ -45,11 +45,12 @@ jobs:
       - name: Typecheck
         working-directory: client
         run: bun run typecheck
+      - name: Build server bundle (WASM, client, server)
+        run: bash deploy/build.sh
+      # After the build: some unit tests round-trip maps through client/public/neobox.wasm.
       - name: Unit tests
         working-directory: client
         run: bun test
-      - name: Build server bundle (WASM, client, server)
-        run: bash deploy/build.sh
       - name: Install Chromium
         working-directory: client
         run: bunx playwright-core install --with-deps chromium

@@ -8,6 +8,7 @@ import {
   button,
   builtinMaps,
   createRoom,
+  draftWhere,
   expectNoOverflow,
   savedDraft,
   gotoApp,
@@ -1634,6 +1635,116 @@ async function editorPhone(s) {
   return "editor and test play fit the phone";
 }
 
+/** The editor's side panel: joints onto the ground, the object list, Arrange, and capture zones past G. */
+async function editorPanel(s) {
+  const h = await s.open("editor-panel");
+  const { page } = h;
+  await page.goto(s.base);
+  await menuName(page).waitFor();
+  await navTo(page, "Map editor");
+  const canvas = page.locator("canvas.editor-canvas");
+  await canvas.waitFor({ state: "visible" });
+  const box = await waitStable(canvas);
+  const at = (x, y) => ({ x: box.x + box.width * x, y: box.y + box.height * y });
+  const tap = async (p) => page.mouse.click(p.x, p.y);
+  const drag = async (from, to) => {
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 8 });
+    await page.mouse.up();
+  };
+  const panel = page.locator(".editor-side");
+  const tab = (name) => panel.getByRole("tab", { name, exact: true });
+  const inPanel = (name) => button(panel, name);
+  const select = (label, option) => panel.getByLabel(label, { exact: true }).selectOption({ label: option });
+
+  // Two boxes, the second lower and to the right, joined by a pivot; a second pivot holds the second to the ground.
+  await button(page, "Box").click();
+  await drag(at(0.15, 0.2), at(0.3, 0.3));
+  await drag(at(0.45, 0.45), at(0.55, 0.52));
+  await draftWhere(page, (d) => d.doc.b?.length === 2, "with two boxes");
+  const first = at(0.225, 0.25);
+  const second = at(0.5, 0.485);
+  await button(page, "Joint").click();
+  await tap(first);
+  await tap(second);
+  // Away from the first joint's anchor there: the joint tool would take that instead of the body.
+  await tap(at(0.535, 0.505));
+  await tap(at(0.7, 0.2));
+  await draftWhere(page, (d) => d.doc.j?.length === 2 && d.doc.j[1]["7"] === -1, "with a joint to the ground");
+
+  // "Connected to: Ground" must be written as -1: a missing key means body 0 to the game.
+  await button(page, "Select").click();
+  await tab("Objects").click();
+  await inPanel("Pivot joint 1").click();
+  await tab("Selection").click();
+  await select("Connected to", "Ground");
+  await draftWhere(page, (d) => d.doc.j[0]["7"] === -1 && d.doc.j[0]["8"] === 1, "with the first joint moved to the ground");
+
+  // The object list: rename, search, hide, lock and reorder.
+  await tab("Objects").click();
+  await inPanel("Box 0").click();
+  await tab("Selection").click();
+  await panel.getByLabel("Name", { exact: true }).fill("Floor");
+  await panel.getByLabel("Name", { exact: true }).press("Enter");
+  await draftWhere(page, (d) => d.doc.b[0].name === "Floor", "with a named body");
+  await tab("Objects").click();
+  await panel.getByRole("searchbox", { name: "Search objects" }).fill("flo");
+  await inPanel("Box 1").waitFor({ state: "detached" });
+  check((await panel.locator(".object-row").count()) === 1, "searching the objects keeps more than the match");
+  await panel.getByRole("searchbox", { name: "Search objects" }).fill("");
+  await inPanel("Hide Box 1").click();
+  await inPanel("Show Box 1").click();
+  await inPanel("Lock Floor").click();
+  await draftWhere(page, (d) => d.doc.b[0].lock === true, "with a locked body");
+  await tap(at(0.85, 0.15));
+  // Inside the floor, away from the joint anchored on it: a locked body is not picked.
+  await tap(at(0.17, 0.22));
+  await tab("Map settings").waitFor();
+  await inPanel("Unlock Floor").click();
+  // The list runs front to back: dragging the floor above the other box puts it in front.
+  const grip = await waitStable(panel.locator(".object-row").filter({ hasText: "Floor" }).locator(".object-grip"));
+  const top = await panel.locator(".object-row").first().boundingBox();
+  await drag({ x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 }, { x: grip.x + grip.width / 2, y: top.y + 4 });
+  await draftWhere(page, (d) => (d.doc.b[0]["24"] ?? 0) > (d.doc.b[1]["24"] ?? 0), "with the floor drawn in front");
+
+  // Arrange: align, turn, group and duplicate the two boxes.
+  const left = (b) => (b["2"] ?? 0) + Math.min(...b.s.flatMap((shape) => shape.p.filter((_, i) => i % 2 === 0).map((x) => x + (shape["2"] ?? 0))));
+  await panel.getByRole("switch", { name: "Select several" }).check();
+  await tap(at(0.85, 0.15));
+  await inPanel("Floor").click();
+  await inPanel("Box 1").click();
+  await tab("Selection").click();
+  await inPanel("Align left edges").click();
+  await draftWhere(page, (d) => Math.abs(left(d.doc.b[0]) - left(d.doc.b[1])) < 0.01, "with the boxes aligned");
+  await inPanel("Group").click();
+  await draftWhere(page, (d) => d.doc.b[0].group > 0 && d.doc.b[0].group === d.doc.b[1].group, "with a group");
+  await inPanel("Turn right 15 degrees").click();
+  await draftWhere(page, (d) => d.doc.b.every((b) => Math.abs((b["4"] ?? 0) - Math.PI / 12) < 1e-3), "with both boxes turned");
+  await inPanel("Duplicate (Ctrl+D)").click();
+  await draftWhere(page, (d) => d.doc.b.length === 4, "with the boxes duplicated");
+
+  // Capture zones and the spawns they activate go past G.
+  await button(page, "Capture").click();
+  await tap(at(0.75, 0.6));
+  await button(page, "Spawn").click();
+  await tap(at(0.2, 0.6));
+  await button(page, "Select").click();
+  await tab("Objects").click();
+  await panel.getByRole("switch", { name: "Select several" }).uncheck();
+  await inPanel("Capture zone 1").click();
+  await tab("Selection").click();
+  await select("Sequence", "J");
+  await draftWhere(page, (d) => d.doc.c[0]?.["4"] === 9, "with capture zone J");
+  await tab("Objects").click();
+  await inPanel("Capture zone 1 (J)").waitFor();
+  await inPanel("Spawn 1").click();
+  await tab("Selection").click();
+  await select("Activated by capture zone", "J");
+  await draftWhere(page, (d) => d.doc.s[0]?.["8"] === 9, "with a spawn activated by J");
+  return "ground joints, object list, arrange and zone J";
+}
+
 /** Back and a reload leave unsaved map edits without a question: the draft brings them back. */
 async function editorLeave(s) {
   const h = await s.open("editor-leave");
@@ -2547,6 +2658,7 @@ export const scenarios = [
   { name: "input latency", run: latency, serial: true },
   { name: "map editor", run: editor },
   { name: "map editor phone", run: editorPhone },
+  { name: "map editor panel", run: editorPanel },
   { name: "map editor leave", run: editorLeave },
   { name: "geo room list", run: geoRoomList, topology: geoServer },
   { name: "regions", run: regionRooms, topology: regionServers },
