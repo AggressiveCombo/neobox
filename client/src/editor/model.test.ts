@@ -1,6 +1,6 @@
 // Run: bun test client/src/editor/model.test.ts
 import { expect, test } from "bun:test";
-import { addBody, addJoint, addMarker, bodyGeo, bodyIdAt, circleShape, clipText, copyRefs, copyShapes, getList, insertCorner, jointPoint, jointRefusal, moveRefs, moveSharedVertex, parseClip, patchEntity, pasteClipboard, pasteShapes, polyShapes, removeCorner, removeRefs, setJointKind, setShapeStrokeColour, setShapeStrokeWidth, shapeLocal, withStroke } from "./model";
+import { addBody, addJoint, addMarker, bodyGeo, bodyIdAt, circleShape, clipText, copyRefs, copyShapes, getList, insertCorner, jointPoint, jointRefusal, moveRefs, moveSharedVertex, parseClip, patchEntity, pasteClipboard, pasteShapes, polyShapes, removeCorner, removeRefs, setCorner, setJointKind, setShapeStrokeColour, setShapeStrokeWidth, shapeLocal, withStroke } from "./model";
 import { convexParts } from "./geom";
 import { BODY, GRAPPLE, JOINT, MOTION_DYNAMIC, SHAPE, emptyDoc, flatPoints, list, num } from "./schema";
 
@@ -177,6 +177,15 @@ test("a corner is inserted into both pieces that share the edge, and removed fro
   expect(left.some((p) => p.x === 3 && p.y === 0)).toBe(false);
   expect(left.some((p) => p.x === 1 && p.y === 3)).toBe(true);
   expect(() => removeCorner(addBody(emptyDoc(), [{ p: [0, 0, 1, 0, 0, 1] }], { x: 0, y: 0 }).doc, 0, 0, 0)).toThrow("at least 3 corners");
+});
+
+test("typing a new place for a corner of a split outline moves it in every piece, without a gap", () => {
+  const outline = [{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 1 }, { x: 1, y: 1 }, { x: 1, y: 3 }, { x: 0, y: 3 }];
+  const doc = addBody(emptyDoc(), polyShapes(convexParts(outline), { x: 0, y: 0 }, 1), { x: 0, y: 0 }).doc;
+  const k = shapeLocal(list(getList(doc, "body")[0]!, BODY.shapes)[0]!).findIndex((p) => p.x === 1 && p.y === 1);
+  const corners = bodyGeo(getList(setCorner(doc, 0, 0, k, { x: 0.8, y: 0.8 }), "body")[0]!).shapes.flatMap((s) => s.pts);
+  expect(corners.some((p) => p.x === 1 && p.y === 1)).toBe(false);
+  expect(corners.filter((p) => p.x === 0.8 && p.y === 0.8).length).toBeGreaterThan(1);
 });
 
 test("a shape drawn concave keeps its seams out of the outline", () => {

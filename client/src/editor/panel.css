@@ -1,0 +1,348 @@
+/* The editor's side panel (panel.ts): its tabs, the Selection tab's groups and fields, and the Objects list. The
+   panel's box and head are placed by ui/screens/editor.css. */
+
+.panel-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.editor-side .inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.editor-side .inspector-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--step-lead);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* The heading's second line sits with it. */
+.editor-side .inspector-title + .hint {
+  margin-top: -8px;
+}
+
+.editor-side .hint,
+.editor-side .field-hint {
+  margin: 0;
+}
+
+.editor-side .hint {
+  color: var(--muted);
+  font-size: var(--step-small);
+}
+
+/* Fields step down to the page tone on the panel; switches draw their own track and keep a clear box. */
+.editor-side :is(input:not([type="checkbox"]), select) {
+  background-color: var(--ground);
+}
+
+.panel-filter {
+  position: relative;
+  display: block;
+}
+
+.panel-filter > svg {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.panel-filter input[type="search"] {
+  padding-left: 40px;
+}
+
+/* ------------------------------------------------------------------ groups */
+
+.panel-group,
+.panel-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panel-group[hidden],
+.panel-group [hidden],
+.panel-pair:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.editor-side h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--step-lead);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+/* Folded groups and shapes. A flex summary drops the browser's marker, so the chevron stands for it. */
+.editor-side details > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control);
+  cursor: pointer;
+  list-style: none;
+}
+
+.editor-side details > summary > :not(svg) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.editor-side details > summary > svg {
+  flex: none;
+}
+
+.editor-side details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.editor-side details > summary > svg:first-child {
+  transition: rotate var(--fast) var(--ease);
+}
+
+.editor-side details[open] > summary > svg:first-child {
+  rotate: 90deg;
+}
+
+/* A closed disclosure hides its content; the flex rows below would otherwise show it. */
+.editor-side details:not([open]) > :not(summary) {
+  display: none;
+}
+
+details.panel-group {
+  display: block;
+  border-top: 1px solid var(--line);
+}
+
+details.panel-group + details.panel-group {
+  margin-top: -16px;
+}
+
+details.panel-group[open] {
+  padding-bottom: 12px;
+}
+
+.panel-count {
+  margin-left: auto;
+  text-align: right;
+  color: var(--muted);
+  font-size: var(--step-small);
+}
+
+.panel-shape > summary {
+  color: var(--muted);
+  font-size: var(--step-small);
+  font-weight: 600;
+}
+
+.panel-shape > .panel-rows {
+  padding: 8px 0 4px;
+}
+
+/* -------------------------------------------------------------------- rows */
+
+.panel-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.panel-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+
+.panel-colour {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panel-caption {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--step-small);
+  font-weight: 600;
+}
+
+.panel-buttons,
+.panel-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* On the panel's --surface, plain buttons step up one tone. */
+.editor-side :is(.panel-buttons, .panel-align, .panel-presets, .panel-row, .panel-rows, .panel-group, .objects) > button:not(.primary, .danger, .object-name) {
+  background: var(--surface-2);
+}
+
+.editor-side :is(.panel-buttons, .panel-align, .panel-presets, .panel-row, .panel-rows, .panel-group, .objects) > button:not(.primary, .danger, .object-name):hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+/* Left, centre and right over top, middle and bottom. */
+.panel-align {
+  display: grid;
+  grid-template-columns: repeat(3, var(--control));
+  gap: 4px;
+}
+
+.panel-presets > button {
+  min-width: var(--control);
+  padding: 0 12px;
+}
+
+.editor-side .panel-presets > button[aria-pressed="true"],
+.editor-side .panel-presets > button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--ink);
+  color: var(--ground);
+}
+
+.panel-override {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-side .point-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+
+.point-row > .field-label {
+  align-self: center;
+}
+
+.panel-danger {
+  display: flex;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+/* ----------------------------------------------------------------- objects */
+
+.object-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.object-sections .panel-group {
+  gap: 8px;
+}
+
+.object-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.object-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.object-row > .object-name {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  min-width: 0;
+  padding: 0 8px;
+  background: transparent;
+  font-weight: 400;
+  text-align: left;
+}
+
+.object-row > .object-name:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.object-row > .object-name[aria-current="true"] {
+  background: var(--surface-3);
+  box-shadow: inset 3px 0 0 var(--ink);
+  font-weight: 600;
+}
+
+.object-row > .object-toggle {
+  flex: none;
+  background: transparent;
+}
+
+.object-row > .object-toggle:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.object-swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line-strong);
+}
+
+.object-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.object-tag {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--step-small);
+}
+
+/* The drag handle: its own touch gestures, so a drag does not scroll the list. */
+.object-grip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  min-height: var(--control);
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.object-row.is-hidden :is(.object-text, .object-swatch, .object-name > svg) {
+  opacity: 0.45;
+}
+
+.object-row.is-dragged {
+  background: var(--surface-2);
+}
+
+.object-row.drop-before {
+  box-shadow: 0 -3px 0 var(--accent);
+}
+
+.object-row.drop-after {
+  box-shadow: 0 3px 0 var(--accent);
+}

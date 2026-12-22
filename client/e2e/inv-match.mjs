@@ -971,8 +971,8 @@ async function matchEditorGuest(s) {
 
 /**
  * editor-inspector: shape fields keep every edit across a reselect: one committed with Enter, one committed by a click on the canvas, both read back after the body is selected again.
- * The body's lone shape opens under the body's own fields, so no label may name both a body field and a shape field
- * (player report #4: two "Scenery (no physics)" switches, one per scope).
+ * The body's lone shape shows under the body's own fields, so no label may name both a body field and a shape field
+ * (player report #4: two "Scenery (no physics)" switches, one per scope). The offsets sit under the shape's "More".
  */
 async function matchEditorInspector(s) {
   const user = await signedIn(s, "edinsp");
@@ -989,21 +989,21 @@ async function matchEditorInspector(s) {
   await page.mouse.move(cx + 80, cy + 50, { steps: 8 });
   await page.mouse.up();
   await button(page, "Select").click();
-  const shape = page.locator(".editor-side details.inspector-shape-details").first();
+  const shape = page.locator('.editor-side [data-group="shape"]');
   const offX = shape.getByLabel("Offset X", { exact: true });
   const offY = shape.getByLabel("Offset Y", { exact: true });
   const selectBody = async () => {
     await page.mouse.click(cx, cy);
+    await shape.locator("summary").filter({ hasText: "More" }).click();
     await offX.waitFor({ state: "visible" });
   };
   await selectBody();
   const repeats = await page.locator(".editor-side .inspector").first().evaluate((panel) => {
     const text = (l) => (l.querySelector("input, select")?.getAttribute("aria-label") ?? l.querySelector(".field-label, span")?.textContent ?? "").trim();
-    const own = [...panel.querySelectorAll("label")].filter((l) => !l.closest(".inspector-shape")).map(text);
-    return [...panel.querySelectorAll(".inspector-shape")].flatMap((shapeEl) => {
-      const names = [...shapeEl.querySelectorAll("label")].map(text);
-      return names.filter((t, i) => t !== "" && (own.includes(t) || names.indexOf(t) !== i));
-    });
+    const shapeEl = panel.querySelector('[data-group="shape"]');
+    const own = [...panel.querySelectorAll("label")].filter((l) => !shapeEl.contains(l)).map(text);
+    const names = [...shapeEl.querySelectorAll("label")].map(text);
+    return names.filter((t, i) => t !== "" && (own.includes(t) || names.indexOf(t) !== i));
   });
   check(repeats.length === 0, `body and shape fields share labels: ${[...new Set(repeats)].join(", ")}`);
   // The offsets move the shape in map units: at the opening zoom (Screen width across the canvas) 7.5 units is about
@@ -1013,6 +1013,7 @@ async function matchEditorInspector(s) {
   await offY.fill("0.5");
   // A canvas press blurs the field (its change commits the 0.5), then clears the selection.
   await page.mouse.click(box.x + 5, box.y + 5);
+  await shape.waitFor({ state: "detached" });
   await selectBody();
   const want = { x: "1.5", y: "0.5" };
   let got = {};

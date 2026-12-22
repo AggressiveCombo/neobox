@@ -29,6 +29,9 @@ The editor code at HEAD used no minified identifiers. Its "original bundle name"
 | `"1"`..`"8"` (cap) | unknown | position, width, sequence, owner, capturer, capture time, progress | `CAP.*` |
 | `"3"`..`"19"` (settings) | unknown | screen width, snap, background, parallax, colours, arena size, gravity, wrap | `SETTINGS.*` |
 | `"aspect"` (settings) | neobox key | `"wide"` selects the 16:9 view; not a numeric key | `SETTINGS.aspect` |
+| `"name"`, `"lock"`, `"group"` (body) | neobox keys | the object's name, lock and group number in the editor; the game ignores them | `BODY.editorName`, `BODY.editorLock`, `BODY.editorGroup` |
+| `"grab"` (body) | neobox key | `false` stops the grab catching the body | `BODY.grab` |
+| `"part"` (shape) | neobox key | a convex piece of a split outline, so renderers skip the shared edges | `SHAPE.part` |
 
 Body keys (`BODY.*`): `"1"` id, `"2"` x, `"3"` y, `"4"` angle, `"5"` start spin (rad/s), `"6"` start velocity x, `"7"` start velocity y, `"8"` density, `"9"` restitution, `"10"` friction, `"11"` linear damping, `"12"` angular damping, `"13"` kills players, `"14"` motion (0 static, 1 kinematic, 2 dynamic), `"15"` wrap, `"16"` sim field with no editor meaning (`flag16`), `"17"` force x, `"18"` force y, `"19"` torque, `"20"` damage, `"21"` dynamic threshold, `"22"` removal threshold, `"23"` scenery (no physics), `"24"` z index, `"25"` collision group a to d, `"26"`-`"29"` collide A to D, `"30"` player pass, `"31"` checkpoint, `"32"` freeze players, `"34"` race object, `"36"` pinned, `"37"` pin x, `"38"` pin y, `"39"` force zone, `"40"` zone x, `"41"` zone y, `"43"` no jump, `"44"` race progress, `"45"` continuous collision, `"50"` invisible, `"55"` parallax, `"56"` lifetime, `"57"` fixed rotation, `"58"` source player, `"60"` ability immune, `"61"` objective, `"62"` objective target, `"63"` sim field with no editor meaning (`flag63`), `"64"` impact-sound limiter state, `"65"` projectile pass.
 

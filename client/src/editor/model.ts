@@ -930,19 +930,6 @@ function markPieces(pieces: Obj[]): Obj[] {
   return pieces;
 }
 
-/**
- * Replace one polygon shape of a body by convex parts of `outline` (points
- * relative to the shape offset). Throws when the outline is not a simple polygon.
- */
-export function setShapeOutline(doc: Obj, bodyIdx: number, shapeIdx: number, outline: Pt[]): Obj {
-  const body = getList(doc, "body")[bodyIdx];
-  if (!body) return doc;
-  const shapes = list(body, BODY.shapes);
-  const shape = asObj(shapes[shapeIdx]);
-  const made = markPieces(convexParts(outline).map((part) => withPoints(shape, part)));
-  return setBodyShapes(doc, bodyIdx, [...shapes.slice(0, shapeIdx), ...made, ...shapes.slice(shapeIdx + 1)]);
-}
-
 /** Corners are stored rounded to 1e-6, so two copies of one corner can differ by that much. */
 const CORNER_TOL = 1e-5;
 
@@ -1044,6 +1031,20 @@ export function settleCorners(doc: Obj, bodyIdx: number, changed: readonly numbe
     shapes = replacePieces(shapes, idxs, pieces).shapes;
   }
   return setBodyShapes(doc, bodyIdx, shapes);
+}
+
+/**
+ * Move corner `k` of a polygon shape to `to` (relative to the shape offset), as a canvas drag does: every piece of a
+ * split outline with a corner there moves with it, then the pieces are settled. Throws as `settleCorners` does.
+ */
+export function setCorner(doc: Obj, bodyIdx: number, shapeIdx: number, k: number, to: Pt): Obj {
+  const body = getList(doc, "body")[bodyIdx]!;
+  const before = list(body, BODY.shapes);
+  const shape = asObj(before[shapeIdx]);
+  const target = toWorld(bodyXf(body), { x: num(shape, SHAPE.x, 0) + to.x, y: num(shape, SHAPE.y, 0) + to.y });
+  const moved = moveSharedVertex(doc, bodyIdx, shapeWorld(body, shape)[k]!, target);
+  const changed = list(getList(moved, "body")[bodyIdx]!, BODY.shapes).flatMap((s, i) => (s === before[i] ? [] : [i]));
+  return settleCorners(moved, bodyIdx, changed);
 }
 
 /** Add a corner at `p` (body frame) on edge `k` of a polygon shape, in every shape that has that edge. */

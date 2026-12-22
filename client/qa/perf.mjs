@@ -918,7 +918,8 @@ async function bodyPoints(page, canvas, want) {
       await page.mouse.click(x, y);
       await page.waitForTimeout(60);
       const text = ((await title.textContent().catch(() => "")) ?? "").trim();
-      if (/^Body \d+$/.test(text) && !seen.has(text)) {
+      // A lone body is named after its shape ("Box 4") until the player names it.
+      if (/^(Body|Box|Circle|Polygon) \d+$/.test(text) && !seen.has(text)) {
         seen.add(text);
         found.push({ x, y, text });
       }
