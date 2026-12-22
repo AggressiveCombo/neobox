@@ -4,7 +4,7 @@
 
 import { resetCamera } from "./camera";
 import type { HudHandle, Present } from "./ctx";
-import type { Engine } from "./engine";
+import { EngineCrash, type Engine } from "./engine";
 import { FLAG_AIR_JUMP, FLAG_LOCAL, readScene, type Scene } from "./frame";
 import type { Input } from "./input";
 import type { Net } from "./net";
@@ -66,6 +66,8 @@ export class MatchLoop {
   private fps = 0;
   private lastScene: Scene | null = null;
   private lastStep = 0;
+  /** The engine instance holding the session. */
+  private instance: Engine["x"] | null = null;
 
   constructor(private readonly d: LoopDeps) {}
 
@@ -74,6 +76,7 @@ export class MatchLoop {
     const now = performance.now();
     if (snap) this.d.engine.matchSnapshot(start, snap.held, local, snap.tick, snap.bytes, now);
     else this.d.engine.matchStart(start, local, now);
+    this.instance = this.d.engine.x;
     qaNet.engine = this.d.engine;
     this.lastPing = now;
     this.lastStats = now;
@@ -127,6 +130,8 @@ export class MatchLoop {
   private step(now: number): void {
     this.lastStep = now;
     const { engine, net, input } = this.d;
+    // a trap elsewhere (a bad map preview) replaces the engine, and the session with it
+    if (engine.x !== this.instance) throw new EngineCrash("the game engine crashed and was restarted");
     net.sendBinary(engine.frame(now, input.mask()));
     this.countFrame(now);
 
