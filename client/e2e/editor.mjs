@@ -11,7 +11,6 @@ import {
   gotoApp,
   menuName,
   navTo,
-  patchAnswersSummary,
   signedIn,
   startServer,
   uniqueName,
@@ -83,7 +82,6 @@ async function saveNewMap(page, name, title = "Save to library") {
 /** Save updates the map that was opened, reopening shows it, unsaved work survives, and a name clash is said. */
 async function editorSaveFlow(s) {
   const user = await signedIn(s, "saver");
-  await patchAnswersSummary(user);
   const { page } = user;
   let box = await openSoloEditor(page);
   await state(page, "Not in your library");
@@ -159,7 +157,6 @@ async function editorSaveFlow(s) {
 /** The room editor keeps updating the same library map, and its work survives Back. */
 async function editorRoomSave(s) {
   const user = await signedIn(s, "roomed");
-  await patchAnswersSummary(user);
   const { page } = user;
   await createRoom(user, s.base, uniqueName("edr"), { isPublic: false });
   const editRoomMap = async () => {
@@ -257,36 +254,32 @@ async function editorRoomLost(s) {
   return "kick and restart keep the editor and its work";
 }
 
-/** Version history restores an earlier code as an unsaved edit, which Undo takes back. */
+/** Version history restores the code the last save replaced as an unsaved edit, which Undo takes back. */
 async function editorVersions(s) {
   const user = await signedIn(s, "vers");
   const { page } = user;
-  const [first] = await builtinMaps(s.base);
-  await user.context.route(/\/api\/library\/\d+\/versions$/, (route) =>
-    route.fulfill({ json: [{ id: 7, size: first.code.length, created: "2026-12-01T10:00:00Z" }] }),
-  );
-  await user.context.route(/\/api\/library\/\d+\/versions\/7$/, (route) =>
-    route.fulfill({ json: { id: 7, size: first.code.length, created: "2026-12-01T10:00:00Z", code: first.code } }),
-  );
   const box = await openSoloEditor(page);
   await drawBox(page, box, 0.3, 0.3);
   await button(page, "Save").click();
   await saveNewMap(page, "Versioned");
+  await drawBox(page, box, 0.6, 0.3);
+  await button(page, "Save").click();
+  await page.locator(".toast-info").filter({ hasText: /^Saved$/ }).waitFor();
   const menu = await openMenu(page);
   await button(menu, "Version history").click();
   const history = page.getByRole("dialog", { name: "Version history", exact: true });
   await button(history, "Restore").click();
   await toast(page, "Restored the version");
   await state(page, "Unsaved changes");
-  const restored = await shapeCount(page);
-  check(restored > 1, `the restored version has ${restored} shapes`);
-  await button(page, "Undo").click();
   await shapes(page, 1);
+  await button(page, "Undo").click();
+  await shapes(page, 2);
   await state(page, "Saved");
-  return `restored a ${restored} shape version and undid it`;
+  return "restored the one-box version and undid it";
 }
 
-/** A save of a published map says the live version stays up, and a room gets the save, not the live version. */
+/** A save of a published map leaves the approved version up and says so; the author's rooms get the save, from the lobby's
+ *  library as from the editor. */
 async function editorPendingUpdate(s) {
   const user = await signedIn(s, "publisher");
   const { page } = user;
@@ -294,27 +287,41 @@ async function editorPendingUpdate(s) {
   const uploaded = await user.context.request.post(`${s.base}/api/library`, { data: { name: "Live", description: "", visibility: "public", code: first.code } });
   check(uploaded.ok(), `upload: ${uploaded.status()}`);
   const { id } = await uploaded.json();
-  // The server keeps the approved version up and marks the author's later save.
-  await user.context.route(`**/api/library/${id}`, async (route) => {
-    const request = route.request();
-    if (request.method() !== "PATCH") return route.fallback();
-    const map = await (await user.context.request.get(request.url())).json();
-    return route.fulfill({ json: { ...map, code: undefined, status: "approved", update: "pending" } });
-  });
+  const approved = await adminPost(s.base, `/admin/api/maps/${id}/approve`, { rev: 0 });
+  check(approved.status === 204, `approve: ${approved.status} ${approved.text}`);
   await navTo(page, "Library");
   await page.getByRole("tab", { name: "Mine", exact: true }).click();
   await page.locator("ul[aria-label=maps] li").filter({ hasText: "Live" }).locator(".map-card").click();
   await button(page.getByRole("dialog", { name: "Live", exact: true }), "Open in editor").click();
   const box = await editorReady(page);
+  // Renamed too, so a room's map name tells which version it plays.
+  await page.getByLabel("Editor map name").fill("Live two");
   await drawBox(page, box, 0.3, 0.2);
   await page.keyboard.press("Control+s");
   await toast(page, "Saved. Live version stays up until the update is approved.");
+  const seen = await (await fetch(`${s.base}/api/library/${id}`)).json();
+  check(seen.name === "Live" && seen.code === first.code && seen.update === undefined, `others see ${seen.name}, update ${seen.update}`);
   const menu = await openMenu(page);
   await menu.getByText("Update awaiting approval. Live version stays up", { exact: false }).waitFor();
   await button(menu, "Close").click();
 
   // In a room, a map with a save waiting goes as its code: by id the room would load the live version.
+  const roomMap = (name) => page.locator(".room-map-name").filter({ hasText: new RegExp(`^${name}$`) }).waitFor();
   await createRoom(user, s.base, uniqueName("pend"), { isPublic: false });
+  await button(page, "Change map").click();
+  await button(page, "Library").click();
+  const picker = page.getByRole("dialog", { name: "Pick a map" });
+  await picker.getByRole("tab", { name: "Mine", exact: true }).click();
+  await picker.locator(".map-card").filter({ hasText: "Live two" }).click();
+  await roomMap("Live two");
+  const refused = await adminPost(s.base, `/admin/api/maps/${id}/reject`, { rev: 2, reason: "Blocks the goal" });
+  check(refused.status === 204, `reject: ${refused.status} ${refused.text}`);
+  await button(page, "Change map").click();
+  await button(page, "Library").click();
+  await picker.getByRole("tab", { name: "Mine", exact: true }).click();
+  await picker.locator(".map-card").filter({ hasText: "Live" }).filter({ hasText: "Update refused: Blocks the goal" }).click();
+  await roomMap("Live");
+
   await button(page, "Change map").click();
   await button(page, "Editor").click();
   await editorReady(page);
@@ -324,8 +331,8 @@ async function editorPendingUpdate(s) {
   await page.locator(".editor-menu").waitFor({ state: "hidden" });
   await button(page, "Use in room").click();
   await page.locator("h1.room-title").waitFor();
-  await page.locator(".room-map-name").filter({ hasText: "Live" }).waitFor();
-  return "the author is told the live version stays up";
+  await roomMap("Live");
+  return "others keep the approved version; the author's room plays the save until it is refused";
 }
 
 /** Importing from Hitbox.io credits the author in the description, starts private, and accepts a multi-line edit of it. */
@@ -357,21 +364,12 @@ async function editorImport(s) {
 /** Your own maps: search, open in the editor, rename, replace the code, and delete several at once. */
 async function libraryCleanUp(s) {
   const user = await signedIn(s, "tidy");
-  await patchAnswersSummary(user);
   const { page } = user;
   const [first, second] = await builtinMaps(s.base);
   for (const name of ["Floor one", "Floor two", "Tower"]) {
     const res = await user.context.request.post(`${s.base}/api/library`, { data: { name, description: "", visibility: "private", code: first.code } });
     check(res.ok(), `upload ${name}: ${res.status()}`);
   }
-  // A server without bulk delete answers "not allowed"; emulate the endpoint there.
-  await user.context.route("**/api/library/delete", async (route) => {
-    const response = await route.fetch();
-    if (response.status() !== 405) return route.fulfill({ response });
-    const { ids } = route.request().postDataJSON();
-    for (const id of ids) await user.context.request.delete(`${s.base}/api/library/${id}`);
-    return route.fulfill({ json: { deleted: ids } });
-  });
   await navTo(page, "Library");
   await page.getByRole("tab", { name: "Mine", exact: true }).click();
   const cards = page.locator("ul[aria-label=maps] li");

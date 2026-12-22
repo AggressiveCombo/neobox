@@ -549,7 +549,7 @@ export function uniqueName(prefix) {
 
 /**
  * Each browser context gets its own client address: the server limits account
- * attempts per IP (5 a minute); startServer turns NEOBOX_TRUST_PROXY on, so the loopback peer's X-Forwarded-For is read.
+ * attempts per IP; startServer turns NEOBOX_TRUST_PROXY on, so the loopback peer's X-Forwarded-For is read.
  */
 let clientIps = 0;
 export function nextClientIp() {
@@ -1083,18 +1083,6 @@ export function writeTemp(dir, name, bytes) {
   const file = path.join(dir, name);
   writeFileSync(file, bytes);
   return file;
-}
-
-/** A PATCH of a library map answers with the saved map; a server built before that answers 204, turned into the same here. */
-export async function patchAnswersSummary(h) {
-  await h.context.route(/\/api\/library\/\d+$/, async (route) => {
-    const request = route.request();
-    if (request.method() !== "PATCH") return route.fallback();
-    const response = await route.fetch();
-    if (response.status() !== 204) return route.fulfill({ response });
-    const { code: _code, ...map } = await (await h.context.request.get(request.url())).json();
-    return route.fulfill({ json: map });
-  });
 }
 
 /** The editor's newest draft record on this device (src/editor/drafts.ts), or null. */
