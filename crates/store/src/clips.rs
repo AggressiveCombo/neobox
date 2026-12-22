@@ -2,6 +2,7 @@
 //! The newest [`MAX_CLIPS`] are kept; older ones are dropped on upload.
 
 use crate::{Error, Result, Store, now};
+use neobox_net::Replay;
 use rusqlite::{OptionalExtension, params};
 
 /// Largest accepted clip (bytes of replay JSON).
@@ -19,6 +20,16 @@ pub struct ClipSummary {
     pub created: i64,
     /// Bytes of replay JSON.
     pub size: i64,
+}
+
+/// Replace the name of everyone in the recording but the recorder with
+/// "Player N": a published clip names only the person who shared it.
+pub fn anonymise_replay(replay: &mut Replay, recorder: &str) {
+    for (i, (_, name)) in replay.names.iter_mut().enumerate() {
+        if name != recorder {
+            *name = format!("Player {}", i + 1);
+        }
+    }
 }
 
 impl Store {
@@ -111,6 +122,31 @@ mod tests {
         s.delete_clip(id).unwrap();
         assert!(s.clips(None, 10).unwrap().is_empty());
         assert!(matches!(s.delete_clip(id), Err(Error::NotFound)));
+    }
+
+    #[test]
+    fn a_published_replay_names_only_its_recorder() {
+        let mut replay = Replay {
+            version: neobox_net::REPLAY_VERSION,
+            start: neobox_net::MatchStart {
+                seed: 1,
+                start_tick: 0,
+                tick_hz: 30.0,
+                players: Vec::new(),
+                settings: neobox_sim::GameSettings::default(),
+                maps: Vec::new(),
+                intro: false,
+                rotation: false,
+            },
+            names: vec![(0, "Ann".into()), (4, "Me".into()), (9, "me".into())],
+            first_tick: 0,
+            snapshot: None,
+            held: Vec::new(),
+            ticks: String::new(),
+            checkpoints: Vec::new(),
+        };
+        anonymise_replay(&mut replay, "Me");
+        assert_eq!(replay.names, [(0, "Player 1".to_owned()), (4, "Me".to_owned()), (9, "Player 3".to_owned())]);
     }
 
     #[test]
