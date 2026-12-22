@@ -447,7 +447,7 @@ export async function loadWasmEngine(url = "/neobox.wasm", onProgress?: (loaded:
  * rebuilt around a piped stream: Firefox logs "microtasks reordered" when instantiateStreaming
  * consumes such a Response.
  */
-async function readWasm(url: string, onProgress?: (loaded: number, total: number) => void): Promise<Uint8Array> {
+async function readWasm(url: string, onProgress?: (loaded: number, total: number) => void): Promise<Uint8Array<ArrayBuffer>> {
   const res = await fetchPrecached(url);
   if (!res.ok) throw new EngineError(new HttpError(res.status).message);
   if (!res.body) return new Uint8Array(await res.arrayBuffer());

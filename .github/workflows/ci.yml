@@ -44,7 +44,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Typecheck
         working-directory: client
-        run: bunx tsc --noEmit -p tsconfig.json
+        run: bun run typecheck
       - name: Unit tests
         working-directory: client
         run: bun test

@@ -12,6 +12,7 @@ import {
   gotoApp,
   matchWithGuest,
   menuName,
+  phoneOptions,
   measureFirstChange,
   navTo,
   drumOption,
@@ -2361,6 +2362,37 @@ async function resyncKeepsMap(s) {
   return `${sent} snapshot resyncs; map unchanged; no resyncs after recovery`;
 }
 
+/**
+ * A phone browser without Promise.withResolvers (before Safari 17.4 and Chrome 119): the page used to stay blank. The
+ * menu draws, a room opens, a match runs and its confirm dialog answers.
+ */
+async function olderBrowser(s) {
+  const context = await s.env.browser.newContext(phoneOptions(s.env.browser));
+  try {
+    await context.addInitScript(() => {
+      delete Promise.withResolvers;
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (err) => errors.push(err.message));
+    await gotoApp(page, s.base);
+    await menuName(page).waitFor();
+    const h = { page };
+    await createRoom(h, s.base, uniqueName("old"), { isPublic: true });
+    await dismissPhoneSplash(page);
+    await button(page, "Start").click();
+    await page.getByRole("button", { name: "Play in portrait anyway" }).click();
+    await page.getByRole("button", { name: "End match" }).first().click();
+    const confirm = page.getByRole("alertdialog");
+    await confirm.getByRole("button", { name: "End match" }).click();
+    await button(page, "Start").waitFor();
+    check(errors.length === 0, `page errors: ${errors.join("; ")}`);
+    return "menu, room, match and its confirm dialog work without Promise.withResolvers";
+  } finally {
+    await context.close();
+  }
+}
+
 /** The training hall opens while the engine's wasm is still downloading: it waits for the engine, then shows the lesson. */
 async function trainingSlowEngine(s) {
   const h = await s.open("training slow", { name: uniqueName("tr") });
@@ -2490,6 +2522,7 @@ export const scenarios = [
   { name: "replay", run: replay },
   { name: "practice", run: practice },
   { name: "phone", run: phone },
+  { name: "phone older browser", run: olderBrowser },
   { name: "phone landscape touch", run: phoneLandscapeTouch },
   { name: "phone landscape touch jump hold ground", run: touchJumpHoldGround },
   { name: "phone landscape touch jump hold landing", run: touchJumpHoldLanding },

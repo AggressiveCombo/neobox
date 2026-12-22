@@ -1,6 +1,7 @@
 // Entry point: applies the colour theme, sets the favicon to the logo, mounts
 // the app.
 
+import "./compat";
 import { installUiSounds } from "./audio";
 import { start } from "./app";
 import { startTheme } from "./theme";
@@ -14,7 +15,6 @@ const FONT_WAIT_MS = 1500;
  * Waits until the typeface the page uses (`--font`, set by the readable-font preference) has loaded, at most
  * FONT_WAIT_MS. The app's first frame then has its final text metrics: with `font-display: swap` alone the menu drew in
  * the fallback font and every label, title and button changed width when the web font arrived (E74).
- * (Executor form, not Promise.withResolvers: this runs before anything else on older browsers too.)
  */
 async function fontReady(): Promise<void> {
   const family = getComputedStyle(document.documentElement).getPropertyValue("--font").split(",")[0]?.trim();
