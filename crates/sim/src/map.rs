@@ -758,7 +758,8 @@ fn decode_aspect(o: &Map<String, Value>) -> Result<bool, MapError> {
 fn decode_shape(o: &Map<String, Value>) -> MapShape {
     use crate::map_keys::shape as k;
     let d = MapShape::default();
-    let opt = |key: &str| o.get(key).map(to_number);
+    // null inherits the body's value, as an absent key does
+    let opt = |key: &str| o.get(key).filter(|v| !v.is_null()).map(to_number);
     let mut points = Vec::new();
     if let Some(Value::Array(p)) = o.get(k::POINTS) {
         let mut i = 0;
