@@ -174,7 +174,7 @@ const NEWS: NewsEntry[] = [
     date: "2026-11-21",
     items: [
       "neobox is out: a free browser game inspired by Hitbox.io. Play straight away as a guest, or sign up to keep your level, friends and maps.",
-      "Quick play has two modes: Sweaty Bois (up to 4 players, last one standing each round, first to 2 round wins) and Team Madness (up to 8 players in two teams, each with a shared pool of 50 lives).",
+      "Quick play has two modes: Last One Standing (up to 4 players, first to 2 round wins) and Team Battle (up to 8 players in two teams, each with a shared pool of 50 lives).",
       "Custom rooms: the host picks the map and rules, can lock teams, kick or ban players, move players between teams and hand over host. Vote on the room's map.",
       "Jukebox: the room host can play YouTube videos for everyone. Suggest one by pasting its link in chat.",
       "Map editor and library: make maps (race checkpoints included), publish them, browse new, hot, top and most-played maps and vote on them. Rooms in record mode keep each map's Fastest Times.",

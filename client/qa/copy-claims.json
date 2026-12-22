@@ -1,5 +1,5 @@
 {
-  "_about": "Register for copy.claims.unsourced (RUBRIC D25). One entry per flagged claim that is sourced. basis: code = the copy states a branch or constant the code computes (evidence is that code); design = a UI label or empty-state text with no factual claim beyond the label (design says so); measurement and hitbox are not used. Claims that cannot be verified from code are deliberately absent, so they stay counted: lag bands in controller.ts (no measurement artifact in the repo), Sweaty Bois/Team Madness/Proving Grounds map claims in news.ts, and the other unverified copy listed in the QA report.",
+  "_about": "Register for copy.claims.unsourced (RUBRIC D25). One entry per flagged claim that is sourced. basis: code = the copy states a branch or constant the code computes (evidence is that code); design = a UI label or empty-state text with no factual claim beyond the label (design says so); measurement and hitbox are not used. Claims that cannot be verified from code are deliberately absent, so they stay counted: lag bands in controller.ts (no measurement artifact in the repo), Proving Grounds map claims in news.ts, and the other unverified copy listed in the QA report.",
   "claims": [
     {
       "id": "app-webgl-unavailable",
@@ -1042,12 +1042,12 @@
       }
     },
     {
-      "id": "news-quick-sweaty-bois",
-      "text": "Sweaty Bois (up to 4 players",
+      "id": "news-quick-modes",
+      "text": "Last One Standing (up to 4 players",
       "basis": "code",
       "source": { "file": "client/src/ui/news.ts" },
       "truth": {
-        "check": "qp_1 (Sweaty Bois) has maxPlayers 4, rounds mode 2 with limit 2; qp_2 (Team Madness) has maxPlayers 8, teams, lives-teams mode 5 with limit 50.",
+        "check": "qp_1 (Last One Standing) has maxPlayers 4, rounds mode 2 with limit 2; qp_2 (Team Battle) has maxPlayers 8, teams, lives-teams mode 5 with limit 50.",
         "value": true,
         "evidence": [
           { "file": "maps/rotation/maps2.json", "contains": "\"maxPlayers\":4,\"teams\":false,\"gameMode\":2,\"limit\":2" },
