@@ -260,6 +260,19 @@ button.room-row {
   white-space: nowrap;
 }
 
+.room-jukebox .chip {
+  flex: none;
+}
+
+.room-credit {
+  margin: 0;
+}
+
+.room-credit a {
+  display: inline-block;
+  padding-block: 8px;
+}
+
 .room-friends {
   margin: 0;
   padding: 0 12px 10px;

@@ -54,7 +54,7 @@ function jukeboxCell(box: { video: string; title: string }): HTMLElement {
       ? h("img", { class: "room-thumb", src: `https://i.ytimg.com/vi/${box.video}/default.jpg`, alt: "", loading: "lazy" })
       : h("span", { class: "room-thumb", "aria-hidden": "true" })
     : null;
-  return h("span", { class: "room-jukebox", title: box.title }, thumb, h("span", { class: "room-track" }, box.title));
+  return h("span", { class: "room-jukebox", title: box.title }, thumb, h("span", { class: "chip" }, "YouTube"), h("span", { class: "room-track" }, box.title));
 }
 
 /** Parse a max-players field, clamp it to the allowed range and write it back. */
@@ -476,6 +476,8 @@ export const browserScreen: ScreenFactory = (ctx) => {
     emptyHint,
     loadingBox,
     errorBox,
+    // Required by DB-IP's licence wherever its flags and distances show.
+    h("p", { class: "room-credit muted small" }, h("a", { href: "https://db-ip.com", target: "_blank", rel: "noopener" }, "IP Geolocation by DB-IP")),
   );
 
   const el = page("browser", head, noticeSlot, codeForm, inviteSlot, roomsSection);
