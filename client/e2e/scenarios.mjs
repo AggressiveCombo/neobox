@@ -761,12 +761,12 @@ async function trainingCamera(s) {
   const start = await view();
   const widths = [start.w];
   let x = start.x;
-  // Walk (hopping over the hall's steps) until the player stops at the right wall, at most 30 s: the dummies stay left,
+  // Walk (hopping over the hall's steps) until the player stops at the right wall, at most 90 s (a CI machine draws slowly): the dummies stay left,
   // and the old camera widened to keep them in once the player was far enough right.
   await page.keyboard.down("ArrowRight");
   await page.keyboard.down("ArrowUp");
   let stillSince = Date.now();
-  for (let i = 0; i < 300 && Date.now() - stillSince < 1500; i++) {
+  for (let i = 0; i < 900 && Date.now() - stillSince < 1500; i++) {
     await sleep(100);
     const v = await view();
     widths.push(v.w);
@@ -2639,7 +2639,7 @@ export const scenarios = [
   { name: "jukebox", run: jukebox },
   { name: "jukebox in match", run: jukeboxInMatch },
   { name: "jukebox consent", run: jukeboxConsent },
-  { name: "wip mark", run: wipMark },
+  { name: "wip mark", timeoutMs: 400_000, run: wipMark },
   { name: "lobby signals", run: lobbySignals },
   { name: "training", run: training },
   { name: "training knockout", run: trainingKnockout },

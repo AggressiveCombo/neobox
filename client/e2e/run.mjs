@@ -1,9 +1,10 @@
 // Browser end-to-end suite: drives the real UI of the built server (--dist or NEOBOX_DIST) in headless browsers and reports one
 // line per scenario. Every scenario gets its own server (fresh database) unless it brings a topology of its own.
 //
-// Usage: `bun run e2e [--jobs N] [--engines chromium,firefox,webkit] [name-substring ...]`
+// Usage: `bun run e2e [--jobs N] [--engines chromium,firefox,webkit] [--shard K/N] [name-substring ...]`
 //   --jobs N           run N scenarios at a time (env NEOBOX_E2E_JOBS, default 1)
 //   --engines a,b,c    run every scenario on each engine, one browser per engine (env NEOBOX_ENGINE, default chromium)
+//   --shard K/N        run every Nth scenario, from the Kth on: shards 1/N to N/N cover the suite on N machines
 // Scenarios that bind WebRTC to the LAN (rtcServer share one fixed executable path) or assert timing budgets are
 // `serial`: they run alone, after the parallel pool has drained.
 // Exit status: 0 when every scenario passed or was skipped, 1 on any failure, 2 on bad usage.
@@ -23,7 +24,7 @@ import {
 import { scenarios } from "./scenarios.mjs";
 
 const ENGINES = ["chromium", "firefox", "webkit"];
-const USAGE = "usage: bun run e2e [--jobs N] [--engines chromium,firefox,webkit] [name-substring ...]";
+const USAGE = "usage: bun run e2e [--jobs N] [--engines chromium,firefox,webkit] [--shard K/N] [name-substring ...]";
 
 function usage(message) {
   console.error(`${message}\n${USAGE}`);
@@ -37,7 +38,7 @@ for (let i = 0; i < argv.length; i++) {
   const arg = argv[i];
   const eq = arg.indexOf("=");
   const flag = arg.startsWith("--") ? (eq > 0 ? arg.slice(0, eq) : arg) : null;
-  if (flag === "--jobs" || flag === "--engines") {
+  if (flag === "--jobs" || flag === "--engines" || flag === "--shard") {
     const value = eq > 0 ? arg.slice(eq + 1) : argv[++i];
     if (value === undefined) usage(`${flag} needs a value`);
     flags[flag.slice(2)] = value;
@@ -58,7 +59,14 @@ for (const engine of engines) {
 }
 if (new Set(engines).size !== engines.length) usage(`--engines lists an engine twice: ${engines.join(",")}`);
 
-const selected = scenarios.filter((s) => filters.length === 0 || filters.some((f) => s.name.toLowerCase().includes(f)));
+const [shard, shards] = (flags.shard ?? "1/1").split("/").map(Number);
+if (!Number.isInteger(shard) || !Number.isInteger(shards) || shard < 1 || shard > shards) {
+  usage(`--shard must be K/N with K from 1 to N, got "${flags.shard}"`);
+}
+
+const selected = scenarios
+  .filter((s) => filters.length === 0 || filters.some((f) => s.name.toLowerCase().includes(f)))
+  .filter((_, i) => i % shards === shard - 1);
 
 if (!existsSync(path.join(DIST_DIR, "client", "index.html"))) {
   console.error(`no server build at ${DIST_DIR}. Run \`bash deploy/build.sh\` first (or set NEOBOX_DIST).`);
@@ -78,10 +86,10 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 const SCENARIO_TIMEOUT_MS = Number(process.env.NEOBOX_E2E_SCENARIO_TIMEOUT_MS) || 180_000;
 
 /** Fails a scenario that runs past the limit, so one hung page cannot block the suite. */
-function withDeadline(promise) {
+function withDeadline(promise, limitMs) {
   let timer;
   const deadline = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`timed out after ${SCENARIO_TIMEOUT_MS / 1000}s`)), SCENARIO_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new Error(`timed out after ${limitMs / 1000}s`)), limitMs);
   });
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
@@ -151,6 +159,7 @@ async function runTask(scenario, browser, label, outcome) {
         s.env.nodeBase = world.nodeBase ?? null;
         return scenario.run(s);
       })(),
+      scenario.timeoutMs ?? SCENARIO_TIMEOUT_MS,
     )) ?? "";
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
