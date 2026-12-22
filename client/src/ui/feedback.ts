@@ -12,19 +12,14 @@ import { openModal, seg } from "./kit";
 
 const MAX_LEN = 1000;
 
-function captureContext(ctx: AppCtx): { screen: string; context: string; summary: string; name: string } {
+function captureContext(ctx: AppCtx): { screen: string; context: string; name: string } {
   const s = ctx.store.state;
   const screen = s.screen;
   const parts: string[] = [];
-  const summaryParts: string[] = [`screen: ${screen}`];
 
   if (s.room) {
     parts.push(`room=${s.room.code}`);
-    summaryParts.push(`room ${s.room.code}`);
-    if (s.room.map_name) {
-      parts.push(s.room.map ? `map=${s.room.map_name} (#${s.room.map.id})` : `map=${s.room.map_name}`);
-      summaryParts.push(`map "${s.room.map_name}"`);
-    }
+    if (s.room.map_name) parts.push(s.room.map ? `map=${s.room.map_name} (#${s.room.map.id})` : `map=${s.room.map_name}`);
     const modeNum = s.room.settings["game_mode"];
     if (typeof modeNum === "number") {
       const mName = GAME_MODES.find((m) => m.id === modeNum)?.name ?? String(modeNum);
@@ -38,12 +33,7 @@ function captureContext(ctx: AppCtx): { screen: string; context: string; summary
   if (buildId) parts.push(`build=${buildId.slice(0, 12)}`);
 
   const name = s.account?.name || s.name || "Guest";
-  return {
-    screen,
-    context: parts.join(" | "),
-    summary: summaryParts.join(" · "),
-    name,
-  };
+  return { screen, context: parts.join(" | "), name };
 }
 
 export function openFeedbackModal(ctx: AppCtx, initialKind: FeedbackKind): void {
@@ -59,7 +49,7 @@ export function openFeedbackModal(ctx: AppCtx, initialKind: FeedbackKind): void 
     "aria-label": "Details",
   });
   const counter = h("span", { class: "feedback-count" }, `0 / ${MAX_LEN}`);
-  const metaLine = h("div", { class: "feedback-meta" }, h("span", null, `Context: ${snap.summary}`), counter);
+  const metaLine = h("div", { class: "feedback-meta" }, h("span", null, "Sent with your name and where you are in the game."), counter);
   const statusEl = h("p", { class: "field-hint feedback-err", role: "alert", hidden: true });
 
   const submitBtn = h("button", { type: "button", class: "primary feedback-submit", disabled: true }, icon("send", 18), h("span"));
@@ -69,10 +59,7 @@ export function openFeedbackModal(ctx: AppCtx, initialKind: FeedbackKind): void 
 
   const syncKind = (next: FeedbackKind): void => {
     kind = next;
-    textarea.placeholder =
-      kind === "bug"
-        ? "What went wrong? Describe what happened and how to reproduce it..."
-        : "What would make neobox better? Share your idea or feature request...";
+    textarea.placeholder = kind === "bug" ? "What happened, and what did you expect?" : "What would make neobox better?";
     submitLabel.textContent = kind === "bug" ? "Send bug report" : "Send suggestion";
     if (titleEl) titleEl.textContent = kind === "bug" ? "Report a bug" : "Send a suggestion";
   };
@@ -89,7 +76,7 @@ export function openFeedbackModal(ctx: AppCtx, initialKind: FeedbackKind): void 
     const message = textarea.value.trim();
     if (!message || busy) return;
     if (!navigator.onLine) {
-      statusEl.textContent = "You are offline — connect to the internet to send this.";
+      statusEl.textContent = "You are offline. Connect to the internet to send this.";
       statusEl.hidden = false;
       return;
     }
@@ -105,7 +92,7 @@ export function openFeedbackModal(ctx: AppCtx, initialKind: FeedbackKind): void 
         name: snap.name,
       });
       modal?.close();
-      ctx.toast(kind === "bug" ? "Bug report sent — thank you!" : "Suggestion sent — thank you!");
+      ctx.toast(kind === "bug" ? "Bug report sent. Thank you." : "Suggestion sent. Thank you.");
     } catch (err) {
       statusEl.textContent = errorText(err);
       statusEl.hidden = false;
@@ -138,10 +125,7 @@ export function openFeedbackModal(ctx: AppCtx, initialKind: FeedbackKind): void 
     body: [
       h("div", { class: "feedback-form" }, kindSeg.el, textarea, metaLine, statusEl),
     ],
-    actions: [
-      submitBtn,
-      h("button", { type: "button", onclick: () => modal?.close() }, icon("x", 18), "Cancel"),
-    ],
+    actions: [h("button", { type: "button", onclick: () => modal?.close() }, icon("x", 18), "Cancel"), submitBtn],
   });
   // Update the dialog title dynamically when toggling between Bug report & Suggestion.
   titleEl = document.querySelector<HTMLElement>("dialog.modal[open] .modal-title");
