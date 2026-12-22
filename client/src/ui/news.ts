@@ -22,6 +22,15 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-22",
     items: [
+      "Rooms: anyone can suggest a map from the Library, and the host loads it with one press.",
+      "Rooms: picking a mode sets its usual score (25 kills, 3 rounds, 50 team lives), and the score is next to the mode. If you join and have to wait, a line says why and when you play.",
+      "Chat: what you are typing stays when a match starts or ends, and Up brings back your earlier lines. /help lists the host's commands on their own line, and a mistyped command is answered with the one you probably meant.",
+      "On phones, the scoreboard opens from the match menu.",
+    ],
+  },
+  {
+    date: "2026-12-22",
+    items: [
       "Map editor: Save updates the map you opened instead of adding another copy to your library. Unsaved work is kept on your device, the last 10 versions of a saved map can be brought back, and leaving the room or losing the connection no longer closes the editor.",
       "Map editor: a list of everything on the map, with search, names, locking, hiding, groups and draw order. Objects can be turned, resized, flipped, aligned and spaced evenly, and every setting explains itself.",
       "Map editor: checkpoints and capture points go from A to Z (thanks for the suggestion, whaleice), and Can be grabbed decides whether players can hold on to a body (thanks, whaleice).",
