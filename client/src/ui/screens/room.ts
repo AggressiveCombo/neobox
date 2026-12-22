@@ -924,14 +924,15 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     submitMapText(text);
   }
 
-  /** Pick a map from the library or Hitbox.io: the server loads its code and names it. */
+  /** Pick a map from the library or Hitbox.io: the server loads a library map by its id, which keeps its votes and records. */
   function openLibrary(initialTab: LibraryTab = "browse"): void {
     closeLibrary?.();
     closeLibrary = openLibraryPicker(
       ctx,
       (m) => {
         closeLibrary = null;
-        if (m.id === null) {
+        // Your own save that still waits for approval goes as its code: by id the room would get the approved version.
+        if (m.id === null || m.map?.update === "pending") {
           if (chooseMap(m.code, m.name)) closeMapPicker?.();
           return;
         }

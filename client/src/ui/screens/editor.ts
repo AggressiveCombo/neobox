@@ -486,7 +486,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
     try {
       const link = saver.ownLink();
       // Nothing unsaved and no update waiting: the room plays the library map itself, so its votes and records go on.
-      if (link && !doc.dirty && !link.update) {
+      if (link && !doc.dirty && link.update !== "pending") {
         await ctx.changeRoomMap({ t: "set_library_map", id: link.id });
         doc.sent(null);
       } else {
