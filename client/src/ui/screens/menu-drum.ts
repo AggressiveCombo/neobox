@@ -36,6 +36,8 @@ const STEP_DEG = 14;
 const SIN_STEP = Math.sin((STEP_DEG * Math.PI) / 180);
 /** Options turned past this from the front are on the far side of the cylinder and not drawn. */
 const FRONT_DEG = 60;
+/** A row cut by this share of its height or more is not drawn. */
+const CUT_SHARE = 0.3;
 /** A row shorter than this (px) is drawn as a peek but is not a click target: it is too small to hit. */
 const MIN_HIT_PX = 24;
 /** Wheel and trackpad travel that rolls one option, px. */
@@ -225,12 +227,13 @@ export function mountDrum(
         continue;
       }
       const z = radius * (Math.cos(rad) - 1);
-      style.pointerEvents = h < MIN_HIT_PX ? "none" : "";
+      style.pointerEvents = h < MIN_HIT_PX || over >= h * CUT_SHARE ? "none" : "";
       style.height = `${h.toFixed(2)}px`;
       style.marginTop = `${(-h / 2).toFixed(2)}px`;
       style.transform = `translate3d(0, ${y.toFixed(2)}px, ${z.toFixed(2)}px) rotateX(${(-deg / 2).toFixed(2)}deg)`;
-      // Fully inside: full label contrast. A row the window edge cuts fades with the share still visible: "more below", not disabled.
-      style.opacity = over <= 0 ? "1" : (1 - over / h).toFixed(3);
+      // Fully inside: full label contrast. A row the window edge cuts fades out before the cut reaches its text (about
+      // a quarter of its height): a half-shown label reads as text covering itself.
+      style.opacity = over <= 0 ? "1" : Math.max(0, 1 - over / (h * CUT_SHARE)).toFixed(3);
     }
   }
 
