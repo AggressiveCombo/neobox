@@ -5,13 +5,13 @@ import { h } from "../dom";
 import { page, pageHead } from "../kit";
 import { icon } from "../icons";
 import { openNews } from "../news";
+import { sourceUrl } from "../../version";
 import { privacyLink } from "./privacy";
 import { termsLink } from "./terms";
 import "./info.css";
 
-export const CREDIT_LINE = "neobox is a fan-made spiritual successor to Hitbox.io, created by Chaz. Not affiliated.";
-export const REPO_URL = "https://github.com/AggressiveCombo/neobox";
-export const LICENSE_URL = "https://www.gnu.org/licenses/agpl-3.0.html";
+export const CREDIT_LINE =
+  "neobox is an independent fan project inspired by Hitbox.io. It is not made by, affiliated with or endorsed by Chaz, the developer of Hitbox.io.";
 
 /** Third-party assets shipped with neobox. The same entries are listed in CREDITS.md. */
 export interface AssetCredit {
@@ -47,6 +47,22 @@ export const THIRD_PARTY: AssetCredit[] = [
     licence: "CC0 1.0 (public domain dedication)",
     licenceUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
     sourceUrl: "https://kenney.nl/assets",
+  },
+  {
+    asset: "Sound effects made for neobox",
+    title: "Interface and movement sounds (es_*.mp3)",
+    author: "neobox, with earshot",
+    licence: "MIT",
+    licenceUrl: "https://github.com/Leonxlnx/earshot/blob/main/LICENSE",
+    sourceUrl: "https://github.com/Leonxlnx/earshot",
+  },
+  {
+    asset: "Physics engine",
+    title: "Box2D, as an altered Rust port",
+    author: "Erin Catto",
+    licence: "the zlib License",
+    licenceUrl: "https://zlib.net/zlib_license.html",
+    sourceUrl: "https://box2d.org",
   },
   {
     asset: "Typeface",
@@ -120,6 +136,7 @@ export const aboutScreen: ScreenFactory = (ctx) => {
         h("p", { class: "info-lead" }, "neobox is a free game of square fighters batting each other off floating maps. It runs in the browser: no install, and guests can play."),
         h("p", null, CREDIT_LINE),
         h("p", null, "neobox is free software licensed under the GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later)."),
+        h("p", null, "Copyright (C) 2026 aggressivecombo. This program comes with no warranty. You may share and change it under the AGPL."),
         h(
           "ul",
           { class: "info-links" },
@@ -140,8 +157,9 @@ export const aboutScreen: ScreenFactory = (ctx) => {
               "Doctor: check this device",
             ),
           ),
-          h("li", null, h("a", { href: REPO_URL, target: "_blank", rel: "noopener" }, "Source code", icon("external-link", 16))),
-          h("li", null, h("a", { href: LICENSE_URL, target: "_blank", rel: "noopener" }, "AGPL-3.0-or-later licence text", icon("external-link", 16))),
+          h("li", null, h("a", { href: sourceUrl, target: "_blank", rel: "noopener" }, "Source code", icon("external-link", 16))),
+          h("li", null, h("a", { href: "/licenses/AGPL-3.0.txt", target: "_blank" }, "AGPL-3.0-or-later licence text", icon("book-open", 16))),
+          h("li", null, h("a", { href: "/licenses/THIRD-PARTY-NOTICES.txt", target: "_blank" }, "Third-party software notices", icon("book-open", 16))),
         ),
         h(
           "div",

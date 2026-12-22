@@ -10,6 +10,7 @@ await rm(out, { recursive: true, force: true });
 // The wasm URL carries this hash (src/engine-loader.ts): an older build's worker misses its cache and fetches this build's copy.
 const wasmFile = Bun.file(`${root}/public/neobox.wasm`);
 const wasmVersion = (await wasmFile.exists()) ? new Bun.CryptoHasher("sha256").update(await wasmFile.bytes()).digest("hex").slice(0, 16) : "";
+const sourceUrl = runningSourceUrl();
 // The build id names this build to the bundle (BUILD_ID), the service worker and the server (build-id.txt).
 const id = await buildId();
 const result = await Bun.build({
@@ -23,7 +24,7 @@ const result = await Bun.build({
   publicPath: "/",
   // Fonts are served from public/fonts (also used by the server's admin page), not inlined.
   external: ["/fonts/*"],
-  define: { WASM_VERSION: JSON.stringify(wasmVersion), BUILD_ID: JSON.stringify(id) },
+  define: { WASM_VERSION: JSON.stringify(wasmVersion), BUILD_ID: JSON.stringify(id), SOURCE_URL: JSON.stringify(sourceUrl) },
 });
 
 if (!result.success) {
@@ -32,12 +33,25 @@ if (!result.success) {
 }
 
 await cp(`${root}/public`, out, { recursive: true });
+// The licence neobox ships under, next to the third-party notices (tools/licenses/generate.mjs).
+await cp(`${root}/../LICENSE`, `${out}/licenses/AGPL-3.0.txt`);
 await writeOfflineMaps(out);
 await writeServiceWorker(out, id);
 await Bun.write(`${out}/build-id.txt`, `${id}\n`);
 
 if (!(await Bun.file(`${out}/neobox.wasm`).exists())) {
   console.warn("warning: neobox.wasm is missing; the integrator must build crates/wasm into client/public/");
+}
+
+/**
+ * The source of the running build: NEOBOX_SOURCE_URL (a modified copy names its own), or this commit in the public
+ * repository. NEOBOX_COMMIT names the commit when the build runs outside a git checkout.
+ */
+function runningSourceUrl(): string {
+  if (process.env.NEOBOX_SOURCE_URL) return process.env.NEOBOX_SOURCE_URL;
+  const repo = "https://github.com/AggressiveCombo/neobox";
+  const commit = process.env.NEOBOX_COMMIT || Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root }).stdout.toString().trim();
+  return commit ? `${repo}/tree/${commit}` : repo;
 }
 
 /** The built-in maps the offline client needs, in the server's order: maps/*.json as {name, map} (the engine encodes them) and maps/*.txt as {name, code} (a map code). */
@@ -77,8 +91,10 @@ async function buildId(): Promise<string> {
   }
   for (const f of ["index.html", "service-worker.js", "build.ts"]) files.push([`client/${f}`, `${root}/${f}`]);
   files.push(["Cargo.lock", `${root}/../Cargo.lock`]);
+  files.push(["LICENSE", `${root}/../LICENSE`]);
   files.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const hash = new Bun.CryptoHasher("sha256");
+  hash.update(sourceUrl);
   for (const [name, path] of files) {
     hash.update(name);
     hash.update(await Bun.file(path).bytes());
@@ -86,12 +102,12 @@ async function buildId(): Promise<string> {
   return hash.digest("hex").slice(0, 16);
 }
 
-/** sw.js: the service worker with this build's id and the files it precaches: every shipped file but source maps, sw.js itself, the share image, music and flags. */
+/** sw.js: the service worker with this build's id and the files it precaches: every shipped file but source maps, sw.js itself, the share image, music, flags and licence texts. */
 async function writeServiceWorker(dir: string, build: string): Promise<void> {
   const files: string[] = [];
   for await (const raw of new Bun.Glob("**/*").scan({ cwd: dir })) {
     const f = raw.replaceAll("\\", "/");
-    if (f.endsWith(".map") || f === "sw.js" || f === "og.png" || /^(music|flags)\//.test(f)) continue;
+    if (f.endsWith(".map") || f === "sw.js" || f === "og.png" || /^(music|flags|licenses)\//.test(f)) continue;
     files.push(f);
   }
   files.sort();

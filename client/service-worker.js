@@ -1,5 +1,5 @@
 // Service worker template. build.ts writes it to dist/sw.js with this build's id in the cache name and the list of
-// files to precache: every shipped file but music and flags. It answers two things itself: page navigations (network
+// files to precache: every shipped file but music, flags and licence texts. It answers two things itself: page navigations (network
 // first, the precached page offline) and the content-hashed bundle files. Every other request goes to the browser
 // unchanged; the page reads its other precached files itself (client/src/precached.ts).
 
