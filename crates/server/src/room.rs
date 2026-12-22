@@ -26,6 +26,14 @@ pub const MAX_PASSWORD_LEN: usize = 64;
 const HISTORY: usize = 256;
 /// Clients further behind than this get a snapshot instead of batches.
 const MAX_CATCHUP: u32 = 90;
+/// Least time between two snapshots to one player: each encodes and compresses the whole state.
+const SNAPSHOT_GAP: Duration = Duration::from_millis(500);
+/// A data channel on which nothing is confirmed for this long, plus two round trips, has stopped delivering.
+const UDP_STALL: Duration = Duration::from_millis(500);
+/// The longest [`udp_stall_limit`], whatever the round trip.
+const UDP_STALL_MAX: Duration = Duration::from_millis(1500);
+/// The limit before the first tick is confirmed: the page may still be loading the map.
+const UDP_STALL_FIRST: Duration = Duration::from_secs(4);
 /// A player whose connection dropped unexpectedly keeps their slot this long.
 const LOST_LIMIT: Duration = Duration::from_secs(60);
 /// Reports on one player within this window count towards an auto-mute.
@@ -251,7 +259,18 @@ struct RPlayer {
     typing_at: Option<Instant>,
     /// next tick the client needs (its confirmed tick)
     ack: u32,
-    last_sent: Option<u32>,
+    /// When `ack` last advanced; `None` until the client confirms its first tick since `ack_from`.
+    acked_at: Option<Instant>,
+    /// When this player was last started from a known tick (match start, join or snapshot).
+    ack_from: Instant,
+    /// Newest tick sent over the WebSocket since then (it arrives, in order). Ticks sent over the data channel may be
+    /// lost, so they never count.
+    ws_sent: Option<u32>,
+    /// The client sent an input frame since its last snapshot. A frozen page sends none, and gets no second snapshot.
+    heard: bool,
+    /// The client asked for a snapshot; it goes out once [`SNAPSHOT_GAP`] allows.
+    wants_snapshot: bool,
+    snapshot_at: Option<Instant>,
     margin16: i32,
     /// The client frame number `margin16` was measured from.
     margin_frame: u32,
@@ -281,6 +300,30 @@ impl RPlayer {
     fn text(&self, m: &ServerMsg) {
         self.send(Out::Text(json(m)));
     }
+
+    /// The client continues from `tick`: at a match start, or after a snapshot of that tick.
+    fn restart_feed(&mut self, tick: u32, now: Instant) {
+        self.ack = tick;
+        self.acked_at = None;
+        self.ack_from = now;
+        self.ws_sent = None;
+        self.heard = false;
+        self.wants_snapshot = false;
+    }
+
+    /// The data channel is open but has confirmed nothing for longer than a working one can take. ICE does not see
+    /// this: after a network blip SCTP retries on a timer that doubles up to a minute, while the WebSocket is fine.
+    fn udp_stalled(&self, rtt: Duration, now: Instant) -> bool {
+        match self.acked_at {
+            Some(at) => now.duration_since(at) > udp_stall_limit(rtt),
+            None => now.duration_since(self.ack_from) > UDP_STALL_FIRST,
+        }
+    }
+}
+
+/// How long a data channel may confirm nothing, at round trip `rtt`, before it counts as stalled.
+fn udp_stall_limit(rtt: Duration) -> Duration {
+    (UDP_STALL + 2 * rtt).min(UDP_STALL_MAX)
 }
 
 struct Game {
@@ -584,11 +627,12 @@ fn take_name(text: &str, names: &[&str]) -> Option<(String, String)> {
 
 /// Full state for a player at the current tick (see `ServerMsg::Snapshot`). `you` is set only
 /// while `playing`: a spectator has no seat in the engine, so the client must not treat it as one.
-fn snapshot_msg(g: &Game, id: u32, playing: bool) -> ServerMsg {
+/// `state`: [`ServerMatch::snapshot`] of the current tick (encoded once, however many players need it).
+fn snapshot_msg(g: &Game, id: u32, playing: bool, state: impl AsRef<[u8]>) -> ServerMsg {
     ServerMsg::Snapshot {
         start: g.m.start.clone(),
         tick: g.m.tick,
-        state: base64::engine::general_purpose::STANDARD.encode(g.m.snapshot()),
+        state: base64::engine::general_purpose::STANDARD.encode(state),
         you: playing.then_some(id),
         held: g.m.held_masks(),
     }
@@ -880,6 +924,14 @@ impl Room {
                 return Err(("wrong_password".into(), "Wrong password".into()));
             }
         }
+        // a guest whose connection died before it learned its token (or whose tab closed) comes back without one: the
+        // same name from the same address takes the held seat, or the room would show the player twice until it expires
+        if conn.account.is_none() {
+            let held = |p: &RPlayer| p.live().is_none() && p.account.is_none() && p.ip == conn.ip && p.name == conn.name;
+            if let Some(i) = self.players.iter().position(held) {
+                return Ok(self.resume(i, conn));
+            }
+        }
         if self.players.len() >= self.max_players as usize {
             return Err(("room_full".into(), "The room is full".into()));
         }
@@ -917,7 +969,12 @@ impl Room {
             active: Instant::now(),
             typing_at: None,
             ack: 0,
-            last_sent: None,
+            acked_at: None,
+            ack_from: Instant::now(),
+            ws_sent: None,
+            heard: false,
+            wants_snapshot: false,
+            snapshot_at: None,
             margin16: 0,
             margin_frame: 0,
             last_bytes: (0, 0),
@@ -969,9 +1026,10 @@ impl Room {
         p.send(Out::Text(json(&joined)));
         p.send(Out::Text(json(&room)));
         if let Some(g) = self.game.as_ref() {
-            p.ack = g.m.tick;
-            p.last_sent = None;
-            p.send(Out::Text(json(&snapshot_msg(g, id, p.in_match))));
+            let now = Instant::now();
+            p.restart_feed(g.m.tick, now);
+            p.snapshot_at = Some(now);
+            p.send(Out::Text(json(&snapshot_msg(g, id, p.in_match, g.m.snapshot()))));
         }
     }
 
@@ -1506,15 +1564,13 @@ impl Room {
                 }
             }
             ClientMsg::Resync => {
-                let Some(i) = self.players.iter().position(|p| p.id == id) else { return };
-                let Some(g) = self.game.as_mut() else { return };
-                let tick = g.m.tick;
-                let snap = snapshot_msg(g, id, self.players[i].in_match);
-                let p = &mut self.players[i];
-                p.text(&snap);
-                p.ack = tick;
-                p.last_sent = None;
-                warn!(room = %self.code, player = id, "resync requested");
+                // the next tick sends it (see `send_batches`)
+                if self.game.is_none() {
+                    return;
+                }
+                if let Some(p) = self.player_mut(id) {
+                    p.wants_snapshot = true;
+                }
             }
             ClientMsg::Hello { .. }
             | ClientMsg::ListRooms
@@ -1587,10 +1643,10 @@ impl Room {
                 }
                 p.in_match = team != TEAM_SPECTATOR;
                 // the client learns its seat from a snapshot: `you` is set only while playing
-                let snap = snapshot_msg(g, id, p.in_match);
-                p.text(&snap);
-                p.ack = g.m.tick;
-                p.last_sent = None;
+                let now = Instant::now();
+                p.text(&snapshot_msg(g, id, p.in_match, g.m.snapshot()));
+                p.restart_feed(g.m.tick, now);
+                p.snapshot_at = Some(now);
             }
         }
         self.broadcast_room();
@@ -1653,8 +1709,8 @@ impl Room {
         info!(room = %self.code, players = start.players.len(), map = %self.map_name, mode = self.settings.game_mode, "match start");
         for p in self.players.iter_mut() {
             p.in_match = p.team != TEAM_SPECTATOR;
-            p.ack = start.start_tick;
-            p.last_sent = None;
+            p.restart_feed(start.start_tick, Instant::now());
+            p.snapshot_at = None;
             p.margin16 = 0;
             p.margin_frame = 0;
             p.text(&ServerMsg::MatchStart { start: start.clone(), you: p.in_match.then_some(p.id) });
@@ -1737,7 +1793,11 @@ impl Room {
             ClientFrame::Input(f) => {
                 let Some(g) = self.game.as_mut() else { return };
                 let Some(p) = self.players.iter_mut().find(|p| p.id == id) else { return };
-                p.ack = p.ack.max(f.ack);
+                p.heard = true;
+                if f.ack > p.ack {
+                    p.ack = f.ack;
+                    p.acked_at = Some(Instant::now());
+                }
                 let to_next = g.next_tick.saturating_duration_since(Instant::now()).as_secs_f64() * self.tick_hz;
                 if !p.in_match {
                     // Spectators still need clock margin feedback so their TickClock tracks the server and interpolates smoothly.
@@ -1993,41 +2053,59 @@ impl Room {
         }
     }
 
+    /// Sends each player the confirmed ticks they lack, or a snapshot when they are too far behind for that.
     fn send_batches(&mut self, checksum: Option<u64>) {
         let Some(g) = self.game.as_ref() else { return };
+        let now = Instant::now();
         let latest = g.m.tick; // ticks below are confirmed
         let first_kept = g.history.front().map_or(latest, |d| d.tick);
-        let mut snapshots = Vec::new();
+        let mut state = None;
         for p in self.players.iter_mut() {
             // held slots get nothing until their connection resumes
-            if p.live().is_none() {
-                continue;
+            let Some(c) = p.live() else { continue };
+            let mut udp = c.stats.udp.load(Ordering::Relaxed);
+            if udp && p.udp_stalled(Duration::from_millis(c.stats.rtt().into()), now) {
+                info!(room = %self.code, player = p.id, "data channel stalled: back to the WebSocket");
+                c.stats.udp.store(false, Ordering::Relaxed);
+                c.send(Out::DropUdp);
+                udp = false;
             }
-            // over the unreliable data channel every unconfirmed tick is
-            // resent (a few bytes each), so a lost packet costs nothing
-            let udp = p.live().is_some_and(|c| c.stats.udp.load(Ordering::Relaxed));
-            let from = match p.last_sent {
+            // until the first confirmed tick, batches follow the start or snapshot message on the socket: over the data
+            // channel they would overtake it and read as a gap in the client's old session
+            let udp = udp && p.acked_at.is_some();
+            // over the unreliable data channel every unconfirmed tick is resent (a few bytes each), so a lost packet
+            // costs nothing; the socket gets each tick once
+            let from = match p.ws_sent {
                 Some(s) if !udp => (s + 1).max(p.ack),
                 _ => p.ack,
             };
+            // measured from what the client confirmed, on either path: a frozen page confirms nothing, and batches for
+            // it would pile up on the socket
+            let behind = from < first_kept || latest.saturating_sub(p.ack) > MAX_CATCHUP;
+            if p.wants_snapshot || behind {
+                // a page that has not answered the last snapshot is frozen: another would only queue up behind it
+                let answered = p.heard || p.snapshot_at.is_none();
+                if (p.wants_snapshot || answered) && p.snapshot_at.is_none_or(|t| now.duration_since(t) >= SNAPSHOT_GAP) {
+                    info!(room = %self.code, player = p.id, asked = p.wants_snapshot, "sending a snapshot");
+                    let state = state.get_or_insert_with(|| g.m.snapshot());
+                    p.text(&snapshot_msg(g, p.id, p.in_match, state));
+                    p.restart_feed(latest, now);
+                    p.snapshot_at = Some(now);
+                }
+                continue;
+            }
             if from >= latest {
                 continue;
             }
-            if from < first_kept || latest - from > MAX_CATCHUP {
-                snapshots.push(p.id);
-                continue;
+            // the history holds consecutive ticks
+            let ticks: Vec<TickData> = g.history.range((from - first_kept) as usize..).cloned().collect();
+            let batch = ServerFrame::Batch { ticks, input_ack: g.m.input_ack(p.id), margin16: p.margin16, margin_frame: p.margin_frame };
+            let check = checksum.map(|hash| ServerFrame::Checksum { tick: latest, hash });
+            for frame in std::iter::once(batch).chain(check) {
+                let bytes = frame.encode();
+                p.send(if udp { Out::Binary(bytes) } else { Out::WsBinary(bytes) });
             }
-            let ticks: Vec<TickData> = g.history.iter().filter(|d| d.tick >= from).cloned().collect();
-            let input_ack = g.m.input_ack(p.id);
-            p.send(Out::Binary(ServerFrame::Batch { ticks, input_ack, margin16: p.margin16, margin_frame: p.margin_frame }.encode()));
-            p.last_sent = Some(latest - 1);
-            if let Some(h) = checksum {
-                p.send(Out::Binary(ServerFrame::Checksum { tick: latest, hash: h }.encode()));
-            }
-        }
-        for id in snapshots {
-            warn!(room = %self.code, player = id, "client too far behind: sending snapshot");
-            self.message(id, ClientMsg::Resync);
+            p.ws_sent = (!udp).then_some(latest - 1);
         }
     }
 
@@ -2217,6 +2295,130 @@ mod tests {
         let (reply, rx) = oneshot::channel();
         let _ = room.tx.send(RoomCmd::Join { conn: info, password: None, resume: None, reply });
         rx.await.unwrap().unwrap().0
+    }
+
+    /// Whether a connection's data channel is dropped, and the kinds of message (`t`) it got, in order.
+    fn drain(rx: &mut mpsc::UnboundedReceiver<Out>) -> (bool, Vec<String>, usize, usize) {
+        let (mut dropped, mut kinds, mut udp, mut ws) = (false, Vec::new(), 0, 0);
+        while let Ok(o) = rx.try_recv() {
+            match o {
+                Out::DropUdp => dropped = true,
+                Out::Text(t) => {
+                    let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+                    kinds.push(v["t"].as_str().unwrap_or_default().to_string());
+                }
+                Out::Binary(_) => udp += 1,
+                Out::WsBinary(_) => ws += 1,
+                Out::Close(_) => {}
+            }
+        }
+        (dropped, kinds, udp, ws)
+    }
+
+    const MAP: &str = include_str!("../../../maps/01-proving-grounds.json");
+
+    /// A running one-player match on a built-in map; returns the room, the player and its connection.
+    async fn running_match(hub: Arc<Hub>) -> (RoomHandle, u32, ConnInfo, mpsc::UnboundedReceiver<Out>) {
+        let map: serde_json::Value = serde_json::from_str(MAP).unwrap();
+        let code = MapData::from_json(&map["map"]).unwrap().to_code();
+        let room = new_room(hub);
+        let (host, mut rx) = conn("Host", "10.0.0.1");
+        let id = join(&room, host.clone()).await;
+        for msg in [ClientMsg::SetMap { code, name: None }, ClientMsg::Start] {
+            let _ = room.tx.send(RoomCmd::Msg { player: id, msg, out: host.out.clone() });
+        }
+        settle(&room).await;
+        assert!(drain(&mut rx).1.contains(&"match_start".to_string()));
+        (room, id, host, rx)
+    }
+
+    fn confirm(room: &RoomHandle, player: u32, info: &ConnInfo, ack: u32) {
+        let frame = ClientFrame::Input(InputFrame { ack, now: ack, frame: ack.max(1), changes: Vec::new() });
+        let _ = room.tx.send(RoomCmd::Frame { player, frame, out: info.out.clone() });
+    }
+
+    #[tokio::test]
+    async fn stalled_data_channel_falls_back_to_the_socket() {
+        let (hub, _) = start().await;
+        let (room, id, info, mut rx) = running_match(hub).await;
+        info.stats.udp.store(true, Ordering::Relaxed);
+        // confirmed ticks move the feed to the data channel
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        confirm(&room, id, &info, 3);
+        drain(&mut rx);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let (dropped, _, udp, ws) = drain(&mut rx);
+        assert!(!dropped && udp > 0 && ws == 0, "dropped {dropped}, udp {udp}, ws {ws}");
+        // then nothing is confirmed any more: the channel goes, and the socket carries every unconfirmed tick
+        tokio::time::sleep(UDP_STALL + Duration::from_millis(400)).await;
+        let mut dropped = false;
+        let mut first = None;
+        while let Ok(o) = rx.try_recv() {
+            match o {
+                Out::DropUdp => dropped = true,
+                Out::WsBinary(b) if first.is_none() => {
+                    if let Ok(ServerFrame::Batch { ticks, .. }) = ServerFrame::decode(&b) {
+                        first = ticks.first().map(|t| t.tick);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(dropped, "the stalled channel was kept");
+        assert_eq!(first, Some(3), "the socket must start at the first unconfirmed tick");
+        assert!(!info.stats.udp.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn frozen_page_gets_one_snapshot_until_it_answers() {
+        let (hub, _) = start().await;
+        let (room, id, info, mut rx) = running_match(hub).await;
+        let snapshots = |rx: &mut mpsc::UnboundedReceiver<Out>| drain(rx).1.iter().filter(|k| *k == "snapshot").count();
+        // 3 s without an answer is one snapshot; 3 s more add none
+        tokio::time::sleep(Duration::from_millis(7000)).await;
+        assert_eq!(snapshots(&mut rx), 1);
+        // the page runs again: it answers from the old tick and gets a fresh snapshot
+        confirm(&room, id, &info, 1);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(snapshots(&mut rx), 1);
+    }
+
+    #[tokio::test]
+    async fn snapshot_requests_are_spaced() {
+        let (hub, _) = start().await;
+        let (room, id, info, mut rx) = running_match(hub).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for _ in 0..50 {
+            let _ = room.tx.send(RoomCmd::Msg { player: id, msg: ClientMsg::Resync, out: info.out.clone() });
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let n = drain(&mut rx).1.iter().filter(|k| *k == "snapshot").count();
+        assert!((1..=2).contains(&n), "{n} snapshots in half a second");
+    }
+
+    #[tokio::test]
+    async fn returning_guest_takes_the_held_seat_back() {
+        let (hub, _) = start().await;
+        let room = new_room(hub.clone());
+        let (host, _host_rx) = conn("Host", "10.0.0.1");
+        join(&room, host).await;
+        let (guest, _rx) = conn("Erol", "10.0.0.2");
+        let out = guest.out.clone();
+        let id = join(&room, guest).await;
+        // while the seat is live, a second guest of that name and address is another player
+        let (second, _rx2) = conn("Erol", "10.0.0.2");
+        let second_out = second.out.clone();
+        let second_id = join(&room, second).await;
+        assert_ne!(second_id, id);
+        let _ = room.tx.send(RoomCmd::Leave { player: second_id, out: second_out });
+        // the socket dies; the player joins again without a token
+        let _ = room.tx.send(RoomCmd::Lost { player: id, out, leaving: false });
+        let (other, _rx3) = conn("Erol", "10.0.0.3");
+        assert_ne!(join(&room, other).await, id, "another address must not take the seat");
+        let (back, _rx4) = conn("Erol", "10.0.0.2");
+        assert_eq!(join(&room, back).await, id);
+        settle(&room).await;
+        assert_eq!(room.summary.lock().unwrap().players.len(), 3);
     }
 
     fn say(room: &RoomHandle, player: u32, out: &mpsc::UnboundedSender<Out>, text: &str) {

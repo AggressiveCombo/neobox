@@ -58,6 +58,11 @@ interface Rtc {
 
 /** Delay before retrying WebRTC after a failure while the WebSocket stays open. */
 const RTC_RETRY_MS = 15_000;
+/** Delay before a new data channel after the server found the old one stalled; it doubles with every stall in a row. */
+const RTC_STALL_RETRY_MS = 5_000;
+const RTC_STALL_RETRY_MAX_MS = 60_000;
+/** A channel that worked this long before it stalled starts the doubling afresh. */
+const RTC_HEALTHY_MS = 60_000;
 /** Max time to wait for ICE gathering before sending the offer with candidates gathered so far. */
 const GATHER_TIMEOUT_MS = 3_000;
 /** Grace period before tearing down a temporarily disconnected ICE/peer connection. */
@@ -75,7 +80,7 @@ const CONNECT_MS = 8_000;
 /** Tags of the app-level ping and its pong (crates/net protocol.rs). */
 const C_PING = 2;
 const S_PONG = 0x82;
-/** Close code of a page leave (tab closed or navigated away): the server removes a lobby seat at once on it (crates/server conn.rs LEAVE_CODE). */
+/** Close code of a deliberate leave (tab closed, navigated away, or the player disconnected): the server removes a lobby seat at once on it (crates/server conn.rs LEAVE_CODE). Any other close holds the seat for a reconnect. */
 const PAGE_LEAVE_CODE = 4000;
 
 export class Net {
@@ -83,6 +88,9 @@ export class Net {
   private rtc: Rtc | null = null;
   private rtcEnabled = false;
   private rtcRetryAt = 0;
+  /** Stalls in a row, and when the current channel opened. */
+  private rtcStalls = 0;
+  private rtcOpenedAt = 0;
   private rtcRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private watch: number | null = null;
   private lastInbound = 0;
@@ -152,6 +160,7 @@ export class Net {
           return;
         }
         if (msg.t === "error" && msg.code.startsWith("rtc_")) {
+          if (msg.code === "rtc_stalled") this.rtcStalled();
           // WebRTC is optional: stay on the WebSocket and retry later without bothering the player
           this.dropRtc(true);
           return;
@@ -193,7 +202,7 @@ export class Net {
     this.stopWatch();
     this.ws = null;
     this.dropRtc();
-    if (ws && ws.readyState <= WebSocket.OPEN) ws.close(1000, "bye");
+    if (ws && ws.readyState <= WebSocket.OPEN) ws.close(PAGE_LEAVE_CODE, "bye");
     if (this.status !== "closed") this.setStatus("closed");
   }
 
@@ -238,6 +247,7 @@ export class Net {
       };
       dc.onopen = () => {
         if (this.rtc !== cur) return;
+        this.rtcOpenedAt = performance.now();
         clearDisconnectGrace();
       };
       dc.onmessage = (ev: MessageEvent<unknown>) => {
@@ -291,6 +301,13 @@ export class Net {
     } catch {
       if (this.rtc === cur) this.dropRtc(true);
     }
+  }
+
+  /** The server confirmed nothing over the channel for a while: the next offer waits, longer after each stall in a row. */
+  private rtcStalled(): void {
+    const now = performance.now();
+    this.rtcStalls = now - this.rtcOpenedAt >= RTC_HEALTHY_MS ? 1 : this.rtcStalls + 1;
+    this.rtcRetryAt = now + Math.min(RTC_STALL_RETRY_MS * 2 ** (this.rtcStalls - 1), RTC_STALL_RETRY_MAX_MS);
   }
 
   private clearRtcRetry(): void {

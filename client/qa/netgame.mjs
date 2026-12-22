@@ -573,7 +573,7 @@ async function netRun(browser, renderer, cond) {
 
     res.resyncs = proxy.counts.resync - c0.resync;
     res.checksumFrames = proxy.counts.checksum - c0.checksum;
-    res.serverLogResyncLines = logLines.filter((l) => /resync requested|too far behind/.test(l)).length;
+    res.serverLogResyncLines = logLines.filter((l) => /sending a snapshot/.test(l)).length;
     res.canvasChanges = { host: p1.host - p0.host, guest: p1.guest - p0.guest };
     res.boardHost = hb;
     res.boardGuest = gb;

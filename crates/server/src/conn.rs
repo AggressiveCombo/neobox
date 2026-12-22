@@ -367,7 +367,10 @@ impl Session {
                 }
                 match &self.room {
                     Some((r, id)) => {
-                        let _ = r.tx.send(RoomCmd::Msg { player: *id, msg: other, out: self.out.clone() });
+                        if r.tx.send(RoomCmd::Msg { player: *id, msg: other, out: self.out.clone() }).is_err() {
+                            self.room = None;
+                            self.error("not_in_room", "Room closed");
+                        }
                     }
                     None => self.error("not_in_room", "Join a room first"),
                 }
@@ -375,7 +378,7 @@ impl Session {
         }
     }
 
-    fn binary(&self, b: &[u8]) {
+    fn binary(&mut self, b: &[u8]) {
         let Ok(frame) = ClientFrame::decode(b) else { return };
         match frame {
             // answered here, never by the room actor: a busy room must not make a healthy link look silent
@@ -385,7 +388,9 @@ impl Session {
             }
             frame => {
                 if let Some((r, id)) = &self.room {
-                    let _ = r.tx.send(RoomCmd::Frame { player: *id, frame, out: self.out.clone() });
+                    if r.tx.send(RoomCmd::Frame { player: *id, frame, out: self.out.clone() }).is_err() {
+                        self.room = None;
+                    }
                 }
             }
         }
@@ -440,6 +445,14 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
                             _ => Message::Binary(b.into()),
                         },
                         Some(Out::WsBinary(b)) => Message::Binary(b.into()),
+                        Some(Out::DropUdp) => {
+                            if let Some(rtc) = &writer_hub.rtc {
+                                rtc.close(conn_id);
+                            }
+                            // every `rtc_` error sends the client back to the socket (client/src/net.ts)
+                            let stalled = ServerMsg::Error { code: "rtc_stalled".into(), message: "The data channel stopped".into() };
+                            Message::Text(json(&stalled).into())
+                        }
                         Some(Out::Close(c)) => {
                             let frame = CloseFrame { code: c.code, reason: Utf8Bytes::from_static(c.reason) };
                             let _ = sink.send(Message::Close(Some(frame))).await;
@@ -472,6 +485,8 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
     // seen, so a shutdown that began before this socket subscribed is read here, not awaited by changed().
     let mut closing: Option<Close> = if *stop.borrow_and_update() { Some(close::SHUTDOWN) } else { None };
     let mut leaving = false;
+    // the writer sent a close frame, or the socket failed under it: nothing more goes out
+    let mut writer_done = false;
     while closing.is_none() {
         let msg = tokio::select! {
             m = stream.next() => match m {
@@ -485,6 +500,10 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
                 None => break,
             },
             Some(b) = rtc_rx.recv() => Message::Binary(b.into()),
+            _ = &mut writer => {
+                writer_done = true;
+                break;
+            }
             _ = stop.changed() => {
                 closing = Some(close::SHUTDOWN);
                 break;
@@ -552,11 +571,17 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
     }
     s.drop_room(leaving);
     drop(s);
-    if closing.is_some() {
+    if closing.is_some() || writer_done {
         // keep reading until the writer has sent the close frame and the client has answered it: dropping the socket
         // with a pong still unread resets the connection, and the client can lose the close frame with it
-        let drain = async { while stream.next().await.is_some() {} };
-        let _ = tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(&mut writer, drain) }).await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+            // a finished task must not be polled again
+            if !writer_done {
+                let _ = (&mut writer).await;
+            }
+            while stream.next().await.is_some() {}
+        })
+        .await;
     }
     writer.abort();
 }
@@ -630,7 +655,7 @@ pub(crate) mod tests {
         let (hub, _) = start().await;
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
         let (rtc_tx, _rtc_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-        let s = Session {
+        let mut s = Session {
             hub,
             info: None,
             room: None,
@@ -660,7 +685,7 @@ pub(crate) mod tests {
         let (rtc_tx, _rtc_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let (room_tx, _room_rx) = mpsc::unbounded_channel::<RoomCmd>();
         let room = RoomHandle { tx: room_tx, summary: Arc::new(Mutex::new(RoomSummary::default())) };
-        let s = Session {
+        let mut s = Session {
             hub,
             info: None,
             room: Some((room, 1)),

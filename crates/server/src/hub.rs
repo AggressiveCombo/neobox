@@ -160,6 +160,9 @@ pub enum Out {
     /// A binary frame that always goes over the WebSocket: liveness answers, which the client
     /// reads on the socket it pinged on, so they must not travel the unreliable channel.
     WsBinary(Vec<u8>),
+    /// The data channel stopped delivering: close it and tell the client, which falls back to the WebSocket and
+    /// offers a new one later.
+    DropUdp,
     Close(Close),
 }
 
@@ -240,7 +243,7 @@ impl ConnInfo {
         let n = match &o {
             Out::Text(t) => t.len(),
             Out::Binary(b) | Out::WsBinary(b) => b.len(),
-            Out::Close(_) => 0,
+            Out::DropUdp | Out::Close(_) => 0,
         };
         self.stats.bytes_out.fetch_add(n as u64, Ordering::Relaxed);
         self.stats.msgs_out.fetch_add(1, Ordering::Relaxed);

@@ -2339,7 +2339,7 @@ async function resyncKeepsMap(s) {
   await sleep(4000); // the start countdown freezes frames
   await waitQuiet(guest.page, 800);
   const before = await guest.page.evaluate(() => window.__e2eProbe.hash);
-  const resyncs = () => (s.env.output?.() ?? "").split("\n").filter((l) => l.includes("too far behind") && l.includes(`room=${code}`)).length;
+  const resyncs = () => (s.env.output?.() ?? "").split("\n").filter((l) => l.includes("sending a snapshot") && l.includes(`room=${code}`)).length;
   const start = resyncs();
   for (let round = 1; round <= 2; round++) {
     await guest.page.evaluate(() => {
