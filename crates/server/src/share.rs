@@ -95,14 +95,12 @@ pub(crate) fn is_code(s: &str) -> bool {
     s.len() == 6 && !RESERVED_CODES.contains(&s) && s.bytes().all(|b| ROOM_CODE_CHARS.contains(&b))
 }
 
-/// The room with `code`, on this server or on a game node.
+/// The room with `code`, on this server or on a live game node.
 fn find_room(hub: &Hub, code: &str) -> Option<RoomSummary> {
     if let Some(handle) = hub.room(code) {
         return Some(handle.summary.lock().unwrap().clone());
     }
-    let nodes = hub.nodes.lock().unwrap();
-    let found = nodes.values().flat_map(|node| node.rooms.iter()).find(|room| room.code == code).cloned();
-    found
+    crate::cluster::live_nodes(hub).into_iter().flat_map(|node| node.rooms).find(|room| room.code == code)
 }
 
 /// The preview of a room anyone may join by link: listed as public, no password.

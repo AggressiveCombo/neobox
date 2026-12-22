@@ -74,7 +74,7 @@ async fn script() -> impl IntoResponse {
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    let mut diff = (a.len() ^ b.len()) as u8;
+    let mut diff = u8::from(a.len() != b.len());
     for i in 0..a.len().max(b.len()) {
         diff |= a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0);
     }
@@ -357,6 +357,11 @@ async fn broadcast(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes)
     let rooms: Vec<_> = hub.rooms.lock().unwrap().values().cloned().collect();
     for r in rooms {
         let _ = r.tx.send(RoomCmd::Admin(AdminCmd::Say { text: b.text.clone() }));
+    }
+    for node in cluster::live_nodes(&hub) {
+        for r in &node.rooms {
+            let _ = cluster::forward_admin(&hub, &node, &r.code, AdminCmd::Say { text: b.text.clone() }).await;
+        }
     }
     "ok".into_response()
 }

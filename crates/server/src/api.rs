@@ -34,6 +34,12 @@ static PLAYER_LOOKUPS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new
 /// Hitbox.io map searches per address per minute.
 static HITBOX_LOOKUPS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(60, Duration::from_secs(60)));
 
+/// Prunes module-level IP rate limiters so they never grow without bound.
+pub fn prune_limiters() {
+    PLAYER_LOOKUPS.prune();
+    HITBOX_LOOKUPS.prune();
+}
+
 pub fn router() -> Router<Arc<Hub>> {
     Router::new()
         .route("/api/stats", get(stats))
@@ -439,6 +445,7 @@ pub struct MapJson {
     pub votes: i64,
     pub upvotes: i64,
     pub downvotes: i64,
+    pub favourites: i64,
     pub plays: i64,
     pub created: String,
     pub visibility: &'static str,
@@ -463,6 +470,7 @@ impl MapJson {
             votes: m.score,
             upvotes: m.upvotes,
             downvotes: m.downvotes,
+            favourites: m.favourites,
             plays: m.plays,
             created: iso_time(m.created),
             visibility: visibility_name(m.visibility),
@@ -803,6 +811,12 @@ async fn report(
     let ip = client_ip(&hub, &headers, peer);
     if !hub.reports.allow(ip) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many reports, try again later"));
+    }
+    let raw_reason = match &b {
+        ReportBody::Player { reason, .. } | ReportBody::Map { reason, .. } => reason.trim(),
+    };
+    if !(1..=neobox_store::MAX_REASON_CHARS).contains(&raw_reason.chars().count()) {
+        return Err(Error::Invalid("Reasons are 1 to 500 characters").into());
     }
     let reporter = match signed_in(&hub, &headers).await {
         Ok(acc) => Reporter { account: Some(acc.id), name: acc.name, ip: ip.to_string() },

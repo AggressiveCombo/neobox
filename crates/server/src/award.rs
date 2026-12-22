@@ -11,9 +11,22 @@ use std::collections::HashMap;
 const TEAM_RED: f64 = 2.0;
 const TEAM_BLUE: f64 = 3.0;
 
+/// Whether player `mine` is on the winning team for a team-mode round.
+fn team_won(round: &Round, team: f64) -> bool {
+    let decided = round.game_over > -1.0 && (round.objective_team == TEAM_RED || round.objective_team == TEAM_BLUE);
+    if decided {
+        team == round.objective_team
+    } else {
+        (team == TEAM_RED && round.red > round.blue) || (team == TEAM_BLUE && round.blue > round.red)
+    }
+}
+
 /// Place of player `me` (1 = first; -1 when it has none), by game mode.
 pub fn placement(round: &Round, game_mode: i32, me: u32) -> i32 {
     let Some(mine) = round.players.get(me) else { return -1 };
+    if matches!(game_mode, mode::TEAM_ROUNDS | mode::ENDLESS_TEAMS | mode::LIVES_TEAMS) {
+        return if team_won(round, mine.team) { 1 } else { 2 };
+    }
     let others = || round.players.iter().filter(move |(id, _)| *id != me).map(|(_, r)| r);
     let ahead = match game_mode {
         mode::KILLS | mode::ENDLESS => others().filter(|r| r.kills > mine.kills).count(),
@@ -42,12 +55,7 @@ pub fn placement(round: &Round, game_mode: i32, me: u32) -> i32 {
 pub fn match_award(round: &Round, gs: &GameSettings, me: u32) -> Option<(i32, u32)> {
     let mine = round.players.get(me)?;
     if gs.is_team_mode() {
-        let decided = round.game_over > -1.0 && (round.objective_team == TEAM_RED || round.objective_team == TEAM_BLUE);
-        let won = if decided {
-            mine.team == round.objective_team
-        } else {
-            (mine.team == TEAM_RED && round.red > round.blue) || (mine.team == TEAM_BLUE && round.blue > round.red)
-        };
+        let won = team_won(round, mine.team);
         let mut xp: u32 = if won { 75 } else { 25 };
         if gs.game_mode == mode::LIVES_TEAMS {
             xp = xp.saturating_mul(1 + (gs.objective_limit / 25.0).floor().max(0.0) as u32);
@@ -63,7 +71,7 @@ pub fn match_award(round: &Round, gs: &GameSettings, me: u32) -> Option<(i32, u3
         p if p >= 4 => 10,
         _ => 0,
     };
-    if players > 4 {
+    if place > 0 && players > 4 {
         xp += 10 * (players - place as i64);
     }
     Some((place, xp.max(0) as u32))
@@ -268,5 +276,24 @@ mod tests {
         assert_eq!(quick_award(&r, mode::KILLS, 1), Some((2, 25)));
         assert_eq!(quick_award(&r, mode::KILLS, 2), Some((3, 10)));
         assert_eq!(quick_award(&r, mode::KILLS, 3), Some((4, 5)));
+
+        // Team quick-play awards 1st/50 XP only to the winning team and 2nd/25 XP to losers.
+        let mut team = round(&[(0, TEAM_RED, 0.0, 0.0, 0.0, 0.0), (1, TEAM_BLUE, 0.0, 0.0, 0.0, 0.0)]);
+        team.red = 2.0;
+        team.blue = 0.0;
+        team.objective_team = TEAM_RED;
+        team.game_over = 0.0;
+        assert_eq!(quick_award(&team, mode::LIVES_TEAMS, 0), Some((1, 50)));
+        assert_eq!(quick_award(&team, mode::LIVES_TEAMS, 1), Some((2, 25)));
+
+        // Unplaced (-1) players in >4-player matches must not earn large-room bonus XP.
+        let unplaced = round(&[
+            (0, 1.0, 0.0, 0.0, 0.0, 0.0),
+            (1, 1.0, 0.0, 0.0, 1.0, 0.0),
+            (2, 1.0, 0.0, 0.0, 0.0, 3.0),
+            (3, 1.0, 0.0, 0.0, 0.0, 2.0),
+            (4, 1.0, 0.0, 0.0, 0.0, 1.0),
+        ]);
+        assert_eq!(match_award(&unplaced, &settings(mode::LIVES), 0), Some((-1, 0)));
     }
 }

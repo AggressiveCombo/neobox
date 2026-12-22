@@ -251,6 +251,8 @@ fn spawn_housekeeping(hub: Arc<Hub>) {
             hub.uploads.prune();
             hub.reports.prune();
             hub.feedback.prune();
+            api::prune_limiters();
+            clips::prune_limiters();
             // a monthly database update replaces the file; pick it up within a minute
             hub.geo.refresh();
             let Some(store) = hub.store().cloned() else { continue };

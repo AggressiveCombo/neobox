@@ -632,7 +632,11 @@ function fetchMapPreview(id) {
   if (previewCache.has(id)) return previewCache.get(id);
   const p = api("/admin/api/maps/" + id + "/preview")
     .then((r) => (r.ok ? r.arrayBuffer() : null))
-    .catch(() => null);
+    .catch(() => null)
+    .then((buf) => {
+      if (!buf && previewCache.get(id) === p) previewCache.delete(id);
+      return buf;
+    });
   previewCache.set(id, p);
   if (previewCache.size > 120) {
     const firstKey = previewCache.keys().next().value;
@@ -917,7 +921,7 @@ async function pickMap(m, on) {
   refreshLibrary();
 }
 $("#libq").oninput = () => { libPage = 0; refreshLibrary(); };
-$("#libprev").onclick = () => { libPage--; refreshLibrary(); };
+$("#libprev").onclick = () => { if (libPage > 0) { libPage--; refreshLibrary(); } };
 $("#libnext").onclick = () => { libPage++; refreshLibrary(); };
 
 // --- Clips ---

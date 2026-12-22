@@ -116,14 +116,14 @@ impl Peer {
             }
             Event::ChannelData(d) => {
                 if d.binary && d.data.len() <= MAX_DATAGRAM {
-                    self.stats.bytes_in.fetch_add(d.data.len() as u64, Ordering::Relaxed);
-                    self.stats.msgs_in.fetch_add(1, Ordering::Relaxed);
                     let _ = self.inbound.send(d.data);
                 }
             }
-            Event::ChannelClose(_) => {
-                self.channel = None;
-                self.stats.udp.store(false, Ordering::Relaxed);
+            Event::ChannelClose(id) => {
+                if self.channel == Some(id) {
+                    self.channel = None;
+                    self.stats.udp.store(false, Ordering::Relaxed);
+                }
             }
             Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
                 // Transient disconnect: pause UDP sending while ICE tries to recover instead of immediately destroying the peer.

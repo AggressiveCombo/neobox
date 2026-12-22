@@ -76,7 +76,7 @@ async fn api_status(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
     let mut nodes = vec![NodeStatus {
         name: if hub.cfg.region.is_empty() { "Primary".into() } else { format!("{} (Primary)", hub.cfg.region) },
         region: if hub.cfg.region.is_empty() { "Primary".into() } else { hub.cfg.region.clone() },
-        country: hub.cfg.country.clone(),
+        country: hub.server_country(),
         online: local_online,
         rooms: local_rooms.len(),
         matches: local_matches,
@@ -101,7 +101,7 @@ async fn api_status(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
         });
     }
 
-    let db_ok = db(&hub, |s| s.admin_counts().map(|_| ())).await.is_ok();
+    let db_ok = db(&hub, |s| s.ping()).await.is_ok();
     let shutting_down = *hub.shutdown.borrow();
     let webrtc_on = hub.rtc.is_some();
     let hitbox_on = !hub.cfg.hitbox_url.is_empty();

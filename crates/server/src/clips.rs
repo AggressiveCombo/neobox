@@ -24,6 +24,11 @@ const PAGE_SIZE: usize = 10;
 /// Clip uploads per address per hour.
 static UPLOADS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(5, Duration::from_secs(3600)));
 
+/// Prunes the clip upload rate limiter so it never grows without bound.
+pub fn prune_limiters() {
+    UPLOADS.prune();
+}
+
 pub fn router() -> Router<Arc<Hub>> {
     Router::new()
         .route("/api/clips", get(list).post(upload))
@@ -74,7 +79,7 @@ async fn upload(
     })?;
     let hz = replay.start.tick_hz;
     let ticks = replay.decode_ticks().map_err(|_| Fail::from(Error::Invalid("Bad replay")).into_response())?;
-    if !(hz > 0.0) || ticks.len() as f64 > MAX_CLIP_SECS * hz {
+    if !neobox_net::valid_tick_hz(hz) || ticks.len() as f64 > MAX_CLIP_SECS * hz {
         return Err(Fail::from(Error::Invalid("Clip is too long")).into_response());
     }
     let data = b.replay.into_bytes();
