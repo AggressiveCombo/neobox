@@ -2,10 +2,11 @@
 // operation returns a new object and shares all untouched arrays and entries
 // with the previous one, so undo snapshots stay cheap.
 
-import { type Pt, bbox, convexParts, pointInPoly } from "./geom";
+import { type Box, type Pt, bbox, ccw, convexParts, cornerKey, nearestOnSegment, pointInPoly, unionLoop } from "./geom";
 import {
   BODY,
   BODY_DEFAULTS,
+  CAP,
   CAP_DEFAULTS,
   GRAPPLE,
   GRAPPLE_DEFAULTS,
@@ -14,6 +15,8 @@ import {
   MAP,
   MARKER,
   MAX_OBJECT_ID,
+  MOTION_DYNAMIC,
+  SETTINGS,
   type ListKey,
   type Obj,
   SHAPE,
@@ -24,7 +27,6 @@ import {
   colorHex,
   flag,
   flatPoints,
-  hexColor,
   list,
   num,
   shapeColor,
@@ -64,10 +66,16 @@ const DEFAULTS_OF: Record<Kind, Obj> = {
   cap: CAP_DEFAULTS,
 };
 
-/** Body colours offered for new bodies (cycled by id). */
-const PALETTE = ["#394a8e", "#e8a33b", "#5ab38b", "#d4574f", "#7d6bd6", "#4fa3d1"];
-
 export const KIND_ORDER: readonly Kind[] = ["body", "spawn", "turret", "grapple", "cap", "joint"];
+
+/** Radius of a turret's body in the game, in map units. */
+export const TURRET_RADIUS = 0.7;
+const JOINT_SPRING = 0;
+const JOINT_PIVOT = 1;
+const JOINT_SLIDER = 2;
+/** Half the length of a new slider's track, as the original's "Create Line Joint" makes it. */
+const TRACK_HALF = 8;
+const NONE: ReadonlySet<number> = new Set();
 
 export function sameRef(a: Ref, b: Ref): boolean {
   return a.kind === b.kind && a.i === b.i;
@@ -77,7 +85,7 @@ export function getList(doc: Obj, kind: Kind): Obj[] {
   return list(doc, LIST_OF[kind]);
 }
 
-function withList(doc: Obj, kind: Kind, items: Obj[]): Obj {
+export function withList(doc: Obj, kind: Kind, items: Obj[]): Obj {
   return { ...doc, [LIST_OF[kind]]: items };
 }
 
@@ -87,13 +95,83 @@ function replaceAt<T>(arr: T[], i: number, v: T): T[] {
   return out;
 }
 
-function round(v: number): number {
+export function round(v: number): number {
   return Math.round(v * 1e6) / 1e6;
 }
 
 /** Positions moved by a drag or nudge keep 3 decimals; outline corners keep round()'s 1e-6. */
 function roundMove(v: number): number {
   return Math.round(v * 1000) / 1000;
+}
+
+/** The selected indices of each kind. */
+export function refsByKind(refs: readonly Ref[]): Map<Kind, Set<number>> {
+  const out = new Map<Kind, Set<number>>();
+  for (const r of refs) {
+    let set = out.get(r.kind);
+    if (!set) out.set(r.kind, (set = new Set()));
+    set.add(r.i);
+  }
+  return out;
+}
+
+// Caches per body array. Arrays are never mutated in place, so an entry stays valid for the array it was made for.
+
+const bodyIndexes = new WeakMap<Obj[], Map<number, number>>();
+const drawOrders = new WeakMap<Obj[], number[]>();
+const parallaxed = new WeakMap<Obj[], boolean>();
+
+/** `to` holds the same bodies as `from`, in the same places with the same ids and z indices, only moved or reshaped:
+ *  it takes over `from`'s caches, so a drag does not rebuild them on every frame. */
+function keepCaches(from: Obj[], to: Obj[]): void {
+  const index = bodyIndexes.get(from);
+  if (index) bodyIndexes.set(to, index);
+  const order = drawOrders.get(from);
+  if (order) drawOrders.set(to, order);
+  const shifted = parallaxed.get(from);
+  if (shifted !== undefined) parallaxed.set(to, shifted);
+}
+
+/** Whether any body is drawn away from where it is stored, so loops over every body can skip looking otherwise. */
+export function anyParallax(bodies: Obj[]): boolean {
+  let found = parallaxed.get(bodies);
+  if (found === undefined) {
+    found = bodies.some((b) => Boolean(b[BODY.scenery]) && num(b, BODY.parallax, 0) !== 0);
+    parallaxed.set(bodies, found);
+  }
+  return found;
+}
+
+/** The index of the first body with map id `id`, or -1. */
+export function bodyIndexById(doc: Obj, id: number): number {
+  const bodies = getList(doc, "body");
+  let index = bodyIndexes.get(bodies);
+  if (!index) {
+    index = new Map();
+    for (let i = 0; i < bodies.length; i++) {
+      const bid = num(bodies[i]!, BODY.id, -1);
+      if (!index.has(bid)) index.set(bid, i);
+    }
+    bodyIndexes.set(bodies, index);
+  }
+  return index.get(id) ?? -1;
+}
+
+export function bodyById(doc: Obj, id: number): Obj | null {
+  const i = bodyIndexById(doc, id);
+  return i < 0 ? null : getList(doc, "body")[i]!;
+}
+
+/** Body indices back to front, as the game draws them: by z index, then by map id. */
+export function drawOrder(bodies: Obj[]): readonly number[] {
+  let order = drawOrders.get(bodies);
+  if (!order) {
+    const z = bodies.map((b) => num(b, BODY.zIndex, 0));
+    const id = bodies.map((b) => num(b, BODY.id, 0));
+    order = bodies.map((_, i) => i).sort((a, b) => z[a]! - z[b]! || id[a]! - id[b]!);
+    drawOrders.set(bodies, order);
+  }
+  return order;
 }
 
 export function nextBodyId(doc: Obj): number {
@@ -104,10 +182,6 @@ export function nextBodyId(doc: Obj): number {
 
 export function bodyIdAt(doc: Obj, i: number): number {
   return num(getList(doc, "body")[i] ?? {}, BODY.id, -1);
-}
-
-export function bodyColor(id: number): number {
-  return hexColor(PALETTE[id % PALETTE.length]!);
 }
 
 // Transforms: a body's shapes are local to its position and angle (Box2D convention).
@@ -134,6 +208,35 @@ export function toLocal(xf: Xf, w: Pt): Pt {
   return { x: xf.c * dx + xf.s * dy, y: -xf.s * dx + xf.c * dy };
 }
 
+const ORIGIN: Pt = { x: 0, y: 0 };
+
+/**
+ * How far from its stored position the editor draws and picks a body. Scenery with a parallax follows the camera in
+ * the game (stored + camera centre × parallax); the editor shows it as the camera over the arena's middle sees it.
+ */
+export function parallaxOffset(doc: Obj, body: Obj): Pt {
+  const p = num(body, BODY.parallax, 0);
+  if (p === 0 || !body[BODY.scenery]) return ORIGIN;
+  const settings = asObj(doc[MAP.settings]);
+  return { x: (p * num(settings, SETTINGS.width, 0)) / 2, y: (p * num(settings, SETTINGS.height, 0)) / 2 };
+}
+
+/** Set the parallax of bodies and move scenery so that it stays where the editor showed it (the original does the same). */
+export function setParallax(doc: Obj, idxs: readonly number[], p: number): Obj {
+  const sel = new Set(idxs);
+  const bodies = getList(doc, "body").map((b, i) => {
+    if (!sel.has(i)) return b;
+    const before = parallaxOffset(doc, b);
+    const next = withField(b, BODY.parallax, p, BODY_DEFAULTS);
+    const after = parallaxOffset(doc, next);
+    if (before.x === after.x && before.y === after.y) return next;
+    next[BODY.x] = round(num(b, BODY.x, 0) + before.x - after.x);
+    next[BODY.y] = round(num(b, BODY.y, 0) + before.y - after.y);
+    return next;
+  });
+  return withList(doc, "body", bodies);
+}
+
 export function isCircle(shape: Obj): boolean {
   return num(shape, SHAPE.kind, 0) === 1;
 }
@@ -156,44 +259,74 @@ export function shapeOutline(shape: Obj): Pt[] {
   return out;
 }
 
-/** World-space polygon points of a shape (empty for circles). */
+/** World-space polygon points of a shape (empty for circles), without parallax. */
 export function shapeWorld(body: Obj, shape: Obj): Pt[] {
   const xf = bodyXf(body);
   return shapeLocal(shape).map((p) => toWorld(xf, p));
 }
 
-export interface Bounds {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
+/** Whether the game fills a shape: a solid one, or an open polygon that takes no part in physics. */
+function isFilled(body: Obj, shape: Obj): boolean {
+  if (flag(shape, SHAPE.closed, true)) return true;
+  return !isCircle(shape) && Boolean(shape[SHAPE.noPhysics] || body[BODY.scenery]);
 }
 
 /** One shape in world space: a circle's centre and radius, or a polygon's points. */
 export interface ShapeGeo {
+  /** Index in the body's shapes. */
+  si: number;
   circle: boolean;
   x: number;
   y: number;
   r: number;
   pts: Pt[];
   colour: string;
-  /** An open polygon has no fill: the editor draws its line instead, as the match does. */
-  closed: boolean;
+  /** The game draws it filled; otherwise it draws nothing and the editor shows a dashed hint. */
+  filled: boolean;
   /** Outline width in reference pixels (0 = none) and its colour (CSS hex). */
   outline: number;
   outlineColour: string;
+  /** Per edge: shared with another piece of the same split outline, so it is not stroked. Null when none is. */
+  inner: boolean[] | null;
 }
 
 export interface BodyGeo {
-  bounds: Bounds | null;
+  bounds: Box | null;
+  /** Shapes back to front, as the game draws them. */
   shapes: ShapeGeo[];
+}
+
+/** Pieces of one split outline look alike; only their shared edges may be left unstroked. */
+function partStyle(shape: Obj): string {
+  return `${shapeColor(shape)} ${num(shape, SHAPE.outlineWidth, 0)} ${num(shape, SHAPE.outlineColor, 0)}`;
+}
+
+/** For each piece of a split outline, which of its edges another piece of the same style runs the other way. */
+function innerEdges(shapes: readonly Obj[]): Map<number, boolean[]> {
+  const pieces: { si: number; keys: string[] }[] = [];
+  const edges = new Set<string>();
+  shapes.forEach((shape, si) => {
+    if (!shape[SHAPE.part] || isCircle(shape)) return;
+    const style = partStyle(shape);
+    const pts = ccw(shapeLocal(shape));
+    const keys = shapeLocal(shape).map(cornerKey);
+    for (let i = 0; i < pts.length; i++) edges.add(`${style} ${cornerKey(pts[i]!)} ${cornerKey(pts[(i + 1) % pts.length]!)}`);
+    pieces.push({ si, keys });
+  });
+  const out = new Map<number, boolean[]>();
+  for (const { si, keys } of pieces) {
+    const style = partStyle(shapes[si]!);
+    // Pieces are wound counter-clockwise (convexParts), so a shared edge runs the opposite way in the other one.
+    out.set(si, keys.map((from, i) => edges.has(`${style} ${keys[(i + 1) % keys.length]} ${from}`)));
+  }
+  return out;
 }
 
 const geoCache = new WeakMap<Obj, BodyGeo>();
 
 /**
- * World-space geometry of a body, cached per body object. Edits never mutate a
- * body; they build a new object, so an entry stays valid for the object it was made for.
+ * World-space geometry of a body (without parallax), cached per body object. Edits never mutate a body; they build a
+ * new object, so an entry stays valid for the object it was made for.
  */
 export function bodyGeo(body: Obj): BodyGeo {
   const cached = geoCache.get(body);
@@ -201,95 +334,140 @@ export function bodyGeo(body: Obj): BodyGeo {
   const xf = bodyXf(body);
   const shapes: ShapeGeo[] = [];
   const all: Pt[] = [];
-  for (const s of list(body, BODY.shapes)) {
-    const shape = asObj(s);
+  const raw = list(body, BODY.shapes).map(asObj);
+  const inner = raw.some((s) => s[SHAPE.part]) ? innerEdges(raw) : null;
+  raw.forEach((shape, si) => {
     const colour = shapeColor(shape);
-    const closed = isCircle(shape) || flag(shape, SHAPE.closed, true);
+    const filled = isFilled(body, shape);
     const outline = num(shape, SHAPE.outlineWidth, 0);
     const outlineColour = colorHex(num(shape, SHAPE.outlineColor, 0));
     if (isCircle(shape)) {
       const c = toWorld(xf, { x: num(shape, SHAPE.x, 0), y: num(shape, SHAPE.y, 0) });
-      const r = num(shape, SHAPE.radius, 0);
-      shapes.push({ circle: true, x: c.x, y: c.y, r, pts: [], colour, closed, outline, outlineColour });
+      const r = Math.abs(num(shape, SHAPE.radius, 0));
+      shapes.push({ si, circle: true, x: c.x, y: c.y, r, pts: [], colour, filled, outline, outlineColour, inner: null });
       all.push({ x: c.x - r, y: c.y - r }, { x: c.x + r, y: c.y + r });
     } else {
       const pts = shapeLocal(shape).map((p) => toWorld(xf, p));
-      shapes.push({ circle: false, x: 0, y: 0, r: 0, pts, colour, closed, outline, outlineColour });
-      all.push(...pts);
+      const skip = inner?.get(si);
+      shapes.push({ si, circle: false, x: 0, y: 0, r: 0, pts, colour, filled, outline, outlineColour, inner: skip?.includes(true) ? skip : null });
+      for (const p of pts) all.push(p);
     }
-  }
+  });
+  // Stable: shapes with one z index keep their order in the body.
+  if (shapes.length > 1) shapes.sort((a, b) => num(raw[a.si]!, SHAPE.zIndex, 0) - num(raw[b.si]!, SHAPE.zIndex, 0));
   const geo: BodyGeo = { bounds: all.length ? bbox(all) : null, shapes };
   geoCache.set(body, geo);
   return geo;
 }
 
-/** World-space bounds of a body's shapes, or null when it has none. */
-export function bodyBounds(body: Obj): Bounds | null {
+/** World-space bounds of a body's shapes (without parallax), or null when it has none. */
+export function bodyBounds(body: Obj): Box | null {
   return bodyGeo(body).bounds;
 }
 
-/** Centre used for selection outlines and nudges. */
-export function refCenter(doc: Obj, ref: Ref): Pt | null {
+/** Where the editor draws an entity: a body's shapes, a joint's ends, a marker's point. */
+export function refBounds(doc: Obj, ref: Ref): Box | null {
   const o = getList(doc, ref.kind)[ref.i];
   if (!o) return null;
   if (ref.kind === "body") {
-    const b = bodyBounds(o);
-    return b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : { x: num(o, BODY.x, 0), y: num(o, BODY.y, 0) };
+    const off = parallaxOffset(doc, o);
+    const b = bodyBounds(o) ?? { minX: num(o, BODY.x, 0), minY: num(o, BODY.y, 0), maxX: num(o, BODY.x, 0), maxY: num(o, BODY.y, 0) };
+    return { minX: b.minX + off.x, minY: b.minY + off.y, maxX: b.maxX + off.x, maxY: b.maxY + off.y };
   }
-  if (ref.kind === "joint") {
-    const [a, b] = jointAnchors(doc, o);
-    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  }
-  return { x: num(o, MARKER.x, 0), y: num(o, MARKER.y, 0) };
+  if (ref.kind === "joint") return bbox(jointAnchors(doc, o));
+  const x = num(o, MARKER.x, 0);
+  const y = num(o, MARKER.y, 0);
+  return { minX: x, minY: y, maxX: x, maxY: y };
 }
 
-/** The two anchor points of a joint in world space. Anchors are local to their body; ground anchors are world. */
-export function jointAnchors(doc: Obj, j: Obj): [Pt, Pt] {
-  return [
-    anchorWorld(doc, num(j, JOINT.bodyA, -1), { x: num(j, JOINT.anchorAX, 0), y: num(j, JOINT.anchorAY, 0) }),
-    anchorWorld(doc, num(j, JOINT.bodyB, -1), { x: num(j, JOINT.anchorBX, 0), y: num(j, JOINT.anchorBY, 0) }),
-  ];
+/** Centre used for marquee selection and cycling. */
+export function refCenter(doc: Obj, ref: Ref): Pt | null {
+  const b = refBounds(doc, ref);
+  return b && { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
 }
 
-const bodyIndexes = new WeakMap<Obj[], Map<number, Obj>>();
+export function distToSegment(p: Pt, a: Pt, b: Pt): number {
+  const q = nearestOnSegment(p, a, b);
+  return Math.hypot(p.x - q.x, p.y - q.y);
+}
 
-/** The first body with map id `id`. Index per body array; arrays are never mutated in place, so an index stays valid. */
-export function bodyById(doc: Obj, id: number): Obj | null {
-  const bodies = getList(doc, "body");
-  let index = bodyIndexes.get(bodies);
-  if (!index) {
-    index = new Map();
-    for (const b of bodies) {
-      const bid = num(b, BODY.id, -1);
-      if (!index.has(bid)) index.set(bid, b);
-    }
-    bodyIndexes.set(bodies, index);
+/** Whether `w` lies in a shape's geometry, or within `tol` of its edge. */
+export function shapeHit(s: ShapeGeo, w: Pt, tol: number): boolean {
+  if (s.circle) return Math.hypot(w.x - s.x, w.y - s.y) <= s.r + tol;
+  const pts = s.pts;
+  if (pts.length < 2) return false;
+  if (s.filled && pointInPoly(w, pts)) return true;
+  for (let i = 0; i < pts.length; i++) {
+    if (distToSegment(w, pts[i]!, pts[(i + 1) % pts.length]!) <= tol) return true;
   }
-  return index.get(id) ?? null;
+  return !s.filled && pointInPoly(w, pts);
 }
 
-function anchorWorld(doc: Obj, id: number, p: Pt): Pt {
-  const body = id < 0 ? null : bodyById(doc, id);
-  return body ? toWorld(bodyXf(body), p) : p;
+/** Index of the topmost shape of a body that `w` (without parallax) lies on, or null. */
+export function shapeAt(body: Obj, w: Pt, tol: number): number | null {
+  const shapes = bodyGeo(body).shapes;
+  for (let n = shapes.length - 1; n >= 0; n--) if (shapeHit(shapes[n]!, w, tol)) return shapes[n]!.si;
+  return null;
+}
+
+/** Locked and hidden bodies are left out of picking, box-selecting and Select all. */
+export function isPickable(body: Obj, hidden: ReadonlySet<number> = NONE): boolean {
+  return !body[BODY.editorLock] && (hidden.size === 0 || !hidden.has(num(body, BODY.id, -1)));
+}
+
+function bodyHit(body: Obj, w: Pt, tol: number): boolean {
+  const geo = bodyGeo(body);
+  const b = geo.bounds;
+  if (!b || w.x < b.minX - tol || w.x > b.maxX + tol || w.y < b.minY - tol || w.y > b.maxY + tol) return false;
+  return geo.shapes.some((s) => shapeHit(s, w, tol));
+}
+
+/** A joint is hidden with a body it is attached to. */
+export function jointHidden(doc: Obj, j: Obj, hidden: ReadonlySet<number>): boolean {
+  return hidden.size > 0 && bodyEnds(j).some((id) => hidden.has(id) && bodyById(doc, id) !== null);
+}
+
+/** Whether a press at `w` lands on a marker: its point, or for turrets and capture points their body in the game. */
+function markerHit(kind: Kind, o: Obj, w: Pt, tol: number): boolean {
+  const dx = w.x - num(o, MARKER.x, 0);
+  const dy = w.y - num(o, MARKER.y, 0);
+  const d = Math.hypot(dx, dy);
+  if (kind === "turret") return d <= Math.max(tol, TURRET_RADIUS);
+  if (kind === "cap") {
+    const half = num(o, CAP.width, 3) / 2 + 0.5;
+    return d <= tol || (Math.abs(dx) <= half && dy <= 0 && dy >= -0.5);
+  }
+  return d <= tol;
 }
 
 const HIT_ORDER: readonly Kind[] = ["spawn", "turret", "grapple", "cap", "joint", "body"];
 
 /**
  * The entity under a world point; `tol` is the pick radius in world units.
- * Markers win over bodies; among bodies and joints the one drawn last wins.
+ * Markers win over bodies; among bodies the one drawn last wins, among others the last in the list.
  */
-export function hitTest(doc: Obj, w: Pt, tol: number): Ref | null {
+export function hitTest(doc: Obj, w: Pt, tol: number, hidden: ReadonlySet<number> = NONE): Ref | null {
   for (const kind of HIT_ORDER) {
     const items = getList(doc, kind);
+    if (kind === "body") {
+      const order = drawOrder(items);
+      const shifted = anyParallax(items);
+      for (let n = order.length - 1; n >= 0; n--) {
+        const i = order[n]!;
+        const b = items[i]!;
+        const off = shifted ? parallaxOffset(doc, b) : ORIGIN;
+        if (bodyHit(b, off === ORIGIN ? w : { x: w.x - off.x, y: w.y - off.y }, tol) && isPickable(b, hidden)) return { kind, i };
+      }
+      continue;
+    }
     for (let i = items.length - 1; i >= 0; i--) {
       const o = items[i]!;
-      if (kind === "body") {
-        if (bodyHit(o, w, tol)) return { kind, i };
-      } else if (kind === "joint") {
+      if (kind === "joint") {
+        if (jointHidden(doc, o, hidden)) continue;
         const [a, b] = jointAnchors(doc, o);
         if (Math.hypot(w.x - a.x, w.y - a.y) <= tol || Math.hypot(w.x - b.x, w.y - b.y) <= tol) return { kind, i };
-      } else if (Math.hypot(w.x - num(o, MARKER.x, 0), w.y - num(o, MARKER.y, 0)) <= tol) {
+        if (isSlider(o) && distToSegment(w, a, jointPoint(doc, o, "axis")) <= tol) return { kind, i };
+      } else if (markerHit(kind, o, w, tol)) {
         return { kind, i };
       }
     }
@@ -297,98 +475,271 @@ export function hitTest(doc: Obj, w: Pt, tol: number): Ref | null {
   return null;
 }
 
-function bodyHit(body: Obj, w: Pt, tol: number): boolean {
-  const geo = bodyGeo(body);
-  const b = geo.bounds;
-  if (!b || w.x < b.minX - tol || w.x > b.maxX + tol || w.y < b.minY - tol || w.y > b.maxY + tol) return false;
-  for (const s of geo.shapes) {
-    if (s.circle) {
-      if (Math.hypot(w.x - s.x, w.y - s.y) <= s.r + tol) return true;
-      continue;
-    }
-    const pts = s.pts;
-    if (pts.length < 3) continue;
-    if (pointInPoly(w, pts)) return true;
-    for (let i = 0; i < pts.length; i++) {
-      if (distToSegment(w, pts[i]!, pts[(i + 1) % pts.length]!) <= tol) return true;
-    }
+// Joints. A body id of -1 is the ground, and a missing id is body 0 (crates/sim map.rs). The original makes no joint
+// whose second body is the ground, and a slider's track always runs on the ground, so the ground is always body A.
+
+export type JointEnd = "a" | "b" | "axis";
+
+export function isSlider(j: Obj): boolean {
+  return num(j, JOINT.kind, JOINT_SPRING) === JOINT_SLIDER;
+}
+
+export function jointBody(j: Obj, end: "a" | "b"): number {
+  return num(j, end === "a" ? JOINT.bodyA : JOINT.bodyB, 0);
+}
+
+/** The body id an end is attached to, or -1 for the ground: a slider's first end is the ground whatever key 7 says. */
+function endBody(j: Obj, end: JointEnd): number {
+  if (end === "b") return jointBody(j, "b");
+  return isSlider(j) || end === "axis" ? -1 : jointBody(j, "a");
+}
+
+/** The bodies a joint holds (ids), without the ground. */
+export function bodyEnds(j: Obj): number[] {
+  return [endBody(j, "a"), endBody(j, "b")].filter((id) => id >= 0);
+}
+
+const END_KEYS: Record<JointEnd, readonly [string, string]> = {
+  a: [JOINT.anchorAX, JOINT.anchorAY],
+  b: [JOINT.anchorBX, JOINT.anchorBY],
+  axis: [JOINT.axisX, JOINT.axisY],
+};
+
+/** A joint end as stored: local to its body, or a world point on the ground. */
+export function endRaw(j: Obj, end: JointEnd): Pt {
+  const [kx, ky] = END_KEYS[end];
+  return { x: num(j, kx, 0), y: num(j, ky, 0) };
+}
+
+/** Where a joint end is drawn: anchors are local to their body; ground anchors and a slider's track are world points. */
+export function jointPoint(doc: Obj, j: Obj, end: JointEnd): Pt {
+  const p = endRaw(j, end);
+  const id = endBody(j, end);
+  const body = id < 0 ? null : bodyById(doc, id);
+  if (!body) return p;
+  const w = toWorld(bodyXf(body), p);
+  const off = parallaxOffset(doc, body);
+  return { x: w.x + off.x, y: w.y + off.y };
+}
+
+/** The two anchor points of a joint in world space. */
+export function jointAnchors(doc: Obj, j: Obj): [Pt, Pt] {
+  return [jointPoint(doc, j, "a"), jointPoint(doc, j, "b")];
+}
+
+/** Write a world point to a joint end of `j`, in the frame of the body it is on. */
+export function writeEnd(doc: Obj, j: Obj, end: JointEnd, world: Pt): void {
+  const id = endBody(j, end);
+  const body = id < 0 ? null : bodyById(doc, id);
+  let p = world;
+  if (body) {
+    const off = parallaxOffset(doc, body);
+    p = toLocal(bodyXf(body), { x: world.x - off.x, y: world.y - off.y });
   }
-  return false;
+  const [kx, ky] = END_KEYS[end];
+  j[kx] = round(p.x);
+  j[ky] = round(p.y);
 }
 
-export function distToSegment(p: Pt, a: Pt, b: Pt): number {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const len2 = dx * dx + dy * dy;
-  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+/** A joint whose second end is the ground, with its ends swapped so the ground is body A. */
+function groundFirst(j: Obj): Obj {
+  const a = jointBody(j, "a");
+  const b = jointBody(j, "b");
+  if (b >= 0 || a < 0) return j;
+  const pa = endRaw(j, "a");
+  const pb = endRaw(j, "b");
+  return {
+    ...j,
+    [JOINT.bodyA]: b,
+    [JOINT.bodyB]: a,
+    [JOINT.anchorAX]: pb.x,
+    [JOINT.anchorAY]: pb.y,
+    [JOINT.anchorBX]: pa.x,
+    [JOINT.anchorBY]: pa.y,
+  };
 }
 
-/** Shift the entities by (dx, dy). Joint anchors are local to their body and follow it by themselves. */
-export function moveRefs(doc: Obj, refs: Ref[], dx: number, dy: number): Obj {
-  if (refs.length === 0 || (dx === 0 && dy === 0)) return doc;
-  const movedIds = new Set<number>();
-  for (const r of refs) if (r.kind === "body") movedIds.add(bodyIdAt(doc, r.i));
-  let next = doc;
-  for (const kind of KIND_ORDER) {
-    if (kind === "joint") continue;
-    const sel = new Set(refs.filter((r) => r.kind === kind).map((r) => r.i));
-    if (sel.size === 0) continue;
-    next = withList(next, kind, getList(next, kind).map((o, i) => (sel.has(i) ? shiftEntity(kind, o, dx, dy) : o)));
+/**
+ * Why a joint between two bodies (ids; -1 is the ground) is refused, or null when it is allowed.
+ * Ground-to-ground and body-to-itself joints make no sense, so the editor rejects them up front.
+ */
+export function jointRefusal(bodyA: number, bodyB: number): string | null {
+  if (bodyA < 0 && bodyB < 0) return "A joint needs at least one body. The ground cannot join to itself.";
+  if (bodyA === bodyB) return "A joint cannot join a body to itself.";
+  return null;
+}
+
+/** Append a joint between two anchored points. `body` is a body id, or -1 for the ground; `p` is in its frame.
+ *  Throws when `jointRefusal` refuses the pair. */
+export function addJoint(doc: Obj, a: { body: number; p: Pt }, b: { body: number; p: Pt }, kind: number): { doc: Obj; index: number } {
+  const refused = jointRefusal(a.body, b.body);
+  if (refused) throw new Error(refused);
+  const items = getList(doc, "joint");
+  const joint = groundFirst({
+    [JOINT.anchorAX]: round(a.p.x),
+    [JOINT.anchorAY]: round(a.p.y),
+    [JOINT.anchorBX]: round(b.p.x),
+    [JOINT.anchorBY]: round(b.p.y),
+    [JOINT.kind]: kind,
+    [JOINT.bodyA]: a.body,
+    [JOINT.bodyB]: b.body,
+  });
+  return { doc: withList(doc, "joint", [...items, joint]), index: items.length };
+}
+
+/**
+ * Change a joint's kind. A new slider gets what the original's "Create Line Joint" makes: the ground as body A, a
+ * track of 8 units to either side of body B's origin (which rides it, so it does not jump at the start), and a
+ * dynamic body B. A former slider pivots where its body is and drops its track.
+ */
+export function setJointKind(doc: Obj, ji: number, kind: number): Obj {
+  const joints = getList(doc, "joint");
+  const j = joints[ji];
+  if (!j || num(j, JOINT.kind, JOINT_SPRING) === kind) return doc;
+  let out: Obj = { ...j };
+  if (kind === JOINT_SPRING) delete out[JOINT.kind];
+  else out[JOINT.kind] = kind;
+  if (kind === JOINT_SLIDER) {
+    const moving = jointBody(j, "b") >= 0 ? jointBody(j, "b") : jointBody(j, "a");
+    const bi = bodyIndexById(doc, moving);
+    if (bi < 0) return withList(doc, "joint", replaceAt(joints, ji, out));
+    const body = getList(doc, "body")[bi]!;
+    const x = num(body, BODY.x, 0);
+    const y = num(body, BODY.y, 0);
+    out = {
+      ...out,
+      [JOINT.bodyA]: -1,
+      [JOINT.bodyB]: moving,
+      [JOINT.anchorAX]: round(x - TRACK_HALF),
+      [JOINT.anchorAY]: round(y),
+      [JOINT.anchorBX]: 0,
+      [JOINT.anchorBY]: 0,
+      [JOINT.axisX]: round(x + TRACK_HALF),
+      [JOINT.axisY]: round(y),
+      [JOINT.latched]: true,
+    };
+    const next = patchEntity(doc, { kind: "body", i: bi }, { [BODY.motion]: MOTION_DYNAMIC });
+    return withList(next, "joint", replaceAt(joints, ji, out));
   }
-  const selJoints = new Set(refs.filter((r) => r.kind === "joint").map((r) => r.i));
-  if (selJoints.size === 0) return next;
-  return withList(
-    next,
-    "joint",
-    getList(doc, "joint").map((j, i) => (selJoints.has(i) ? shiftJoint(doc, j, movedIds, dx, dy) : j)),
-  );
+  if (isSlider(j)) {
+    if (kind === JOINT_PIVOT) writeEnd(doc, out, "a", jointPoint(doc, j, "b"));
+    delete out[JOINT.axisX];
+    delete out[JOINT.axisY];
+  }
+  return withList(doc, "joint", replaceAt(joints, ji, out));
 }
 
-function shiftEntity(kind: Kind, o: Obj, dx: number, dy: number): Obj {
-  const [kx, ky] = kind === "body" ? [BODY.x, BODY.y] : [MARKER.x, MARKER.y];
-  return { ...o, [kx!]: roundMove(num(o, kx!, 0) + dx), [ky!]: roundMove(num(o, ky!, 0) + dy) };
-}
-
-/** Moves a selected joint's anchors in world space; anchors on a moved body already follow it. */
-function shiftJoint(doc: Obj, j: Obj, moved: Set<number>, dx: number, dy: number): Obj {
+/** Move one end of a joint (or a slider's track end, "axis") to a world point. */
+export function setJointAnchor(doc: Obj, ji: number, end: JointEnd, world: Pt): Obj {
+  const joints = getList(doc, "joint");
+  const j = joints[ji];
+  if (!j) return doc;
   const out: Obj = { ...j };
-  const ends: [number, string, string][] = [
-    [num(j, JOINT.bodyA, -1), JOINT.anchorAX, JOINT.anchorAY],
-    [num(j, JOINT.bodyB, -1), JOINT.anchorBX, JOINT.anchorBY],
-  ];
-  for (const [id, kx, ky] of ends) {
-    if (moved.has(id)) continue;
-    const body = id < 0 ? null : bodyById(doc, id);
-    if (id >= 0 && !body) continue;
-    const local = { x: num(j, kx, 0), y: num(j, ky, 0) };
-    const world = body ? toWorld(bodyXf(body), local) : local;
-    const next = { x: world.x + dx, y: world.y + dy };
-    const to = body ? toLocal(bodyXf(body), next) : next;
-    out[kx] = round(to.x);
-    out[ky] = round(to.y);
+  writeEnd(doc, out, end, world);
+  return withList(doc, "joint", replaceAt(joints, ji, out));
+}
+
+/** Put one end of a joint on another body (id, or -1 for the ground) without moving it. Throws `jointRefusal`'s text. */
+export function setJointBody(doc: Obj, ji: number, end: "a" | "b", bodyId: number): Obj {
+  const joints = getList(doc, "joint");
+  const j = joints[ji];
+  if (!j) return doc;
+  if (isSlider(j) && end === "a" && bodyId >= 0) throw new Error("A slider's first end is always the ground.");
+  const other = endBody(j, end === "a" ? "b" : "a");
+  const refused = jointRefusal(end === "a" ? bodyId : other, end === "a" ? other : bodyId);
+  if (refused) throw new Error(refused);
+  const world = jointPoint(doc, j, end);
+  const out: Obj = { ...j, [end === "a" ? JOINT.bodyA : JOINT.bodyB]: bodyId };
+  writeEnd(doc, out, end, world);
+  return withList(doc, "joint", replaceAt(joints, ji, groundFirst(out)));
+}
+
+// Moving
+
+/** Shift each entity of `refs` by the matching delta, in one pass per list. */
+export function moveEach(doc: Obj, refs: readonly Ref[], deltas: readonly Pt[]): Obj {
+  const byKind = new Map<Kind, Map<number, Pt>>();
+  refs.forEach((r, k) => {
+    let m = byKind.get(r.kind);
+    if (!m) byKind.set(r.kind, (m = new Map()));
+    m.set(r.i, deltas[k]!);
+  });
+  /** Body id to how far it moved. */
+  const moved = new Map<number, Pt>();
+  for (const [i, d] of byKind.get("body") ?? []) if (d.x !== 0 || d.y !== 0) moved.set(bodyIdAt(doc, i), d);
+  let next = doc;
+  for (const [kind, m] of byKind) {
+    if (kind === "joint") continue;
+    const items = getList(doc, kind);
+    let changed = false;
+    const out = items.map((o, i) => {
+      const d = m.get(i);
+      if (!d || (d.x === 0 && d.y === 0)) return o;
+      changed = true;
+      return shiftEntity(kind, o, d);
+    });
+    if (!changed) continue;
+    if (kind === "body") keepCaches(items, out);
+    next = withList(next, kind, out);
+  }
+  const selJoints = byKind.get("joint");
+  if (moved.size === 0 && !selJoints) return next;
+  let changed = false;
+  const joints = getList(doc, "joint").map((j, i) => {
+    const out = shiftJoint(doc, j, moved, selJoints?.get(i));
+    if (out !== j) changed = true;
+    return out;
+  });
+  return changed ? withList(next, "joint", joints) : next;
+}
+
+/** Shift the entities by (dx, dy). Joint anchors on a body follow it by themselves. */
+export function moveRefs(doc: Obj, refs: readonly Ref[], dx: number, dy: number): Obj {
+  if (refs.length === 0 || (dx === 0 && dy === 0)) return doc;
+  const d = { x: dx, y: dy };
+  return moveEach(doc, refs, refs.map(() => d));
+}
+
+function shiftEntity(kind: Kind, o: Obj, d: Pt): Obj {
+  const [kx, ky] = kind === "body" ? [BODY.x, BODY.y] : [MARKER.x, MARKER.y];
+  return { ...o, [kx]: roundMove(num(o, kx, 0) + d.x), [ky]: roundMove(num(o, ky, 0) + d.y) };
+}
+
+/**
+ * The ground ends of a joint after its bodies moved. A selected joint (`sel`) moves every end not carried by a moved
+ * body. An unselected pivot or slider keeps its ground end (and track) on the body it holds, so the body does not
+ * jump at the start; a spring's ground end stays where it was, which stretches the spring.
+ */
+function shiftJoint(doc: Obj, j: Obj, moved: ReadonlyMap<number, Pt>, sel: Pt | undefined): Obj {
+  const follows = num(j, JOINT.kind, JOINT_SPRING) !== JOINT_SPRING;
+  let out = j;
+  const ends: readonly JointEnd[] = isSlider(j) ? ["a", "b", "axis"] : ["a", "b"];
+  for (const end of ends) {
+    const id = endBody(j, end);
+    if (id >= 0 && moved.has(id)) continue;
+    const other = endBody(j, end === "b" ? "a" : "b");
+    const d = sel ?? (id < 0 && follows ? moved.get(other) : undefined);
+    if (!d || (d.x === 0 && d.y === 0)) continue;
+    const w = jointPoint(doc, j, end);
+    if (out === j) out = { ...j };
+    writeEnd(doc, out, end, { x: w.x + d.x, y: w.y + d.y });
   }
   return out;
 }
 
 /** Delete entities. Joints on a deleted body go with it; grapples attached to it are detached. */
-export function removeRefs(doc: Obj, refs: Ref[]): Obj {
+export function removeRefs(doc: Obj, refs: readonly Ref[]): Obj {
+  const kill = refsByKind(refs);
   const bodyIds = new Set<number>();
-  const kill = new Map<Kind, Set<number>>();
-  for (const r of refs) {
-    if (r.kind === "body") {
-      const id = bodyIdAt(doc, r.i);
-      if (id >= 0) bodyIds.add(id);
-    }
-    const set = kill.get(r.kind) ?? new Set<number>();
-    set.add(r.i);
-    kill.set(r.kind, set);
+  for (const i of kill.get("body") ?? []) {
+    const id = bodyIdAt(doc, i);
+    if (id >= 0) bodyIds.add(id);
   }
   let next = doc;
   if (bodyIds.size > 0) {
     const set = kill.get("joint") ?? new Set<number>();
     getList(doc, "joint").forEach((j, i) => {
-      if (bodyIds.has(num(j, JOINT.bodyA, -1)) || bodyIds.has(num(j, JOINT.bodyB, -1))) set.add(i);
+      if (bodyIds.has(jointBody(j, "a")) || bodyIds.has(jointBody(j, "b"))) set.add(i);
     });
     kill.set("joint", set);
     // Later bodies can reuse a removed id (nextBodyId takes max + 1), so the grapple must not keep it.
@@ -398,6 +749,7 @@ export function removeRefs(doc: Obj, refs: Ref[]): Obj {
     }
   }
   for (const [kind, set] of kill) {
+    if (set.size === 0) continue;
     next = withList(
       next,
       kind,
@@ -407,14 +759,114 @@ export function removeRefs(doc: Obj, refs: Ref[]): Obj {
   return next;
 }
 
-/** Write fields of one entity. Values equal to their default are removed from the JSON. */
+// Turning and mirroring
+
+/** A change of place and facing for a selection (rotate, flip). Points are map points as drawn (parallax included). */
+export interface Transform {
+  /** Where a map point goes. */
+  point(p: Pt): Pt;
+  /** Where a point in a moved body's frame goes: its shapes change the same way (see `entity`). */
+  local(p: Pt): Pt;
+  /** The body or marker with everything but its position changed. */
+  entity(kind: Kind, o: Obj): Obj;
+  /** Mirrored: a pivot motor then turns the other way. */
+  mirrored: boolean;
+}
+
+/** Apply a transform to the selected entities, taking joint ends along as a move does. */
+export function transformRefs(doc: Obj, refs: readonly Ref[], t: Transform): Obj {
+  const byKind = refsByKind(refs);
+  const moved = new Set<number>();
+  for (const i of byKind.get("body") ?? []) moved.add(bodyIdAt(doc, i));
+  let next = doc;
+  for (const [kind, set] of byKind) {
+    if (kind === "joint") continue;
+    const items = getList(doc, kind).map((o, i) => {
+      if (!set.has(i)) return o;
+      const out = { ...t.entity(kind, o) };
+      const [kx, ky] = kind === "body" ? [BODY.x, BODY.y] : [MARKER.x, MARKER.y];
+      const off = kind === "body" ? parallaxOffset(doc, o) : ORIGIN;
+      const p = t.point({ x: num(o, kx, 0) + off.x, y: num(o, ky, 0) + off.y });
+      out[kx] = round(p.x - off.x);
+      out[ky] = round(p.y - off.y);
+      return out;
+    });
+    next = withList(next, kind, items);
+  }
+  const selJoints = byKind.get("joint");
+  if (moved.size === 0 && !selJoints) return next;
+  const joints = getList(doc, "joint").map((j, i) => {
+    const sel = selJoints?.has(i) ?? false;
+    const follows = num(j, JOINT.kind, JOINT_SPRING) !== JOINT_SPRING;
+    const ends: readonly JointEnd[] = isSlider(j) ? ["a", "b", "axis"] : ["a", "b"];
+    const held = bodyEnds(j);
+    let out = j;
+    for (const end of ends) {
+      const id = endBody(j, end);
+      const [kx, ky] = END_KEYS[end];
+      if (id >= 0 && moved.has(id)) {
+        const p = t.local(endRaw(j, end));
+        if (p.x === num(j, kx, 0) && p.y === num(j, ky, 0)) continue;
+        if (out === j) out = { ...j };
+        out[kx] = round(p.x);
+        out[ky] = round(p.y);
+      } else if (sel || (id < 0 && follows && held.some((other) => moved.has(other)))) {
+        const w = t.point(jointPoint(doc, j, end));
+        if (out === j) out = { ...j };
+        writeEnd(next, out, end, w);
+      }
+    }
+    const speed = num(j, JOINT.motorSpeed, 0);
+    if (t.mirrored && speed !== 0 && num(j, JOINT.kind, JOINT_SPRING) === JOINT_PIVOT && (sel || (held.length > 0 && held.every((id) => moved.has(id))))) {
+      if (out === j) out = { ...j };
+      out[JOINT.motorSpeed] = -speed;
+    }
+    return out;
+  });
+  return withList(next, "joint", joints);
+}
+
+/** A shape carried by a change of its body frame: `f` maps body-frame points and must be affine; mirroring reverses the
+ *  point order so the polygon keeps its winding. */
+export function mapShape(shape: Obj, f: (p: Pt) => Pt, mirrored: boolean): Obj {
+  const at = f({ x: num(shape, SHAPE.x, 0), y: num(shape, SHAPE.y, 0) });
+  let next = withField(withField(shape, SHAPE.x, round(at.x), SHAPE_DEFAULTS), SHAPE.y, round(at.y), SHAPE_DEFAULTS);
+  const pts = shapeLocal(shape);
+  if (pts.length === 0) return next;
+  const moved = pts.map((p) => {
+    const q = f(p);
+    return { x: q.x - at.x, y: q.y - at.y };
+  });
+  if (mirrored) moved.reverse();
+  next = withPoints(next, moved);
+  return next;
+}
+
+// Field edits
+
+function patched(o: Obj, patch: Obj, defaults: Obj): Obj {
+  let out = o;
+  for (const [k, v] of Object.entries(patch)) out = withField(out, k, v, defaults);
+  return out;
+}
+
+/** Write fields of many entities, copying each list once. Values equal to their default are removed from the JSON. */
+export function patchEntities(doc: Obj, refs: readonly Ref[], patch: Obj): Obj {
+  let next = doc;
+  for (const [kind, set] of refsByKind(refs)) {
+    const items = getList(doc, kind);
+    next = withList(
+      next,
+      kind,
+      items.map((o, i) => (set.has(i) ? patched(o, patch, DEFAULTS_OF[kind]) : o)),
+    );
+  }
+  return next;
+}
+
+/** Write fields of one entity. */
 export function patchEntity(doc: Obj, ref: Ref, patch: Obj): Obj {
-  const items = getList(doc, ref.kind);
-  const cur = items[ref.i];
-  if (!cur) return doc;
-  let o = cur;
-  for (const [k, v] of Object.entries(patch)) o = withField(o, k, v, DEFAULTS_OF[ref.kind]);
-  return withList(doc, ref.kind, replaceAt(items, ref.i, o));
+  return patchEntities(doc, [ref], patch);
 }
 
 /** Replace the shapes of one body. */
@@ -422,7 +874,9 @@ export function setBodyShapes(doc: Obj, bodyIdx: number, shapes: Obj[]): Obj {
   const bodies = getList(doc, "body");
   const b = bodies[bodyIdx];
   if (!b) return doc;
-  return withList(doc, "body", replaceAt(bodies, bodyIdx, { ...b, [BODY.shapes]: shapes }));
+  const next = replaceAt(bodies, bodyIdx, { ...b, [BODY.shapes]: shapes });
+  keepCaches(bodies, next);
+  return withList(doc, "body", next);
 }
 
 /** Append shapes to one body, in its frame. `first` is the index of the first one added (-1 if no such body). */
@@ -433,33 +887,47 @@ export function addShapes(doc: Obj, bodyIdx: number, shapes: Obj[]): { doc: Obj;
   return { doc: setBodyShapes(doc, bodyIdx, [...old, ...shapes]), first: old.length };
 }
 
-/** Delete shapes of one body. */
+/** Delete shapes of one body; a body left without any goes too (it would be invisible and could not be picked). */
 export function removeShapes(doc: Obj, bodyIdx: number, shapeIdxs: readonly number[]): Obj {
   const body = getList(doc, "body")[bodyIdx];
   if (!body) return doc;
   const drop = new Set(shapeIdxs);
-  return setBodyShapes(
-    doc,
-    bodyIdx,
-    list(body, BODY.shapes).filter((_, i) => !drop.has(i)),
-  );
+  const rest = list(body, BODY.shapes).filter((_, i) => !drop.has(i));
+  return rest.length ? setBodyShapes(doc, bodyIdx, rest) : removeRefs(doc, [{ kind: "body", i: bodyIdx }]);
 }
 
-/** Shift shapes of one body by a world-space offset. Shape offsets are in the body's frame, so the offset is rotated into it. */
-export function moveShapes(doc: Obj, bodyIdx: number, shapeIdxs: readonly number[], dx: number, dy: number): Obj {
+/** Shift shapes of one body by world-space offsets (one per index). Shape offsets are in the body's frame, so each is rotated into it. */
+export function moveShapesEach(doc: Obj, bodyIdx: number, shapeIdxs: readonly number[], deltas: readonly Pt[]): Obj {
   const body = getList(doc, "body")[bodyIdx];
-  if (!body || shapeIdxs.length === 0 || (dx === 0 && dy === 0)) return doc;
+  if (!body || deltas.every((d) => d.x === 0 && d.y === 0)) return doc;
   const xf = bodyXf(body);
-  const lx = xf.c * dx + xf.s * dy;
-  const ly = -xf.s * dx + xf.c * dy;
-  const sel = new Set(shapeIdxs);
+  const by = new Map(shapeIdxs.map((i, k) => [i, deltas[k]!]));
   const shapes = list(body, BODY.shapes).map((s, i) => {
-    if (!sel.has(i)) return s;
+    const d = by.get(i);
+    if (!d || (d.x === 0 && d.y === 0)) return s;
     const shape = asObj(s);
-    const moved = withField(shape, SHAPE.x, round(num(shape, SHAPE.x, 0) + lx), SHAPE_DEFAULTS);
-    return withField(moved, SHAPE.y, round(num(moved, SHAPE.y, 0) + ly), SHAPE_DEFAULTS);
+    const moved = withField(shape, SHAPE.x, round(num(shape, SHAPE.x, 0) + xf.c * d.x + xf.s * d.y), SHAPE_DEFAULTS);
+    return withField(moved, SHAPE.y, round(num(moved, SHAPE.y, 0) - xf.s * d.x + xf.c * d.y), SHAPE_DEFAULTS);
   });
   return setBodyShapes(doc, bodyIdx, shapes);
+}
+
+/** Shift shapes of one body by one world-space offset. */
+export function moveShapes(doc: Obj, bodyIdx: number, shapeIdxs: readonly number[], dx: number, dy: number): Obj {
+  if (dx === 0 && dy === 0) return doc;
+  const d = { x: dx, y: dy };
+  return moveShapesEach(doc, bodyIdx, shapeIdxs, shapeIdxs.map(() => d));
+}
+
+/** `shape` with the outline `pts` (relative to its offset). */
+function withPoints(shape: Obj, pts: readonly Pt[]): Obj {
+  return { ...shape, [SHAPE.points]: pts.flatMap((p) => [round(p.x), round(p.y)]) };
+}
+
+/** Mark the pieces of a split outline, so renderers leave their shared edges unstroked. */
+function markPieces(pieces: Obj[]): Obj[] {
+  if (pieces.length > 1) for (const p of pieces) p[SHAPE.part] = true;
+  return pieces;
 }
 
 /**
@@ -471,7 +939,7 @@ export function setShapeOutline(doc: Obj, bodyIdx: number, shapeIdx: number, out
   if (!body) return doc;
   const shapes = list(body, BODY.shapes);
   const shape = asObj(shapes[shapeIdx]);
-  const made = convexParts(outline).map((part) => ({ ...shape, [SHAPE.points]: part.flatMap((p) => [round(p.x), round(p.y)]) }));
+  const made = markPieces(convexParts(outline).map((part) => withPoints(shape, part)));
   return setBodyShapes(doc, bodyIdx, [...shapes.slice(0, shapeIdx), ...made, ...shapes.slice(shapeIdx + 1)]);
 }
 
@@ -510,6 +978,124 @@ export function moveSharedVertex(doc: Obj, bodyIdx: number, from: Pt, to: Pt): O
   return hit ? setBodyShapes(doc, bodyIdx, shapes) : doc;
 }
 
+/** The pieces of the split outline that shape `si` belongs to, itself included: same style, joined by shared edges. */
+export function joinedPieces(shapes: readonly Obj[], si: number): number[] {
+  const first = shapes[si]!;
+  if (!first[SHAPE.part]) return [si];
+  const style = partStyle(first);
+  const keysOf = (i: number): string[] => shapeLocal(shapes[i]!).map(cornerKey);
+  const edgesOf = (i: number): string[] => {
+    const k = keysOf(i);
+    return k.map((from, n) => (from < k[(n + 1) % k.length]! ? `${from} ${k[(n + 1) % k.length]}` : `${k[(n + 1) % k.length]} ${from}`));
+  };
+  const rest = new Set(shapes.map((_, i) => i).filter((i) => i !== si && shapes[i]![SHAPE.part] && !isCircle(shapes[i]!) && partStyle(shapes[i]!) === style));
+  const out = [si];
+  const edges = new Set(edgesOf(si));
+  for (let grown = true; grown; ) {
+    grown = false;
+    for (const i of rest) {
+      const mine = edgesOf(i);
+      if (!mine.some((e) => edges.has(e))) continue;
+      rest.delete(i);
+      out.push(i);
+      for (const e of mine) edges.add(e);
+      grown = true;
+    }
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/** Put `pieces` where the first of the shapes `idxs` was and drop the others. Returns the shapes and the pieces' indices. */
+function replacePieces(shapes: readonly Obj[], idxs: readonly number[], pieces: Obj[]): { shapes: Obj[]; made: number[] } {
+  const drop = new Set(idxs);
+  const at = idxs[0]!;
+  const out = shapes.filter((_, i) => !drop.has(i));
+  out.splice(at, 0, ...pieces);
+  return { shapes: out, made: pieces.map((_, i) => at + i) };
+}
+
+/** The polygon physics needs from a corner loop: convex pieces, or the loop itself for scenery. */
+function piecesOf(body: Obj, style: Obj, loop: readonly Pt[]): Obj[] {
+  const ox = num(style, SHAPE.x, 0);
+  const oy = num(style, SHAPE.y, 0);
+  const parts = body[BODY.scenery] || style[SHAPE.noPhysics] ? [[...loop]] : convexParts(loop);
+  const plain: Obj = { ...style };
+  delete plain[SHAPE.part];
+  return markPieces(parts.map((part) => withPoints(plain, part.map((p) => ({ x: p.x - ox, y: p.y - oy })))));
+}
+
+/**
+ * After a corner drag moved corners of the shapes `changed` of one body: make them what physics needs. The pieces of a
+ * split outline are merged back and split again, so they stay as few as possible; scenery may stay concave.
+ * Throws when an outline cannot be split (it crosses itself or has no area).
+ */
+export function settleCorners(doc: Obj, bodyIdx: number, changed: readonly number[]): Obj {
+  const body = getList(doc, "body")[bodyIdx];
+  if (!body || body[BODY.scenery]) return doc;
+  let shapes = list(body, BODY.shapes).map(asObj);
+  const todo = new Set(changed.filter((i) => !shapes[i]![SHAPE.noPhysics]).map((i) => shapes[i]!));
+  for (const shape of todo) {
+    const si = shapes.indexOf(shape);
+    if (si < 0) continue;
+    const idxs = joinedPieces(shapes, si);
+    for (const i of idxs) todo.delete(shapes[i]!);
+    const loop = idxs.length > 1 ? unionLoop(idxs.map((i) => shapeLocal(shapes[i]!))) : null;
+    const pieces = loop ? piecesOf(body, shape, loop) : idxs.flatMap((i) => piecesOf(body, shapes[i]!, shapeLocal(shapes[i]!)));
+    shapes = replacePieces(shapes, idxs, pieces).shapes;
+  }
+  return setBodyShapes(doc, bodyIdx, shapes);
+}
+
+/** Add a corner at `p` (body frame) on edge `k` of a polygon shape, in every shape that has that edge. */
+export function insertCorner(doc: Obj, bodyIdx: number, shapeIdx: number, k: number, p: Pt): Obj {
+  const body = getList(doc, "body")[bodyIdx];
+  if (!body) return doc;
+  const shapes = list(body, BODY.shapes).map(asObj);
+  const pts = shapeLocal(shapes[shapeIdx]!);
+  const from = cornerKey(pts[k]!);
+  const to = cornerKey(pts[(k + 1) % pts.length]!);
+  return setBodyShapes(
+    doc,
+    bodyIdx,
+    shapes.map((shape) => {
+      if (isCircle(shape)) return shape;
+      const corners = shapeLocal(shape).map(cornerKey);
+      const n = corners.findIndex((c, i) => {
+        const next = corners[(i + 1) % corners.length];
+        return (c === from && next === to) || (c === to && next === from);
+      });
+      if (n < 0) return shape;
+      const ox = num(shape, SHAPE.x, 0);
+      const oy = num(shape, SHAPE.y, 0);
+      const own = shapeOutline(shape);
+      own.splice(n + 1, 0, { x: p.x - ox, y: p.y - oy });
+      return withPoints(shape, own);
+    }),
+  );
+}
+
+/**
+ * Remove corner `k` of a polygon shape; a split outline loses it as a whole and is split again.
+ * Throws when fewer than 3 corners would be left or the rest cannot be split. `shapes` are the resulting pieces.
+ */
+export function removeCorner(doc: Obj, bodyIdx: number, shapeIdx: number, k: number): { doc: Obj; shapes: number[] } {
+  const body = getList(doc, "body")[bodyIdx];
+  if (!body) return { doc, shapes: [] };
+  const shapes = list(body, BODY.shapes).map(asObj);
+  const pts = shapeLocal(shapes[shapeIdx]!);
+  const corner = cornerKey(pts[k]!);
+  let idxs = joinedPieces(shapes, shapeIdx);
+  let loop = idxs.length > 1 ? unionLoop(idxs.map((i) => shapeLocal(shapes[i]!))) : null;
+  if (!loop) {
+    idxs = [shapeIdx];
+    loop = pts;
+  }
+  const rest = loop.filter((p) => cornerKey(p) !== corner);
+  if (rest.length < 3) throw new Error("A shape needs at least 3 corners.");
+  const done = replacePieces(shapes, idxs, piecesOf(body, shapes[shapeIdx]!, rest));
+  return { doc: setBodyShapes(doc, bodyIdx, done.shapes), shapes: done.made };
+}
+
 /** Append a body with the given shapes (already relative to `centre`) and rotation `angle`. Returns the new doc and its index. */
 export function addBody(doc: Obj, shapes: Obj[], centre: Pt, angle = 0): { doc: Obj; index: number } {
   const items = getList(doc, "body");
@@ -518,12 +1104,14 @@ export function addBody(doc: Obj, shapes: Obj[], centre: Pt, angle = 0): { doc: 
   return { doc: withList(doc, "body", [...items, body]), index: items.length };
 }
 
-/** Polygon shapes for world-space convex parts, positioned relative to `centre`. */
+/** Polygon shapes for world-space convex parts of one outline, positioned relative to `centre`. */
 export function polyShapes(parts: Pt[][], centre: Pt, colour: number): Obj[] {
-  return parts.map((part) => ({
-    [SHAPE.points]: part.flatMap((p) => [round(p.x - centre.x), round(p.y - centre.y)]),
-    [SHAPE.color]: colour,
-  }));
+  return markPieces(
+    parts.map((part) => ({
+      [SHAPE.points]: part.flatMap((p) => [round(p.x - centre.x), round(p.y - centre.y)]),
+      [SHAPE.color]: colour,
+    })),
+  );
 }
 
 /** Circle shape; `at` is its centre in the body's frame (omitted when at the origin). */
@@ -534,16 +1122,18 @@ export function circleShape(r: number, colour: number, at: Pt = { x: 0, y: 0 }):
   return shape;
 }
 
-/** Polygon shapes for convex parts given in a body's own frame; each part is offset to its own centre. */
+/** Polygon shapes for convex parts of one outline given in a body's own frame; each part is offset to its own centre. */
 export function localPolyShapes(parts: Pt[][], colour: number): Obj[] {
-  return parts.map((part) => {
-    const box = bbox(part);
-    const c = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
-    const shape: Obj = { [SHAPE.points]: part.flatMap((p) => [round(p.x - c.x), round(p.y - c.y)]), [SHAPE.color]: colour };
-    if (c.x !== 0) shape[SHAPE.x] = round(c.x);
-    if (c.y !== 0) shape[SHAPE.y] = round(c.y);
-    return shape;
-  });
+  return markPieces(
+    parts.map((part) => {
+      const box = bbox(part);
+      const c = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
+      const shape: Obj = { [SHAPE.points]: part.flatMap((p) => [round(p.x - c.x), round(p.y - c.y)]), [SHAPE.color]: colour };
+      if (c.x !== 0) shape[SHAPE.x] = round(c.x);
+      if (c.y !== 0) shape[SHAPE.y] = round(c.y);
+      return shape;
+    }),
+  );
 }
 
 /** Append an anchored entity (spawn, turret, grapple, capture point) at (x, y). */
@@ -552,48 +1142,46 @@ export function addMarker(doc: Obj, kind: Exclude<Kind, "body" | "joint">, x: nu
   return { doc: withList(doc, kind, [...items, { [MARKER.x]: round(x), [MARKER.y]: round(y) }]), index: items.length };
 }
 
-/**
- * Why a joint between two bodies (ids; -1 is the ground) is refused, or null when it is allowed.
- * Ground-to-ground and body-to-itself joints make no sense, so the editor rejects them up front.
- */
-export function jointRefusal(bodyA: number, bodyB: number): string | null {
-  if (bodyA < 0 && bodyB < 0) return "A joint needs at least one body. The ground cannot join to itself.";
-  if (bodyA === bodyB) return "A joint cannot join a body to itself.";
-  return null;
-}
-
-/** Append a joint between two anchored points. `body` is a body id, or -1 for the ground. Throws when `jointRefusal` refuses the pair. */
-export function addJoint(doc: Obj, a: { body: number; p: Pt }, b: { body: number; p: Pt }, kind: number): { doc: Obj; index: number } {
-  const refused = jointRefusal(a.body, b.body);
-  if (refused) throw new Error(refused);
-  const items = getList(doc, "joint");
-  const joint: Obj = {
-    [JOINT.anchorAX]: round(a.p.x),
-    [JOINT.anchorAY]: round(a.p.y),
-    [JOINT.anchorBX]: round(b.p.x),
-    [JOINT.anchorBY]: round(b.p.y),
-    [JOINT.kind]: kind,
-    [JOINT.bodyA]: a.body,
-    [JOINT.bodyB]: b.body,
-  };
-  return { doc: withList(doc, "joint", [...items, joint]), index: items.length };
-}
-
 export function kindLabel(kind: Kind): string {
   return { body: "Body", joint: "Joint", spawn: "Spawn", turret: "Turret", grapple: "Grapple", cap: "Capture" }[kind];
 }
 
-/** Set a shape's keys in place: undefined removes a key, values equal to the default are dropped. */
-export function patchShape(doc: Obj, bodyIdx: number, shapeIdx: number, patch: Obj): Obj {
+// Shape fields
+
+/** Set keys of several shapes of one body, copying the shapes once: undefined removes a key, defaults are dropped. */
+export function patchShapes(doc: Obj, bodyIdx: number, shapeIdxs: readonly number[], patch: Obj): Obj {
   const body = getList(doc, "body")[bodyIdx];
-  const shapes = body ? list(body, BODY.shapes) : [];
-  if (!body || !shapes[shapeIdx]) return doc;
-  const next: Obj = { ...asObj(shapes[shapeIdx]) };
-  for (const [k, v] of Object.entries(patch)) {
-    if (v === undefined || (k in SHAPE_DEFAULTS && SHAPE_DEFAULTS[k] === v)) delete next[k];
-    else next[k] = v;
-  }
-  return setBodyShapes(doc, bodyIdx, replaceAt(shapes, shapeIdx, next));
+  if (!body) return doc;
+  const sel = new Set(shapeIdxs);
+  const shapes = list(body, BODY.shapes).map((s, i) => {
+    if (!sel.has(i)) return s;
+    const next: Obj = { ...asObj(s) };
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined || (k in SHAPE_DEFAULTS && SHAPE_DEFAULTS[k] === v)) delete next[k];
+      else next[k] = v;
+    }
+    return next;
+  });
+  return setBodyShapes(doc, bodyIdx, shapes);
+}
+
+/** Set one shape's keys: undefined removes a key, values equal to the default are dropped. */
+export function patchShape(doc: Obj, bodyIdx: number, shapeIdx: number, patch: Obj): Obj {
+  return patchShapes(doc, bodyIdx, [shapeIdx], patch);
+}
+
+/** Set keys of every shape of several bodies (as patchShapes), copying the body list once. */
+export function patchBodyShapes(doc: Obj, bodyIdxs: readonly number[], patch: Obj): Obj {
+  const sel = new Set(bodyIdxs);
+  const bodies = getList(doc, "body");
+  const next = bodies.map((b, i) => (sel.has(i) ? { ...b, [BODY.shapes]: list(b, BODY.shapes).map((s) => patched(asObj(s), patch, SHAPE_DEFAULTS)) } : b));
+  keepCaches(bodies, next);
+  return withList(doc, "body", next);
+}
+
+/** Set the fill colour (0xRRGGBB) of every shape of several bodies. */
+export function setBodiesColour(doc: Obj, bodyIdxs: readonly number[], colour: number): Obj {
+  return patchBodyShapes(doc, bodyIdxs, { [SHAPE.color]: colour });
 }
 
 /** Set one shape's fill colour (0xRRGGBB). */
@@ -639,7 +1227,8 @@ export function mergeBodies(doc: Obj, bodyIdxs: number[]): { doc: Obj; index: nu
   const sx = bodyXf(sb);
   const survId = bodyIdAt(doc, surv);
   const absorbed = idxs.slice(1);
-  const merged = new Set(absorbed.map((i) => bodyIdAt(doc, i)));
+  /** Absorbed body id to its transform. */
+  const merged = new Map(absorbed.map((i) => [bodyIdAt(doc, i), bodyXf(bodies[i]!)]));
   const moved: Obj[] = [];
   for (const i of absorbed) {
     const b = bodies[i]!;
@@ -660,26 +1249,36 @@ export function mergeBodies(doc: Obj, bodyIdxs: number[]): { doc: Obj; index: nu
           const q = dir(pts[k]!, pts[k + 1]!);
           rot.push(round(q.x), round(q.y));
         }
-        next.p = rot;
+        next[SHAPE.points] = rot;
       }
       moved.push(next);
     }
   }
   const survBody: Obj = { ...sb, [BODY.shapes]: [...list(sb, BODY.shapes), ...moved] };
-  const remap = (id: number): number => (merged.has(id) ? survId : id);
   let next = withList(
     doc,
     "body",
     bodies.map((b, i) => (i === surv ? survBody : b)).filter((_, i) => !absorbed.includes(i)),
   );
   const joints: Obj[] = [];
-  for (const j of getList(next, "joint")) {
-    const a = num(j, JOINT.bodyA, -1);
-    const b = num(j, JOINT.bodyB, -1);
-    if (remap(a) === remap(b) && remap(a) !== -1) continue;
+  for (const j of getList(doc, "joint")) {
+    const a = jointBody(j, "a");
+    const b = jointBody(j, "b");
+    const na = merged.has(a) ? survId : a;
+    const nb = merged.has(b) ? survId : b;
+    if (na === nb && na !== -1) continue;
     const out: Obj = { ...j };
-    if (remap(a) !== a) out[JOINT.bodyA] = remap(a);
-    if (remap(b) !== b) out[JOINT.bodyB] = remap(b);
+    for (const [end, id, key] of [["a", a, JOINT.bodyA], ["b", b, JOINT.bodyB]] as const) {
+      const from = merged.get(id);
+      if (!from) continue;
+      out[key] = survId;
+      // The anchor was local to the absorbed body: the same world point in the survivor's frame. A slider's end A is on the ground.
+      if (end === "a" && isSlider(j)) continue;
+      const p = toLocal(sx, toWorld(from, endRaw(j, end)));
+      const [kx, ky] = END_KEYS[end];
+      out[kx] = round(p.x);
+      out[ky] = round(p.y);
+    }
     joints.push(out);
   }
   next = withList(next, "joint", joints);
@@ -688,17 +1287,82 @@ export function mergeBodies(doc: Obj, bodyIdxs: number[]): { doc: Obj; index: nu
   return { doc: next, index: surv };
 }
 
+// Editor groups
+
+function maxGroup(bodies: readonly Obj[]): number {
+  let max = 0;
+  for (const b of bodies) max = Math.max(max, num(b, BODY.editorGroup, 0));
+  return max;
+}
+
+/** Put bodies in one new editor group. */
+export function groupBodies(doc: Obj, idxs: readonly number[]): Obj {
+  const bodies = getList(doc, "body");
+  const id = maxGroup(bodies) + 1;
+  const sel = new Set(idxs);
+  return withList(
+    doc,
+    "body",
+    bodies.map((b, i) => (sel.has(i) ? { ...b, [BODY.editorGroup]: id } : b)),
+  );
+}
+
+/** Dissolve every group that one of these bodies is in. */
+export function ungroupBodies(doc: Obj, idxs: readonly number[]): Obj {
+  const bodies = getList(doc, "body");
+  const groups = new Set(idxs.map((i) => num(bodies[i] ?? {}, BODY.editorGroup, 0)).filter((g) => g > 0));
+  return withList(
+    doc,
+    "body",
+    bodies.map((b) => {
+      if (!groups.has(num(b, BODY.editorGroup, 0))) return b;
+      const out = { ...b };
+      delete out[BODY.editorGroup];
+      return out;
+    }),
+  );
+}
+
+// Clipboard
+
 /** Deep-cloned editor clipboard payload: top-level entities (with the map they came from) or in-body shapes. */
 export type ClipboardData =
-  | { mode: "entities"; source: number; bodies: Obj[]; joints: Obj[]; spawns: Obj[]; turrets: Obj[]; grapples: Obj[]; caps: Obj[] }
+  | { mode: "entities"; source: string; bodies: Obj[]; joints: Obj[]; spawns: Obj[]; turrets: Obj[]; grapples: Obj[]; caps: Obj[] }
   | { mode: "shapes"; shapes: Obj[]; origin: Pt; angle: number };
 
-function cloneObj(o: Obj): Obj {
-  return structuredClone(o);
+/** Marks a map editor clip on the system clipboard, so it can be pasted into another tab. */
+const CLIP_PREFIX = "neobox-clip:";
+
+export function clipText(clip: ClipboardData): string {
+  return CLIP_PREFIX + JSON.stringify(clip);
+}
+
+const isObj = (v: unknown): v is Obj => v !== null && typeof v === "object" && !Array.isArray(v);
+const objList = (v: unknown): v is Obj[] => Array.isArray(v) && v.every(isObj);
+
+/** The clip in clipboard text, or null when the text is something else: any program can write to the clipboard. */
+export function parseClip(text: string): ClipboardData | null {
+  if (!text.startsWith(CLIP_PREFIX)) return null;
+  let data: unknown;
+  try {
+    data = JSON.parse(text.slice(CLIP_PREFIX.length));
+  } catch {
+    return null;
+  }
+  if (!isObj(data)) return null;
+  if (data.mode === "shapes") {
+    const origin = data.origin;
+    if (!objList(data.shapes) || !isObj(origin) || typeof origin.x !== "number" || typeof origin.y !== "number" || typeof data.angle !== "number") return null;
+    return { mode: "shapes", shapes: data.shapes, origin: { x: origin.x, y: origin.y }, angle: data.angle };
+  }
+  const { source, bodies, joints, spawns, turrets, grapples, caps } = data;
+  if (data.mode !== "entities" || typeof source !== "string") return null;
+  if (!objList(bodies) || !objList(joints) || !objList(spawns) || !objList(turrets) || !objList(grapples) || !objList(caps)) return null;
+  return { mode: "entities", source, bodies, joints, spawns, turrets, grapples, caps };
 }
 
 /** Rotate a shape's offset and polygon points by `angle` about the body origin. */
-function turnShape(shape: Obj, angle: number): Obj {
+export function turnShape(shape: Obj, angle: number): Obj {
   const c = Math.cos(angle);
   const s = Math.sin(angle);
   const x = num(shape, SHAPE.x, 0);
@@ -716,66 +1380,60 @@ function turnShape(shape: Obj, angle: number): Obj {
 }
 
 /**
- * Re-point a copied joint's ends at the pasted bodies, or at the world (-1) with an offset. An end on a body
- * the clip did not copy keeps its body only within the same map; from another map it would hit an unrelated
- * body, so the joint is dropped (returns false).
+ * Re-point a copied joint's ends at the pasted bodies, or at the ground (-1) with an offset. An end on a body the
+ * clip did not copy keeps its body only within the same map; from another map it would hit an unrelated body, so the
+ * joint is dropped (returns false).
  */
 function relinkJoint(j: Obj, idMap: Map<number, number>, doc: Obj, sameMap: boolean, dx: number, dy: number): boolean {
-  const ends: [string, string, string][] = [
-    [JOINT.bodyA, JOINT.anchorAX, JOINT.anchorAY],
-    [JOINT.bodyB, JOINT.anchorBX, JOINT.anchorBY],
-  ];
-  for (const [kid, kx, ky] of ends) {
-    const oldId = num(j, kid, -1);
+  const slider = isSlider(j);
+  const shift = (end: JointEnd): void => {
+    const [kx, ky] = END_KEYS[end];
+    j[kx] = round(num(j, kx, 0) + dx);
+    j[ky] = round(num(j, ky, 0) + dy);
+  };
+  for (const [end, key] of [["a", JOINT.bodyA], ["b", JOINT.bodyB]] as const) {
+    const oldId = endBody(j, end);
     const mapped = oldId >= 0 ? idMap.get(oldId) : undefined;
     if (mapped !== undefined) {
-      j[kid] = mapped;
-    } else if (oldId < 0) {
-      j[kx] = round(num(j, kx, 0) + dx);
-      j[ky] = round(num(j, ky, 0) + dy);
-    } else if (!sameMap) {
-      return false;
-    } else {
+      j[key] = mapped;
+      continue;
+    }
+    if (oldId >= 0) {
+      if (!sameMap) return false;
       const host = bodyById(doc, oldId);
       if (host) {
-        const local = { x: num(j, kx, 0), y: num(j, ky, 0) };
-        const world = toWorld(bodyXf(host), local);
-        const moved = toLocal(bodyXf(host), { x: world.x + dx, y: world.y + dy });
-        j[kx] = round(moved.x);
-        j[ky] = round(moved.y);
-      } else {
-        delete j[kid];
-        j[kx] = round(num(j, kx, 0) + dx);
-        j[ky] = round(num(j, ky, 0) + dy);
+        const world = toWorld(bodyXf(host), endRaw(j, end));
+        const local = toLocal(bodyXf(host), { x: world.x + dx, y: world.y + dy });
+        const [kx, ky] = END_KEYS[end];
+        j[kx] = round(local.x);
+        j[ky] = round(local.y);
+        continue;
       }
     }
+    j[key] = -1;
+    shift(end);
+    if (end === "a" && slider) shift("axis");
   }
   return true;
 }
 
-/** Copy the selected top-level entities, plus any joints linking two copied bodies. */
-export function copyRefs(doc: Obj, refs: readonly Ref[], source: number): ClipboardData | null {
+/** Copy the selected top-level entities, plus the joints whose bodies are all copied (ground joints too). */
+export function copyRefs(doc: Obj, refs: readonly Ref[], source: string): ClipboardData | null {
   if (refs.length === 0) return null;
-  const byKind = new Map<Kind, Set<number>>();
-  for (const r of refs) {
-    const set = byKind.get(r.kind) ?? new Set<number>();
-    set.add(r.i);
-    byKind.set(r.kind, set);
-  }
+  const byKind = refsByKind(refs);
   const copiedBodyIds = new Set<number>();
   const bodies: Obj[] = [];
   for (const i of [...(byKind.get("body") ?? [])].sort((a, b) => a - b)) {
     const b = getList(doc, "body")[i];
     if (!b) continue;
     copiedBodyIds.add(num(b, BODY.id, -1));
-    bodies.push(cloneObj(b));
+    bodies.push(structuredClone(b));
   }
   const jointIdxs = new Set<number>(byKind.get("joint") ?? []);
   if (copiedBodyIds.size > 0) {
     getList(doc, "joint").forEach((j, i) => {
-      const a = num(j, JOINT.bodyA, -1);
-      const b = num(j, JOINT.bodyB, -1);
-      if (a >= 0 && b >= 0 && copiedBodyIds.has(a) && copiedBodyIds.has(b)) jointIdxs.add(i);
+      const ends = bodyEnds(j);
+      if (ends.length && ends.every((id) => copiedBodyIds.has(id))) jointIdxs.add(i);
     });
   }
   const pick = (kind: Kind, idxs: Iterable<number>): Obj[] => {
@@ -783,7 +1441,7 @@ export function copyRefs(doc: Obj, refs: readonly Ref[], source: number): Clipbo
     const out: Obj[] = [];
     for (const i of [...idxs].sort((a, b) => a - b)) {
       const o = items[i];
-      if (o) out.push(cloneObj(o));
+      if (o) out.push(structuredClone(o));
     }
     return out;
   };
@@ -804,16 +1462,17 @@ export function copyShapes(doc: Obj, bodyIdx: number, shapeIdxs: readonly number
   const shapes: Obj[] = [];
   for (const i of [...new Set(shapeIdxs)].sort((a, b) => a - b)) {
     const s = src[i];
-    if (s) shapes.push(cloneObj(asObj(s)));
+    if (s) shapes.push(structuredClone(asObj(s)));
   }
   if (shapes.length === 0) return null;
   return { mode: "shapes", shapes, origin: { x: num(body, BODY.x, 0), y: num(body, BODY.y, 0) }, angle: num(body, BODY.angle, 0) };
 }
 
-/** Paste copied top-level entities with fresh body IDs, remapped joints/grapples, and a world offset. `sameMap` is false when the clip came from another map: references to bodies it did not copy are dropped. */
+/** Paste copied top-level entities with fresh body IDs and groups, remapped joints/grapples, and a world offset.
+ *  `sameMap` is false when the clip came from another map: references to bodies it did not copy are dropped. */
 export function pasteClipboard(doc: Obj, clip: ClipboardData, dx: number, dy: number, sameMap: boolean): { doc: Obj; refs: Ref[] } {
   if (clip.mode === "shapes") {
-    const cloned = clip.shapes.map(cloneObj);
+    const cloned = clip.shapes.map((s) => structuredClone(s));
     const made = addBody(doc, cloned, { x: round(clip.origin.x + dx), y: round(clip.origin.y + dy) }, clip.angle);
     return { doc: made.doc, refs: [{ kind: "body", i: made.index }] };
   }
@@ -824,9 +1483,11 @@ export function pasteClipboard(doc: Obj, clip: ClipboardData, dx: number, dy: nu
 
   if (clip.bodies.length > 0) {
     const existing = getList(next, "body");
+    const groups = new Map<number, number>();
+    let nextGroup = maxGroup(existing);
     const added: Obj[] = [];
     for (const raw of clip.bodies) {
-      const b = cloneObj(raw);
+      const b = structuredClone(raw);
       const oldId = num(b, BODY.id, -1);
       const newId = Math.min(allocId, MAX_OBJECT_ID);
       allocId = Math.min(allocId + 1, MAX_OBJECT_ID);
@@ -834,51 +1495,41 @@ export function pasteClipboard(doc: Obj, clip: ClipboardData, dx: number, dy: nu
       b[BODY.id] = newId;
       b[BODY.x] = round(num(b, BODY.x, 0) + dx);
       b[BODY.y] = round(num(b, BODY.y, 0) + dy);
+      const group = num(b, BODY.editorGroup, 0);
+      if (group > 0) {
+        if (!groups.has(group)) groups.set(group, ++nextGroup);
+        b[BODY.editorGroup] = groups.get(group);
+      }
       refs.push({ kind: "body", i: existing.length + added.length });
       added.push(b);
     }
     next = withList(next, "body", [...existing, ...added]);
   }
 
-  const appendSimple = (kind: "spawn" | "turret" | "cap", items: Obj[]): void => {
-    if (items.length === 0) return;
+  for (const [kind, items] of [["spawn", clip.spawns], ["turret", clip.turrets], ["cap", clip.caps], ["grapple", clip.grapples]] as const) {
+    if (items.length === 0) continue;
     const existing = getList(next, kind);
     const added = items.map((raw, k) => {
-      const o = cloneObj(raw);
+      const o = structuredClone(raw);
       o[MARKER.x] = round(num(o, MARKER.x, 0) + dx);
       o[MARKER.y] = round(num(o, MARKER.y, 0) + dy);
+      const attached = kind === "grapple" ? num(o, GRAPPLE.body, -1) : -1;
+      if (attached >= 0) {
+        const mapped = idMap.get(attached);
+        if (mapped !== undefined) o[GRAPPLE.body] = mapped;
+        else if (!sameMap || !bodyById(next, attached)) delete o[GRAPPLE.body];
+      }
       refs.push({ kind, i: existing.length + k });
       return o;
     });
     next = withList(next, kind, [...existing, ...added]);
-  };
-  appendSimple("spawn", clip.spawns);
-  appendSimple("turret", clip.turrets);
-  appendSimple("cap", clip.caps);
-
-  if (clip.grapples.length > 0) {
-    const existing = getList(next, "grapple");
-    const added = clip.grapples.map((raw, k) => {
-      const g = cloneObj(raw);
-      g[MARKER.x] = round(num(g, MARKER.x, 0) + dx);
-      g[MARKER.y] = round(num(g, MARKER.y, 0) + dy);
-      const attached = num(g, GRAPPLE.body, -1);
-      if (attached >= 0) {
-        const mapped = idMap.get(attached);
-        if (mapped !== undefined) g[GRAPPLE.body] = mapped;
-        else if (!sameMap || !bodyById(next, attached)) delete g[GRAPPLE.body];
-      }
-      refs.push({ kind: "grapple", i: existing.length + k });
-      return g;
-    });
-    next = withList(next, "grapple", [...existing, ...added]);
   }
 
   if (clip.joints.length > 0) {
     const existing = getList(next, "joint");
     const added: Obj[] = [];
     for (const raw of clip.joints) {
-      const j = cloneObj(raw);
+      const j = structuredClone(raw);
       if (!relinkJoint(j, idMap, next, sameMap, dx, dy)) continue;
       refs.push({ kind: "joint", i: existing.length + added.length });
       added.push(j);
@@ -895,9 +1546,8 @@ export function pasteShapes(doc: Obj, bodyIdx: number, clip: ClipboardData, dx: 
   const target = getList(doc, "body")[bodyIdx];
   if (!target) return { doc, shapes: [] };
   const turn = clip.angle - num(target, BODY.angle, 0);
-  const pasted = turn === 0 ? clip.shapes.map(cloneObj) : clip.shapes.map((s) => turnShape(s, turn));
+  const pasted = turn === 0 ? clip.shapes.map((s) => structuredClone(s)) : clip.shapes.map((s) => turnShape(s, turn));
   const made = addShapes(doc, bodyIdx, pasted);
   const idxs = pasted.map((_, i) => made.first + i);
-  const next = dx !== 0 || dy !== 0 ? moveShapes(made.doc, bodyIdx, idxs, dx, dy) : made.doc;
-  return { doc: next, shapes: idxs };
+  return { doc: moveShapes(made.doc, bodyIdx, idxs, dx, dy), shapes: idxs };
 }

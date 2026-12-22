@@ -1,25 +1,35 @@
-// Map editor drawing: grid, bodies, joints, markers, selection and the preview
-// of the gesture in progress. The canvas is sized to its CSS box times the
-// device pixel ratio (capped at 2) and drawn in CSS pixels.
+// Map editor drawing: the map's background, grid, bodies, joints, markers, selection, handles and the gesture in
+// progress. The canvas is sized to its CSS box times the device pixel ratio (capped at 2) and drawn in CSS pixels.
 import { aspectFor } from "../map-aspect";
+import { prefs } from "../prefs";
+import { PALETTES } from "../render/geometry";
 
-import { type Pt } from "./geom";
+import { type Box, type Pt } from "./geom";
 import {
   type BodyGeo,
-  type Kind,
+  type JointEnd,
   type Ref,
+  type Kind,
+  TURRET_RADIUS,
+  anyParallax,
   bodyBounds,
-  bodyById,
+  bodyEnds,
   bodyGeo,
+  bodyIndexById,
   bodyXf,
+  drawOrder,
   getList,
   isCircle,
+  isSlider,
   jointAnchors,
+  jointHidden,
+  jointPoint,
+  parallaxOffset,
   shapeLocal,
   shapeWorld,
   toWorld,
 } from "./model";
-import { BODY, JOINT, MAP, MARKER, SETTINGS, SHAPE, type Obj, asObj, flag, list, num } from "./schema";
+import { BODY, CAP, JOINT, MAP, MARKER, SETTINGS, SETTINGS_DEFAULTS, SHAPE, SPAWN, TURRET, type Obj, asObj, colorHex, flag, list, num, zoneLetter } from "./schema";
 
 /** `scale` is screen pixels per map unit; (x, y) is the map point at the canvas centre. */
 export interface View {
@@ -37,16 +47,33 @@ export type Preview =
   | { kind: "poly"; pts: Pt[]; cursor: Pt | null }
   | { kind: "joint"; from: Pt; cursor: Pt | null };
 
+/** Something on the canvas that drags by itself: a corner, a box corner or circle rim that resizes, the rotate
+ *  handle above the selection, or a joint end. `at` is in map units. */
+export type Handle =
+  | { kind: "vertex"; at: Pt; bi: number; si: number; k: number; active: boolean }
+  | { kind: "box"; at: Pt; bi: number; si: number; k: number }
+  | { kind: "radius"; at: Pt; bi: number; si: number }
+  | { kind: "rotate"; at: Pt; corner: Pt }
+  | { kind: "anchor"; at: Pt; ji: number; end: JointEnd };
+
+/** How a gesture moves bodies as a whole: shifted or turned about a point. Anything else redraws them. */
+export type Motion = { kind: "shift"; d: Pt } | { kind: "turn"; c: Pt; angle: number } | null;
+
 export interface Scene {
   sel: readonly Ref[];
+  /** Body ids hidden in the editor: not drawn. */
+  hidden: ReadonlySet<number>;
   preview: Preview | null;
   /** Body being edited in place: other bodies are dimmed and its selected shapes highlighted. */
   scope: { bi: number; shapes: readonly number[] } | null;
   /**
-   * A gesture moves `bodies` of `base` (the doc it started from): the static layer keeps those bodies
-   * where `base` has them and they are drawn from `doc` on each frame, so a drag does not redraw the map.
+   * A gesture changes `bodies` and `joints` of `base` (the doc it started from): the static layer keeps the others, and
+   * these are drawn over it on each frame, so a drag does not redraw the map.
    */
-  moving: { base: Obj; bodies: readonly number[] } | null;
+  moving: { base: Obj; bodies: readonly number[]; joints: readonly number[]; motion: Motion } | null;
+  handles: readonly Handle[];
+  /** Alignment guides: map x and y of vertical and horizontal lines. */
+  guides: { x: readonly number[]; y: readonly number[] } | null;
 }
 
 export function clampScale(s: number): number {
@@ -61,6 +88,9 @@ export function screenAt(v: View, w: number, h: number, p: Pt): Pt {
   return { x: w / 2 + (p.x - v.x) * v.scale, y: h / 2 + (p.y - v.y) * v.scale };
 }
 
+/** Kind of entity the editor can place as a point marker. */
+export type MarkerKind = Exclude<Kind, "body" | "joint">;
+
 const MARKER_KINDS = ["spawn", "turret", "grapple", "cap"] as const;
 
 /** The editor's opening view: the game's default view (`frameOf`), `Screen width` map units across the canvas. */
@@ -70,24 +100,33 @@ export function fitView(doc: Obj, w: number): View {
 }
 
 const BG = "#0a0a0a";
-const GRID = "#1c1c1c";
-const AXIS = "#333333";
-const EDGE = "rgba(255, 255, 255, 0.35)";
-const LABEL_COLOUR = "rgba(255, 255, 255, 0.6)";
+// Grid, outlines and labels read on the dark canvas and on any map background.
+const SNAP_GRID = "rgba(128, 128, 128, 0.12)";
+const GRID = "rgba(128, 128, 128, 0.24)";
+const AXIS = "rgba(128, 128, 128, 0.45)";
+const EDGE = "rgba(128, 128, 128, 0.7)";
+const INK = "#ffffff";
+const INK_HALO = "rgba(0, 0, 0, 0.65)";
 const ACCENT = "#0095ff";
 const ACCENT_FILL = "rgba(0, 149, 255, 0.14)";
-const FRAME = "rgba(0, 149, 255, 0.6)";
+const GUIDE = "#ff4fa3";
+const FRAME = "rgba(0, 149, 255, 0.8)";
 /** The arena's bottom edge: players fall out of the map below it (the HUD's danger red, readable on the dark canvas). */
-const OUT = "rgba(255, 122, 110, 0.75)";
+const OUT = "rgba(255, 122, 110, 0.9)";
 const JOINT_COLOUR = ["#e8a33b", "#5ab38b", "#4fa3d1"] as const;
-const MARKER_COLOUR: Record<(typeof MARKER_KINDS)[number], string> = {
-  spawn: "#5ab38b",
-  turret: "#d4574f",
-  grapple: "#7d6bd6",
-  cap: "#e8a33b",
-};
+const SPAWN_GREEN = "#5ab38b";
+const TURRET_NEUTRAL = "#cccccc";
+const CAP_NEUTRAL = "#bbbbbb";
+const GRAPPLE_COLOUR = "#7d6bd6";
 const STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
 const TAU = Math.PI * 2;
+/** The snap grid is drawn once its lines are at least this many pixels apart. */
+const SNAP_GRID_PX = 8;
+
+/** Set the dashed line pattern, or none. */
+function dash(c: CanvasRenderingContext2D, pattern: readonly number[] = []): void {
+  c.setLineDash(pattern as number[]);
+}
 
 function gridStep(scale: number): number {
   for (const s of STEPS) if (s * scale >= 40) return s;
@@ -95,13 +134,13 @@ function gridStep(scale: number): number {
 }
 
 /**
- * The static layers of the last drawn view, rendered LAYER_MARGIN CSS px past each edge of the canvas. The bodies are cut
- * at the moving ones: `runs[j]` holds the static bodies between moving body `moving[j - 1]` and `moving[j]` in a bitmap.
- * The first run is opaque and also holds the grid and the frame; the last also holds the joints that touch no moving body.
- * A run with no bodies is null, except the first and the last. A drag frame blits each run, then draws the moving body
- * after it live, so bodies and joints come in the order of a rest frame, which draws every body and then every joint.
- * Markers and the selection are drawn on every frame; a selection change blits the layers, and a pan blits them shifted,
- * redrawing only once the view has moved more than the margin.
+ * The static layers of the last drawn view, rendered LAYER_MARGIN CSS px past each edge of the canvas. With up to
+ * MAX_MOVING_LAYERS moving bodies they are cut at them in draw order: `runs[j]` holds the static bodies drawn between
+ * moving body `cuts[j - 1]` and `cuts[j]`, so a drag frame keeps the game's z order by drawing each moving body live
+ * between two blits. With more, one run holds every static body and the moving ones go over it in their own bitmap.
+ * The first run is opaque and also holds the background, grid and frame. Joints touching a moving body, markers,
+ * the selection and the handles are drawn on every frame; a pan blits the layers shifted, redrawing only once the view
+ * has moved more than the margin.
  */
 interface Layer {
   target: HTMLCanvasElement;
@@ -111,11 +150,28 @@ interface Layer {
   h: number;
   dpr: number;
   scopeBi: number;
+  hidden: ReadonlySet<number>;
   skip: readonly number[];
-  moving: readonly number[];
+  skipJoints: readonly number[];
+  /** The moving bodies cut into the runs, in draw order; empty when they are drawn over the layer instead. */
+  cuts: readonly number[];
   runs: readonly (HTMLCanvasElement | null)[];
+  /** Indices of the joints that change or touch a moving body, drawn live. */
+  liveJoints: readonly number[];
 }
+
+/** The moving bodies of a large drag, drawn once and then only moved. */
+interface Sprite {
+  layer: Layer;
+  /** The shift the bodies were drawn with. */
+  at: Pt;
+  canvas: HTMLCanvasElement;
+  /** The selection without those bodies, whose boxes are in the bitmap. */
+  rest: readonly Ref[];
+}
+
 let layer: Layer | null = null;
+let sprite: Sprite | null = null;
 /** CSS px drawn past each canvas edge, so a pan of up to this much reuses the layer. */
 const LAYER_MARGIN = 256;
 /** A view change within this long of the previous one is part of a gesture: the layer is moved and scaled, not redrawn. */
@@ -128,9 +184,13 @@ let lastChange = -Infinity;
 let settleTimer: number | undefined;
 /** Set while the settle timer draws: the gesture is over, so the layer is redrawn. */
 let settling = false;
-/** Reused canvases of the layer runs, by run index. */
+/** Reused canvases of the layer runs, by run index, and of the sprite. */
 const runScratch: HTMLCanvasElement[] = [];
+let spriteScratch: HTMLCanvasElement | null = null;
 const NO_SKIP: readonly number[] = [];
+const ORIGIN: Pt = { x: 0, y: 0 };
+/** Most moving bodies a drag keeps runs for: each one costs a canvas. */
+const MAX_MOVING_LAYERS = 4;
 
 /** The match's canvas width in outline reference pixels: an outline's width is in these, as the original's 919 px canvas. */
 const REF_WIDTH = 919;
@@ -140,12 +200,38 @@ function refScale(doc: Obj, k: number): number {
   return (k * frameOf(doc).width) / REF_WIDTH;
 }
 
-/** Draw body `i` when its bounds meet the canvas; (ox, oy) is the map origin in CSS px, k the px per unit, refPx the CSS px per outline reference pixel. */
-function drawBodyAt(c: CanvasRenderingContext2D, body: Obj, i: number, scopeBi: number, ox: number, oy: number, k: number, refPx: number, w: number, h: number): void {
+/** Map-to-pixel transform of one drawing surface. */
+interface Pen {
+  /** Pixel position of the map origin, and pixels per map unit. */
+  ox: number;
+  oy: number;
+  k: number;
+  /** CSS px per outline reference pixel. */
+  refPx: number;
+  /** Size of the surface, for culling. */
+  w: number;
+  h: number;
+  /** Whether any body is drawn with a parallax offset. */
+  shifted: boolean;
+}
+
+function penFor(doc: Obj, view: View, w: number, h: number): Pen {
+  const shifted = anyParallax(getList(doc, "body"));
+  return { ox: w / 2 - view.x * view.scale, oy: h / 2 - view.y * view.scale, k: view.scale, refPx: refScale(doc, view.scale), w, h, shifted };
+}
+
+/** Draw body `i` of `doc` (shifted by `shift`) when it meets the surface and is not hidden. */
+function drawBodyAt(c: CanvasRenderingContext2D, doc: Obj, i: number, pen: Pen, scopeBi: number, hidden: ReadonlySet<number>, shift: Pt = ORIGIN): void {
+  const body = getList(doc, "body")[i];
+  if (!body || (hidden.size > 0 && hidden.has(num(body, BODY.id, -1)))) return;
   const geo = bodyGeo(body);
   const bb = geo.bounds;
-  if (!bb || bb.maxX * k + ox < 0 || bb.minX * k + ox > w || bb.maxY * k + oy < 0 || bb.minY * k + oy > h) return;
-  drawBody(c, geo, body[BODY.invisible] === true, ox, oy, k, refPx, scopeBi >= 0 && i !== scopeBi ? 0.3 : 1);
+  if (!bb) return;
+  const off = pen.shifted ? parallaxOffset(doc, body) : ORIGIN;
+  const ox = pen.ox + (off.x + shift.x) * pen.k;
+  const oy = pen.oy + (off.y + shift.y) * pen.k;
+  if (bb.maxX * pen.k + ox < 0 || bb.minX * pen.k + ox > pen.w || bb.maxY * pen.k + oy < 0 || bb.minY * pen.k + oy > pen.h) return;
+  drawBody(c, geo, body[BODY.invisible] === true, ox, oy, pen.k, pen.refPx, scopeBi >= 0 && i !== scopeBi ? 0.3 : 1);
 }
 
 /** A canvas of the given device size, reusing `reuse` when it is given. */
@@ -158,50 +244,56 @@ function sizedCanvas(reuse: HTMLCanvasElement | null, pw: number, ph: number): H
   return el;
 }
 
-/** The indices of the moving bodies in `skip` that name a body, ascending and without repeats. */
-function movingBodies(bodyCount: number, skip: readonly number[]): number[] {
-  const set = new Set<number>();
-  for (const i of skip) if (i >= 0 && i < bodyCount) set.add(i);
-  return [...set].sort((a, b) => a - b);
-}
-
-/** Draw joints at the joint alpha of the scope: all of them, or only the live ones of a drag. */
-function drawJointSet(c: CanvasRenderingContext2D, doc: Obj, joints: readonly Obj[], S: (p: Pt) => Pt, scopeBi: number): void {
+/** Draw joints at the joint alpha of the scope. */
+function drawJointSet(c: CanvasRenderingContext2D, doc: Obj, joints: readonly Obj[], hidden: ReadonlySet<number>, S: (p: Pt) => Pt, scopeBi: number): void {
   c.globalAlpha = scopeBi >= 0 ? 0.3 : 1;
-  drawJoints(c, doc, joints, S);
+  drawJoints(c, doc, hidden.size ? joints.filter((j) => !jointHidden(doc, j, hidden)) : joints, S);
   c.globalAlpha = 1;
 }
 
-/** Most moving bodies a drag keeps runs for: each one costs a canvas, so a larger selection is drawn live. */
-const MAX_MOVING_LAYERS = 4;
+const sameList = (a: readonly number[], b: readonly number[]): boolean => a === b || (a.length === b.length && a.every((v, i) => v === b[i]));
 
-/**
- * Draw the static runs for this view: the canvases' device size plus LAYER_MARGIN on each side, same centre. Null when
- * there are more moving bodies than MAX_MOVING_LAYERS.
- */
-function renderLayer(target: HTMLCanvasElement, doc: Obj, view: View, w: number, h: number, dpr: number, scopeBi: number, skip: readonly number[]): Layer | null {
+/** Draw the static runs for this view: the canvases' device size plus LAYER_MARGIN on each side, same centre. */
+function renderLayer(
+  target: HTMLCanvasElement,
+  doc: Obj,
+  view: View,
+  w: number,
+  h: number,
+  dpr: number,
+  scopeBi: number,
+  hidden: ReadonlySet<number>,
+  skip: readonly number[],
+  skipJoints: readonly number[],
+): Layer | null {
   const bodies = getList(doc, "body");
-  const moving = movingBodies(bodies.length, skip);
-  if (moving.length > MAX_MOVING_LAYERS) return null;
+  const moving = new Set(skip);
+  const order = drawOrder(bodies);
+  const cuts = moving.size <= MAX_MOVING_LAYERS ? order.filter((i) => moving.has(i)) : [];
   // The layers are a larger viewport on the same centre, so every drawing helper works on them unchanged.
   const lw = w + 2 * LAYER_MARGIN;
   const lh = h + 2 * LAYER_MARGIN;
   const pw = Math.round(lw * dpr);
   const ph = Math.round(lh * dpr);
   const S = (p: Pt): Pt => screenAt(view, lw, lh, p);
-  const k = view.scale;
-  const ox = lw / 2 - view.x * k;
-  const oy = lh / 2 - view.y * k;
-  const refPx = refScale(doc, k);
-  const fixed = splitJoints(doc, skip).fixed;
+  const pen = penFor(doc, view, lw, lh);
+  const joints = getList(doc, "joint");
+  const changing = new Set(skipJoints);
+  const liveJoints: number[] = [];
+  const fixed = joints.filter((j, i) => {
+    if (!changing.has(i) && (moving.size === 0 || !bodyEnds(j).some((id) => moving.has(bodyIndexById(doc, id))))) return true;
+    liveJoints.push(i);
+    return false;
+  });
   const runs: (HTMLCanvasElement | null)[] = [];
-  for (let j = 0; j <= moving.length; j++) {
+  let at = 0;
+  for (let j = 0; j <= cuts.length; j++) {
     const first = j === 0;
-    const last = j === moving.length;
-    const from = first ? 0 : moving[j - 1]! + 1;
-    const to = last ? bodies.length : moving[j]!;
-    if (!first && !last && from >= to) {
+    const last = j === cuts.length;
+    const end = last ? order.length : order.indexOf(cuts[j]!, at);
+    if (!first && !last && at >= end) {
       runs.push(null);
+      at = end + 1;
       continue;
     }
     const canvas = sizedCanvas(runScratch[j] ?? null, pw, ph);
@@ -213,18 +305,41 @@ function renderLayer(target: HTMLCanvasElement, doc: Obj, view: View, w: number,
     if (first) {
       c.fillStyle = BG;
       c.fillRect(0, 0, lw, lh);
-      drawGrid(c, view, lw, lh);
+      drawBackground(c, doc, S);
+      drawGrid(c, doc, view, lw, lh);
       drawFrame(c, doc, S);
       drawOutLine(c, doc, S, lw);
     }
-    for (let i = from; i < to; i++) {
-      const b = bodies[i];
-      if (b) drawBodyAt(c, b, i, scopeBi, ox, oy, k, refPx, lw, lh);
+    for (let n = at; n < end; n++) {
+      const i = order[n]!;
+      if (!moving.has(i)) drawBodyAt(c, doc, i, pen, scopeBi, hidden);
     }
-    if (last) drawJointSet(c, doc, fixed, S, scopeBi);
+    at = end + 1;
+    if (last) drawJointSet(c, doc, fixed, hidden, S, scopeBi);
     runs.push(canvas);
   }
-  return { target, doc, view: { ...view }, w, h, dpr, scopeBi, skip, moving, runs };
+  return { target, doc, view: { ...view }, w, h, dpr, scopeBi, hidden, skip, skipJoints, cuts, runs, liveJoints };
+}
+
+/** Draw the moving bodies of a large drag, with their selection boxes, into their own bitmap. */
+function renderSprite(base: Layer, shift: Pt, sel: readonly Ref[]): Sprite | null {
+  const { doc, view, w, h, dpr, scopeBi, hidden, skip } = base;
+  const lw = w + 2 * LAYER_MARGIN;
+  const lh = h + 2 * LAYER_MARGIN;
+  spriteScratch = sizedCanvas(spriteScratch, Math.round(lw * dpr), Math.round(lh * dpr));
+  const c = spriteScratch.getContext("2d");
+  if (!c) return null;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, lw, lh);
+  const pen = penFor(doc, view, lw, lh);
+  const moving = new Set(skip);
+  for (const i of drawOrder(getList(doc, "body"))) if (moving.has(i)) drawBodyAt(c, doc, i, pen, scopeBi, hidden, shift);
+  const S = (p: Pt): Pt => screenAt(view, lw, lh, { x: p.x + shift.x, y: p.y + shift.y });
+  const inBitmap: Ref[] = [];
+  const rest: Ref[] = [];
+  for (const r of sel) (r.kind === "body" && moving.has(r.i) ? inBitmap : rest).push(r);
+  drawBodyBoxes(c, doc, inBitmap, S, lw, lh);
+  return { layer: base, at: shift, canvas: spriteScratch, rest };
 }
 
 /** Draw the whole map and the scene's overlays onto `canvas`. */
@@ -243,9 +358,11 @@ export function drawMap(canvas: HTMLCanvasElement, doc: Obj, view: View, scene: 
   if (!c) return;
   const scope = scene.scope;
   const scopeBi = scope ? scope.bi : -1;
+  const hidden = scene.hidden;
   const moving = scene.moving;
   const layerDoc = moving ? moving.base : doc;
   const skip = moving ? moving.bodies : NO_SKIP;
+  const skipJoints = moving ? moving.joints : NO_SKIP;
   const same =
     layer !== null &&
     layer.target === canvas &&
@@ -254,8 +371,9 @@ export function drawMap(canvas: HTMLCanvasElement, doc: Obj, view: View, scene: 
     layer.h === h &&
     layer.dpr === dpr &&
     layer.scopeBi === scopeBi &&
-    layer.skip.length === skip.length &&
-    layer.skip.every((v, i) => v === skip[i]);
+    layer.hidden === hidden &&
+    sameList(layer.skip, skip) &&
+    sameList(layer.skipJoints, skipJoints);
   // The layer's scale relative to the view, and where the layer's centre lands on the canvas (CSS px).
   const ratio = layer ? view.scale / layer.view.scale : 1;
   const shiftX = layer ? (layer.view.x - view.x) * view.scale : 0;
@@ -278,7 +396,7 @@ export function drawMap(canvas: HTMLCanvasElement, doc: Obj, view: View, scene: 
       drawMap(canvas, doc, view, scene);
       settling = false;
     }, SETTLE_MS);
-  } else if (!exact) layer = renderLayer(canvas, layerDoc, view, w, h, dpr, scopeBi, skip);
+  } else if (!exact) layer = renderLayer(canvas, layerDoc, view, w, h, dpr, scopeBi, hidden, skip, skipJoints);
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.clearRect(0, 0, pw, ph);
   // A run is blitted: in a gesture it is moved and scaled (approx), otherwise copied 1:1 at whole device pixels.
@@ -301,46 +419,90 @@ export function drawMap(canvas: HTMLCanvasElement, doc: Obj, view: View, scene: 
     c.fillRect(0, 0, pw, ph);
   }
   const S = (p: Pt): Pt => screenAt(view, w, h, p);
-  const k = view.scale;
-  const ox = w / 2 - view.x * k;
-  const oy = h / 2 - view.y * k;
-  const refPx = refScale(doc, k);
+  const pen = penFor(doc, view, w, h);
   const bodies = getList(doc, "body");
-  const drawLive = (i: number): void => {
-    const b = bodies[i];
-    if (b) drawBodyAt(c, b, i, scopeBi, ox, oy, k, refPx, w, h);
-  };
+  /** The selection boxes still to draw: those of bodies drawn as a bitmap are in it. */
+  let boxed = scene.sel;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (layer) {
-    // Each run is blitted, then the moving body after it is drawn live: bodies in index order, as a rest frame draws them.
-    for (let j = 0; j <= layer.moving.length; j++) {
+    // Each run is blitted, then the moving body after it is drawn live: the bodies in the game's order.
+    for (let j = 0; j < layer.runs.length; j++) {
       const run = layer.runs[j];
       if (run) blit(run);
-      if (j < layer.moving.length) drawLive(layer.moving[j]!);
+      if (j < layer.cuts.length) drawBodyAt(c, doc, layer.cuts[j]!, pen, scopeBi, hidden);
     }
-    drawJointSet(c, doc, splitJoints(doc, skip).live, S, scopeBi);
-  } else {
-    for (let i = 0; i < bodies.length; i++) drawLive(i);
-    drawJointSet(c, doc, getList(doc, "joint"), S, scopeBi);
+    if (moving && skip.length > layer.cuts.length) {
+      const motion = moving.motion;
+      let drawn = false;
+      if (motion) {
+        const d = motion.kind === "shift" ? motion.d : ORIGIN;
+        const outside = !sprite || Math.abs(d.x - sprite.at.x) * view.scale > LAYER_MARGIN || Math.abs(d.y - sprite.at.y) * view.scale > LAYER_MARGIN;
+        if (!sprite || sprite.layer !== layer || outside) sprite = renderSprite(layer, d, scene.sel);
+        if (sprite) {
+          c.setTransform(dpr, 0, 0, dpr, 0, 0);
+          if (motion.kind === "turn") {
+            const p = S(motion.c);
+            c.translate(p.x, p.y);
+            c.rotate(motion.angle);
+            c.translate(-p.x, -p.y);
+          }
+          c.drawImage(
+            sprite.canvas,
+            -LAYER_MARGIN + (d.x - sprite.at.x) * view.scale,
+            -LAYER_MARGIN + (d.y - sprite.at.y) * view.scale,
+            w + 2 * LAYER_MARGIN,
+            h + 2 * LAYER_MARGIN,
+          );
+          c.setTransform(dpr, 0, 0, dpr, 0, 0);
+          boxed = sprite.rest;
+          drawn = true;
+        }
+      }
+      if (!drawn) {
+        const set = new Set(skip);
+        for (const i of drawOrder(bodies)) if (set.has(i)) drawBodyAt(c, doc, i, pen, scopeBi, hidden);
+      }
+    }
+    const joints = getList(doc, "joint");
+    const live: Obj[] = [];
+    for (const i of layer.liveJoints) if (joints[i]) live.push(joints[i]!);
+    drawJointSet(c, doc, live, hidden, S, scopeBi);
   }
+  if (!moving) sprite = null;
   for (const kind of MARKER_KINDS) {
-    for (const o of getList(doc, kind)) drawMarker(c, kind, screenAt(view, w, h, { x: num(o, MARKER.x, 0), y: num(o, MARKER.y, 0) }));
+    for (const o of getList(doc, kind)) drawMarker(c, kind, o, S, view.scale);
   }
   c.globalAlpha = 1;
-  drawSelection(c, doc, scene.sel, S);
+  drawSelection(c, doc, boxed, S, w, h);
   const scoped = scope ? bodies[scope.bi] : undefined;
-  if (scope && scoped) drawScope(c, scoped, scope.shapes, view.scale, S);
+  if (scope && scoped) drawScope(c, doc, scoped, scope.shapes, view.scale, S);
   drawPreview(c, scene.preview, S);
+  if (scene.guides) drawGuides(c, scene.guides, S, w, h);
+  drawHandles(c, scene.handles, S);
 }
 
-function drawGrid(c: CanvasRenderingContext2D, v: View, w: number, h: number): void {
-  const step = gridStep(v.scale);
+/** The map's background gradient over the arena, as the game draws it. */
+function drawBackground(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt): void {
+  const settings = asObj(doc[MAP.settings]);
+  const width = num(settings, SETTINGS.width, 0);
+  const height = num(settings, SETTINGS.height, 0);
+  if (width <= 0 || height <= 0) return;
+  const a = S({ x: 0, y: 0 });
+  const b = S({ x: width, y: height });
+  const gradient = c.createLinearGradient(0, a.y, 0, b.y);
+  gradient.addColorStop(0, colorHex(num(settings, SETTINGS.colorTop, SETTINGS_DEFAULTS[SETTINGS.colorTop] as number)));
+  gradient.addColorStop(1, colorHex(num(settings, SETTINGS.colorBottom, SETTINGS_DEFAULTS[SETTINGS.colorBottom] as number)));
+  c.fillStyle = gradient;
+  c.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+}
+
+/** Vertical and horizontal lines every `step` map units. */
+function gridLines(c: CanvasRenderingContext2D, v: View, w: number, h: number, step: number, colour: string): void {
   const left = v.x - w / 2 / v.scale;
   const right = v.x + w / 2 / v.scale;
   const top = v.y - h / 2 / v.scale;
   const bottom = v.y + h / 2 / v.scale;
-  c.lineWidth = 1;
-  c.strokeStyle = GRID;
+  c.strokeStyle = colour;
   c.beginPath();
   for (let x = Math.ceil(left / step) * step; x <= right; x += step) {
     const sx = Math.round(w / 2 + (x - v.x) * v.scale) + 0.5;
@@ -353,6 +515,14 @@ function drawGrid(c: CanvasRenderingContext2D, v: View, w: number, h: number): v
     c.lineTo(w, sy);
   }
   c.stroke();
+}
+
+function drawGrid(c: CanvasRenderingContext2D, doc: Obj, v: View, w: number, h: number): void {
+  c.lineWidth = 1;
+  const major = gridStep(v.scale);
+  const snap = num(asObj(doc[MAP.settings]), SETTINGS.snap, SETTINGS_DEFAULTS[SETTINGS.snap] as number);
+  if (snap > 0 && snap < major && snap * v.scale >= SNAP_GRID_PX) gridLines(c, v, w, h, snap, SNAP_GRID);
+  gridLines(c, v, w, h, major, GRID);
   c.strokeStyle = AXIS;
   c.beginPath();
   const ox = Math.round(w / 2 + (0 - v.x) * v.scale) + 0.5;
@@ -377,6 +547,17 @@ function frameOf(doc: Obj): { cx: number; cy: number; width: number; height: num
   return { cx: clampAxis(arenaW / 2, width, arenaW), cy: clampAxis(arenaH / 2, height, arenaH), width, height };
 }
 
+/** Text with a dark halo, readable on any background. */
+function label(c: CanvasRenderingContext2D, text: string, x: number, y: number, colour = INK): void {
+  c.lineWidth = 3;
+  c.strokeStyle = INK_HALO;
+  c.lineJoin = "round";
+  c.strokeText(text, x, y);
+  c.lineJoin = "miter";
+  c.fillStyle = colour;
+  c.fillText(text, x, y);
+}
+
 /** The frame marks what a player would see on spawn, in world units. */
 function drawFrame(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt): void {
   const { cx, cy, width, height } = frameOf(doc);
@@ -387,12 +568,11 @@ function drawFrame(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt): voi
   c.save();
   c.lineWidth = 1;
   c.strokeStyle = FRAME;
-  c.setLineDash([6, 4]);
+  dash(c, [6, 4]);
   c.strokeRect(x, y, Math.round(b.x - a.x), Math.round(b.y - a.y));
-  c.setLineDash([]);
-  c.fillStyle = FRAME;
+  dash(c);
   c.font = "11px system-ui, sans-serif";
-  c.fillText(`Screen ${width} × ${height.toFixed(1)}`, Math.max(x, 0) + 6, Math.max(y, 0) + 15);
+  label(c, `Screen ${width} × ${height.toFixed(1)}`, Math.max(x, 0) + 6, Math.max(y, 0) + 15);
   c.restore();
 }
 
@@ -408,11 +588,10 @@ function drawOutLine(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt, w:
   c.moveTo(0, y);
   c.lineTo(w, y);
   c.stroke();
-  c.fillStyle = OUT;
   c.font = "11px system-ui, sans-serif";
   // Under the screen frame's label: the layer is wider than the canvas, so its own left edge is off screen.
   const { cx, width } = frameOf(doc);
-  c.fillText("Players fall out below this line", Math.max(S({ x: cx - width / 2, y: 0 }).x, 0) + 6, y - 5);
+  label(c, "Players fall out below this line", Math.max(S({ x: cx - width / 2, y: 0 }).x, 0) + 6, y - 5, OUT);
   c.restore();
 }
 
@@ -422,39 +601,50 @@ function clampAxis(c: number, view: number, arena: number): number {
   return Math.min(Math.max(c, view / 2), arena - view / 2);
 }
 
+/** Shapes back to front. The pieces of one split outline are filled as one, so no seam shows where they meet. */
 function drawBody(c: CanvasRenderingContext2D, geo: BodyGeo, invisible: boolean, ox: number, oy: number, k: number, refPx: number, alpha: number): void {
-  for (const s of geo.shapes) {
-    c.beginPath();
-    c.globalAlpha = alpha;
-    if (s.circle) {
-      c.arc(ox + s.x * k, oy + s.y * k, Math.abs(s.r * k), 0, TAU);
-    } else {
-      const pts = s.pts;
-      if (pts.length < 3) continue;
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i]!;
-        if (i === 0) c.moveTo(ox + p.x * k, oy + p.y * k);
-        else c.lineTo(ox + p.x * k, oy + p.y * k);
+  const shapes = geo.shapes;
+  for (let i = 0; i < shapes.length; ) {
+    const s = shapes[i]!;
+    let end = i + 1;
+    if (s.inner) {
+      while (end < shapes.length) {
+        const t = shapes[end]!;
+        if (!t.inner || t.colour !== s.colour || t.outline !== s.outline || t.outlineColour !== s.outlineColour) break;
+        end++;
       }
-      if (s.closed) c.closePath();
     }
-    if (invisible) {
-      // The match draws nothing for an invisible body; the editor keeps a dashed hint of it.
+    c.beginPath();
+    for (let j = i; j < end; j++) {
+      const p = shapes[j]!;
+      if (p.circle) {
+        c.moveTo(ox + (p.x + p.r) * k, oy + p.y * k);
+        c.arc(ox + p.x * k, oy + p.y * k, p.r * k, 0, TAU);
+        continue;
+      }
+      // The game draws a polygon from 3 points.
+      if (p.pts.length < 3) continue;
+      for (let n = 0; n < p.pts.length; n++) {
+        const q = p.pts[n]!;
+        if (n === 0) c.moveTo(ox + q.x * k, oy + q.y * k);
+        else c.lineTo(ox + q.x * k, oy + q.y * k);
+      }
+      if (p.filled) c.closePath();
+    }
+    if (invisible || !s.filled) {
+      // The match draws nothing for an invisible body or an open shape; the editor keeps a dashed hint of it.
+      c.globalAlpha = alpha;
       c.lineWidth = 1;
       c.strokeStyle = EDGE;
-      c.setLineDash([4, 3]);
+      dash(c, [4, 3]);
       c.stroke();
-      c.setLineDash([]);
-    } else if (!s.closed) {
-      // An open polygon has no fill or outline: the match draws its line in white, 1 reference px wide.
-      c.lineWidth = Math.max(1, refPx);
-      c.strokeStyle = "#ffffff";
-      c.stroke();
+      dash(c);
     } else {
       c.globalAlpha = 0.85 * alpha;
       c.fillStyle = s.colour;
       c.fill();
       c.globalAlpha = alpha;
+      if (s.inner) outerEdges(c, shapes.slice(i, end), ox, oy, k);
       c.lineWidth = 1;
       c.strokeStyle = EDGE;
       c.stroke();
@@ -463,43 +653,79 @@ function drawBody(c: CanvasRenderingContext2D, geo: BodyGeo, invisible: boolean,
         c.lineWidth = s.outline * refPx;
         c.strokeStyle = s.outlineColour;
         c.lineJoin = "round";
+        c.lineCap = "round";
         c.stroke();
         c.lineJoin = "miter";
+        c.lineCap = "butt";
       }
     }
+    i = end;
   }
   c.globalAlpha = 1;
 }
 
+/** A path along the edges of split-outline pieces that no other piece shares. */
+function outerEdges(c: CanvasRenderingContext2D, pieces: BodyGeo["shapes"], ox: number, oy: number, k: number): void {
+  c.beginPath();
+  for (const s of pieces) {
+    const n = s.pts.length;
+    let drawing = false;
+    for (let i = 0; i < n; i++) {
+      if (s.inner![i]) {
+        drawing = false;
+        continue;
+      }
+      const a = s.pts[i]!;
+      const b = s.pts[(i + 1) % n]!;
+      if (!drawing) c.moveTo(ox + a.x * k, oy + a.y * k);
+      c.lineTo(ox + b.x * k, oy + b.y * k);
+      drawing = true;
+    }
+  }
+}
+
 /**
  * Joints grouped by kind: each kind is one stroke and one fill, so a frame costs a few canvas calls
- * rather than several per joint.
+ * rather than several per joint. A slider shows its track and a thin line from the body's anchor to it, as the game does.
  */
 function drawJoints(c: CanvasRenderingContext2D, doc: Obj, joints: readonly Obj[], S: (p: Pt) => Pt): void {
-  const groups = new Map<number, { segs: Pt[]; ends: Pt[] }>();
+  const groups = new Map<number, { segs: Pt[]; thin: Pt[]; ends: Pt[] }>();
   for (const j of joints) {
     const [a, b] = jointAnchors(doc, j);
     const kind = num(j, JOINT.kind, 0);
     let g = groups.get(kind);
-    if (!g) groups.set(kind, (g = { segs: [], ends: [] }));
+    if (!g) groups.set(kind, (g = { segs: [], thin: [], ends: [] }));
     const pa = S(a);
     const pb = S(b);
-    g.segs.push(pa, pb);
-    g.ends.push(pa, pb);
+    if (isSlider(j)) {
+      const axis = S(jointPoint(doc, j, "axis"));
+      g.segs.push(pa, axis);
+      const dx = axis.x - pa.x;
+      const dy = axis.y - pa.y;
+      const len2 = dx * dx + dy * dy;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((pb.x - pa.x) * dx + (pb.y - pa.y) * dy) / len2)) : 0;
+      g.thin.push(pb, { x: pa.x + t * dx, y: pa.y + t * dy });
+      g.ends.push(pa, axis, pb);
+    } else {
+      g.segs.push(pa, pb);
+      g.ends.push(pa, pb);
+    }
   }
   for (const [kind, g] of groups) {
     const colour = JOINT_COLOUR[kind] ?? JOINT_COLOUR[0];
     c.strokeStyle = colour;
     c.fillStyle = colour;
-    c.lineWidth = kind === 2 ? 3 : 1.5;
-    c.setLineDash(kind === 0 ? [6, 4] : []);
-    c.beginPath();
-    for (let i = 0; i < g.segs.length; i += 2) {
-      c.moveTo(g.segs[i]!.x, g.segs[i]!.y);
-      c.lineTo(g.segs[i + 1]!.x, g.segs[i + 1]!.y);
+    for (const [segs, width] of [[g.segs, kind === 2 ? 3 : 1.5], [g.thin, 1]] as const) {
+      c.lineWidth = width;
+      dash(c, kind === 0 ? [6, 4] : []);
+      c.beginPath();
+      for (let i = 0; i < segs.length; i += 2) {
+        c.moveTo(segs[i]!.x, segs[i]!.y);
+        c.lineTo(segs[i + 1]!.x, segs[i + 1]!.y);
+      }
+      c.stroke();
     }
-    c.stroke();
-    c.setLineDash([]);
+    dash(c);
     c.beginPath();
     for (const p of g.ends) {
       c.moveTo(p.x + 3, p.y);
@@ -509,57 +735,111 @@ function drawJoints(c: CanvasRenderingContext2D, doc: Obj, joints: readonly Obj[
   }
 }
 
-/**
- * Joints split by whether an end sits on one of `skip`'s bodies: those are drawn live with the moving bodies,
- * the rest are static and cached in the last run.
- */
-function splitJoints(doc: Obj, skip: readonly number[]): { fixed: Obj[]; live: Obj[] } {
-  const joints = getList(doc, "joint");
-  if (skip.length === 0) return { fixed: joints, live: [] };
-  const bodies = getList(doc, "body");
-  const moved = new Set<Obj>();
-  for (const i of skip) {
-    const b = bodies[i];
-    if (b) moved.add(b);
-  }
-  const fixed: Obj[] = [];
-  const live: Obj[] = [];
-  for (const j of joints) {
-    const touches = [num(j, JOINT.bodyA, -1), num(j, JOINT.bodyB, -1)].some((id) => {
-      const b = id < 0 ? null : bodyById(doc, id);
-      return b !== null && moved.has(b);
-    });
-    (touches ? live : fixed).push(j);
-  }
-  return { fixed, live };
+/** The team colour of a turret, capture point or spawn flag: red 2, blue 3, else `other`. */
+function teamColour(team: number, other: string): string {
+  const palette = PALETTES[prefs.value.palette];
+  return team === 2 ? colorHex(palette.red) : team === 3 ? colorHex(palette.blue) : other;
 }
 
-function drawMarker(c: CanvasRenderingContext2D, kind: (typeof MARKER_KINDS)[number], p: Pt): void {
-  c.fillStyle = MARKER_COLOUR[kind];
-  c.strokeStyle = MARKER_COLOUR[kind];
-  c.lineWidth = 2;
+/** A sequence letter just above a marker. */
+function drawZone(c: CanvasRenderingContext2D, zone: number, p: Pt): void {
+  c.font = "600 11px system-ui, sans-serif";
+  c.textAlign = "center";
+  label(c, zoneLetter(zone), p.x, p.y - 11);
+  c.textAlign = "start";
+}
+
+/** Outline the marker path so it stays visible on light backgrounds, after filling it. */
+function fillMarker(c: CanvasRenderingContext2D, colour: string): void {
+  c.fillStyle = colour;
+  c.fill();
+  c.lineWidth = 1;
+  c.strokeStyle = INK_HALO;
+  c.stroke();
+}
+
+function drawMarker(c: CanvasRenderingContext2D, kind: MarkerKind, o: Obj, S: (p: Pt) => Pt, scale: number): void {
+  const x = num(o, MARKER.x, 0);
+  const y = num(o, MARKER.y, 0);
+  const p = S({ x, y });
   c.beginPath();
   switch (kind) {
-    case "spawn":
-      c.arc(p.x, p.y, 6, 0, TAU);
-      c.fill();
+    case "spawn": {
+      // One slice per team that may use the spawn.
+      const colours: string[] = [];
+      if (flag(o, SPAWN.teamFreeForAll, true)) colours.push(SPAWN_GREEN);
+      if (flag(o, SPAWN.teamRed, false)) colours.push(teamColour(2, SPAWN_GREEN));
+      if (flag(o, SPAWN.teamBlue, false)) colours.push(teamColour(3, SPAWN_GREEN));
+      if (colours.length === 0) colours.push(TURRET_NEUTRAL);
+      const slice = TAU / colours.length;
+      colours.forEach((colour, i) => {
+        c.beginPath();
+        c.moveTo(p.x, p.y);
+        c.arc(p.x, p.y, 7, -Math.PI / 2 + i * slice, -Math.PI / 2 + (i + 1) * slice);
+        c.closePath();
+        c.fillStyle = colour;
+        c.fill();
+      });
+      c.beginPath();
+      c.arc(p.x, p.y, 7, 0, TAU);
+      c.lineWidth = 1;
+      c.strokeStyle = INK_HALO;
+      c.stroke();
+      // The start angle, from upright.
+      const a = num(o, SPAWN.angle, 0) - Math.PI / 2;
+      c.beginPath();
+      c.moveTo(p.x, p.y);
+      c.lineTo(p.x + 13 * Math.cos(a), p.y + 13 * Math.sin(a));
+      c.lineWidth = 3;
+      c.strokeStyle = INK_HALO;
+      c.stroke();
+      c.lineWidth = 1.5;
+      c.strokeStyle = INK;
+      c.stroke();
+      const zone = num(o, SPAWN.capSequence, -2);
+      if (zone >= 0) drawZone(c, zone, p);
       break;
-    case "turret":
-      c.rect(p.x - 6, p.y - 6, 12, 12);
-      c.fill();
+    }
+    case "turret": {
+      const colour = teamColour(num(o, TURRET.team, 1), TURRET_NEUTRAL);
+      const range = num(o, TURRET.range, 5) * scale;
+      c.arc(p.x, p.y, Math.max(0, range), 0, TAU);
+      c.lineWidth = 1;
+      c.strokeStyle = colour;
+      dash(c, [2, 6]);
+      c.stroke();
+      dash(c);
+      c.beginPath();
+      c.arc(p.x, p.y, Math.max(6, TURRET_RADIUS * scale), 0, TAU);
+      fillMarker(c, colour);
       break;
+    }
     case "grapple":
       c.moveTo(p.x, p.y - 8);
       c.lineTo(p.x + 8, p.y);
       c.lineTo(p.x, p.y + 8);
       c.lineTo(p.x - 8, p.y);
       c.closePath();
-      c.fill();
+      fillMarker(c, GRAPPLE_COLOUR);
       break;
-    case "cap":
-      c.arc(p.x, p.y, 9, 0, TAU);
-      c.stroke();
+    case "cap": {
+      // The game's capture point shape, as wide as it is in play.
+      const half = num(o, CAP.width, 3) / 2;
+      const corners = [{ x: -half - 0.5, y: 0 }, { x: -half, y: -0.5 }, { x: half, y: -0.5 }, { x: half + 0.5, y: 0 }];
+      corners.forEach((q, i) => {
+        const at = S({ x: x + q.x, y: y + q.y });
+        if (i === 0) c.moveTo(at.x, at.y);
+        else c.lineTo(at.x, at.y);
+      });
+      c.closePath();
+      fillMarker(c, teamColour(num(o, CAP.owner, -1), CAP_NEUTRAL));
+      c.beginPath();
+      c.arc(p.x, p.y, 3, 0, TAU);
+      fillMarker(c, INK);
+      const zone = num(o, CAP.sequence, -1);
+      if (zone >= 0) drawZone(c, zone, { x: p.x, y: S({ x, y: y - 0.5 }).y + 6 });
       break;
+    }
   }
 }
 
@@ -575,57 +855,66 @@ function drawOpenLength(c: CanvasRenderingContext2D, body: Obj, shape: Obj, S: (
   c.save();
   c.translate(q.x, q.y);
   c.rotate(num(body, BODY.angle, 0));
-  c.font = "11px system-ui";
-  c.fillStyle = LABEL_COLOUR;
-  c.fillText(`(${(last.x - prev.x).toFixed(2)}, ${(last.y - prev.y).toFixed(2)})`, 8, -8);
+  c.font = "11px system-ui, sans-serif";
+  label(c, `(${(last.x - prev.x).toFixed(2)}, ${(last.y - prev.y).toFixed(2)})`, 8, -8);
   c.restore();
 }
 
-function drawSelection(c: CanvasRenderingContext2D, doc: Obj, sel: readonly Ref[], S: (p: Pt) => Pt): void {
+/** One dashed box around each body on the surface (a whole map can be selected). */
+function drawBodyBoxes(c: CanvasRenderingContext2D, doc: Obj, refs: readonly Ref[], S: (p: Pt) => Pt, w: number, h: number): void {
+  const bodies = getList(doc, "body");
+  const shifted = anyParallax(bodies);
   c.strokeStyle = ACCENT;
-  c.fillStyle = ACCENT;
+  c.lineWidth = 1.5;
+  dash(c, [5, 3]);
+  for (const ref of refs) {
+    const o = bodies[ref.i];
+    const bb = o && bodyBounds(o);
+    if (!bb) continue;
+    const off = shifted ? parallaxOffset(doc, o) : ORIGIN;
+    const a = S({ x: bb.minX + off.x, y: bb.minY + off.y });
+    const b = S({ x: bb.maxX + off.x, y: bb.maxY + off.y });
+    if (b.x + 4 < 0 || a.x - 4 > w || b.y + 4 < 0 || a.y - 4 > h) continue;
+    c.strokeRect(a.x - 4, a.y - 4, b.x - a.x + 8, b.y - a.y + 8);
+  }
+  dash(c);
+}
+
+function drawSelection(c: CanvasRenderingContext2D, doc: Obj, sel: readonly Ref[], S: (p: Pt) => Pt, w: number, h: number): void {
+  drawBodyBoxes(c, doc, sel.filter((r) => r.kind === "body"), S, w, h);
+  c.strokeStyle = ACCENT;
   c.lineWidth = 1.5;
   for (const ref of sel) {
     const o = getList(doc, ref.kind)[ref.i];
     if (!o) continue;
     if (ref.kind === "body") {
-      const bb = bodyBounds(o);
-      if (!bb) continue;
-      const a = S({ x: bb.minX, y: bb.minY });
-      const b = S({ x: bb.maxX, y: bb.maxY });
-      c.setLineDash([5, 3]);
-      c.strokeRect(a.x - 4, a.y - 4, b.x - a.x + 8, b.y - a.y + 8);
-      c.setLineDash([]);
       for (const s of list(o, BODY.shapes)) drawOpenLength(c, o, asObj(s), S);
-    } else if (ref.kind === "joint") {
-      for (const p of jointAnchors(doc, o)) {
-        const q = S(p);
-        c.beginPath();
-        c.arc(q.x, q.y, 8, 0, TAU);
-        c.stroke();
-      }
-    } else {
-      const q = S({ x: num(o, MARKER.x, 0), y: num(o, MARKER.y, 0) });
+      continue;
+    }
+    const at = ref.kind === "joint" ? jointAnchors(doc, o) : [{ x: num(o, MARKER.x, 0), y: num(o, MARKER.y, 0) }];
+    if (ref.kind === "joint" && isSlider(o)) at.push(jointPoint(doc, o, "axis"));
+    for (const p of at) {
+      const q = S(p);
       c.beginPath();
-      c.arc(q.x, q.y, 14, 0, TAU);
+      c.arc(q.x, q.y, ref.kind === "joint" ? 8 : 14, 0, TAU);
       c.stroke();
     }
   }
-  const only = sel.length === 1 && sel[0]!.kind === "body" ? getList(doc, "body")[sel[0]!.i] : undefined;
-  if (only) drawVertexHandles(c, only, list(only, BODY.shapes), S);
 }
 
 /** Outline the selected shapes of the body being edited in place, and the body's bounds. */
-function drawScope(c: CanvasRenderingContext2D, body: Obj, sel: readonly number[], scale: number, S: (p: Pt) => Pt): void {
+function drawScope(c: CanvasRenderingContext2D, doc: Obj, body: Obj, sel: readonly number[], scale: number, S: (p: Pt) => Pt): void {
+  const off = parallaxOffset(doc, body);
+  const at = (p: Pt): Pt => S({ x: p.x + off.x, y: p.y + off.y });
   c.strokeStyle = ACCENT;
   c.lineWidth = 1.5;
   const bb = bodyBounds(body);
   if (bb) {
-    const a = S({ x: bb.minX, y: bb.minY });
-    const b = S({ x: bb.maxX, y: bb.maxY });
-    c.setLineDash([5, 3]);
+    const a = at({ x: bb.minX, y: bb.minY });
+    const b = at({ x: bb.maxX, y: bb.maxY });
+    dash(c, [5, 3]);
     c.strokeRect(a.x - 4, a.y - 4, b.x - a.x + 8, b.y - a.y + 8);
-    c.setLineDash([]);
+    dash(c);
   }
   const shapes = list(body, BODY.shapes);
   for (const si of sel) {
@@ -634,36 +923,108 @@ function drawScope(c: CanvasRenderingContext2D, body: Obj, sel: readonly number[
     const shape = asObj(s);
     c.beginPath();
     if (isCircle(shape)) {
-      const centre = S(toWorld(bodyXf(body), { x: num(shape, SHAPE.x, 0), y: num(shape, SHAPE.y, 0) }));
+      const centre = at(toWorld(bodyXf(body), { x: num(shape, SHAPE.x, 0), y: num(shape, SHAPE.y, 0) }));
       c.arc(centre.x, centre.y, Math.abs(num(shape, SHAPE.radius, 0)) * scale + 3, 0, TAU);
     } else {
       shapeWorld(body, shape).forEach((q, i) => {
-        const p = S(q);
+        const p = at(q);
         if (i === 0) c.moveTo(p.x, p.y);
         else c.lineTo(p.x, p.y);
       });
       c.closePath();
     }
     c.stroke();
-    drawOpenLength(c, body, shape, S);
+    drawOpenLength(c, body, shape, at);
   }
-  drawVertexHandles(c, body, sel.map((si) => shapes[si]), S);
 }
 
-/** Squares on the corners of the given polygon shapes: a body's shapes when one body is selected, the selected shapes when editing in place. */
-function drawVertexHandles(c: CanvasRenderingContext2D, body: Obj, shapes: readonly unknown[], S: (p: Pt) => Pt): void {
-  c.fillStyle = ACCENT;
-  c.strokeStyle = BG;
-  c.lineWidth = 1;
-  for (const s of shapes) {
-    const shape = asObj(s);
-    if (!shape || isCircle(shape)) continue;
-    for (const q of shapeWorld(body, shape)) {
-      const p = S(q);
-      c.fillRect(p.x - 4, p.y - 4, 8, 8);
-      c.strokeRect(p.x - 4, p.y - 4, 8, 8);
+function square(c: CanvasRenderingContext2D, p: Pt): void {
+  c.fillRect(p.x - 4, p.y - 4, 8, 8);
+  c.strokeRect(p.x - 4, p.y - 4, 8, 8);
+}
+
+function drawHandles(c: CanvasRenderingContext2D, handles: readonly Handle[], S: (p: Pt) => Pt): void {
+  for (const h of handles) {
+    const p = S(h.at);
+    c.fillStyle = ACCENT;
+    c.strokeStyle = BG;
+    c.lineWidth = 1;
+    switch (h.kind) {
+      case "vertex":
+        if (h.active) {
+          c.fillStyle = INK;
+          c.strokeStyle = ACCENT;
+          c.lineWidth = 2;
+        }
+        square(c, p);
+        break;
+      case "box":
+        c.fillStyle = INK;
+        c.strokeStyle = ACCENT;
+        c.lineWidth = 1.5;
+        square(c, p);
+        break;
+      case "radius":
+        c.beginPath();
+        c.arc(p.x, p.y, 5, 0, TAU);
+        c.fillStyle = INK;
+        c.fill();
+        c.strokeStyle = ACCENT;
+        c.lineWidth = 1.5;
+        c.stroke();
+        break;
+      case "rotate": {
+        const corner = S(h.corner);
+        c.strokeStyle = ACCENT;
+        c.beginPath();
+        c.moveTo(corner.x, corner.y);
+        c.lineTo(p.x, p.y);
+        c.stroke();
+        c.beginPath();
+        c.arc(p.x, p.y, 9, 0, TAU);
+        c.fillStyle = INK;
+        c.fill();
+        c.lineWidth = 1.5;
+        c.stroke();
+        // A turning arrow.
+        c.beginPath();
+        c.arc(p.x, p.y, 4.5, -Math.PI * 0.35, Math.PI * 1.35);
+        c.stroke();
+        c.beginPath();
+        c.moveTo(p.x + 0.5, p.y - 7);
+        c.lineTo(p.x + 3, p.y - 4);
+        c.lineTo(p.x, p.y - 2);
+        c.stroke();
+        break;
+      }
+      case "anchor":
+        c.beginPath();
+        c.arc(p.x, p.y, 7, 0, TAU);
+        c.fillStyle = INK;
+        c.fill();
+        c.strokeStyle = ACCENT;
+        c.lineWidth = 2;
+        c.stroke();
+        break;
     }
   }
+}
+
+function drawGuides(c: CanvasRenderingContext2D, guides: { x: readonly number[]; y: readonly number[] }, S: (p: Pt) => Pt, w: number, h: number): void {
+  c.strokeStyle = GUIDE;
+  c.lineWidth = 1;
+  c.beginPath();
+  for (const x of guides.x) {
+    const sx = Math.round(S({ x, y: 0 }).x) + 0.5;
+    c.moveTo(sx, 0);
+    c.lineTo(sx, h);
+  }
+  for (const y of guides.y) {
+    const sy = Math.round(S({ x: 0, y }).y) + 0.5;
+    c.moveTo(0, sy);
+    c.lineTo(w, sy);
+  }
+  c.stroke();
 }
 
 function drawPreview(c: CanvasRenderingContext2D, pv: Preview | null, S: (p: Pt) => Pt): void {
@@ -707,6 +1068,7 @@ function drawPreview(c: CanvasRenderingContext2D, pv: Preview | null, S: (p: Pt)
         });
         c.stroke();
       }
+      c.fillStyle = ACCENT;
       for (const q of pv.pts) {
         const p = S(q);
         c.beginPath();
@@ -723,22 +1085,43 @@ function drawPreview(c: CanvasRenderingContext2D, pv: Preview | null, S: (p: Pt)
     }
     case "joint": {
       const from = S(pv.from);
+      c.fillStyle = ACCENT;
       c.beginPath();
       c.arc(from.x, from.y, 4, 0, TAU);
       c.fill();
       if (pv.cursor) {
         const to = S(pv.cursor);
-        c.setLineDash([4, 4]);
+        dash(c, [4, 4]);
         c.beginPath();
         c.moveTo(from.x, from.y);
         c.lineTo(to.x, to.y);
         c.stroke();
-        c.setLineDash([]);
+        dash(c);
       }
       break;
     }
   }
 }
 
-/** Kind of entity the editor can place as a point marker. */
-export type MarkerKind = Exclude<Kind, "body" | "joint">;
+/** Union bounds of the drawn map: bodies, markers, joints and the arena. */
+export function mapBounds(doc: Obj): Box {
+  const settings = asObj(doc[MAP.settings]);
+  const out = { minX: 0, minY: 0, maxX: num(settings, SETTINGS.width, 0), maxY: num(settings, SETTINGS.height, 0) };
+  const add = (x0: number, y0: number, x1: number, y1: number): void => {
+    out.minX = Math.min(out.minX, x0);
+    out.minY = Math.min(out.minY, y0);
+    out.maxX = Math.max(out.maxX, x1);
+    out.maxY = Math.max(out.maxY, y1);
+  };
+  for (const body of getList(doc, "body")) {
+    const bb = bodyBounds(body);
+    if (!bb) continue;
+    const off = parallaxOffset(doc, body);
+    add(bb.minX + off.x, bb.minY + off.y, bb.maxX + off.x, bb.maxY + off.y);
+  }
+  for (const kind of MARKER_KINDS) {
+    for (const o of getList(doc, kind)) add(num(o, MARKER.x, 0), num(o, MARKER.y, 0), num(o, MARKER.x, 0), num(o, MARKER.y, 0));
+  }
+  for (const j of getList(doc, "joint")) for (const p of jointAnchors(doc, j)) add(p.x, p.y, p.x, p.y);
+  return out;
+}

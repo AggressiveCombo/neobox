@@ -1,56 +1,93 @@
-// Map editor interaction: tools, selection, pointer gestures, view and keys.
+// Map editor interaction: tools, selection, pointer gestures, view, keys and clipboard.
 // The document lives in a History, so every finished gesture is one undo step.
 // Gestures show their work live (history.live) and settle once on release.
 
-import { type Pt, bbox, convexParts, pointInPoly } from "./geom";
+import { h } from "../ui/dom";
+import { type AlignEdge, type Axis, type Box, type Pt, boxOf, convexParts, nearestEdge, rotatePt, unionBox } from "./geom";
 import { History } from "./history";
 import {
   KIND_ORDER,
   type BodyScope,
   type ClipboardData,
+  type JointEnd,
   type Ref,
+  type Stroke,
   addBody,
   addJoint,
   addMarker,
   addShapes,
-  bodyColor,
   bodyIdAt,
+  bodyIndexById,
   bodyXf,
   circleShape,
+  clipText,
   copyRefs,
   copyShapes,
+  drawOrder,
   getList,
+  groupBodies,
   hitTest,
+  insertCorner,
   isCircle,
+  isPickable,
+  isSlider,
+  joinedPieces,
+  jointHidden,
+  jointPoint,
   jointRefusal,
   localPolyShapes,
+  mapShape,
   mergeBodies,
   moveRefs,
   moveShapes,
   moveSharedVertex,
-  nextBodyId,
+  parallaxOffset,
+  parseClip,
   pasteClipboard,
   pasteShapes,
+  patchBodyShapes,
+  patchEntity,
+  patchShapes,
   polyShapes,
   refCenter,
+  removeCorner,
   removeRefs,
   removeShapes,
   sameRef,
-  setShapeColor,
-  setShapeOutline,
-  setShapeStrokeColour,
-  setShapeStrokeWidth,
+  setBodyShapes,
+  setJointAnchor,
+  settleCorners,
+  shapeAt,
   shapeLocal,
-  shapeOutline,
   shapeWorld,
-  type Stroke,
   toLocal,
   toWorld,
+  ungroupBodies,
   withStroke,
 } from "./model";
-import { type MarkerKind, type Preview, type Scene, type View, clampScale, drawMap, fitView, worldAt } from "./view";
-import { BODY, MAP, MOTION_DYNAMIC, MOTION_STATIC, SETTINGS, SHAPE, type Obj, asObj, emptyDoc, list, num } from "./schema";
-import { loadDraft, saveDraft } from "./io";
+import {
+  type Order,
+  alignRefs,
+  alignShapes,
+  distributeRefs,
+  distributeShapes,
+  flipRefs,
+  flipShapes,
+  localBox,
+  orderBodies,
+  orderShapes,
+  pivotOf,
+  resizeShapes,
+  restackBodies,
+  rotateRefs,
+  rotateShapes,
+  selectionBox,
+  shapeBoxes,
+  sizeOf,
+  units,
+} from "./transform";
+import { type Handle, type MarkerKind, type Preview, type Scene, type View, clampScale, drawMap, fitView, mapBounds, screenAt, worldAt } from "./view";
+import { BODY, MAP, MOTION_DYNAMIC, MOTION_STATIC, SETTINGS, SETTINGS_DEFAULTS, SHAPE, SHAPE_DEFAULTS, SPAWN, TURRET, type Obj, asObj, emptyDoc, list, num, withField } from "./schema";
 
 export type Tool = "select" | "rect" | "circle" | "poly" | "joint" | "fill" | MarkerKind;
 
@@ -69,6 +106,9 @@ const TOOL_KEYS: Record<string, Tool> = {
 };
 
 const HIT_PX = 8;
+/** A finger is less exact than a mouse: handles and taps reach further. */
+const TOUCH_HANDLE_PX = 22;
+const TOUCH_HIT_PX = 16;
 const DRAG_PX = 3;
 /** A box or circle press that moves less than this is a tap (a corner or centre), not a tiny drag: a finger wobbles a few pixels. */
 const TAP_PX = 8;
@@ -76,14 +116,29 @@ const TAP_PX = 8;
 const MIN_SIZE = 1;
 /** The original clamps a circle's radius to half a unit (its circle drag), so a small drag makes the smallest circle rather than none. */
 const MIN_RADIUS = 0.5;
+/** Smallest side or radius a resize handle leaves. */
+const MIN_SIDE = 0.1;
 /** Half the side of a box, or the radius of a circle, that Enter places at the view centre (screen pixels, so it reads the same at any zoom). */
 const KEY_PX = 40;
 /** Joints made by the joint tool are pivots; the inspector changes the kind. */
 const JOINT_PIVOT = 1;
-const DRAFT_MS = 400;
 const DOUBLE_MS = 350;
-const NUDGE_GROUP_MS = 500;
 const DOUBLE_PX = 12;
+/** Repeats of a nudge, or colour changes while a picker is open, within this long join one undo step. */
+const NUDGE_GROUP_MS = 500;
+const PAINT_GROUP_MS = 1000;
+/** Corner and size handles show only on shapes at least this wide on screen, so a drag on a small body moves it. A box
+ *  twice this long keeps its resize handles however thin: its middle is far from every corner. */
+const HANDLE_MIN_PX = 48;
+const ROTATE_HANDLE_PX = 22;
+/** The original's rotate steps; Shift turns in 15 degree steps. */
+const TURN_STEP = Math.PI / 64;
+const TURN_SHIFT_STEP = Math.PI / 12;
+/** The fill of new shapes: visible on a new map's blue background and on a white one. */
+const DEFAULT_FILL = 0xe8a33b;
+/** Zoom to selection never frames less than this many map units. */
+const MIN_ZOOM_BOX = 6;
+const ZERO: Pt = { x: 0, y: 0 };
 
 interface Anchor {
   body: number;
@@ -92,18 +147,74 @@ interface Anchor {
   w: Pt;
 }
 
+/** Edges and centres of what stays put during a move, sorted, and the moving selection's bounds at its start. */
+interface GuideLines {
+  x: Float64Array;
+  y: Float64Array;
+  box: Box;
+}
+
+/** What a move drags: `base` is the map at the press, `from` the map the offsets apply to (with the copies of an Alt+drag). */
+interface Drag {
+  /** Press position on the map and on the canvas. */
+  start: Pt;
+  startPx: Pt;
+  base: Obj;
+  from: Obj;
+  copy: boolean;
+  collapse: boolean;
+  moved: boolean;
+  delta: Pt;
+  lines: GuideLines | null;
+}
+
+/** A group or lone item as one thing to box-select: selected when any of its centres is inside. */
+interface BoxUnit {
+  refs: Ref[];
+  centres: Pt[];
+  kept: boolean;
+}
+
+interface Reshape {
+  base: Obj;
+  startPx: Pt;
+  moved: boolean;
+}
+
 type Gesture =
-  | { kind: "move"; start: Pt; startPx: Pt; base: Obj; refs: Ref[]; clicked: Ref; collapse: boolean; moved: boolean }
-  | { kind: "vertex"; base: Obj; bi: number; si: number; k: number }
-  | { kind: "marquee"; a: Pt; b: Pt; keep: Ref[] }
-  | { kind: "shapeMove"; start: Pt; startPx: Pt; base: Obj; bi: number; sel: number[]; clicked: number; collapse: boolean; moved: boolean }
-  | { kind: "shapeMarquee"; a: Pt; b: Pt; keep: number[]; bi: number }
+  /** `bodies` and `joints` are the indices in `refs` of those kinds, listed once for drawing. */
+  | (Drag & { kind: "move"; refs: Ref[]; before: Ref[]; clicked: Ref[]; bodies: number[]; joints: number[] })
+  | (Drag & { kind: "shapeMove"; bi: number; sel: number[]; before: number[]; clicked: number })
+  | (Reshape & { kind: "vertex"; bi: number; si: number; k: number; to: Pt })
+  /** A box corner `k`, or a circle's rim (`k` null). */
+  | (Reshape & { kind: "resize"; bi: number; si: number; k: number | null })
+  /** `handle` is the rotate handle as it was at the press: during the turn it is turned, not measured again. */
+  | (Reshape & { kind: "rotate"; pivot: Pt; a0: number; angle: number; bodies: number[]; joints: number[]; handle: Extract<Handle, { kind: "rotate" }> })
+  | (Reshape & { kind: "anchor"; ji: number; end: JointEnd })
+  | { kind: "marquee"; a: Pt; b: Pt; keep: Ref[]; units: BoxUnit[] }
+  /** `centres` are those of every shape of the body, read once. */
+  | { kind: "shapeMarquee"; a: Pt; b: Pt; keep: number[]; centres: Pt[] }
   | { kind: "rect"; origin: Pt; anchor: Pt; p: Pt; startPx: Pt; moved: boolean }
   | { kind: "circle"; origin: Pt; anchor: Pt; p: Pt; startPx: Pt; moved: boolean }
   | { kind: "pan"; p0: Pt; v0: View; click: Pt | null; moved: boolean };
 
 function dist(a: Pt, b: Pt): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+const add = (a: Pt, b: Pt): Pt => ({ x: a.x + b.x, y: a.y + b.y });
+const sub = (a: Pt, b: Pt): Pt => ({ x: a.x - b.x, y: a.y - b.y });
+const centreOf = (b: Box): Pt => ({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });
+const refKey = (r: Ref): string => `${r.kind}:${r.i}`;
+
+function indicesOf(refs: readonly Ref[], kind: "body" | "joint"): number[] {
+  return refs.flatMap((r) => (r.kind === kind ? [r.i] : []));
+}
+
+/** `refs` without the ones in `drop`. */
+function without(refs: readonly Ref[], drop: readonly Ref[]): Ref[] {
+  const gone = new Set(drop.map(refKey));
+  return refs.filter((r) => !gone.has(refKey(r)));
 }
 
 /** Snap a world value down or up to a grid step (no snapping when step <= 0). */
@@ -125,6 +236,33 @@ function circleOf(anchor: Pt, p: Pt): { c: Pt; r: number } {
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** A number for the pointer and size readout. */
+function fmt(v: number): string {
+  return String(Math.round(v * 100) / 100);
+}
+
+/** Whether a sorted array holds a value within `tol` of `v`. */
+function hasNear(sorted: Float64Array, v: number, tol: number): boolean {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid]! < v - tol) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < sorted.length && sorted[lo]! <= v + tol;
+}
+
+function guideLines(stay: readonly Box[], box: Box): GuideLines {
+  const x = new Float64Array(stay.length * 3);
+  const y = new Float64Array(stay.length * 3);
+  stay.forEach((b, i) => {
+    x.set([b.minX, (b.minX + b.maxX) / 2, b.maxX], i * 3);
+    y.set([b.minY, (b.minY + b.maxY) / 2, b.maxY], i * 3);
+  });
+  return { x: x.sort(), y: y.sort(), box };
 }
 
 /** A map's physics shapes: shapes of bodies that are not scenery (BODY.scenery) and are not scenery shapes
@@ -166,82 +304,17 @@ export function lagVerdict({ all, dynamic }: PhysicsShapes): string {
   return "probably unplayable on most devices";
 }
 
-/** Entities whose centre lies inside the box spanned by a and b. */
-function refsIn(doc: Obj, a: Pt, b: Pt): Ref[] {
+/** Whether a point lies in the box spanned by a and b. */
+function within(a: Pt, b: Pt): (p: Pt) => boolean {
   const x0 = Math.min(a.x, b.x);
   const x1 = Math.max(a.x, b.x);
   const y0 = Math.min(a.y, b.y);
   const y1 = Math.max(a.y, b.y);
-  const out: Ref[] = [];
-  for (const kind of KIND_ORDER) {
-    getList(doc, kind).forEach((_, i) => {
-      const c = refCenter(doc, { kind, i });
-      if (c && c.x >= x0 && c.x <= x1 && c.y >= y0 && c.y <= y1) out.push({ kind, i });
-    });
-  }
-  return out;
-}
-
-/** Index of the shape and polygon vertex of a body under `w`, if any. */
-function vertexAt(doc: Obj, bodyIdx: number, w: Pt, tol: number): { si: number; k: number } | null {
-  const body = getList(doc, "body")[bodyIdx];
-  if (!body) return null;
-  const xf = bodyXf(body);
-  let best: { si: number; k: number } | null = null;
-  let bestD = tol;
-  list(body, BODY.shapes).forEach((s, si) => {
-    const shape = asObj(s);
-    if (isCircle(shape)) return;
-    shapeLocal(shape).forEach((p, k) => {
-      const d = dist(toWorld(xf, p), w);
-      if (d <= bestD) {
-        bestD = d;
-        best = { si, k };
-      }
-    });
-  });
-  return best;
-}
-
-/** Index of the topmost shape of a body that `w` lies in (within `tol` for circles), if any. */
-function shapeAt(body: Obj, w: Pt, tol: number): number | null {
-  const xf = bodyXf(body);
-  const shapes = list(body, BODY.shapes);
-  for (let si = shapes.length - 1; si >= 0; si--) {
-    const shape = asObj(shapes[si]);
-    if (!shape) continue;
-    if (isCircle(shape)) {
-      const c = toWorld(xf, { x: num(shape, SHAPE.x, 0), y: num(shape, SHAPE.y, 0) });
-      if (dist(c, w) <= num(shape, SHAPE.radius, 0) + tol) return si;
-    } else if (pointInPoly(w, shapeWorld(body, shape))) return si;
-  }
-  return null;
-}
-
-/** World-space centre of a shape: the circle centre, or the mean of a polygon's points. */
-function shapeMid(body: Obj, shape: Obj): Pt {
-  if (isCircle(shape)) return toWorld(bodyXf(body), { x: num(shape, SHAPE.x, 0), y: num(shape, SHAPE.y, 0) });
-  const pts = shapeWorld(body, shape);
-  const n = pts.length || 1;
-  return { x: pts.reduce((a, q) => a + q.x, 0) / n, y: pts.reduce((a, q) => a + q.y, 0) / n };
-}
-
-/** Indices of a body's shapes whose centres lie in the box spanned by a and b. */
-function shapesIn(body: Obj, a: Pt, b: Pt): number[] {
-  const x0 = Math.min(a.x, b.x);
-  const x1 = Math.max(a.x, b.x);
-  const y0 = Math.min(a.y, b.y);
-  const y1 = Math.max(a.y, b.y);
-  const out: number[] = [];
-  list(body, BODY.shapes).forEach((s, si) => {
-    const m = shapeMid(body, asObj(s));
-    if (m.x >= x0 && m.x <= x1 && m.y >= y0 && m.y <= y1) out.push(si);
-  });
-  return out;
+  return (p) => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1;
 }
 
 export class EditorController {
-  private readonly history: History<Obj>;
+  private readonly history = new History<Obj>(emptyDoc());
   private view: View = { x: 0, y: 0, scale: 1 };
   private fitted = false;
   private selection: Ref[] = [];
@@ -249,35 +322,50 @@ export class EditorController {
   private gesture: Gesture | null = null;
   private pinch: { d0: number; m0: Pt; v0: View; w0: Pt } | null = null;
   private readonly pointers = new Map<number, Pt>();
+  /** Where the pointer is on the map, snapped, or null off the canvas. */
   private hover: Pt | null = null;
   private poly: Pt[] = [];
   private jointFrom: Anchor | null = null;
   /** First corner or centre set by a tap; the next tap completes the box or circle. */
   private pending: Pt | null = null;
   private spaceDown = false;
+  /** Alt is held: gestures leave the snap grid. */
+  private free = false;
   /** True while test play runs: pointers and keys belong to the game then. */
   private paused = false;
+  private destroyed = false;
   /** Map id of the body being edited in place, or null. */
   private scopeId: number | null = null;
   /** Selected shape indices of the body being edited in place. */
   private shapeSel: number[] = [];
+  /** The corner of a selected shape that Delete removes. */
+  private corner: { si: number; k: number } | null = null;
+  /** Body ids hidden on the canvas. Never part of the map. */
+  private hidden: ReadonlySet<number> = new Set();
+  private selectMoreOn = false;
+  private guides: Scene["guides"] = null;
   /** The last select-tool press, for double-click and double-tap detection. */
   private lastTap: { t: number; p: Pt } | null = null;
-  private draftTimer = 0;
   private paintFrame = 0;
   private note = "";
-  private fitShown = true;
-  private colour = bodyColor(0);
-  /** The outline tool value: new shapes take it, and so do the selected shapes when it changes. */
+  private shownZoom = 100;
+  private colour = DEFAULT_FILL;
+  /** The outline tool value: new shapes take it, and so does the selection when it changes. */
   private strokeStyle: Stroke = { width: 0, colour: 0xffffff };
   private clipboard: ClipboardData | null = null;
+  /** The clipboard as text, to tell a new clip (copied in another tab) from the one held. */
+  private clipSent = "";
   private pasteCount = 0;
-  /** The last nudge: its result, the selection it moved, and when. A repeat of it (same doc, same selection, soon after) joins its undo step. */
-  private nudged: { doc: Obj; key: string; t: number } | null = null;
+  /** The last nudge or paint: its result, what it was, and when. A repeat soon after joins its undo step. */
+  private lastEdit: { doc: Obj; key: string; t: number } | null = null;
   /** Text fields the user has typed in since their last change event; Ctrl+Z there stays native. */
   private readonly typedFields = new WeakSet<EventTarget>();
-  /** Bumped on each load: entity clips copied under an older epoch came from another map. */
+  /** Tells this map's clips from those of other tabs and maps: pasted elsewhere, they drop references outside them. */
+  private readonly tab = Math.random().toString(36).slice(2);
   private mapEpoch = 0;
+  private counted: { doc: Obj; shapes: PhysicsShapes } | null = null;
+  private boxed: { doc: Obj; sel: readonly Ref[]; box: Box | null } | null = null;
+  private readonly readout = h("p", { class: "editor-readout", "aria-hidden": "true" });
   private readonly cleanups: (() => void)[] = [];
   /** Ctrl+Space: start test play. The screen sets it, since the test play flow lives there. */
   onTest: (() => void) | null = null;
@@ -285,17 +373,16 @@ export class EditorController {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly onChange: () => void,
-    /** False for a room map: the local draft is neither read nor written. */
-    private readonly draft = true,
   ) {
-    this.history = new History<Obj>((draft ? loadDraft() : null) ?? emptyDoc());
+    canvas.after(this.readout);
     this.listen(canvas, "pointerdown", (e) => this.onDown(e as PointerEvent));
     this.listen(canvas, "pointermove", (e) => this.onMove(e as PointerEvent));
     this.listen(canvas, "pointerup", (e) => this.onUp(e as PointerEvent));
-    this.listen(canvas, "pointercancel", (e) => this.onUp(e as PointerEvent));
+    this.listen(canvas, "pointercancel", (e) => this.onCancel(e as PointerEvent));
     this.listen(canvas, "pointerleave", () => {
       if (this.pointers.size === 0) {
         this.hover = null;
+        this.showReadout();
         this.paint();
       }
     });
@@ -303,8 +390,12 @@ export class EditorController {
     this.listen(canvas, "contextmenu", (e) => e.preventDefault());
     this.listen(window, "keydown", (e) => this.onKey(e as KeyboardEvent));
     this.listen(window, "keyup", (e) => {
-      if ((e as KeyboardEvent).code === "Space") this.spaceDown = false;
+      const key = e as KeyboardEvent;
+      if (key.code === "Space") this.spaceDown = false;
+      // Alt released alone would focus the browser's menu in the middle of a drag.
+      if (key.key === "Alt" && this.gesture) key.preventDefault();
     });
+    this.listen(window, "paste", (e) => this.onPaste(e as ClipboardEvent));
     this.listen(window, "input", (e) => {
       if (e.target) this.typedFields.add(e.target);
     });
@@ -333,7 +424,7 @@ export class EditorController {
   /** The body being edited in place and its selected shapes, or null. Found by map id, so it follows the body through edits. */
   get scope(): BodyScope | null {
     if (this.scopeId === null) return null;
-    const index = getList(this.doc, "body").findIndex((b) => num(b, BODY.id, -1) === this.scopeId);
+    const index = bodyIndexById(this.doc, this.scopeId);
     if (index < 0) return null;
     const count = list(getList(this.doc, "body")[index]!, BODY.shapes).length;
     return { index, id: this.scopeId, shapes: this.shapeSel.filter((i) => i < count) };
@@ -341,24 +432,6 @@ export class EditorController {
 
   get fillColour(): number {
     return this.colour;
-  }
-
-  /** The map's physics shapes, lagVerdict's input (see physicsShapes). */
-  get physicsShapes(): PhysicsShapes {
-    return physicsShapes(this.doc);
-  }
-
-  /** The view is already the whole map at the canvas width, so Reset zoom has nothing to do (and no canvas to act on). */
-  get atFit(): boolean {
-    const { w, h } = this.size();
-    if (w === 0 || h === 0) return true;
-    const f = fitView(this.doc, w);
-    return this.view.x === f.x && this.view.y === f.y && this.view.scale === f.scale;
-  }
-
-  setFillColour(colour: number): void {
-    this.colour = colour;
-    this.editSelectedShapes((doc, bi, si) => setShapeColor(doc, bi, si, colour));
   }
 
   get strokeWidth(): number {
@@ -369,63 +442,73 @@ export class EditorController {
     return this.strokeStyle.colour;
   }
 
-  /** Outline width in reference pixels (0 = none) for new shapes and the selected shapes of the scoped body. */
-  setStrokeWidth(width: number): void {
-    this.strokeStyle = { ...this.strokeStyle, width };
-    this.editSelectedShapes((doc, bi, si) => setShapeStrokeWidth(doc, bi, si, width));
+  /** The map's physics shapes, lagVerdict's input (see physicsShapes). */
+  get physicsShapes(): PhysicsShapes {
+    const doc = this.doc;
+    if (this.counted?.doc !== doc) this.counted = { doc, shapes: physicsShapes(doc) };
+    return this.counted.shapes;
   }
 
-  setStrokeColour(colour: number): void {
-    this.strokeStyle = { ...this.strokeStyle, colour };
-    this.editSelectedShapes((doc, bi, si) => setShapeStrokeColour(doc, bi, si, colour));
-  }
-
-  /** Apply `edit` to each selected shape of the scoped body as one undo step; with no selection there, only the tool value changes. */
-  private editSelectedShapes(edit: (doc: Obj, bi: number, si: number) => Obj): void {
-    const scope = this.scope;
-    if (!scope || scope.shapes.length === 0) {
-      this.notify();
-      return;
-    }
-    this.create(() => this.commit(scope.shapes.reduce((doc, si) => edit(doc, scope.index, si), this.doc)));
+  /** Zoom relative to the game view, in percent. */
+  get zoomPercent(): number {
+    const { w } = this.size();
+    return w === 0 ? 100 : (this.view.scale / fitView(this.doc, w).scale) * 100;
   }
 
   get canUndo(): boolean {
-    return this.history.canUndo;
+    return this.history.canUndo || this.drawing !== null;
   }
 
   get canRedo(): boolean {
     return this.history.canRedo;
   }
 
+  /** A shape, box, circle or joint begun by taps: what the on-canvas buttons can do with it. */
+  get drawing(): { canUndo: boolean; canFinish: boolean } | null {
+    if (this.poly.length) return { canUndo: true, canFinish: this.poly.length >= 3 };
+    return this.jointFrom || this.pending ? { canUndo: true, canFinish: false } : null;
+  }
+
+  /** Taps add to the selection, as Shift+click does: for touch, which has no Shift. */
+  get selectMore(): boolean {
+    return this.selectMoreOn;
+  }
+
+  setSelectMore(on: boolean): void {
+    this.selectMoreOn = on;
+    this.notify();
+  }
+
   /** One line of instructions for the current tool. */
   get hint(): string {
     switch (this.activeTool) {
       case "select":
+        if (this.corner) return "Delete removes the corner. Drag it to move it. Esc deselects it.";
         if (this.scope) {
           return this.scope.shapes.length
-            ? "Drag or arrow keys to move. [ ] cycles shapes. Delete removes. Esc leaves the body."
+            ? "Drag to move (Alt+drag copies). Double-click an edge to add a corner. [ ] cycles. Esc leaves the body."
             : "Click a shape, or drag to box-select. [ ] cycles shapes. Esc leaves the body.";
         }
+        if (this.selection.length === 1 && this.selection[0]!.kind === "joint") return "Drag an end to move it. Delete removes the joint.";
         return this.selection.length
-          ? "Drag or arrow keys to move (Shift: 10 units). [ ] cycles. Delete removes."
+          ? "Drag or arrow keys to move (Shift: 10 units). Alt+drag or Ctrl+D copies. Delete removes."
           : "Tap or drag to select. [ ] cycles entities. Arrow keys pan the view.";
       case "rect":
         if (this.pending) return "Tap the opposite corner, or press Enter for the view centre. Esc cancels.";
-        return "Drag a box, or tap two corners. Enter places a box at the view centre.";
+        return "Drag a box, or tap two corners. Hold Alt to leave the grid. Enter places a box at the view centre.";
       case "circle":
         if (this.pending) return "Tap the edge, or press Enter for the view centre. Esc cancels.";
         return "Drag a box to fit a circle in it, or tap centre then edge. Enter places a circle at the view centre.";
       case "poly":
         return this.poly.length
-          ? "Tap points in order. Tap the first point or press Shift+Enter to close. Enter adds the view-centre point."
+          ? "Tap points in order. Tap the first point or press Shift+Enter to close. Ctrl+Z removes the last point."
           : "Tap to place the first point. Enter places it at the view centre.";
       case "joint":
         return this.jointFrom
           ? "Tap the second anchor. Empty space is the ground. Enter joins at the view centre."
           : "Tap the first anchor. Empty space is the ground. Enter anchors at the view centre.";
       case "fill":
-        return "Click a shape to paint it with the current colour. Enter paints the shape at the view centre.";
+        return "Click a shape to give it the fill and outline. Enter paints the shape at the view centre.";
       default:
         return "Tap to place. Enter places at the view centre.";
     }
@@ -434,6 +517,22 @@ export class EditorController {
   /** The last error or notice, empty when there is none. */
   get message(): string {
     return this.note;
+  }
+
+  setFillColour(colour: number): void {
+    this.colour = colour;
+    this.paintSelection("fill", { [SHAPE.color]: colour });
+  }
+
+  /** Outline width in reference pixels (0 = none) for new shapes and the selection. */
+  setStrokeWidth(width: number): void {
+    this.strokeStyle = { ...this.strokeStyle, width };
+    this.paintSelection("width", { [SHAPE.outlineWidth]: width });
+  }
+
+  setStrokeColour(colour: number): void {
+    this.strokeStyle = { ...this.strokeStyle, colour };
+    this.paintSelection("outline", { [SHAPE.outlineColor]: colour });
   }
 
   setTool(tool: Tool): void {
@@ -447,6 +546,7 @@ export class EditorController {
     this.poly = [];
     this.jointFrom = null;
     this.pending = null;
+    this.corner = null;
     this.activeTool = tool;
     this.note = dropped ? "The unfinished polygon was discarded." : "";
     this.notify();
@@ -459,44 +559,48 @@ export class EditorController {
     this.history.reset(doc);
     this.selection = [];
     this.scopeId = null;
+    this.hidden = new Set();
     // Entity clips record the map they were copied from; pasting them into another map drops what they reference outside the clip.
     this.mapEpoch += 1;
     this.shapeSel = [];
+    this.corner = null;
     this.lastTap = null;
+    this.lastEdit = null;
     this.poly = [];
     this.jointFrom = null;
     this.pending = null;
     this.note = "";
     this.fitted = false;
     this.fit();
-    this.scheduleDraft();
     this.notify();
     this.paint();
   }
 
   /** Replace the map with `next` as one undo step; the selection is kept. */
   commit(next: Obj): void {
+    if (next === this.doc) return;
     this.history.set(next);
-    this.dropStaleScope();
-    this.scheduleDraft();
-    this.notify();
-    this.paint();
+    this.afterHistory();
   }
 
   get hasSelection(): boolean {
     return this.selection.length > 0 || (this.scope?.shapes.length ?? 0) > 0;
   }
 
+  /** Whether Paste can do anything: something was copied here, or the system clipboard can be read. */
   get hasClipboard(): boolean {
-    return this.clipboard !== null;
+    return this.clipboard !== null || navigator.clipboard?.readText !== undefined;
   }
 
   copySelection(): boolean {
     const scope = this.scope;
-    const data = scope ? copyShapes(this.doc, scope.index, scope.shapes) : copyRefs(this.doc, this.selection, this.mapEpoch);
+    const data = scope ? copyShapes(this.doc, scope.index, scope.shapes) : copyRefs(this.doc, this.selection, this.source());
     if (!data) return false;
     this.clipboard = data;
+    this.clipSent = clipText(data);
     this.pasteCount = 0;
+    // Another tab can paste it too. Without clipboard access the copy still works in this one.
+    navigator.clipboard?.writeText(this.clipSent).catch(() => {});
     this.note = "Copied";
     this.notify();
     return true;
@@ -512,33 +616,24 @@ export class EditorController {
     return true;
   }
 
-  pasteSelection(): boolean {
-    if (!this.clipboard) return false;
-    this.cancelGesture();
-    this.pasteCount += 1;
-    const step = this.snapStep() > 0 ? this.snapStep() : 1;
-    const off = this.pasteCount * step;
-    const scope = this.scope;
-    if (scope && this.clipboard.mode === "shapes") {
-      const made = pasteShapes(this.doc, scope.index, this.clipboard, off, off);
-      if (made.shapes.length === 0) return false;
-      this.note = "";
-      this.commitScoped(made.doc, made.shapes);
-      return true;
+  /** Paste, taking a clip copied in another tab from the system clipboard (the Paste button; Ctrl+V comes as an event). */
+  async pasteSelection(): Promise<void> {
+    try {
+      const clip = parseClip(await navigator.clipboard.readText());
+      if (clip) this.takeClip(clip);
+    } catch {
+      // No clipboard access: paste what was copied here.
     }
-    if (scope) this.scopeId = null;
-    const clip = this.clipboard;
-    const sameMap = clip.mode === "entities" && clip.source === this.mapEpoch;
-    const made = pasteClipboard(this.doc, clip, off, off, sameMap);
-    if (made.refs.length === 0) return false;
-    this.note = "";
-    this.commitWith(made.doc, made.refs);
-    return true;
+    if (!this.destroyed) this.paste();
   }
 
   removeSelection(): void {
     const scope = this.scope;
     if (scope) {
+      if (this.corner) {
+        this.deleteCorner(scope.index, this.corner);
+        return;
+      }
       if (scope.shapes.length === 0) return;
       this.cancelGesture();
       this.commitScoped(removeShapes(this.doc, scope.index, scope.shapes), []);
@@ -546,39 +641,61 @@ export class EditorController {
     }
     if (this.selection.length === 0) return;
     this.cancelGesture();
-    const next = removeRefs(this.doc, this.selection);
-    this.commitWith(next, []);
+    this.commitWith(removeRefs(this.doc, this.selection), []);
   }
 
   undo(): void {
+    if (this.drawing) {
+      this.undoPoint();
+      return;
+    }
     this.cancelGesture();
-    if (this.history.undo()) this.keepExistingSelection();
-    this.afterHistory();
+    if (this.history.undo()) this.afterHistory();
+    else this.notify();
   }
 
   redo(): void {
     this.cancelGesture();
-    if (this.history.redo()) this.keepExistingSelection();
-    this.afterHistory();
+    if (this.history.redo()) this.afterHistory();
+    else this.notify();
+  }
+
+  /** Take back the last point (or the first corner, centre or anchor) of what is being drawn. */
+  undoPoint(): void {
+    if (this.poly.length) this.poly.pop();
+    else if (this.jointFrom) this.jointFrom = null;
+    else this.pending = null;
+    this.note = "";
+    this.notify();
+    this.paint();
+  }
+
+  finishDrawing(): void {
+    if (this.poly.length >= 3) this.finishPoly();
+  }
+
+  cancelDrawing(): void {
+    this.poly = [];
+    this.jointFrom = null;
+    this.pending = null;
+    this.note = "";
+    this.notify();
+    this.paint();
   }
 
   selectAll(): void {
     const scope = this.scope;
     if (scope) {
       const body = getList(this.doc, "body")[scope.index];
-      this.shapeSel = list(body ?? {}, BODY.shapes).map((_, i) => i);
-    } else {
-      const all: Ref[] = [];
-      for (const kind of KIND_ORDER) getList(this.doc, kind).forEach((_, i) => all.push({ kind, i }));
-      this.selection = all;
-    }
+      this.setShapeSel(list(body ?? {}, BODY.shapes).map((_, i) => i));
+    } else this.setSelection(this.everything());
     this.notify();
     this.paint();
   }
 
   /** Join the selected bodies into one body. One undo step; needs two or more bodies selected. */
   mergeSelected(): void {
-    const idx = this.selection.filter((r) => r.kind === "body").map((r) => r.i);
+    const idx = this.selectedBodies();
     if (idx.length < 2) {
       this.note = "Select two or more bodies to merge.";
       this.notify();
@@ -591,13 +708,154 @@ export class EditorController {
     });
   }
 
-  /** Show the whole map again (the same view as opening the editor), and say so: a reset that changes nothing visible is otherwise silent. */
-  resetZoom(): void {
-    this.fit();
-    this.note = "Showing the whole map.";
+  // Arrange
+
+  /** How many things align would move: shapes while editing in place, else groups and lone items. */
+  get selectionCount(): number {
+    const scope = this.scope;
+    return scope ? scope.shapes.length : units(this.doc, this.selection).length;
+  }
+
+  /** Width and height of the one selected body or shape, in its own frame; null when it cannot be sized. */
+  get selectionSize(): { w: number; h: number; round: boolean } | null {
+    const target = this.sized();
+    return target && sizeOf(target.shapes.filter((_, i) => target.idxs.includes(i)));
+  }
+
+  setSelectionSize(w: number, h: number): void {
+    const target = this.sized();
+    if (!target) return;
+    this.cancelGesture();
+    const resized = resizeShapes(
+      target.shapes.filter((_, i) => target.idxs.includes(i)),
+      Math.max(MIN_SIDE, w),
+      Math.max(MIN_SIDE, h),
+    );
+    const shapes = target.shapes.map((s, i) => {
+      const n = target.idxs.indexOf(i);
+      return n < 0 ? s : resized[n]!;
+    });
+    this.commit(setBodyShapes(this.doc, target.bi, shapes));
+  }
+
+  rotateSelection(angle: number): void {
+    const pivot = this.pivot();
+    if (!pivot) return;
+    this.cancelGesture();
+    const scope = this.scope;
+    this.commit(scope ? rotateShapes(this.doc, scope.index, scope.shapes, pivot, angle) : rotateRefs(this.doc, this.selection, pivot, angle));
+  }
+
+  flipSelection(axis: Axis, swapTeams = false): void {
+    const pivot = this.pivot();
+    if (!pivot) return;
+    this.cancelGesture();
+    const scope = this.scope;
+    this.commit(scope ? flipShapes(this.doc, scope.index, scope.shapes, axis, pivot) : flipRefs(this.doc, this.selection, axis, pivot, swapTeams));
+  }
+
+  alignSelection(edge: AlignEdge): void {
+    this.cancelGesture();
+    const scope = this.scope;
+    this.commit(scope ? alignShapes(this.doc, scope.index, scope.shapes, edge) : alignRefs(this.doc, this.selection, edge));
+  }
+
+  distributeSelection(axis: Axis): void {
+    this.cancelGesture();
+    const scope = this.scope;
+    this.commit(scope ? distributeShapes(this.doc, scope.index, scope.shapes, axis) : distributeRefs(this.doc, this.selection, axis));
+  }
+
+  orderSelection(where: Order): void {
+    this.cancelGesture();
+    const scope = this.scope;
+    if (scope) {
+      const made = orderShapes(this.doc, scope.index, scope.shapes, where);
+      if (made.doc !== this.doc) this.commitScoped(made.doc, made.shapes);
+      return;
+    }
+    this.commit(orderBodies(this.doc, this.selectedBodies(), where));
+  }
+
+  /** Drag in the objects list: the body ends up `frontRank` places from the front. */
+  moveInOrder(bodyIdx: number, frontRank: number): void {
+    this.cancelGesture();
+    const under = getList(this.doc, "body").length - 1 - frontRank;
+    this.commit(restackBodies(this.doc, new Set([bodyIdx]), Math.max(0, under)));
+  }
+
+  /** Copy the selection one snap step down and right, without touching the clipboard. */
+  duplicateSelection(): void {
+    this.cancelGesture();
+    const made = this.duplicated(this.doc);
+    if (!made) return;
+    const step = this.snapStep() || 1;
+    const scope = this.scope;
+    if (scope) this.commitScoped(moveShapes(made.doc, scope.index, made.shapes, step, step), made.shapes);
+    else this.commitWith(moveRefs(made.doc, made.refs, step, step), made.refs);
+  }
+
+  // Objects list
+
+  isHidden(bodyIdx: number): boolean {
+    return this.hidden.has(bodyIdAt(this.doc, bodyIdx));
+  }
+
+  /** Hide a body on the canvas, for working behind it. Never saved. */
+  setHidden(bodyIdx: number, on: boolean): void {
+    this.cancelGesture();
+    const id = bodyIdAt(this.doc, bodyIdx);
+    const hidden = new Set(this.hidden);
+    if (on) hidden.add(id);
+    else hidden.delete(id);
+    this.hidden = hidden;
+    if (on) this.drop(bodyIdx);
     this.notify();
     this.paint();
   }
+
+  setLocked(bodyIdx: number, on: boolean): void {
+    this.cancelGesture();
+    if (on) this.drop(bodyIdx);
+    this.commit(patchEntity(this.doc, { kind: "body", i: bodyIdx }, { [BODY.editorLock]: on }));
+  }
+
+  /** Select items (locked and hidden ones too), and centre the view on them when `centre` is set. */
+  select(refs: readonly Ref[], centre = false): void {
+    this.cancelGesture();
+    this.cancelDrawing();
+    this.scopeId = null;
+    this.shapeSel = [];
+    this.activeTool = "select";
+    this.setSelection([...refs]);
+    const box = centre ? selectionBox(this.doc, refs) : null;
+    if (box) this.view = { ...this.view, ...centreOf(box) };
+    this.notify();
+    this.paint();
+  }
+
+  get canGroup(): boolean {
+    const bodies = getList(this.doc, "body");
+    const groups = this.selectedBodies().map((i) => num(bodies[i]!, BODY.editorGroup, 0));
+    return groups.length > 1 && (groups[0] === 0 || groups.some((g) => g !== groups[0]));
+  }
+
+  get canUngroup(): boolean {
+    const bodies = getList(this.doc, "body");
+    return this.selectedBodies().some((i) => num(bodies[i]!, BODY.editorGroup, 0) > 0);
+  }
+
+  groupSelection(): void {
+    this.cancelGesture();
+    this.commit(groupBodies(this.doc, this.selectedBodies()));
+  }
+
+  ungroupSelection(): void {
+    this.cancelGesture();
+    this.commit(ungroupBodies(this.doc, this.selectedBodies()));
+  }
+
+  // View
 
   /** Move the selection by whole map units (the scoped shapes while editing in place). */
   nudge(dx: number, dy: number): void {
@@ -610,13 +868,7 @@ export class EditorController {
       if (this.selection.length === 0) return;
       next = moveRefs(this.doc, this.selection, dx, dy);
     }
-    const key = JSON.stringify([this.scopeId, this.shapeSel, this.selection]);
-    const now = performance.now();
-    const chained = this.nudged?.doc === this.doc && this.nudged.key === key && now - this.nudged.t < NUDGE_GROUP_MS;
-    if (chained) this.history.amend(next);
-    else this.history.set(next);
-    this.nudged = { doc: next, key, t: now };
-    this.afterHistory();
+    this.record(next, "nudge", NUDGE_GROUP_MS);
   }
 
   /** Scale the view by `factor` around the canvas centre. */
@@ -624,6 +876,24 @@ export class EditorController {
     const { w, h } = this.size();
     const c = { x: w / 2, y: h / 2 };
     this.zoomAt(c, factor, w, h);
+  }
+
+  /** The game's opening view, everything on the map, or the selection. */
+  zoomTo(target: "game" | "all" | "selection"): void {
+    const { w, h } = this.size();
+    if (w === 0 || h === 0) return;
+    if (target === "game") this.fit();
+    else {
+      const scope = this.scope;
+      const box = target === "all" ? mapBounds(this.doc) : scope ? unionBox(shapeBoxes(this.doc, scope.index, scope.shapes)) : selectionBox(this.doc, this.selection);
+      if (!box || !Number.isFinite(box.minX)) return;
+      const bw = Math.max(box.maxX - box.minX, MIN_ZOOM_BOX);
+      const bh = Math.max(box.maxY - box.minY, (MIN_ZOOM_BOX * h) / w);
+      this.view = { ...centreOf(box), scale: clampScale(0.9 * Math.min(w / bw, h / bh)) };
+    }
+    this.note = { game: "Showing the game view.", all: "Showing the whole map.", selection: "Showing the selection." }[target];
+    this.notify();
+    this.paint();
   }
 
   fit(): void {
@@ -639,14 +909,14 @@ export class EditorController {
     this.paint();
   }
 
-  /** Save the draft now and drop every listener. */
+  /** Drop every listener. */
   destroy(): void {
-    clearTimeout(this.draftTimer);
-    if (this.draft) saveDraft(this.doc);
+    this.destroyed = true;
     cancelAnimationFrame(this.paintFrame);
     this.cancelGesture();
     for (const off of this.cleanups) off();
     this.cleanups.length = 0;
+    this.readout.remove();
   }
 
   /** While paused (test play runs) the editor ignores pointers and keys. */
@@ -685,19 +955,22 @@ export class EditorController {
     if (e.button !== 0) return;
 
     const raw = this.worldOf(p);
+    // Alt+drag on an object copies it instead, and its copies still snap.
+    this.free = e.altKey && this.activeTool !== "select";
     const s = this.snap(raw);
-    const tol = HIT_PX / this.view.scale;
+    this.hover = s;
+    const touch = e.pointerType === "touch";
+    const tol = (touch ? TOUCH_HIT_PX : HIT_PX) / this.view.scale;
     switch (this.activeTool) {
       case "select":
-        if (this.tapped(p) && this.enterOrLeave(raw, tol)) break;
-        this.selectDown(e, p, raw, tol, s);
+        this.selectPress(e, p, raw, tol, touch);
         break;
       case "rect":
-        this.gesture = { kind: "rect", origin: raw, anchor: { x: floorTo(raw.x, this.snapStep()), y: floorTo(raw.y, this.snapStep()) }, p: s, startPx: p, moved: false };
+      case "circle": {
+        const anchor = this.free ? raw : { x: floorTo(raw.x, this.snapStep()), y: floorTo(raw.y, this.snapStep()) };
+        this.gesture = { kind: this.activeTool, origin: raw, anchor, p: s, startPx: p, moved: false };
         break;
-      case "circle":
-        this.gesture = { kind: "circle", origin: raw, anchor: { x: floorTo(raw.x, this.snapStep()), y: floorTo(raw.y, this.snapStep()) }, p: s, startPx: p, moved: false };
-        break;
+      }
       case "poly": {
         const first = this.poly[0];
         const onFirst = first !== undefined && (dist(raw, first) <= tol || (s.x === first.x && s.y === first.y));
@@ -721,50 +994,139 @@ export class EditorController {
       default:
         this.placeMarker(this.activeTool, s);
     }
+    this.showReadout();
     this.paint();
   }
 
-  private selectDown(e: PointerEvent, p: Pt, raw: Pt, tol: number, s: Pt): void {
-    const scope = this.scope;
-    if (scope) {
-      this.scopedSelectDown(e, p, raw, tol, s, scope);
+  private selectPress(e: PointerEvent, p: Pt, raw: Pt, tol: number, touch: boolean): void {
+    const handle = this.handleAt(p, touch);
+    // The rotate, rim and joint handles are not on the body's own area: two presses there are not a double-click.
+    const own = handle?.kind === "rotate" || handle?.kind === "radius" || handle?.kind === "anchor";
+    if (!own && this.tapped(p) && this.enterOrLeave(raw, tol)) return;
+    if (handle && !e.shiftKey) {
+      this.grab(handle, p, raw);
       return;
     }
-    const doc = this.doc;
-    const shift = e.shiftKey;
-    const first = this.selection.length === 1 ? this.selection[0]! : null;
-    if (!shift && first?.kind === "body") {
-      const v = vertexAt(doc, first.i, raw, tol);
-      if (v) {
-        this.gesture = { kind: "vertex", base: doc, bi: first.i, si: v.si, k: v.k };
+    const scope = this.scope;
+    if (scope) this.scopedSelectDown(e, p, raw, tol, scope);
+    else this.selectDown(e, p, raw, tol);
+  }
+
+  /** Start dragging a handle. */
+  private grab(handle: Handle, p: Pt, raw: Pt): void {
+    const start = { base: this.doc, startPx: p, moved: false };
+    switch (handle.kind) {
+      case "vertex":
+        this.corner = this.scope ? { si: handle.si, k: handle.k } : null;
+        this.gesture = { ...start, kind: "vertex", bi: handle.bi, si: handle.si, k: handle.k, to: handle.at };
+        break;
+      case "box":
+        this.gesture = { ...start, kind: "resize", bi: handle.bi, si: handle.si, k: handle.k };
+        break;
+      case "radius":
+        this.gesture = { ...start, kind: "resize", bi: handle.bi, si: handle.si, k: null };
+        break;
+      case "rotate": {
+        const pivot = this.pivot();
+        if (!pivot) break;
+        const scope = this.scope;
+        const bodies = scope ? [scope.index] : indicesOf(this.selection, "body");
+        const a0 = Math.atan2(raw.y - pivot.y, raw.x - pivot.x);
+        this.gesture = { ...start, kind: "rotate", pivot, a0, angle: 0, bodies, joints: indicesOf(this.selection, "joint"), handle };
+        break;
+      }
+      case "anchor":
+        this.gesture = { ...start, kind: "anchor", ji: handle.ji, end: handle.end };
+        break;
+    }
+    this.notify();
+  }
+
+  private selectDown(e: PointerEvent, p: Pt, raw: Pt, tol: number): void {
+    const additive = e.shiftKey || this.selectMoreOn;
+    const ref = hitTest(this.doc, raw, tol, this.hidden);
+    if (!ref) {
+      this.gesture = this.marquee(raw, additive ? [...this.selection] : []);
+      if (!additive) this.setSelection([]);
+      this.notify();
+      return;
+    }
+    const unit = this.membersOf(ref);
+    const was = this.selection.some((r) => sameRef(r, ref));
+    const collapse = !additive && was && this.selection.length > unit.length;
+    if (additive) {
+      this.setSelection(was ? without(this.selection, unit) : [...this.selection, ...without(unit, this.selection)]);
+      if (was) {
+        this.notify();
         return;
       }
+    } else if (!was) this.setSelection(unit);
+    this.gesture = {
+      kind: "move",
+      start: raw,
+      startPx: p,
+      base: this.doc,
+      from: this.doc,
+      copy: e.altKey,
+      collapse,
+      moved: false,
+      delta: ZERO,
+      lines: null,
+      refs: [...this.selection],
+      before: [...this.selection],
+      clicked: unit,
+      bodies: [],
+      joints: [],
+    };
+    this.notify();
+  }
+
+  /** Select-tool press inside a body: a shape moves or joins the selection, empty space starts a box-select of shapes. */
+  private scopedSelectDown(e: PointerEvent, p: Pt, raw: Pt, tol: number, scope: BodyScope): void {
+    const body = getList(this.doc, "body")[scope.index]!;
+    const additive = e.shiftKey || this.selectMoreOn;
+    const si = shapeAt(body, this.inBody(body, raw), tol);
+    if (si === null) {
+      const all = list(body, BODY.shapes).map((_, i) => i);
+      const centres = shapeBoxes(this.doc, scope.index, all).map(centreOf);
+      this.gesture = { kind: "shapeMarquee", a: raw, b: raw, keep: additive ? [...scope.shapes] : [], centres };
+      if (!additive) this.setShapeSel([]);
+      this.notify();
+      return;
     }
-    const ref = hitTest(doc, raw, tol);
-    if (ref) {
-      const was = this.selection.some((r) => sameRef(r, ref));
-      const collapse = !shift && this.selection.length > 1 && was;
-      if (shift) {
-        this.selection = was ? this.selection.filter((r) => !sameRef(r, ref)) : [...this.selection, ref];
-        if (!this.selection.some((r) => sameRef(r, ref))) {
-          this.notify();
-          return;
-        }
-      } else if (!was) {
-        this.selection = [ref];
+    const was = scope.shapes.includes(si);
+    const collapse = !additive && was && scope.shapes.length > 1;
+    if (additive) {
+      this.setShapeSel(was ? scope.shapes.filter((i) => i !== si) : [...scope.shapes, si]);
+      if (was) {
+        this.notify();
+        return;
       }
-      this.gesture = { kind: "move", start: s, startPx: p, base: doc, refs: [...this.selection], clicked: ref, collapse, moved: false };
-    } else {
-      this.gesture = { kind: "marquee", a: raw, b: raw, keep: shift ? [...this.selection] : [] };
-      if (!shift) this.selection = [];
-    }
+    } else if (!was) this.setShapeSel([si]);
+    this.corner = null;
+    this.gesture = {
+      kind: "shapeMove",
+      start: raw,
+      startPx: p,
+      base: this.doc,
+      from: this.doc,
+      copy: e.altKey,
+      collapse,
+      moved: false,
+      delta: ZERO,
+      lines: null,
+      bi: scope.index,
+      sel: [...this.shapeSel],
+      before: [...this.shapeSel],
+      clicked: si,
+    };
     this.notify();
   }
 
   private jointDown(raw: Pt, s: Pt, tol: number): void {
     const bi = this.bodyUnder(raw, tol);
-    const anchor: Anchor =
-      bi !== null ? { body: bodyIdAt(this.doc, bi), p: toLocal(bodyXf(getList(this.doc, "body")[bi]!), s), w: s } : { body: -1, p: s, w: s };
+    const body = bi === null ? null : getList(this.doc, "body")[bi]!;
+    const anchor: Anchor = body ? { body: bodyIdAt(this.doc, bi!), p: toLocal(bodyXf(body), this.inBody(body, s)), w: s } : { body: -1, p: s, w: s };
     if (!this.jointFrom) {
       this.jointFrom = anchor;
       this.notify();
@@ -784,18 +1146,19 @@ export class EditorController {
     });
   }
 
-  /** Paint the shape under the pointer with the current colour. */
+  /** Give the shape under the pointer (a split outline as a whole) the fill and outline. */
   private fillDown(raw: Pt, tol: number): void {
     const bi = this.bodyUnder(raw, tol);
     const body = bi === null ? undefined : getList(this.doc, "body")[bi];
-    const si = body ? shapeAt(body, raw, tol) : null;
-    if (bi === null || si === null) {
+    const si = body ? shapeAt(body, this.inBody(body, raw), tol) : null;
+    if (!body || bi === null || si === null) {
       this.note = "Click a shape to paint it.";
       this.notify();
       return;
     }
-    const colour = this.colour;
-    this.create(() => this.commit(setShapeColor(this.doc, bi, si, colour)));
+    const pieces = joinedPieces(list(body, BODY.shapes).map(asObj), si);
+    const paint = { [SHAPE.color]: this.colour, [SHAPE.outlineWidth]: this.strokeStyle.width, [SHAPE.outlineColor]: this.strokeStyle.colour };
+    this.create(() => this.commit(patchShapes(this.doc, bi, pieces, paint)));
   }
 
   private placeMarker(kind: MarkerKind, s: Pt): void {
@@ -818,10 +1181,14 @@ export class EditorController {
       this.paint();
       return;
     }
-    this.hover = this.snap(this.worldOf(p));
+    const raw = this.worldOf(p);
     const g = this.gesture;
+    // A drag that began as an Alt+drag copy keeps snapping.
+    this.free = e.altKey && !(g && (g.kind === "move" || g.kind === "shapeMove") && g.copy);
+    this.hover = this.snap(raw);
     if (!g) {
-      if (this.poly.length || this.jointFrom || this.pending) this.paint();
+      this.showReadout();
+      if (this.drawing) this.paint();
       return;
     }
     switch (g.kind) {
@@ -829,94 +1196,196 @@ export class EditorController {
         if (!g.moved && dist(p, g.p0) >= DRAG_PX) g.moved = true;
         this.view = { ...g.v0, x: g.v0.x - (p.x - g.p0.x) / g.v0.scale, y: g.v0.y - (p.y - g.p0.y) / g.v0.scale };
         break;
-      case "move": {
+      case "move":
+      case "shapeMove":
         if (!g.moved) {
           if (dist(p, g.startPx) < DRAG_PX) return;
           g.moved = true;
+          this.startDrag(g);
         }
-        const cur = this.snap(this.worldOf(p));
-        this.history.live(moveRefs(g.base, g.refs, cur.x - g.start.x, cur.y - g.start.y));
+        this.dragTo(g, raw);
         break;
-      }
       case "vertex":
-        this.dragVertex(g, this.snap(this.worldOf(p)));
-        break;
-      case "shapeMove": {
+      case "resize":
+      case "rotate":
+      case "anchor":
         if (!g.moved) {
           if (dist(p, g.startPx) < DRAG_PX) return;
           g.moved = true;
+          this.warm(g.base);
         }
-        const cur = this.snap(this.worldOf(p));
-        this.history.live(moveShapes(g.base, g.bi, g.sel, cur.x - g.start.x, cur.y - g.start.y));
+        this.reshape(g, raw, e.shiftKey);
         break;
-      }
       case "shapeMarquee": {
-        g.b = this.worldOf(p);
-        const body = getList(this.doc, "body")[g.bi];
-        const inside = body ? shapesIn(body, g.a, g.b) : [];
-        this.shapeSel = [...g.keep, ...inside.filter((i) => !g.keep.includes(i))];
-        this.notify();
+        g.b = raw;
+        const inside = within(g.a, raw);
+        const kept = new Set(g.keep);
+        const next = g.keep.slice();
+        g.centres.forEach((c, si) => {
+          if (!kept.has(si) && inside(c)) next.push(si);
+        });
+        if (next.length !== this.shapeSel.length || next.some((i, n) => i !== this.shapeSel[n])) {
+          this.setShapeSel(next);
+          this.notify();
+        }
         break;
       }
       case "marquee": {
-        g.b = this.worldOf(p);
-        const inside = refsIn(this.doc, g.a, g.b);
-        const next = [...g.keep, ...inside.filter((r) => !g.keep.some((k) => sameRef(k, r)))];
+        g.b = raw;
+        const inside = within(g.a, raw);
+        const next = g.keep.slice();
+        for (const u of g.units) if (!u.kept && u.centres.some(inside)) next.push(...u.refs);
         // Notify only when the selection changes: most moves of a box-select keep it, and each notify repaints the editor's chrome.
-        const changed = next.length !== this.selection.length || next.some((r, i) => !sameRef(r, this.selection[i]!));
-        if (changed) {
-          this.selection = next;
+        if (next.length !== this.selection.length || next.some((r, i) => !sameRef(r, this.selection[i]!))) {
+          this.setSelection(next);
           this.notify();
         }
         break;
       }
       case "rect":
-        if (!g.moved) {
-          if (dist(p, g.startPx) < TAP_PX) return;
-          g.moved = true;
-        }
-        Object.assign(g, this.dragBox(g.origin, g.anchor, this.worldOf(p)));
-        break;
       case "circle":
         if (!g.moved) {
           if (dist(p, g.startPx) < TAP_PX) return;
           g.moved = true;
         }
-        Object.assign(g, this.dragBox(g.origin, g.anchor, this.worldOf(p)));
+        Object.assign(g, this.dragBox(g.origin, g.anchor, raw));
         break;
     }
+    this.showReadout();
     this.paint();
   }
 
-  private dragVertex(g: Extract<Gesture, { kind: "vertex" }>, target: Pt): void {
-    const body = getList(g.base, "body")[g.bi];
-    const shape = body ? asObj(list(body, BODY.shapes)[g.si]) : null;
-    if (!body || !shape) return;
-    const xf = bodyXf(body);
-    const local = toLocal(xf, target);
-    const ox = num(shape, SHAPE.x, 0);
-    const oy = num(shape, SHAPE.y, 0);
-    const before = shapeOutline(shape);
-    const corner = before[g.k];
-    if (!corner) return;
-    const outline = before.map((q, i) => (i === g.k ? { x: local.x - ox, y: local.y - oy } : q));
-    try {
-      const moved = setShapeOutline(g.base, g.bi, g.si, outline);
-      // Pieces of one split outline share corners: move the corner in each, so the pieces stay joined.
-      const next = moveSharedVertex(moved, g.bi, toWorld(xf, { x: corner.x + ox, y: corner.y + oy }), target);
-      const pieces = list(getList(next, "body")[g.bi] ?? {}, BODY.shapes);
-      const moveds = list(getList(moved, "body")[g.bi] ?? {}, BODY.shapes);
-      pieces.forEach((s, i) => {
-        if (s !== moveds[i] && convexParts(shapeOutline(asObj(s))).length !== 1) throw new Error("A piece joined at this corner cannot bend that far.");
-      });
-      this.history.live(next);
-      const was = list(body, BODY.shapes).length;
-      if (pieces.length > was) this.note = `The shape was split into ${pieces.length - was + 1} convex pieces.`;
-      else if (shapeOutline(asObj(pieces[g.si])).length < outline.length) this.note = "A corner in a straight line was removed.";
-      else this.note = "";
-    } catch (err) {
-      this.note = errText(err);
+  /** The first movement of a move: an Alt+drag makes its copies now, and the guide lines are collected once. */
+  private startDrag(g: Extract<Gesture, { kind: "move" | "shapeMove" }>): void {
+    if (g.copy) {
+      const made = this.duplicated(g.base);
+      if (made) {
+        g.from = made.doc;
+        if (g.kind === "move") {
+          g.refs = made.refs;
+          this.selection = made.refs;
+        } else {
+          g.sel = made.shapes;
+          this.shapeSel = made.shapes;
+        }
+      }
     }
+    this.warm(g.from);
+    if (g.kind === "move") {
+      g.bodies = indicesOf(g.refs, "body");
+      g.joints = indicesOf(g.refs, "joint");
+      const box = selectionBox(g.from, g.refs);
+      if (!box) return;
+      const moving = new Set(g.refs.map(refKey));
+      const stay: Box[] = [];
+      for (const ref of this.everything(g.from)) {
+        if (ref.kind === "joint" || moving.has(refKey(ref))) continue;
+        const b = selectionBox(g.from, [ref]);
+        if (b) stay.push(b);
+      }
+      g.lines = guideLines(stay, box);
+    } else {
+      const count = list(getList(g.from, "body")[g.bi]!, BODY.shapes).length;
+      const moving = new Set(g.sel);
+      const still = Array.from({ length: count }, (_, i) => i).filter((i) => !moving.has(i));
+      g.lines = guideLines(shapeBoxes(g.from, g.bi, still), unionBox(shapeBoxes(g.from, g.bi, g.sel)));
+    }
+  }
+
+  /** Fill the per-list caches of a drag's start map, so each step's new lists take them over. */
+  private warm(doc: Obj): void {
+    drawOrder(getList(doc, "body"));
+    bodyIndexById(doc, 0);
+  }
+
+  private dragTo(g: Extract<Gesture, { kind: "move" | "shapeMove" }>, raw: Pt): void {
+    g.delta = this.free ? sub(raw, g.start) : sub(this.snap(raw), this.snap(g.start));
+    const d = g.delta;
+    this.history.live(g.kind === "move" ? moveRefs(g.from, g.refs, d.x, d.y) : moveShapes(g.from, g.bi, g.sel, d.x, d.y));
+    this.guides = g.lines && this.matchGuides(g.lines, d);
+  }
+
+  /** The edges and centres of the moved box that line up with something that stayed. */
+  private matchGuides(lines: GuideLines, d: Pt): Scene["guides"] {
+    const tol = Math.max(1e-3, 0.5 / this.view.scale);
+    const { box } = lines;
+    const x = [box.minX, (box.minX + box.maxX) / 2, box.maxX].map((v) => v + d.x).filter((v) => hasNear(lines.x, v, tol));
+    const y = [box.minY, (box.minY + box.maxY) / 2, box.maxY].map((v) => v + d.y).filter((v) => hasNear(lines.y, v, tol));
+    return x.length || y.length ? { x, y } : null;
+  }
+
+  private reshape(g: Extract<Gesture, { kind: "vertex" | "resize" | "rotate" | "anchor" }>, raw: Pt, shift: boolean): void {
+    switch (g.kind) {
+      case "vertex": {
+        const body = getList(g.base, "body")[g.bi]!;
+        const from = shapeWorld(body, asObj(list(body, BODY.shapes)[g.si]))[g.k]!;
+        const off = parallaxOffset(g.base, body);
+        g.to = this.snap(raw);
+        this.history.live(moveSharedVertex(g.base, g.bi, from, sub(g.to, off)));
+        break;
+      }
+      case "resize":
+        this.history.live(this.resized(g, raw));
+        break;
+      case "rotate": {
+        g.angle = this.turnBy(g, raw, shift);
+        const scope = this.scope;
+        this.history.live(scope ? rotateShapes(g.base, scope.index, scope.shapes, g.pivot, g.angle) : rotateRefs(g.base, this.selection, g.pivot, g.angle));
+        break;
+      }
+      case "anchor":
+        this.history.live(setJointAnchor(g.base, g.ji, g.end, this.snap(raw)));
+        break;
+    }
+  }
+
+  /** A box keeps the corner opposite the dragged one; a circle keeps its centre. */
+  private resized(g: Extract<Gesture, { kind: "resize" }>, raw: Pt): Obj {
+    const body = getList(g.base, "body")[g.bi]!;
+    const shapes = list(body, BODY.shapes).map(asObj);
+    const shape = shapes[g.si]!;
+    const xf = bodyXf(body);
+    const target = sub(this.snap(raw), parallaxOffset(g.base, body));
+    let next: Obj;
+    if (g.k === null) {
+      const centre = toWorld(xf, { x: num(shape, SHAPE.x, 0), y: num(shape, SHAPE.y, 0) });
+      const step = this.free ? 0 : this.snapStep();
+      const d = dist(target, centre);
+      const r = Math.max(MIN_SIDE, step > 0 ? Math.round(d / step) * step : d);
+      next = withField(shape, SHAPE.radius, Math.round(r * 1e6) / 1e6, SHAPE_DEFAULTS);
+    } else {
+      const pts = shapeLocal(shape);
+      const held = pts[g.k]!;
+      const box = localBox([shape])!;
+      const fixed = { x: held.x - box.minX < box.maxX - held.x ? box.maxX : box.minX, y: held.y - box.minY < box.maxY - held.y ? box.maxY : box.minY };
+      const q = toLocal(xf, target);
+      const scaleOf = (from: number, at: number, to: number): number => {
+        const side = to - at;
+        const kept = Math.abs(side) < MIN_SIDE ? Math.sign(from - at) * MIN_SIDE : side;
+        return kept / (from - at);
+      };
+      const sx = scaleOf(held.x, fixed.x, q.x);
+      const sy = scaleOf(held.y, fixed.y, q.y);
+      next = mapShape(shape, (p) => ({ x: fixed.x + (p.x - fixed.x) * sx, y: fixed.y + (p.y - fixed.y) * sy }), sx * sy < 0);
+    }
+    return setBodyShapes(
+      g.base,
+      g.bi,
+      shapes.map((s, i) => (i === g.si ? next : s)),
+    );
+  }
+
+  /** How far the rotate handle has turned the selection: in steps (of one body's own angle), unless Alt is held. */
+  private turnBy(g: Extract<Gesture, { kind: "rotate" }>, raw: Pt, shift: boolean): number {
+    let turn = Math.atan2(raw.y - g.pivot.y, raw.x - g.pivot.x) - g.a0;
+    turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+    if (this.free) return turn;
+    const step = shift ? TURN_SHIFT_STEP : TURN_STEP;
+    let own = 0;
+    const only = !this.scope && this.selection.length === 1 ? this.selection[0]! : null;
+    const key = only && { body: BODY.angle, spawn: SPAWN.angle, turret: TURRET.angle, joint: null, grapple: null, cap: null }[only.kind];
+    if (only && key) own = num(getList(g.base, only.kind)[only.i]!, key, 0);
+    return Math.round((own + turn) / step) * step - own;
   }
 
   private onUp(e: PointerEvent): void {
@@ -928,10 +1397,20 @@ export class EditorController {
     }
     const g = this.gesture;
     this.gesture = null;
+    this.guides = null;
     if (g) {
       this.finish(g);
       this.notify();
     }
+    this.showReadout();
+    this.paint();
+  }
+
+  /** The browser took the pointer (a system gesture, a scroll): the gesture never happened. */
+  private onCancel(e: PointerEvent): void {
+    this.pointers.delete(e.pointerId);
+    if (this.pointers.size < 2) this.pinch = null;
+    this.cancelGesture();
     this.paint();
   }
 
@@ -941,40 +1420,30 @@ export class EditorController {
         if (g.click && !g.moved && this.activeTool === "select") this.toggleAt(g.click);
         return;
       case "move":
-        if (g.moved) {
-          this.history.settle();
-          this.scheduleDraft();
-        } else if (g.collapse) {
-          this.selection = [g.clicked];
-        }
-        this.notify();
-        return;
-      case "vertex":
-        this.history.settle();
-        this.scheduleDraft();
-        this.notify();
-        return;
-      case "marquee":
-        this.notify();
+        if (g.moved) this.history.settle();
+        else if (g.collapse) this.setSelection(g.clicked);
         return;
       case "shapeMove":
-        if (g.moved) {
-          this.history.settle();
-          this.scheduleDraft();
-        } else if (g.collapse) {
-          this.shapeSel = [g.clicked];
-        }
-        this.notify();
+        if (g.moved) this.history.settle();
+        else if (g.collapse) this.setShapeSel([g.clicked]);
         return;
+      case "vertex":
+        if (g.moved) this.settleVertex(g);
+        return;
+      case "resize":
+      case "rotate":
+      case "anchor":
+        if (g.moved) this.history.settle();
+        return;
+      case "marquee":
       case "shapeMarquee":
-        this.notify();
         return;
       case "rect":
         if (!g.moved) return this.tapCorner(this.snap(g.origin));
         this.pending = null;
         if (g.anchor.x === g.p.x || g.anchor.y === g.p.y) {
           this.note = "Drag a larger box.";
-          return this.notify();
+          return;
         }
         this.placeBox(g.anchor, g.p);
         return;
@@ -986,6 +1455,61 @@ export class EditorController {
         return;
       }
     }
+  }
+
+  /** Give a dragged corner's shapes the convex pieces physics needs, once, on release; refuse a drag that cannot be. */
+  private settleVertex(g: Extract<Gesture, { kind: "vertex" }>): void {
+    const before = list(getList(g.base, "body")[g.bi]!, BODY.shapes).map(asObj);
+    const after = list(getList(this.doc, "body")[g.bi]!, BODY.shapes).map(asObj);
+    const changed = after.flatMap((s, i) => (s === before[i] ? [] : [i]));
+    let next: Obj;
+    try {
+      next = settleCorners(this.doc, g.bi, changed);
+    } catch (err) {
+      this.history.live(g.base);
+      this.note = errText(err);
+      return;
+    }
+    this.history.live(next);
+    this.history.settle();
+    const pieces = list(getList(next, "body")[g.bi]!, BODY.shapes).map(asObj);
+    const corners = (shapes: Obj[]): number => shapes.reduce((n, s) => n + shapeLocal(s).length, 0);
+    if (pieces.length > before.length) this.note = `The shape was split into ${pieces.length - before.length + 1} convex pieces.`;
+    else if (corners(pieces) < corners(before)) this.note = "A corner in a straight line was removed.";
+    else this.note = "";
+    if (!this.scope) return;
+    // The pieces that replaced the dragged shape stay selected, and the dragged corner with them.
+    const old = new Set(before);
+    this.shapeSel = pieces.flatMap((s, i) => (old.has(s) ? [] : [i]));
+    this.corner = null;
+    const at = sub(g.to, parallaxOffset(next, getList(next, "body")[g.bi]!));
+    const body = getList(next, "body")[g.bi]!;
+    for (const si of this.shapeSel) {
+      const k = shapeWorld(body, pieces[si]!).findIndex((q) => dist(q, at) < 1e-3);
+      if (k >= 0) {
+        this.corner = { si, k };
+        break;
+      }
+    }
+  }
+
+  private deleteCorner(bi: number, corner: { si: number; k: number }): void {
+    this.cancelGesture();
+    this.create(() => {
+      const made = removeCorner(this.doc, bi, corner.si, corner.k);
+      this.commitScoped(made.doc, made.shapes);
+    });
+  }
+
+  /** Add a corner on edge `k` of a shape at `at` (body frame removed of parallax), and select it. */
+  private addCorner(bi: number, si: number, k: number, at: Pt): void {
+    this.cancelGesture();
+    const body = getList(this.doc, "body")[bi]!;
+    this.history.set(insertCorner(this.doc, bi, si, k, toLocal(bodyXf(body), at)));
+    this.shapeSel = [si];
+    this.corner = { si, k: k + 1 };
+    this.note = "";
+    this.afterHistory();
   }
 
   /** Close the polygon in progress: its points become convex shapes of one body (or of the scoped body). */
@@ -1054,13 +1578,15 @@ export class EditorController {
   private addParts(parts: Pt[][]): void {
     const scope = this.scope;
     if (scope) {
-      const xf = bodyXf(getList(this.doc, "body")[scope.index]!);
-      this.addScoped(scope.index, localPolyShapes(parts.map((part) => part.map((p) => toLocal(xf, p))), this.colour).map((s) => withStroke(s, this.strokeStyle)));
+      const body = getList(this.doc, "body")[scope.index]!;
+      const xf = bodyXf(body);
+      const local = parts.map((part) => part.map((p) => toLocal(xf, this.inBody(body, p))));
+      this.addScoped(scope.index, localPolyShapes(local, this.colour).map((s) => withStroke(s, this.strokeStyle)));
       return;
     }
-    const box = bbox(parts.flat());
-    const centre = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
-    const shapes = polyShapes(parts, centre, bodyColor(nextBodyId(this.doc))).map((s) => withStroke(s, this.strokeStyle));
+    const box = unionBox(parts.flat().map((p) => ({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y })));
+    const centre = centreOf(box);
+    const shapes = polyShapes(parts, centre, this.colour).map((s) => withStroke(s, this.strokeStyle));
     const made = addBody(this.doc, shapes, centre);
     this.commitWith(made.doc, [{ kind: "body", i: made.index }]);
   }
@@ -1069,11 +1595,11 @@ export class EditorController {
   private addCircle(c: Pt, r: number): void {
     const scope = this.scope;
     if (scope) {
-      const xf = bodyXf(getList(this.doc, "body")[scope.index]!);
-      this.addScoped(scope.index, [withStroke(circleShape(r, this.colour, toLocal(xf, c)), this.strokeStyle)]);
+      const body = getList(this.doc, "body")[scope.index]!;
+      this.addScoped(scope.index, [withStroke(circleShape(r, this.colour, toLocal(bodyXf(body), this.inBody(body, c))), this.strokeStyle)]);
       return;
     }
-    const made = addBody(this.doc, [withStroke(circleShape(r, bodyColor(nextBodyId(this.doc))), this.strokeStyle)], c);
+    const made = addBody(this.doc, [withStroke(circleShape(r, this.colour), this.strokeStyle)], c);
     this.commitWith(made.doc, [{ kind: "body", i: made.index }]);
   }
 
@@ -1087,9 +1613,15 @@ export class EditorController {
     this.history.set(next);
     this.selection = [];
     this.shapeSel = shapeSel;
-    this.scheduleDraft();
-    this.notify();
-    this.paint();
+    this.corner = null;
+    this.afterHistory();
+  }
+
+  private commitWith(next: Obj, sel: Ref[]): void {
+    this.history.set(next);
+    this.selection = sel;
+    this.corner = null;
+    this.afterHistory();
   }
 
   /** Edit inside a body: its shapes become selectable and the other bodies are dimmed. */
@@ -1098,6 +1630,7 @@ export class EditorController {
     this.scopeId = bodyIdAt(this.doc, index);
     this.selection = [];
     this.shapeSel = [];
+    this.corner = null;
     this.poly = [];
     this.jointFrom = null;
     this.note = "";
@@ -1111,22 +1644,25 @@ export class EditorController {
     this.cancelGesture();
     this.scopeId = null;
     this.shapeSel = [];
+    this.corner = null;
     this.note = "";
     this.notify();
     this.paint();
   }
 
-  /** Leave the scope when its body is gone (deleted, merged away, or undone past its creation). */
-  private dropStaleScope(): void {
+  /** Drop what the map no longer has: the scope's body, selected items and the picked corner. */
+  private dropStale(): void {
     if (this.scopeId !== null && !this.scope) {
       this.scopeId = null;
       this.shapeSel = [];
     }
-  }
-
-  /** After undo or redo: keep the selected refs the restored map still has, drop the rest. */
-  private keepExistingSelection(): void {
-    this.selection = this.selection.filter((r) => r.i < getList(this.doc, r.kind).length);
+    const doc = this.doc;
+    if (this.selection.some((r) => r.i >= getList(doc, r.kind).length)) this.selection = this.selection.filter((r) => r.i < getList(doc, r.kind).length);
+    const corner = this.corner;
+    const scope = this.scope;
+    if (!corner) return;
+    const shape = scope?.shapes.includes(corner.si) ? asObj(list(getList(doc, "body")[scope.index]!, BODY.shapes)[corner.si]) : null;
+    if (!shape || corner.k >= shapeLocal(shape).length) this.corner = null;
   }
 
   /** True when this press completes a double tap or click: same spot and close in time. */
@@ -1145,24 +1681,38 @@ export class EditorController {
     const scope = this.scope;
     if (scope) {
       const body = getList(this.doc, "body")[scope.index];
-      const si = body ? shapeAt(body, raw, tol) : null;
+      const si = body ? shapeAt(body, this.inBody(body, raw), tol) : null;
       if (si === null) return;
-      this.shapeSel = scope.shapes.includes(si) ? scope.shapes.filter((i) => i !== si) : [...scope.shapes, si];
+      this.setShapeSel(scope.shapes.includes(si) ? scope.shapes.filter((i) => i !== si) : [...scope.shapes, si]);
     } else {
-      const ref = hitTest(this.doc, raw, tol);
+      const ref = hitTest(this.doc, raw, tol, this.hidden);
       if (!ref) return;
+      const unit = this.membersOf(ref);
       const was = this.selection.some((r) => sameRef(r, ref));
-      this.selection = was ? this.selection.filter((r) => !sameRef(r, ref)) : [...this.selection, ref];
+      this.setSelection(was ? without(this.selection, unit) : [...this.selection, ...without(unit, this.selection)]);
     }
-    this.notify();
   }
 
-  /** Double-click: enter the body under the pointer, or leave the scope when the pointer is on empty space. False when neither applies. */
+  /**
+   * Double-click: enter the body under the pointer; inside one, add a corner on the edge of a selected shape, or leave
+   * from empty space. False when none applies.
+   */
   private enterOrLeave(raw: Pt, tol: number): boolean {
     const scope = this.scope;
     if (scope) {
       const body = getList(this.doc, "body")[scope.index]!;
-      if (shapeAt(body, raw, tol) !== null) return false;
+      const at = this.inBody(body, raw);
+      const shapes = list(body, BODY.shapes).map(asObj);
+      for (const si of scope.shapes) {
+        const pts = shapeWorld(body, shapes[si]!);
+        if (pts.some((q) => dist(q, at) <= tol)) return false;
+        const edge = nearestEdge(at, pts);
+        if (edge && edge.d <= tol) {
+          this.addCorner(scope.index, si, edge.k, edge.at);
+          return true;
+        }
+      }
+      if (shapeAt(body, at, tol) !== null) return false;
       this.leaveScope();
       return true;
     }
@@ -1177,43 +1727,215 @@ export class EditorController {
     const scope = this.scope;
     if (scope) {
       const body = getList(this.doc, "body")[scope.index];
-      return body && shapeAt(body, raw, tol) !== null ? scope.index : null;
+      return body && shapeAt(body, this.inBody(body, raw), tol) !== null ? scope.index : null;
     }
-    const ref = hitTest(this.doc, raw, tol);
+    const ref = hitTest(this.doc, raw, tol, this.hidden);
     return ref?.kind === "body" ? ref.i : null;
   }
 
-  /** Select-tool press inside a body: a shape moves or joins the selection, empty space starts a box-select of shapes. */
-  private scopedSelectDown(e: PointerEvent, p: Pt, raw: Pt, tol: number, s: Pt, scope: BodyScope): void {
-    const body = getList(this.doc, "body")[scope.index]!;
-    const shift = e.shiftKey;
-    // One polygon selected in place: its corners drag, as a selected body's do.
-    if (!shift && scope.shapes.length === 1) {
-      const v = vertexAt(this.doc, scope.index, raw, tol);
-      if (v) {
-        this.gesture = { kind: "vertex", base: this.doc, bi: scope.index, si: v.si, k: v.k };
-        return;
-      }
+  /** A canvas point as a body's geometry sees it: scenery with parallax is drawn shifted from where it is stored. */
+  private inBody(body: Obj, p: Pt): Pt {
+    return sub(p, parallaxOffset(this.doc, body));
+  }
+
+  private selectedBodies(): number[] {
+    return this.selection.filter((r) => r.kind === "body").map((r) => r.i);
+  }
+
+  /** Every item that can be picked: not locked or hidden. */
+  private everything(doc: Obj = this.doc): Ref[] {
+    const out: Ref[] = [];
+    for (const kind of KIND_ORDER) {
+      getList(doc, kind).forEach((o, i) => {
+        if (kind === "body" && !isPickable(o, this.hidden)) return;
+        if (kind === "joint" && jointHidden(doc, o, this.hidden)) return;
+        out.push({ kind, i });
+      });
     }
-    const si = shapeAt(body, raw, tol);
-    if (si !== null) {
-      const was = scope.shapes.includes(si);
-      const collapse = !shift && scope.shapes.length > 1 && was;
-      if (shift) {
-        this.shapeSel = was ? scope.shapes.filter((i) => i !== si) : [...scope.shapes, si];
-        if (was) {
-          this.notify();
-          return;
-        }
-      } else if (!was) {
-        this.shapeSel = [si];
+    return out;
+  }
+
+  /** A grouped body brings its whole group. */
+  private membersOf(ref: Ref): Ref[] {
+    if (ref.kind !== "body") return [ref];
+    const bodies = getList(this.doc, "body");
+    const group = num(bodies[ref.i]!, BODY.editorGroup, 0);
+    if (group <= 0) return [ref];
+    return bodies.flatMap((b, i) => (num(b, BODY.editorGroup, 0) === group && isPickable(b, this.hidden) ? [{ kind: "body" as const, i }] : []));
+  }
+
+  /** A box-select starting at `a`: centres are read once, so each step only compares numbers. */
+  private marquee(a: Pt, keep: Ref[]): Gesture {
+    const doc = this.doc;
+    const kept = new Set(keep.map(refKey));
+    const bodies = getList(doc, "body");
+    const groups = new Map<number, BoxUnit>();
+    const found: BoxUnit[] = [];
+    for (const ref of this.everything()) {
+      const c = refCenter(doc, ref);
+      if (!c) continue;
+      const group = ref.kind === "body" ? num(bodies[ref.i]!, BODY.editorGroup, 0) : 0;
+      let unit = group > 0 ? groups.get(group) : undefined;
+      if (!unit) {
+        unit = { refs: [], centres: [], kept: false };
+        if (group > 0) groups.set(group, unit);
+        found.push(unit);
       }
-      this.gesture = { kind: "shapeMove", start: s, startPx: p, base: this.doc, bi: scope.index, sel: [...this.shapeSel], clicked: si, collapse, moved: false };
-    } else {
-      this.gesture = { kind: "shapeMarquee", a: raw, b: raw, keep: shift ? [...scope.shapes] : [], bi: scope.index };
-      if (!shift) this.shapeSel = [];
+      unit.refs.push(ref);
+      unit.centres.push(c);
+      unit.kept ||= kept.has(refKey(ref));
     }
-    this.notify();
+    return { kind: "marquee", a, b: a, keep, units: found };
+  }
+
+  private setSelection(refs: Ref[]): void {
+    this.selection = refs;
+    this.corner = null;
+    this.pickUpPaint();
+  }
+
+  private setShapeSel(shapes: number[]): void {
+    this.shapeSel = shapes;
+    this.corner = null;
+    this.pickUpPaint();
+  }
+
+  /** Selecting picks up the object's colours, as in the original: new shapes take them too. */
+  private pickUpPaint(): void {
+    const scope = this.scope;
+    const bi = scope ? scope.index : this.selection.find((r) => r.kind === "body")?.i;
+    if (bi === undefined) return;
+    const si = scope ? scope.shapes[0] : 0;
+    const body = getList(this.doc, "body")[bi];
+    if (!body || si === undefined) return;
+    const shape = asObj(list(body, BODY.shapes)[si]);
+    this.colour = num(shape, SHAPE.color, SHAPE_DEFAULTS[SHAPE.color] as number);
+    this.strokeStyle = { width: num(shape, SHAPE.outlineWidth, 0), colour: num(shape, SHAPE.outlineColor, this.strokeStyle.colour) };
+  }
+
+  /** Apply paint to the selected shapes, or every shape of the selected bodies; with neither, only the tool changes. */
+  private paintSelection(kind: string, patch: Obj): void {
+    const scope = this.scope;
+    const bodies = scope ? [] : this.selectedBodies();
+    if (scope ? scope.shapes.length === 0 : bodies.length === 0) {
+      this.notify();
+      return;
+    }
+    this.record(scope ? patchShapes(this.doc, scope.index, scope.shapes, patch) : patchBodyShapes(this.doc, bodies, patch), kind, PAINT_GROUP_MS);
+  }
+
+  /** Record `next`, joining the previous undo step when it repeats the same edit of the same selection soon after. */
+  private record(next: Obj, kind: string, window: number): void {
+    const key = JSON.stringify([kind, this.scopeId, this.shapeSel, this.selection]);
+    const now = performance.now();
+    const chained = this.lastEdit?.doc === this.doc && this.lastEdit.key === key && now - this.lastEdit.t < window;
+    if (chained) this.history.amend(next);
+    else this.history.set(next);
+    this.lastEdit = { doc: next, key, t: now };
+    this.afterHistory();
+  }
+
+  /** The bodies and shapes the size fields change: one selected body, or one shape while editing in place. */
+  private sized(): { bi: number; idxs: number[]; shapes: Obj[] } | null {
+    const scope = this.scope;
+    const only = this.selection.length === 1 && this.selection[0]!.kind === "body" ? this.selection[0]!.i : null;
+    const bi = scope ? (scope.shapes.length === 1 ? scope.index : null) : only;
+    if (bi === null) return null;
+    const shapes = list(getList(this.doc, "body")[bi]!, BODY.shapes).map(asObj);
+    return { bi, shapes, idxs: scope ? [...scope.shapes] : shapes.map((_, i) => i) };
+  }
+
+  /** The point rotate and flip keep still, or null when nothing can turn. */
+  private pivot(): Pt | null {
+    const scope = this.scope;
+    if (scope) return scope.shapes.length ? centreOf(unionBox(shapeBoxes(this.doc, scope.index, scope.shapes))) : null;
+    return this.selection.some((r) => r.kind !== "joint") ? pivotOf(this.doc, this.selection) : null;
+  }
+
+  private selectedBox(): Box | null {
+    const doc = this.doc;
+    if (this.boxed?.doc !== doc || this.boxed.sel !== this.selection) this.boxed = { doc, sel: this.selection, box: selectionBox(doc, this.selection) };
+    return this.boxed.box;
+  }
+
+  /** Copies of the selection placed on top of it, without the clipboard. */
+  private duplicated(doc: Obj): { doc: Obj; refs: Ref[]; shapes: number[] } | null {
+    const scope = this.scope;
+    const clip = scope ? copyShapes(doc, scope.index, scope.shapes) : copyRefs(doc, this.selection, this.source());
+    if (!clip) return null;
+    if (scope) {
+      const made = pasteShapes(doc, scope.index, clip, 0, 0);
+      return { doc: made.doc, refs: [], shapes: made.shapes };
+    }
+    const made = pasteClipboard(doc, clip, 0, 0, true);
+    return { doc: made.doc, refs: made.refs, shapes: [] };
+  }
+
+  private source(): string {
+    return `${this.tab}:${this.mapEpoch}`;
+  }
+
+  private takeClip(clip: ClipboardData): void {
+    const text = clipText(clip);
+    if (text === this.clipSent) return;
+    this.clipboard = clip;
+    this.clipSent = text;
+    this.pasteCount = 0;
+  }
+
+  /** Paste the held clip, a step further each time, or at the view centre when that would be off screen. */
+  private paste(): boolean {
+    const clip = this.clipboard;
+    if (!clip) {
+      this.note = "Nothing to paste. Copy something first.";
+      this.notify();
+      return false;
+    }
+    this.cancelGesture();
+    this.pasteCount += 1;
+    const off = this.pasteCount * (this.snapStep() || 1);
+    const scope = this.scope;
+    if (scope && clip.mode === "shapes") {
+      const made = pasteShapes(this.doc, scope.index, clip, off, off);
+      if (made.shapes.length === 0) return false;
+      const shift = this.intoView(unionBox(shapeBoxes(made.doc, scope.index, made.shapes)));
+      this.note = "";
+      this.commitScoped(moveShapes(made.doc, scope.index, made.shapes, shift.x, shift.y), made.shapes);
+      return true;
+    }
+    if (scope) this.scopeId = null;
+    const sameMap = clip.mode === "entities" && clip.source === this.source();
+    const made = pasteClipboard(this.doc, clip, off, off, sameMap);
+    if (made.refs.length === 0) return false;
+    const box = selectionBox(made.doc, made.refs);
+    const shift = box ? this.intoView(box) : ZERO;
+    this.note = "";
+    this.commitWith(moveRefs(made.doc, made.refs, shift.x, shift.y), made.refs);
+    return true;
+  }
+
+  /** No shift when `box` is on screen, else the one that brings its middle to the view centre. */
+  private intoView(box: Box): Pt {
+    const { w, h } = this.size();
+    const a = worldAt(this.view, w, h, 0, 0);
+    const b = worldAt(this.view, w, h, w, h);
+    if (box.maxX >= a.x && box.minX <= b.x && box.maxY >= a.y && box.minY <= b.y) return ZERO;
+    return sub(this.snap({ x: this.view.x, y: this.view.y }), this.snap(centreOf(box)));
+  }
+
+  private onPaste(e: ClipboardEvent): void {
+    if (this.paused || this.elsewhere(e.target)) return;
+    const clip = parseClip(e.clipboardData?.getData("text/plain") ?? "");
+    if (clip) this.takeClip(clip);
+    if (this.paste()) e.preventDefault();
+  }
+
+  /** Whether keys and pastes belong to a dialog or text field rather than the map. */
+  private elsewhere(t: EventTarget | null): boolean {
+    // The Map menu is a dialog-role panel that stays in the DOM; its data-open flag is its open state.
+    if (document.querySelector('dialog[open], [role="dialog"][data-open="true"]')) return true;
+    if (t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement) return true;
+    return t instanceof HTMLElement && t.isContentEditable;
   }
 
   /** Run a creation step; a failure is shown as the message and nothing changes. */
@@ -1234,7 +1956,6 @@ export class EditorController {
     // Some browsers report wheel deltas in lines or pages; scale them to pixels so a notch zooms the same everywhere.
     const px = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? e.deltaY * h : e.deltaY;
     this.zoomAt(this.pos(e), Math.exp(-px * 0.0015), w, h);
-    this.paint();
   }
 
   private zoomAt(p: Pt, factor: number, w: number, h: number): void {
@@ -1248,18 +1969,23 @@ export class EditorController {
 
   private onKey(e: KeyboardEvent): void {
     if (this.paused) return;
-    // The Map menu is a dialog-role panel that stays in the DOM; its data-open flag is its open state.
-    if (document.querySelector('dialog[open], [role="dialog"][data-open="true"]')) return;
     const t = e.target;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
     // Ctrl+Z / Ctrl+Y in a field the user has not typed in: the map's undo, not the field's text undo.
-    if (t instanceof HTMLInputElement && !this.typedFields.has(t) && (e.ctrlKey || e.metaKey) && !e.altKey && ["z", "y"].includes(e.key.toLowerCase())) {
+    if (t instanceof HTMLInputElement && !this.typedFields.has(t) && mod && !e.altKey && (key === "z" || key === "y")) {
+      if (document.querySelector('dialog[open], [role="dialog"][data-open="true"]')) return;
       e.preventDefault();
-      if (e.key.toLowerCase() === "y" || e.shiftKey) this.redo();
+      if (key === "y" || e.shiftKey) this.redo();
       else this.undo();
       return;
     }
-    if (t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement) return;
-    if (t instanceof HTMLElement && t.isContentEditable) return;
+    if (this.elsewhere(t)) return;
+    // Alt during a drag frees it from the grid; alone it would focus the browser's menu.
+    if (e.key === "Alt" && this.gesture) {
+      e.preventDefault();
+      return;
+    }
     if (e.code === "Space" && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
       // Ctrl+Space starts test play, as in Hitbox. Plain Space keeps panning below.
       if (t !== this.canvas && t !== document.body) return;
@@ -1274,31 +2000,36 @@ export class EditorController {
       e.preventDefault();
       return;
     }
-    const mod = e.ctrlKey || e.metaKey;
-    const key = e.key.toLowerCase();
     if (mod) {
-      if (key === "z") {
+      if (e.code === "BracketLeft" || e.code === "BracketRight") {
+        const up = e.code === "BracketRight";
+        this.orderSelection(up ? (e.shiftKey ? "front" : "forward") : e.shiftKey ? "back" : "backward");
+      } else if (key === "z") {
         if (e.shiftKey) this.redo();
         else this.undo();
       } else if (key === "y") {
         this.redo();
       } else if (key === "a") {
         this.selectAll();
+      } else if (key === "d") {
+        this.duplicateSelection();
       } else if (key === "c") {
         if ((window.getSelection()?.toString() ?? "") !== "") return;
         if (!this.copySelection()) return;
       } else if (key === "x") {
         if (!this.cutSelection()) return;
-      } else if (key === "v") {
-        if (!this.pasteSelection()) return;
       } else {
+        // Ctrl+V arrives as a paste event, which can read what another tab copied.
         return;
       }
       e.preventDefault();
       return;
     }
     if (e.altKey) return;
-    if (e.key === "Delete" || e.key === "Backspace") {
+    if (e.shiftKey && /^Digit[012]$/.test(e.code)) {
+      if (e.code === "Digit2" && !this.hasSelection) return;
+      this.zoomTo(e.code === "Digit0" ? "game" : e.code === "Digit1" ? "all" : "selection");
+    } else if (e.key === "Delete" || e.key === "Backspace") {
       this.removeSelection();
     } else if (e.key === "Escape") {
       this.escape();
@@ -1317,7 +2048,7 @@ export class EditorController {
       const big = e.shiftKey;
       const sx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
       const sy = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-      if (this.selection.length === 0 && !this.scope?.shapes.length) this.pan(sx * (big ? 240 : 80), sy * (big ? 240 : 80));
+      if (!this.hasSelection) this.pan(sx * (big ? 240 : 80), sy * (big ? 240 : 80));
       else this.nudge(sx * (big ? 10 : 1), sy * (big ? 10 : 1));
     } else if (e.key === "[" || e.key === "]") {
       this.cycle(e.key === "]" ? 1 : -1);
@@ -1331,9 +2062,11 @@ export class EditorController {
 
   private escape(): void {
     if (this.gesture) this.cancelGesture();
-    else if (this.poly.length) this.poly = [];
-    else if (this.jointFrom) this.jointFrom = null;
-    else if (this.pending) this.pending = null;
+    else if (this.drawing) {
+      this.poly = [];
+      this.jointFrom = null;
+      this.pending = null;
+    } else if (this.corner) this.corner = null;
     else if (this.scope) {
       this.leaveScope();
       return;
@@ -1349,6 +2082,7 @@ export class EditorController {
   private placeAtView(): boolean {
     const { w, h } = this.size();
     const raw = worldAt(this.view, w, h, w / 2, h / 2);
+    this.free = false;
     const s = this.snap(raw);
     const tol = HIT_PX / this.view.scale;
     switch (this.activeTool) {
@@ -1391,14 +2125,13 @@ export class EditorController {
       const n = list(getList(this.doc, "body")[scope.index] ?? {}, BODY.shapes).length;
       if (n === 0) return;
       const cur = scope.shapes.length === 1 ? scope.shapes[0]! : step > 0 ? -1 : 0;
-      this.shapeSel = [(((cur + step) % n) + n) % n];
+      this.setShapeSel([(((cur + step) % n) + n) % n]);
     } else {
-      const all: Ref[] = [];
-      for (const kind of KIND_ORDER) getList(this.doc, kind).forEach((_, i) => all.push({ kind, i }));
+      const all = this.everything();
       if (all.length === 0) return;
       const cur = this.selection.length === 1 ? all.findIndex((r) => sameRef(r, this.selection[0]!)) : -1;
       const next = cur < 0 ? (step > 0 ? 0 : all.length - 1) : (cur + step + all.length) % all.length;
-      this.selection = [all[next]!];
+      this.setSelection([all[next]!]);
     }
     this.notify();
     this.paint();
@@ -1412,43 +2145,44 @@ export class EditorController {
 
   // Helpers
 
-  /** Drop the gesture in progress, restoring the map it started from. */
+  /** Drop the gesture in progress, restoring the map and selection it started from. */
   private cancelGesture(): void {
     const g = this.gesture;
     if (!g) return;
     this.gesture = null;
+    this.guides = null;
     if ("base" in g) this.history.live(g.base);
+    if (g.kind === "move" && g.moved) this.selection = g.before;
+    if (g.kind === "shapeMove" && g.moved) this.shapeSel = g.before;
+    this.showReadout();
     this.notify();
   }
 
-  private commitWith(next: Obj, sel: Ref[]): void {
-    this.history.set(next);
-    this.dropStaleScope();
-    this.selection = sel;
-    this.scheduleDraft();
-    this.notify();
-    this.paint();
+  /** Leave a body out of the selection and the scope (hidden or locked). */
+  private drop(bodyIdx: number): void {
+    if (this.scope?.index === bodyIdx) this.leaveScope();
+    if (this.selection.some((r) => r.kind === "body" && r.i === bodyIdx)) this.selection = this.selection.filter((r) => r.kind !== "body" || r.i !== bodyIdx);
   }
 
   private afterHistory(): void {
-    this.dropStaleScope();
-    this.scheduleDraft();
+    this.dropStale();
     this.notify();
     this.paint();
   }
 
   private snapStep(): number {
-    return num(asObj(this.doc[MAP.settings]), SETTINGS.snap, 0.5);
+    return num(asObj(this.doc[MAP.settings]), SETTINGS.snap, SETTINGS_DEFAULTS[SETTINGS.snap] as number);
   }
 
   private snap(p: Pt): Pt {
     const step = this.snapStep();
-    if (step <= 0) return p;
+    if (this.free || step <= 0) return p;
     return { x: Math.round(p.x / step) * step, y: Math.round(p.y / step) * step };
   }
 
   /** The original's box drag, per axis on the snap grid: `anchor` is the corner that stays put and `p` the moving one. The anchor is the start snapped down, or up once the pointer is below it (the box then runs from the start's ceiling). */
   private dragBox(origin: Pt, anchor: Pt, ptr: Pt): { anchor: Pt; p: Pt } {
+    if (this.free) return { anchor: origin, p: ptr };
     const step = this.snapStep();
     const axis = (o: number, a: number, q: number) =>
       q < a ? { a: ceilTo(o, step), p: floorTo(q, step) } : { a: floorTo(o, step), p: ceilTo(q, step) };
@@ -1478,7 +2212,7 @@ export class EditorController {
       const { c, r } = circleOf(g.anchor, g.p);
       return { kind: "circle", c, r: { x: c.x + r, y: c.y } };
     }
-    if (g?.kind === "marquee") return { kind: "rect", a: g.a, b: g.b };
+    if (g?.kind === "marquee" || g?.kind === "shapeMarquee") return { kind: "rect", a: g.a, b: g.b };
     if (this.pending && this.activeTool === "rect") return { kind: "rect", a: this.pending, b: this.hover ?? this.pending };
     if (this.pending && this.activeTool === "circle") return { kind: "circle", c: this.pending, r: this.hover ?? this.pending };
     if (this.activeTool === "poly" && this.poly.length) return { kind: "poly", pts: this.poly, cursor: this.hover };
@@ -1486,12 +2220,133 @@ export class EditorController {
     return null;
   }
 
-  /** The bodies the current gesture moves: drawn live over the static layer of the gesture's start doc. */
-  private movingBodies(): Scene["moving"] {
+  /** What the current gesture changes: drawn live over the static layer of the gesture's start map. */
+  private moving(): Scene["moving"] {
     const g = this.gesture;
-    if (g?.kind === "move") return { base: g.base, bodies: g.refs.filter((r) => r.kind === "body").map((r) => r.i) };
-    if (g?.kind === "shapeMove") return { base: g.base, bodies: [g.bi] };
-    return null;
+    if (!g || !("base" in g) || !g.moved) return null;
+    switch (g.kind) {
+      case "move":
+        return { base: g.from, bodies: g.bodies, joints: g.joints, motion: { kind: "shift", d: g.delta } };
+      case "shapeMove":
+        return { base: g.from, bodies: [g.bi], joints: [], motion: null };
+      case "vertex":
+      case "resize":
+        return { base: g.base, bodies: [g.bi], joints: [], motion: null };
+      case "rotate":
+        return { base: g.base, bodies: g.bodies, joints: g.joints, motion: this.scope ? null : { kind: "turn", c: g.pivot, angle: g.angle } };
+      case "anchor":
+        return { base: g.base, bodies: [], joints: [g.ji], motion: null };
+    }
+  }
+
+  /** The handles on the canvas, for drawing and for presses. None while the selection is being moved. */
+  private handles(): Handle[] {
+    const g = this.gesture;
+    if (this.activeTool !== "select" || g?.kind === "marquee" || g?.kind === "shapeMarquee") return [];
+    if ((g?.kind === "move" || g?.kind === "shapeMove") && g.moved) return [];
+    if (g?.kind === "rotate" && g.moved) {
+      const turned = (p: Pt): Pt => rotatePt(p, g.pivot, g.angle);
+      return [{ kind: "rotate", at: turned(g.handle.at), corner: turned(g.handle.corner) }];
+    }
+    const doc = this.doc;
+    const out: Handle[] = [];
+    const scope = this.scope;
+    const one = this.selection.length === 1 ? this.selection[0]! : null;
+    const bi = scope ? scope.index : one?.kind === "body" ? one.i : null;
+    // Locked and hidden bodies are selected from the objects list only: the canvas does not reshape them.
+    if (!scope && this.selection.some((r) => r.kind === "body" && !isPickable(getList(doc, "body")[r.i]!, this.hidden))) return [];
+    if (bi !== null) {
+      const body = getList(doc, "body")[bi]!;
+      const off = parallaxOffset(doc, body);
+      const shapes = list(body, BODY.shapes).map(asObj);
+      const radius = (si: number): Handle => {
+        const s = shapes[si]!;
+        const at = toWorld(bodyXf(body), { x: num(s, SHAPE.x, 0) + num(s, SHAPE.radius, 0), y: num(s, SHAPE.y, 0) });
+        return { kind: "radius", at: add(at, off), bi, si };
+      };
+      const corners = (si: number): void => {
+        shapeWorld(body, shapes[si]!).forEach((q, k) => {
+          out.push({ kind: "vertex", at: add(q, off), bi, si, k, active: scope !== null && this.corner?.si === si && this.corner.k === k });
+        });
+      };
+      if (scope) {
+        for (const si of scope.shapes) {
+          if (!isCircle(shapes[si]!)) corners(si);
+          else if (scope.shapes.length === 1) out.push(radius(si));
+        }
+      } else {
+        // Handles only on bodies big enough on screen: on a small one, a drag should move it.
+        const box = localBox(shapes);
+        const sides = box ? [(box.maxX - box.minX) * this.view.scale, (box.maxY - box.minY) * this.view.scale] : [0, 0];
+        const big = Math.min(...sides) >= HANDLE_MIN_PX;
+        if (shapes.length === 1 && boxOf(shapeLocal(shapes[0]!))) {
+          if (big || Math.max(...sides) >= 2 * HANDLE_MIN_PX) shapeWorld(body, shapes[0]!).forEach((q, k) => out.push({ kind: "box", at: add(q, off), bi, si: 0, k }));
+        } else if (big) {
+          if (shapes.length === 1 && isCircle(shapes[0]!)) out.push(radius(0));
+          else shapes.forEach((s, si) => { if (!isCircle(s)) corners(si); });
+        }
+      }
+    } else if (one?.kind === "joint") {
+      const j = getList(doc, "joint")[one.i]!;
+      const ends: JointEnd[] = isSlider(j) ? ["a", "b", "axis"] : ["a", "b"];
+      for (const end of ends) out.push({ kind: "anchor", at: jointPoint(doc, j, end), ji: one.i, end });
+      return out;
+    }
+    const turns = scope ? scope.shapes.length > 0 : this.selection.some((r) => r.kind === "body" || r.kind === "spawn" || r.kind === "turret") || this.selection.length > 1;
+    const box = turns ? (scope ? unionBox(shapeBoxes(doc, scope.index, scope.shapes)) : this.selectedBox()) : null;
+    if (box) {
+      const d = ROTATE_HANDLE_PX / this.view.scale;
+      const inset = 4 / this.view.scale;
+      out.push({ kind: "rotate", corner: { x: box.maxX + inset, y: box.minY - inset }, at: { x: box.maxX + d, y: box.minY - d } });
+    }
+    return out;
+  }
+
+  private handleAt(p: Pt, touch: boolean): Handle | null {
+    const { w, h } = this.size();
+    let best: Handle | null = null;
+    let bestD = touch ? TOUCH_HANDLE_PX : HIT_PX + 2;
+    for (const handle of this.handles()) {
+      const d = dist(screenAt(this.view, w, h, handle.at), p);
+      if (d <= bestD) {
+        best = handle;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** The pointer position, or the size or distance of what is being dragged. */
+  private readoutText(): string {
+    const g = this.gesture;
+    const at = this.hover;
+    if (g && g.kind !== "pan" && g.kind !== "marquee" && g.kind !== "shapeMarquee" && g.moved) {
+      switch (g.kind) {
+        case "rect":
+          return `${fmt(Math.abs(g.p.x - g.anchor.x))} × ${fmt(Math.abs(g.p.y - g.anchor.y))}`;
+        case "circle":
+          return `Radius ${fmt(circleOf(g.anchor, g.p).r)}`;
+        case "move":
+        case "shapeMove":
+          return `Moved ${fmt(g.delta.x)}, ${fmt(g.delta.y)}`;
+        case "rotate":
+          return `${fmt((g.angle * 180) / Math.PI)}°`;
+        case "resize": {
+          const size = sizeOf([asObj(list(getList(this.doc, "body")[g.bi]!, BODY.shapes)[g.si])]);
+          if (size) return size.round ? `Radius ${fmt(size.w / 2)}` : `${fmt(size.w)} × ${fmt(size.h)}`;
+          break;
+        }
+      }
+    }
+    if (!at) return "";
+    if (this.pending && this.activeTool === "rect") return `${fmt(Math.abs(at.x - this.pending.x))} × ${fmt(Math.abs(at.y - this.pending.y))}`;
+    if (this.pending && this.activeTool === "circle") return `Radius ${fmt(Math.max(MIN_RADIUS, dist(this.pending, at)))}`;
+    return `x ${fmt(at.x)}, y ${fmt(at.y)}`;
+  }
+
+  private showReadout(): void {
+    const text = this.readoutText();
+    if (this.readout.textContent !== text) this.readout.textContent = text;
   }
 
   private paint(): void {
@@ -1505,12 +2360,20 @@ export class EditorController {
   private draw(): void {
     if (!this.fitted) this.fit();
     const scope = this.scope;
-    const scene: Scene = { sel: this.selection, preview: this.preview(), scope: scope ? { bi: scope.index, shapes: scope.shapes } : null, moving: this.movingBodies() };
+    const scene: Scene = {
+      sel: this.selection,
+      hidden: this.hidden,
+      preview: this.preview(),
+      scope: scope ? { bi: scope.index, shapes: scope.shapes } : null,
+      moving: this.moving(),
+      handles: this.paused ? [] : this.handles(),
+      guides: this.guides,
+    };
     drawMap(this.canvas, this.doc, this.view, scene);
-    // Pans and zooms do not notify; the frame that draws a new view is where Reset zoom's state can change.
-    const fit = this.atFit;
-    if (fit !== this.fitShown) {
-      this.fitShown = fit;
+    // Pans and zooms do not notify; the frame that draws a new view is where the zoom label can change.
+    const zoom = Math.round(this.zoomPercent);
+    if (zoom !== this.shownZoom) {
+      this.shownZoom = zoom;
       this.notify();
     }
   }
@@ -1519,17 +2382,8 @@ export class EditorController {
     this.onChange();
   }
 
-  private scheduleDraft(): void {
-    if (!this.draft) return;
-    clearTimeout(this.draftTimer);
-    this.draftTimer = window.setTimeout(() => {
-      if (!saveDraft(this.doc)) this.note = "Could not save the draft: browser storage is full.";
-    }, DRAFT_MS);
-  }
-
   private listen(target: EventTarget, type: string, fn: (e: Event) => void, options?: AddEventListenerOptions): void {
     target.addEventListener(type, fn, options);
     this.cleanups.push(() => target.removeEventListener(type, fn, options));
   }
 }
-
