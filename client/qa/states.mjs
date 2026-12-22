@@ -411,8 +411,8 @@ export const STATES = [
   }),
   state("picker-colour", { dialog: true }, async (s) => {
     const { h } = await hostRoom(s);
-    await h.page.getByRole("button", { name: "Your look", exact: true }).click();
-    await h.page.getByRole("dialog", { name: "Your look" }).waitFor();
+    await h.page.getByRole("button", { name: "Appearance", exact: true }).click();
+    await h.page.getByRole("dialog", { name: "Appearance colour" }).waitFor();
     return h;
   }),
   state("report", { dialog: true }, async (s) => {

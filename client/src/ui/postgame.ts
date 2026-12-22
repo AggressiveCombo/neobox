@@ -6,12 +6,10 @@
 import { errorText, voteMap } from "../account";
 import type { AppCtx } from "../ctx";
 import { addGuestXp, GUEST_XP_CAP, guestXp, levelOf, xpForLevel } from "../levels";
-import { unlockedBetween } from "../looks";
 import { isTeamMode, type MapMeta, type RoomState, TEAM_SPECTATOR, type XpAward } from "../protocol";
 import { h } from "./dom";
 import { icon, type IconName } from "./icons";
 import { openModal } from "./kit";
-import { playerCard } from "./look";
 
 /** Wait before the count starts, so the panel is read before it moves. */
 const START_DELAY_MS = 500;
@@ -98,9 +96,7 @@ export function showPostGame(ctx: AppCtx, award: XpAward, map: MapMeta | null): 
     levelUpText,
   );
   const status = h("p", { class: "muted small", role: "status", "aria-live": "polite" });
-  const unlocked = h("p", { class: "postgame-unlocked", role: "status", hidden: true });
   const limit = limitText(award.limit);
-  const me = ctx.store.state.room?.players.find((p) => p.id === ctx.store.state.myId);
 
   let shownLevel = levelOf(before);
   let steps = 0;
@@ -121,9 +117,6 @@ export function showPostGame(ctx: AppCtx, award: XpAward, map: MapMeta | null): 
     shownLevel = level;
     levelUpText.textContent = `Level ${level}!`;
     levelUp.hidden = false;
-    const fresh = unlockedBetween(levelOf(before), level);
-    unlocked.textContent = `Unlocked: ${fresh.join(", ")}`;
-    unlocked.hidden = fresh.length === 0;
     // Restart the entrance animation for each new level.
     levelUp.classList.remove("is-new");
     void levelUp.offsetWidth;
@@ -202,7 +195,6 @@ export function showPostGame(ctx: AppCtx, award: XpAward, map: MapMeta | null): 
           place.of ? h("span", { class: "postgame-of" }, place.of) : null,
         )
       : null,
-    me ? playerCard(me.name, me.color, me.look) : null,
     gainEl,
     h(
       "div",
@@ -210,7 +202,6 @@ export function showPostGame(ctx: AppCtx, award: XpAward, map: MapMeta | null): 
       h("div", { class: "postgame-level-head" }, levelName, levelRange),
       h("div", { class: "meter" }, bar),
       levelUp,
-      unlocked,
     ),
     guestNote,
     limit ? h("p", { class: "muted small" }, limit) : null,

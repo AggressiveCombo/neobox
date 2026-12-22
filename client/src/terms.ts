@@ -23,7 +23,7 @@ export const TERMS_SECTIONS: LegalSection[] = [
   {
     heading: "Rules for using neobox",
     paragraphs: [
-      "You must not publish illegal content; harass, threaten or spread hate; spam; cheat or exploit bugs; or publish maps, names, block drawings or descriptions with illegal, sexual or hateful content.",
+      "You must not publish illegal content; harass, threaten or spread hate; spam; cheat or exploit bugs; or publish maps, names or descriptions with illegal, sexual or hateful content.",
     ],
   },
   {
@@ -31,14 +31,14 @@ export const TERMS_SECTIONS: LegalSection[] = [
     paragraphs: [
       "The server refuses a chat message when the same or nearly the same text is sent a third time within 30 seconds. Chat words are not filtered on the server; players can turn on a swear filter for their own screen in Settings. Players can report others. When three different players report the same player in one room within 10 minutes, that player is muted in that room.",
       "Room hosts can mute, kick and ban players from their room.",
-      "The operator reviews reports and can reject or remove maps, clips and block drawings, stop an account from drawing, rename accounts, suspend accounts for a set time or permanently, and ban IP addresses for up to one year. The operator deletes an account when its owner asks or the law requires it.",
+      "The operator reviews reports and can reject or remove maps and clips, rename accounts, suspend accounts for a set time or permanently, and ban IP addresses for up to one year. The operator deletes an account when its owner asks or the law requires it.",
       "New public maps and changes to them are listed only after the operator approves them. The mute and spam limits are automatic; a person takes every other decision.",
     ],
   },
   {
     heading: "Reasons for decisions",
     paragraphs: [
-      "When we reject or remove a map, remove a clip or a drawing, stop an account from drawing, rename an account or suspend it, we tell you what was decided, for how long and why, in a notification or when you sign in.",
+      "When we reject or remove a map, remove a clip, rename an account or suspend it, we tell you what was decided, for how long and why, in a notification or when you sign in.",
     ],
   },
   {
@@ -59,7 +59,7 @@ export const TERMS_SECTIONS: LegalSection[] = [
   {
     heading: "Your content",
     paragraphs: [
-      "Maps, names, block drawings, clips and chat that you publish remain yours. You give the operator a non-exclusive, free licence to store, copy and show them within neobox, and to let other players play and view them there. Other players can see what you publish.",
+      "Maps, names, clips and chat that you publish remain yours. You give the operator a non-exclusive, free licence to store, copy and show them within neobox, and to let other players play and view them there. Other players can see what you publish.",
       "Publish only what you made or have the right to share. Publish someone else's map, for example from Hitbox.io, only with the maker's permission, and name the maker in the description.",
     ],
   },

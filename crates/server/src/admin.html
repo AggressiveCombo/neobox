@@ -119,7 +119,6 @@ canvas.live-canvas { width:100%; aspect-ratio: 16/10; background:#0b0d12; displa
 /* Map thumbnails */
 canvas.map-thumb { width:112px; height:70px; aspect-ratio:16/10; background:#0b0d12; display:block; border:1px solid var(--rule); cursor:pointer; }
 canvas.map-thumb:hover { border-color:var(--accent); outline:1px solid var(--accent); }
-canvas.drawing { width:48px; height:48px; image-rendering:pixelated; vertical-align:middle; border:1px solid var(--rule); }
 .map-name-cell { white-space:normal; min-width:130px; max-width:240px; }
 .map-name-cell .desc { display:block; font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:230px; }
 
@@ -344,7 +343,7 @@ dialog.reason button[type="button"]:hover { background:var(--btn-hover); border-
   <section id="sec-accounts">
     <h2>Accounts</h2>
     <div class="row"><input id="accq" placeholder="Search name" style="flex:1"></div>
-    <div class="scroll"><table id="accounts"><thead><tr><th>Name</th><th>Role</th><th>Drawing</th><th class="num">XP</th><th>Created</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="scroll"><table id="accounts"><thead><tr><th>Name</th><th>Role</th><th class="num">XP</th><th>Created</th><th></th></tr></thead><tbody></tbody></table></div>
     <div id="noacc" class="muted" hidden>No accounts.</div>
     <div id="accmsg" class="muted"></div>
     <h3>Sanctions in force</h3>

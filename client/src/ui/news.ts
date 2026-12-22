@@ -22,8 +22,6 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-22",
     items: [
-      "Your look: give your block a second colour and one of 18 patterns. Accounts also unlock 14 banners and 12 titles by level, and from level 3 you can draw your own block. Open it with the palette button on the main menu or in the lobby (thanks for the ideas, Takenby17_2 and exhauol).",
-      "Your banner and title show in the lobby, on your profile, in friend lists and after a match. In team matches your block keeps its pattern in your team's colour.",
       "Phones and tablets: match settings have a place under the Match tab, the score has its own row on an upright phone, and an upright tablet plays without asking you to turn it.",
       "Menus, rooms and matches work better with a keyboard or a screen reader: dialogs give focus back where you were, chat and knockouts are read out, and Back in a match asks before you leave.",
     ],

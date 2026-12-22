@@ -10,8 +10,7 @@ import { BIT } from "../../input";
 import { filterProfanity } from "../../profanity";
 import { TOUCH_SLOTS, prefs, type TouchAction, type TouchSlot } from "../../prefs";
 import { MAX_CHAT_LEN, TEAM_BLUE, TEAM_RED, TEAM_SPECTATOR, isTeamMode, type PlayerInfo, type XpAward } from "../../protocol";
-import { shownLook, type Look } from "../../looks";
-import { cssHex, mixRgb, playerRgb, setPlayerColors, setPlayerLooks } from "../../render/geometry";
+import { cssHex, mixRgb, playerRgb, setPlayerColors } from "../../render/geometry";
 import { objectiveLabel, objectiveProgress } from "../../render/overlay";
 import type { AppState, ChatLine, Stats } from "../../state";
 import { chatDraft, chatPlaceholder, endRecall, keepDraft, recallLine, sendLine } from "../chat";
@@ -538,17 +537,7 @@ export const hudScreen: HudFactory = (ctx) => {
     }
   }
   menuPanel.addEventListener("keydown", onMenuKey);
-
-  /** The room's looks, for the blocks the match draws; other players' drawings only when the setting shows them. */
-  function syncLooks(state: AppState): void {
-    const show = prefs.value.showDrawings;
-    setPlayerLooks(new Map((state.room?.players ?? []).map((p): [number, Look] => [p.id, shownLook(p.look, p.id === state.myId, show)])));
-  }
-
-  const unsubPrefs = prefs.subscribe((next, prev) => {
-    syncMenu();
-    if (next.showDrawings !== prev.showDrawings) syncLooks(ctx.store.state);
-  });
+  const unsubPrefs = prefs.subscribe(() => syncMenu());
   document.addEventListener("fullscreenchange", syncMenu);
 
   const endBtn = h("button", { type: "button", class: "hud-end", hidden: true, onclick: endMatch }, icon("flag", 16), h("span", { class: "hud-chip-label" }, "End match"));
@@ -981,7 +970,6 @@ export const hudScreen: HudFactory = (ctx) => {
     }
     if (!same("room") || !same("myId")) {
       endBtn.hidden = endItem.hidden = state.room?.players.find((p) => p.id === state.myId)?.host !== true;
-      syncLooks(state);
     }
   }
 
@@ -1028,7 +1016,6 @@ export const hudScreen: HudFactory = (ctx) => {
       chatInput.blur();
       latestScene = null;
       setPlayerColors(new Map());
-      setPlayerLooks(new Map());
       ctx.setObjectiveInTopbar(false);
       releaseTop();
       el.remove();

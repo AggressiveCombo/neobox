@@ -7,7 +7,6 @@ use crate::backend::{Backend, MapCommandBody, RecordBody, StatsBody, XpBody};
 use crate::geo::distance_km;
 use crate::hub::{Evict, Hub};
 use crate::room::{gather_evidence, AdminCmd, Evidence, RoomCmd, RoomSummary, Voter};
-use neobox_net::DrawingRule;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -66,12 +65,6 @@ struct ViewerQuery {
 struct EvictBody {
     who: Evict,
     reason: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct DrawingBody {
-    account: i64,
-    rule: DrawingRule,
 }
 
 /// Where a new room runs: this server or a live node.
@@ -152,7 +145,6 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/internal/maps/{id}/play", post(record_play))
         .route("/internal/admin", post(admin))
         .route("/internal/evict", post(eviction))
-        .route("/internal/drawing", post(drawing))
         .route("/internal/evidence", post(evidence))
         .route("/internal/ip-ban", get(ip_ban))
 }
@@ -277,38 +269,21 @@ async fn eviction(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json
     done()
 }
 
-async fn drawing(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<DrawingBody>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
-    hub.set_drawing_rule(b.account, b.rule);
-    done()
-}
-
-/// Evicts `who` here and on every live game node: a suspended, deleted or banned player must not play on.
+/// Evicts `who` here and on every live game node: a suspended, deleted or banned player must not play on. The nodes
+/// are told in the background, so a hung one does not hold up the caller.
 pub fn evict(hub: &Hub, who: Evict, reason: Option<&str>) {
     hub.evict(who, reason);
-    tell_nodes(hub, "/internal/evict", &EvictBody { who, reason: reason.map(str::to_string) });
-}
-
-/// Rooms here and on every live game node show what `account` may now draw.
-pub fn set_drawing_rule(hub: &Hub, account: i64, rule: DrawingRule) {
-    hub.set_drawing_rule(account, rule.clone());
-    tell_nodes(hub, "/internal/drawing", &DrawingBody { account, rule });
-}
-
-/// Posts `body` to every live game node, in the background so a hung one does not hold up the caller.
-fn tell_nodes(hub: &Hub, path: &'static str, body: &impl Serialize) {
-    let body = serde_json::to_vec(body).unwrap_or_default();
+    let body = serde_json::to_vec(&EvictBody { who, reason: reason.map(str::to_string) }).unwrap_or_default();
     for node in live_nodes(hub) {
         let request = node_http()
-            .post(format!("{}{path}", node.url))
+            .post(format!("{}/internal/evict", node.url))
             .bearer_auth(&hub.cfg.cluster_secret)
             .header(header::CONTENT_TYPE, "application/json")
             .body(body.clone());
         tokio::spawn(async move {
-            if let Err(e) = request.send().await.and_then(reqwest::Response::error_for_status) {
-                warn!(node = %node.url, "{path} failed on the game node: {e}");
+            match request.send().await.and_then(reqwest::Response::error_for_status) {
+                Ok(_) => {}
+                Err(e) => warn!(node = %node.url, "could not evict on the game node: {e}"),
             }
         });
     }

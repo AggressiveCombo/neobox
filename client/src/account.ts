@@ -3,7 +3,6 @@
 // server). Failures are ApiError carrying the server's message.
 
 import type { AppCtx } from "./ctx";
-import type { Look } from "./looks";
 import { NAME_RE } from "./protocol";
 import { prefs, sanitizePrefs } from "./prefs";
 import { ACCOUNT_NAME_KEY, NAME_STORAGE_KEY, PREFS_PENDING_KEY, REMEMBER_KEY } from "./storage-keys";
@@ -99,9 +98,6 @@ export interface FriendRoom {
 
 export interface Friend {
   name: string;
-  /** Appearance colour; null when never chosen. */
-  color: number | null;
-  look: Look;
   state: FriendState;
   online: boolean;
   room?: FriendRoom | null;
@@ -278,7 +274,6 @@ export interface PlayerProfile {
   joined: string;
   /** Appearance colour (0xRRGGBB) shown in rooms; null when the player never chose one. */
   color: number | null;
-  look: Look;
   stats: PlayerStats;
   friends: number;
   published: number;

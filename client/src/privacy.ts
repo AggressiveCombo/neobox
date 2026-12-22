@@ -40,9 +40,9 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     heading: "What an account stores",
     paragraphs: [
-      "An account stores its name, a password hash (argon2id; your password is never stored), the creation date, your XP and level, your totals (games, wins, rounds won, kills, deaths, time played), a role badge if you have one, your settings (including accessibility choices and your look: colours, block pattern or drawing, title and banner), friends, favourites, votes and maps, messages we send you in the game, any suspension with its reason, and, if a moderator removed your drawing or stopped you drawing, that. The game never asks for an email address or real name.",
+      "An account stores its name, a password hash (argon2id; your password is never stored), the creation date, your XP and level, your totals (games, wins, rounds won, kills, deaths, time played), a role badge if you have one, your settings (including accessibility choices), friends, favourites, votes and maps, messages we send you in the game, and any suspension with its reason. The game never asks for an email address or real name.",
       "For each of your maps, up to 10 earlier versions are kept, so you can get them back.",
-      "Your profile is public: name, role, level, XP, join date, totals, look (colours, block pattern or drawing, title and banner), number of friends, published maps and records. Players in your rooms see your name and look, and so does anyone on your friends list. Your fastest times are public with their dates. Clips are public and show the recorder's name; other players in a clip appear as Player 1, Player 2 and so on.",
+      "Your profile is public: name, role, level, XP, join date, totals, colour, number of friends, published maps and records. Your fastest times are public with their dates. Clips are public and show the recorder's name; other players in a clip appear as Player 1, Player 2 and so on.",
     ],
   },
   {
@@ -77,7 +77,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
       "Chat messages are kept only in server memory, for the room they were sent in. They are not written to logs or to the database, except the lines copied into a report.",
       "Automatic filters on the server refuse repeated chat spam. Chat words are not filtered on the server; a swear filter that a player turns on in Settings only masks words on that player's own screen. If three different players report the same player in the same room within 10 minutes, that player is muted in that room.",
       "A report stores each player's name, their account id if they are signed in, and their IP address, for both the reporter and the reported player, together with up to 30 recent chat lines from that room as evidence. Feedback you send is stored with your name, account link and IP address.",
-      "A report also stores its category and text, the room, the map and the reported player's drawing, if their block shows one. Feedback also stores what you wrote, the screen, room and map you were on, your graphics mode, window size and game version.",
+      "A report also stores its category and text, the room and the map. Feedback also stores what you wrote, the screen, room and map you were on, your graphics mode, window size and game version.",
       "Reports and feedback are deleted 180 days after they were created. Their IP addresses are cleared after 30 days.",
     ],
   },
@@ -88,7 +88,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
       "YouTube: the jukebox uses YouTube API Services, provided by Google. Nothing loads from YouTube until you turn on Allow YouTube. After that, your browser loads the player from www.youtube.com and www.youtube-nocookie.com and thumbnails from i.ytimg.com. Google receives your IP address, may store cookies and may process data in the United States. Google's privacy policy: https://policies.google.com/privacy. When a YouTube link is posted, the server asks YouTube's oEmbed service for the video's title, sending only the video id.",
       `Email: messages to ${PRIVACY_CONTACT} are stored on the same server in Chicago. Replies are sent through Resend (Plus Five Five, Inc., USA), which receives your address and the reply and keeps them for 30 days, under standard contractual clauses and the EU-U.S. Data Privacy Framework. We keep messages only as long as needed to handle the matter. Mail backups are kept as long as database backups.`,
       "Hitbox.io map search: when you browse or search the Hitbox.io tab, the neobox server queries Hitbox.io's public map endpoints on your behalf, sending only your search query, sort order and page offset. Your browser does not contact Hitbox.io and your IP address and account are not sent to it.",
-      "Regional game servers run by the operator receive a signed ticket with your account id, name, XP and whether you may show a drawing when you join, and they can see your IP address. Apart from YouTube, the browser loads nothing from outside services.",
+      "Regional game servers run by the operator receive a signed ticket with your account id, name and XP when you join, and they can see your IP address. Apart from YouTube, the browser loads nothing from outside services.",
     ],
   },
   {

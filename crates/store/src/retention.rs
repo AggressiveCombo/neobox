@@ -63,7 +63,7 @@ mod tests {
                 reporter: Reporter { account: None, name: "g".into(), ip: ip.into() },
                 room_code: String::new(),
                 room_name: String::new(),
-                player: Some(crate::ReportedPlayer { id: 1, name: "p".into(), account: None, ip: ip.into(), drawing: None }),
+                player: Some(crate::ReportedPlayer { id: 1, name: "p".into(), account: None, ip: ip.into() }),
                 map: None,
                 chat: vec![ReportChat { name: "p".into(), text: "t".into(), at: 0 }],
             })

@@ -1,8 +1,6 @@
 // Mirror of crates/net/src/protocol.rs (JSON control messages, serde tag "t").
 // Keep in sync by hand; the Rust file is the source of truth.
 
-import type { Look } from "./looks";
-
 export const PROTOCOL_VERSION = 1;
 
 export const TEAM_SPECTATOR = 0;
@@ -26,7 +24,7 @@ export type QuickQueue = string;
 export type JukeboxAction = "play" | "pause" | "resume" | "stop";
 
 export type ClientMsg =
-  | { t: "hello"; version: number; name: string; color?: number | null; look?: Look | null; ticket?: string | null; build?: string | null }
+  | { t: "hello"; version: number; name: string; color?: number | null; ticket?: string | null; build?: string | null }
   | { t: "list_rooms" }
   | { t: "create_room"; name: string; password: string | null; max_players: number; public: boolean }
   | { t: "join_room"; room: string; password: string | null; resume?: string | null }
@@ -50,7 +48,6 @@ export type ClientMsg =
   | { t: "move_player"; player: number; team: number }
   | { t: "set_lock"; locked: boolean }
   | { t: "set_color"; color: number }
-  | { t: "set_look"; look: Look }
   | { t: "typing" }
   | { t: "editing"; open: boolean }
   | { t: "jukebox"; action: JukeboxAction; video?: string | null }
@@ -115,8 +112,6 @@ export interface PlayerInfo {
   level: number;
   /** Appearance colour (0xRRGGBB). */
   color: number;
-  /** The rest of the look, as far as the player's level allows. */
-  look: Look;
   /** In the map editor. */
   editing: boolean;
 }

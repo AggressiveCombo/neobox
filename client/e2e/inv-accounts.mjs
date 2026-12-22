@@ -668,23 +668,20 @@ async function settingsPrefs(s) {
   await page.getByLabel("Deuteranopia (green-blind)", { exact: false }).check();
   check((await prefs(page)).palette === "deuteranopia", "palette not stored");
 
-  await page.getByRole("button", { name: "Change look", exact: true }).click();
-  const grp = page.getByRole("radiogroup", { name: "Main colour", exact: true });
+  await page.getByRole("button", { name: "Choose colour", exact: true }).click();
+  const grp = page.getByRole("radiogroup", { name: "Colour", exact: true });
   await grp.getByRole("radio", { name: "Red", exact: true }).click();
-  await button(page, "Save look").click();
-  await grp.waitFor({ state: "detached" }); // the closing dialog must leave the DOM before a reopen
+  await button(page, "Save colour").click();
+  await grp.waitFor({ state: "detached" }); // the closing picker must leave the DOM before a reopen
   check((await prefs(page)).color === 15022389, "colour Red (#E53935) not stored");
-  await page.getByRole("button", { name: "Change look", exact: true }).click();
+  await page.getByRole("button", { name: "Choose colour", exact: true }).click();
   await grp.getByRole("radio", { name: "Red", exact: true }).focus();
   await page.keyboard.press("ArrowRight");
   check((await grp.getByRole("radio", { name: "Orange", exact: true }).getAttribute("aria-checked")) === "true", "ArrowRight did not move to Orange");
   await page.keyboard.press("Enter");
-  await button(page, "Save look").click();
-  await grp.waitFor({ state: "detached" });
+  await button(page, "Save colour").click();
   check((await prefs(page)).color === 16740419, "colour Orange (#FF7043) not stored from the keyboard");
-  await page.getByRole("button", { name: "Change look", exact: true }).click();
-  await grp.getByRole("radio", { name: "Automatic", exact: true }).click();
-  await button(page, "Save look").click();
+  await page.getByRole("button", { name: "Automatic", exact: true }).click();
   check((await prefs(page)).color === null, "Automatic did not clear the colour");
 
   await section(page, "Chat");
@@ -930,8 +927,8 @@ async function modalCloseThenNavigate(s) {
   const cdp = page.context().browser()?.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
   const throttle = (rate) => cdp?.send("Emulation.setCPUThrottlingRate", { rate });
   for (let i = 0; i < 8; i++) {
-    await button(page, "Change look").click();
-    await page.getByRole("radiogroup", { name: "Main colour", exact: true }).waitFor();
+    await button(page, "Choose colour").click();
+    await page.getByRole("radiogroup", { name: "Colour", exact: true }).waitFor();
     await throttle(50);
     await page.keyboard.press("Escape");
     // Throttled this far, the navigation alone takes 5 to 9 s on an idle machine.

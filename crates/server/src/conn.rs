@@ -60,8 +60,7 @@ fn cost(msg: &ClientMsg) -> f64 {
         | ClientMsg::Mute { .. }
         | ClientMsg::Unban { .. }
         | ClientMsg::GiveHost { .. }
-        | ClientMsg::Jukebox { .. }
-        | ClientMsg::SetLook { .. } => 2.0,
+        | ClientMsg::Jukebox { .. } => 2.0,
         _ => 0.0,
     }
 }
@@ -316,7 +315,7 @@ impl Session {
             return self.error("rate_limited", "You're doing that too much!");
         }
         match msg {
-            ClientMsg::Hello { version, name, color, look, ticket, build } => {
+            ClientMsg::Hello { version, name, color, ticket, build } => {
                 if let Some(id) = &self.hub.cfg.build_id {
                     if build.as_deref() != Some(id.as_str()) {
                         self.error("outdated", "A new version of neobox is out. Reload to play.");
@@ -324,7 +323,7 @@ impl Session {
                         return;
                     }
                 }
-                let (account, xp, drawing) = match self.hello_account(ticket.as_deref()).await {
+                let (account, xp) = match self.hello_account(ticket.as_deref()).await {
                     Ok(found) => found,
                     Err(()) => return self.error("bad_ticket", "Sign in again"),
                 };
@@ -351,8 +350,6 @@ impl Session {
                     connected: Instant::now(),
                     account: self.account.clone(),
                     color: color.map(|c| c & 0xffffff),
-                    look: look.unwrap_or_default().known(),
-                    drawing,
                 });
                 debug!(conn = self.conn_id, %name, "hello");
                 self.send(&ServerMsg::Welcome {
@@ -458,13 +455,9 @@ impl Session {
                 }
             }
             other => {
-                // the colour and look also apply to rooms joined later on this connection
-                if let Some(info) = self.info.as_mut() {
-                    match &other {
-                        ClientMsg::SetColor { color } => info.color = Some(color & 0xffffff),
-                        ClientMsg::SetLook { look } => info.look = look.known(),
-                        _ => {}
-                    }
+                // the colour also applies to rooms joined later on this connection
+                if let (ClientMsg::SetColor { color }, Some(info)) = (&other, self.info.as_mut()) {
+                    info.color = Some(color & 0xffffff);
                 }
                 match &self.room {
                     Some((r, id)) => {
@@ -473,7 +466,6 @@ impl Session {
                             self.error("not_in_room", "Room closed");
                         }
                     }
-                    None if matches!(other, ClientMsg::SetColor { .. } | ClientMsg::SetLook { .. }) => {}
                     None => self.error("not_in_room", "Join a room first"),
                 }
             }
@@ -498,21 +490,20 @@ impl Session {
         }
     }
 
-    /// Who a hello claims to be, with the account's XP and drawing rule. On a game node the ticket names the
+    /// Who a hello claims to be. On a game node the ticket names the
     /// signed-in account (a bad or expired ticket is refused; no ticket is a
-    /// guest). On the main server the session cookie does, and the store has the rest.
-    async fn hello_account(&self, ticket: Option<&str>) -> Result<(Option<AccountRef>, Option<u64>, DrawingRule), ()> {
+    /// guest). On the main server the session cookie does, and XP comes from the store.
+    async fn hello_account(&self, ticket: Option<&str>) -> Result<(Option<AccountRef>, Option<u64>), ()> {
         if self.hub.cfg.main_url.is_some() {
-            let Some(t) = ticket else { return Ok((None, None, DrawingRule::default())) };
-            let (account, xp, drawing) = crate::ticket::verify(&self.hub.cfg.cluster_secret, t, crate::ticket::now()).ok_or(())?;
-            return Ok((Some(account), Some(xp), drawing));
+            let Some(t) = ticket else { return Ok((None, None)) };
+            let (account, xp) = crate::ticket::verify(&self.hub.cfg.cluster_secret, t, crate::ticket::now()).ok_or(())?;
+            return Ok((Some(account), Some(xp)));
         }
-        let standing = match &self.account {
-            Some(a) => self.hub.backend.account_standing(a.id).await.ok(),
+        let xp = match &self.account {
+            Some(a) => self.hub.backend.account_xp(a.id).await.ok(),
             None => None,
         };
-        let (xp, drawing) = standing.map_or((None, DrawingRule::default()), |(xp, rule)| (Some(xp), rule));
-        Ok((self.account.clone(), xp, drawing))
+        Ok((self.account.clone(), xp))
     }
 }
 

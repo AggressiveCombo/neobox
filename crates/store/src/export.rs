@@ -40,8 +40,8 @@ impl Store {
         let db = self.db();
         let account = db
             .query_row(
-                "SELECT id, name, created, xp, games, wins, rounds_won, kills, deaths, play_seconds, role, role_color, \
-                 drawing_blocked, drawing_removed FROM accounts WHERE id = ?1",
+                "SELECT id, name, created, xp, games, wins, rounds_won, kills, deaths, play_seconds, role, role_color \
+                 FROM accounts WHERE id = ?1",
                 [id],
                 |r| {
                     Ok(json!({
@@ -57,8 +57,6 @@ impl Store {
                         "play_seconds": r.get::<_, i64>(9)?,
                         "role": r.get::<_, String>(10)?,
                         "role_color": r.get::<_, String>(11)?,
-                        "drawing_blocked": r.get::<_, bool>(12)?,
-                        "drawing_removed": r.get::<_, String>(13)?,
                     }))
                 },
             )
@@ -171,7 +169,7 @@ mod tests {
             reporter: Reporter { account: Some(me), name: "Me".into(), ip: "10.0.0.5".into() },
             room_code: "ABCD".into(),
             room_name: "R".into(),
-            player: Some(ReportedPlayer { id: 1, name: "Other".into(), account: Some(other), ip: "10.0.0.6".into(), drawing: None }),
+            player: Some(ReportedPlayer { id: 1, name: "Other".into(), account: Some(other), ip: "10.0.0.6".into() }),
             map: None,
             chat: vec![ReportChat { name: "Other".into(), text: "hi".into(), at: 1 }],
         })

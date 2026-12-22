@@ -60,8 +60,6 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/admin/api/accounts/{id}/rename", post(account_rename))
         .route("/admin/api/accounts/{id}/role", post(account_role))
         .route("/admin/api/accounts/{id}/delete", post(account_delete))
-        .route("/admin/api/accounts/{id}/drawing", post(drawing_remove))
-        .route("/admin/api/accounts/{id}/drawing/allow", post(drawing_allow))
         .route("/admin/api/ip-bans", post(ip_ban))
         .route("/admin/api/ip-bans/lift", post(ip_ban_lift))
         .route("/admin/api/sanctions", get(sanctions))
@@ -939,37 +937,6 @@ async fn account_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id
     }
     db(&hub, move |s| s.admin_delete_account(id)).await?;
     cluster::evict(&hub, crate::hub::Evict::Account(id), Some("Your account was deleted"));
-    Ok(StatusCode::NO_CONTENT.into_response())
-}
-
-#[derive(Deserialize)]
-struct DrawingBody {
-    /// The drawing to take down (say a report's evidence); else the one the account has now.
-    cells: Option<String>,
-    /// Also stop the account drawing again.
-    #[serde(default)]
-    block: bool,
-    #[serde(flatten)]
-    why: Reason,
-}
-
-/// Take down an account's drawing; the player is told why.
-async fn drawing_remove(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers).await {
-        return Ok(StatusCode::UNAUTHORIZED.into_response());
-    }
-    let b: DrawingBody = parse_body(&body)?;
-    let rule = db(&hub, move |s| s.admin_remove_drawing(id, b.cells.as_deref(), b.block, &b.why.reason, b.why.reported)).await?;
-    cluster::set_drawing_rule(&hub, id, rule);
-    Ok(StatusCode::NO_CONTENT.into_response())
-}
-
-async fn drawing_allow(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Response, Fail> {
-    if !authorized(&hub, &headers).await {
-        return Ok(StatusCode::UNAUTHORIZED.into_response());
-    }
-    let rule = db(&hub, move |s| s.admin_allow_drawing(id)).await?;
-    cluster::set_drawing_rule(&hub, id, rule);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

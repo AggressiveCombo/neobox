@@ -189,7 +189,8 @@ export class Engine {
   /** Send the player colours to the frame builder when they differ from the last ones sent. */
   private syncColours(): void {
     const words = playerColourWords();
-    if (words === this.colours) return;
+    const prev = this.colours;
+    if (prev !== null && prev.length === words.length && prev.every((w, i) => w === words[i])) return;
     const b = this.alloc(new Uint8Array(words.buffer));
     try {
       this.check(this.x.nb_set_colours(b.ptr, b.len));

@@ -9,7 +9,7 @@ import type { PlayerRec, Scene } from "../frame";
 import { FLAG_AIR_JUMP, FLAG_FROZEN, FLAG_GHOST, FLAG_LOCAL, HIT_KIND_PLAYER } from "../frame";
 import { TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR, isTeamMode } from "../protocol";
 import { reducedMotion } from "../ui/a11y";
-import { AWAY_RING_BELOW_LUM, cssHex, inkRgb, inkShaded, mapRect, playerPattern, playerRgb, relLuminance } from "./geometry";
+import { AWAY_RING_BELOW_LUM, cssHex, mapRect, playerRgb, relLuminance } from "./geometry";
 
 const NAME_FONT = "500 12px system-ui, sans-serif";
 const LOCAL_NAME_FONT = "700 13px system-ui, sans-serif";
@@ -483,18 +483,6 @@ export class Overlay {
     ctx.globalAlpha = (p.flags & FLAG_GHOST) !== 0 ? BUBBLE_GHOST_ALPHA : 1;
     ctx.fillStyle = colour;
     ctx.fillRect(-BUBBLE_SQUARE / 2, -BUBBLE_SQUARE / 2, BUBBLE_SQUARE, BUBBLE_SQUARE);
-    const pattern = playerPattern(p.id);
-    if (pattern) {
-      const rgb = playerRgb(p.team, p.id);
-      const shaded = inkShaded(p.team);
-      const cell = BUBBLE_SQUARE / 8;
-      const r = pattern.rects;
-      for (let i = 0; i < r.length; i += 5) {
-        if (r[i + 4] === 0) continue;
-        ctx.fillStyle = this.colourCss(inkRgb(r[i + 4], rgb, pattern.color2, shaded));
-        ctx.fillRect(r[i] * cell - BUBBLE_SQUARE / 2, r[i + 1] * cell - BUBBLE_SQUARE / 2, (r[i + 2] - r[i]) * cell, (r[i + 3] - r[i + 1]) * cell);
-      }
-    }
     ctx.restore();
     this.drawMarker(x, y + 1 - BUBBLE_SQUARE / 2, BUBBLE_SQUARE * MARKER_HEIGHT, BUBBLE_SQUARE * MARKER_HALF_WIDTH, p.flags);
 

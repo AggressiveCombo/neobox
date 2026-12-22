@@ -17,7 +17,6 @@ import { type IconName, icon } from "../icons";
 import { mountMenuClips } from "../menu-clips";
 import { hasUnreadNews, openNews } from "../news";
 import { notificationBell } from "../notifications";
-import { openLookDialog } from "../look-dialog";
 import { sourceUrl } from "../../version";
 import { feedbackButton } from "../feedback";
 import { type DrumItem, mountDrum } from "./menu-drum";
@@ -192,12 +191,6 @@ export const menuScreen: ScreenFactory = (ctx) => {
 
   const unreadMark = h("span", { class: "home-unread", "aria-hidden": "true", hidden: !hasUnreadNews() });
   const bell = notificationBell(ctx);
-  /** The Look dialog opened from the menu, closed again when the menu is left. */
-  let closeLook: (() => void) | null = null;
-  const lookBtn = toolButton("palette", "Your look", () => {
-    closeLook?.();
-    closeLook = openLookDialog(ctx);
-  });
   const muteBtn = toolButton("volume-2", "Mute music", () => prefs.set({ musicMuted: !prefs.value.musicMuted }));
   const fullscreenBtn = toolButton("maximize", "Fullscreen", () => toggleFullscreen());
   fullscreenBtn.hidden = !document.fullscreenEnabled;
@@ -561,7 +554,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
         feedbackButton(ctx, "suggestion", "short", "quiet home-feedback-btn"),
       ),
       offlineChip,
-      h("div", { class: "home-tools" }, bell.el, accountBtn, lookBtn, muteBtn, fullscreenBtn),
+      h("div", { class: "home-tools" }, bell.el, accountBtn, muteBtn, fullscreenBtn),
     ),
     h(
       "div",
@@ -620,7 +613,6 @@ export const menuScreen: ScreenFactory = (ctx) => {
       outgoingHost.remove();
       setMask("");
       drum.destroy();
-      closeLook?.();
       el.remove();
     },
   };

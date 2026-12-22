@@ -171,7 +171,7 @@ impl Client {
 
     /// Say hello; `Err` carries the server's refusal as `code: message`.
     async fn hello(&mut self, name: &str, ticket: Option<String>) -> Result<(), String> {
-        self.send(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.into(), color: None, look: None, ticket, build: None }).await;
+        self.send(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.into(), color: None, ticket, build: None }).await;
         self.until("welcome", |m| match m {
             ServerMsg::Welcome { .. } => Some(Ok(())),
             ServerMsg::Error { code, message } => Some(Err(format!("{code}: {message}"))),
@@ -405,25 +405,6 @@ async fn signed_in_player_on_a_node_is_levelled_and_awarded_on_main() {
     let (status, me) = get_json(&pair.main_url(), "/api/account/me", Some(&cookie)).await;
     assert_eq!(status, reqwest::StatusCode::OK);
     assert_eq!(me["xp"], award.gained, "{me}");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_node_holds_looks_to_the_level_and_drawing_rule_in_the_ticket() {
-    let pair = Pair::start();
-    let wanted = Look { color2: 0xff0000, pattern: "custom".into(), cells: Some("5".repeat(32)), title: "legend".into(), banner: "sky".into() };
-    let far = 4_000_000_000u64;
-    for (xp, blocked, shown) in [
-        (0, false, Look { color2: 0xff0000, banner: "sky".into(), ..Look::default() }),
-        (1_000_000, false, wanted.clone()),
-        (1_000_000, true, Look { pattern: "plain".into(), cells: None, ..wanted.clone() }),
-    ] {
-        let claims = json!({ "a": 1, "n": "ghost", "x": xp, "d": { "blocked": blocked, "removed": "" }, "e": far });
-        let mut c = Client::open(&pair.node_ws(), NEW_YORK_IP, None).await;
-        c.hello("ghost", Some(signed_ticket(claims))).await.unwrap();
-        c.send(&ClientMsg::SetLook { look: wanted.clone() }).await;
-        let (_, room) = c.create().await.unwrap();
-        assert_eq!(room.players[0].look, shown, "xp {xp}, blocked {blocked}");
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

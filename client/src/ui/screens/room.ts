@@ -33,9 +33,7 @@ import {
 } from "../../account";
 import { filterProfanity } from "../../profanity";
 import { prefs } from "../../prefs";
-import { openLookDialog } from "../look-dialog";
-import { lookAvatar, titleEl } from "../look";
-import { shownLook } from "../../looks";
+import { openColorPicker } from "../color-picker";
 import { icon, type IconName } from "../icons";
 import { openJukebox } from "../jukebox";
 import { showProfile } from "../profile";
@@ -225,7 +223,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   /** The map name whose code was last asked of the server for the preview. */
   let previewAsked: string | null = null;
   let closeLibrary: (() => void) | null = null;
-  let closeLook: (() => void) | null = null;
+  let closePicker: (() => void) | null = null;
   let closeMapPicker: (() => void) | null = null;
   let closeModePicker: (() => void) | null = null;
   /** Friend relations with the signed-in viewer, by lowercase name; the roster shows them. */
@@ -381,7 +379,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
           }
         },
       },
-      h("p", { class: "field-hint" }, `Tell an admin what ${p.name} did.`, p.look.cells ? " Their drawing is sent with the report." : null),
+      h("p", { class: "field-hint" }, `Tell an admin what ${p.name} did.`),
       seg("Reason", reasons, reason, (v) => {
         reason = v;
       }).el,
@@ -468,23 +466,20 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     return items;
   }
 
-  /** One roster row on one line: block, name over title and their marks, level and ping, and the action menu for other
-   *  players, on the player's banner. */
+  /** One roster row on one line: avatar, name and its marks, level and ping, and the action menu for other players. */
   function playerRow(p: PlayerInfo, host: boolean, teams: boolean, typing: boolean): HTMLElement {
     const isMe = p.id === st.myId;
     const open = menuFor === p.id;
-    const nameEl = h("span", { class: "room-player-name" }, p.name);
     return h(
       "li",
-      { class: isMe ? "room-player is-me" : "room-player", "data-banner": p.look.banner || null },
-      lookAvatar(p.name, p.color, shownLook(p.look, isMe, prefs.value.showDrawings)),
+      { class: isMe ? "room-player is-me" : "room-player" },
+      avatar(p.name, p.color),
       h(
         "div",
         { class: "room-player-line" },
-        // only accounts have titles
         p.account
-          ? h("button", { type: "button", class: "quiet room-profile-link", title: "View profile", onclick: () => showProfile(ctx, p.name) }, nameEl, titleEl(p.look.title))
-          : nameEl,
+          ? h("button", { type: "button", class: "quiet room-player-name room-profile-link", title: "View profile", onclick: () => showProfile(ctx, p.name) }, p.name)
+          : h("span", { class: "room-player-name" }, p.name),
         p.host ? h("span", { class: "room-host-mark", role: "img", title: "Room host", "aria-label": "Room host" }, icon("crown", 14)) : null,
         p.account ? h("span", { class: "room-verified", role: "img", title: "Verified account", "aria-label": "Verified account" }, icon("badge-check", 14)) : null,
         isMe ? h("span", { class: "room-you" }, "you") : null,
@@ -542,7 +537,6 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
         activeTypers(),
         Array.from(relations),
         menuFor,
-        prefs.value.showDrawings,
       ]),
     );
     paintPings(room);
@@ -587,7 +581,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
             (v) => ctx.send({ t: "set_team", team: Number(v) }),
           ).el,
         ),
-        h("button", { type: "button", class: "icon room-appearance", "aria-label": "Your look", title: "Your look", onclick: openAppearance }, icon("palette", 18)),
+        h("button", { type: "button", class: "icon room-appearance", "aria-label": "Appearance", title: "Appearance", onclick: openAppearance }, icon("palette", 18)),
       ),
     ];
     if (teams) {
@@ -688,10 +682,15 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     ];
   }
 
-  /** Opens the Look dialog; what it saves follows into the room. */
+  /** Opens the appearance colour picker; the saved colour is kept locally and sent to the room. */
   function openAppearance(): void {
-    closeLook?.();
-    closeLook = openLookDialog(ctx, st.room?.players.find((p) => p.id === st.myId)?.color);
+    closePicker?.();
+    const me = st.room?.players.find((p) => p.id === st.myId);
+    closePicker = openColorPicker(me?.color ?? prefs.value.color ?? 0x888888, (color) => {
+      closePicker = null;
+      prefs.set({ color });
+      ctx.send({ t: "set_color", color });
+    });
   }
 
   /** Sends a typing signal, at most once per TYPING_SEND_MS. */
@@ -1593,10 +1592,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
 
   // Typing signals expire on their own: refresh the roster when one does.
   const typingTimer = setInterval(refreshPlayers, TYPING_TICK_MS);
-  const unsubPrefs = prefs.subscribe(() => {
-    renderChat();
-    refreshPlayers();
-  });
+  const unsubPrefs = prefs.subscribe(renderChat);
   // The roster's action menu closes on an outside press or Escape.
   window.addEventListener("pointerdown", onMenuOutside, true);
   window.addEventListener("keydown", onMenuKey);
@@ -1637,8 +1633,8 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       window.removeEventListener("keydown", onMenuKey);
       closeLibrary?.();
       closeLibrary = null;
-      closeLook?.();
-      closeLook = null;
+      closePicker?.();
+      closePicker = null;
     },
   };
 };

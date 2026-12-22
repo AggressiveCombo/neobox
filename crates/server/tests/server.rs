@@ -146,7 +146,7 @@ impl Client {
         }
         let (ws, _) = tokio_tungstenite::connect_async(req).await.expect("connect");
         let mut c = Client { ws };
-        c.send(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.into(), color: None, look: None, ticket: None, build: None }).await;
+        c.send(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.into(), color: None, ticket: None, build: None }).await;
         c.until("welcome", |m| matches!(m, ServerMsg::Welcome { .. }).then_some(Ok(()))).await.unwrap();
         c
     }
@@ -577,89 +577,6 @@ async fn map_suggestions_reach_the_room_for_loadable_maps_only() {
         .await
         .unwrap();
     assert_eq!(got, ("guest".into(), map, "arena".into(), "alice".into()));
-}
-
-/// Others see only what a player's level allows, whatever the client sends; a report keeps the drawing shown; and a
-/// drawing a moderator removes or blocks is no longer shown.
-#[tokio::test]
-async fn looks_are_held_to_the_level_and_moderated() {
-    let server = Server::start_with_admin_password("admin-secret");
-    let url = server.ws();
-    let cookie = server.register("alice").await;
-    let drawing = "0123456789abcdef".repeat(2);
-    let wanted = |title: &str, banner: &str| Look {
-        color2: 0xff0000,
-        pattern: "custom".into(),
-        cells: Some(drawing.clone()),
-        title: title.into(),
-        banner: banner.into(),
-    };
-    let look_of = |room: &RoomState, name: &str| room.players.iter().find(|p| p.name == name).expect("in the roster").look.clone();
-
-    // a guest keeps the second colour and a level 1 pattern; titles and banners need an account
-    let mut guest = Client::connect(&url, "visitor").await;
-    guest.send(&ClientMsg::SetLook { look: Look { pattern: "halves".into(), ..wanted("newcomer", "sky") } }).await;
-    let (seat, room) = guest.create(None).await.unwrap();
-    assert_eq!(look_of(&room, "visitor"), Look { color2: 0xff0000, pattern: "halves".into(), ..Look::default() });
-
-    // a level 1 account sends a drawing, a level 40 title and a level 50 banner over the raw socket
-    let mut alice = Client::connect_as(&url, "alice", Some(&cookie)).await;
-    alice.send(&ClientMsg::SetLook { look: wanted("legend", "galaxy") }).await;
-    alice.join(&seat.code, None, None).await.unwrap();
-    let room = guest.room_where("alice joins", |r| r.players.len() == 2).await;
-    assert_eq!(look_of(&room, "alice"), Look { color2: 0xff0000, ..Look::default() });
-    alice.send(&ClientMsg::LeaveRoom).await;
-    guest.room_where("alice leaves", |r| r.players.len() == 1).await;
-
-    // at level 5 the drawing and the unlocked title show; the level 50 banner stays locked
-    let (_, _, me) = server.http("GET", "/api/account/me", Some(&cookie), None).await;
-    let id = me["id"].as_i64().unwrap();
-    neobox_store::Store::open(&server.dir.join("neobox.db")).unwrap().grant_xp(id, 2000).unwrap();
-    let (status, _, body) = server.http("PUT", "/api/account/prefs", Some(&cookie), Some(json!({ "look": wanted("brawler", "galaxy") }))).await;
-    assert_eq!(status, 204, "{body}");
-    let mut alice = Client::connect_as(&url, "alice", Some(&cookie)).await;
-    alice.send(&ClientMsg::SetLook { look: wanted("brawler", "galaxy") }).await;
-    let (alice_seat, _) = alice.join(&seat.code, None, None).await.unwrap();
-    let room = guest.room_where("alice is back", |r| r.players.len() == 2).await;
-    assert_eq!(look_of(&room, "alice"), wanted("brawler", ""));
-
-    // a report keeps the drawing as evidence
-    let report = json!({ "kind": "player", "room": seat.code, "player": alice_seat.you, "reason": "Rude picture", "category": "inappropriate" });
-    let (status, _, body) = server.http("POST", "/api/report", None, Some(report)).await;
-    assert!((200..300).contains(&status), "{status} {body}");
-    let (_, admin, _) = server.http("POST", "/admin/api/login", None, Some(json!({ "password": "admin-secret" }))).await;
-    let admin = admin.as_deref();
-    let (_, _, reports) = server.http("GET", "/admin/api/reports", admin, None).await;
-    assert_eq!(reports[0]["player"]["drawing"]["cells"], drawing.as_str(), "{reports}");
-    assert_eq!(reports[0]["player"]["drawing"]["color2"], 0xff0000);
-
-    // removed: the room shows it at once, the profile no longer has it, and the player is told why
-    let remove = format!("/admin/api/accounts/{id}/drawing");
-    let (status, _, _) = server.http("POST", &remove, admin, Some(json!({ "block": false }))).await;
-    assert_eq!(status, 400, "a removal needs a reason");
-    let (status, _, body) = server.http("POST", &remove, admin, Some(json!({ "reason": "Rude picture", "block": false }))).await;
-    assert_eq!(status, 204, "{body}");
-    let room = guest.room_where("the drawing goes", |r| look_of(r, "alice").cells.is_none()).await;
-    assert_eq!(look_of(&room, "alice"), Look { color2: 0xff0000, title: "brawler".into(), ..Look::default() });
-    alice.send(&ClientMsg::SetLook { look: wanted("regular", "") }).await;
-    let room = guest.room_where("the same drawing again", |r| look_of(r, "alice").title == "regular").await;
-    assert_eq!(look_of(&room, "alice").cells, None);
-    let (_, _, profile) = server.http("GET", "/api/players/alice", None, None).await;
-    assert_eq!((&profile["look"]["cells"], profile["look"]["title"].as_str()), (&Value::Null, Some("brawler")), "{profile}");
-    let (_, _, told) = server.http("GET", "/api/notifications", Some(&cookie), None).await;
-    let notice = told["items"][0]["body"].as_str().unwrap();
-    assert!(notice.starts_with("Your drawing was removed. Reason: Rude picture."), "{notice}");
-
-    // blocked: no drawing at all, until allowed again
-    let (status, _, body) = server.http("POST", &remove, admin, Some(json!({ "reason": "Rude again", "block": true }))).await;
-    assert_eq!(status, 204, "{body}");
-    let other = "f".repeat(32);
-    alice.send(&ClientMsg::SetLook { look: Look { cells: Some(other.clone()), ..wanted("brawler", "") } }).await;
-    let room = guest.room_where("still blocked", |r| look_of(r, "alice").title == "brawler").await;
-    assert_eq!(look_of(&room, "alice").cells, None);
-    let (status, _, body) = server.http("POST", &format!("{remove}/allow"), admin, Some(json!({}))).await;
-    assert_eq!(status, 204, "{body}");
-    guest.room_where("a new drawing shows", |r| look_of(r, "alice").cells.as_deref() == Some(other.as_str())).await;
 }
 
 /// An approved public map stays up while its update waits, a decision on a map

@@ -13,7 +13,6 @@ mod export;
 mod feedback;
 mod friends;
 mod library;
-mod looks;
 mod notifications;
 mod records;
 mod reports;
@@ -36,7 +35,7 @@ pub use session::{ADMIN_SESSION_TTL, MAX_SESSIONS_PER_ACCOUNT, SESSION_TTL};
 pub use xp::{XP_PER_DAY, XP_PER_HOUR, XpGrant, XpLimit};
 pub use records::{Record, MAX_RECORDS};
 pub use reports::{
-    Drawing, NewReport, Report, ReportCategory, ReportChat, ReportKind, ReportStatus, ReportedMap, ReportedPlayer, Reporter,
+    NewReport, Report, ReportCategory, ReportChat, ReportKind, ReportStatus, ReportedMap, ReportedPlayer, Reporter,
     MAX_REASON_CHARS, MAX_REPORT_CHAT,
 };
 pub use stats::{MatchStats, Profile, ProfileMap};
@@ -376,6 +375,12 @@ UPDATE ip_bans SET until = created + 31536000 WHERE until - created > 31536000;
 ALTER TABLE accounts ADD COLUMN drawing_blocked INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE accounts ADD COLUMN drawing_removed TEXT NOT NULL DEFAULT '';
 ALTER TABLE reports ADD COLUMN player_drawing TEXT;
+"#), Migration::Sql(r#"
+-- Player looks (patterns, drawings, titles, banners) are gone again: a player has one colour.
+ALTER TABLE accounts DROP COLUMN drawing_blocked;
+ALTER TABLE accounts DROP COLUMN drawing_removed;
+ALTER TABLE reports DROP COLUMN player_drawing;
+UPDATE prefs SET json = json_remove(json, '$.look') WHERE json_valid(json);
 "#)];
 
 /// High-level database counts for the admin insights dashboard.

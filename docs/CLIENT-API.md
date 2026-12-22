@@ -62,33 +62,6 @@ A player who joins while the teams are locked spectates. Chat lines starting wit
 the player's commands, and the host's on a second line. In a match the client cuts `/record` itself instead of
 sending it.
 
-## Player looks
-
-Beside the main colour a player has a look: `{color2, pattern, cells, title, banner}`.
-
-* `color2` is 0xRRGGBB. `pattern`, `title` and `banner` are ids from `client/src/looks.json`, the one catalogue of
-  names, unlock levels and preset grids (the server embeds the same file); `title` and `banner` are `""` for none.
-* A pattern is an 8x8 grid of inks, row by row from the top left: 0 main colour, 1 second colour, 2 near-black,
-  3 near-white. `pattern` `"custom"` draws the player's own `cells`: the 64 inks, 2 bits each, as 32 hex digits
-  (two cells a digit, the first in its high bits). `cells` is `null` for a preset.
-
-The client sends its look in `hello` (`look`, optional) and changes it with `{"t": "set_look", "look": {…}}`, next to
-`set_color`; both also work before joining a room. The server decides what others see: it keeps only what the
-account's level (from the store, or from the ticket on a regional node) and its drawing rule allow, and sends that
-in `PlayerInfo.look`. Guests have the second colour and the level 1 patterns; titles, banners and drawings need an
-account, and drawing unlocks at level `drawLevel`. In team modes and with colour-blind palettes the client draws
-every ink as a shade of the block's own colour. Replays and menu clips do not record looks and show plain blocks.
-
-`GET /api/players/{name}` and each entry of `GET /api/friends` carry the same `color` and `look`. `GET
-/api/account/me` (and register and login) add `drawing: {blocked, removed}`: whether a moderator turned drawing off,
-and the cells of a removed drawing (`""` for none); the ticket carries it to regional nodes. Admins remove or block
-drawings with `POST /admin/api/accounts/{id}/drawing` `{reason, block, cells?}` and allow them again with
-`…/drawing/allow`; the player is notified.
-
-The colours of `nb_set_colours` end with the block patterns, for the halves a dead player's block leaves: a count,
-then per player its id, a rectangle count and per rectangle its cells (`x0 | y0 << 4 | x1 << 8 | y1 << 12`) and the
-ink's colour on a free-for-all, red and blue block.
-
 ## WASM exports
 
 All pointers are offsets into the module's linear memory (`memory` export).
