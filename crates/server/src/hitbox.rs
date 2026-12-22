@@ -25,8 +25,12 @@ const CACHE_TTL: Duration = Duration::from_secs(120);
 /// Maximum cached pages kept in memory.
 const CACHE_CAP: usize = 64;
 
+/// Names this server and how to reach its operator, so hitbox.io can tell who asks.
+const USER_AGENT: &str = concat!("neobox/", env!("CARGO_PKG_VERSION"), " (neobox@aggressivecombo.com)");
+
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
+        .user_agent(USER_AGENT)
         .timeout(Duration::from_secs(10))
         .build()
         .expect("HTTP client with rustls")

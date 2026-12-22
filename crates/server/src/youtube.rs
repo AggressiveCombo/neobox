@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const ID_LEN: usize = 11;
 /// Largest oEmbed reply we read; a real one is a few hundred bytes.
@@ -11,8 +11,11 @@ const MAX_BODY: usize = 64 * 1024;
 const TITLE_CHARS: usize = 100;
 /// Titles kept in memory; the cache is emptied when it fills up.
 const CACHE_CAP: usize = 500;
+/// How long a title is kept (YouTube's developer policies allow at most 30 days).
+const CACHE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-static CACHE: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Video id to its title and when it was fetched.
+static CACHE: LazyLock<Mutex<HashMap<String, (String, Instant)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -54,11 +57,11 @@ pub fn video_id(text: &str) -> Option<String> {
 }
 
 /// The title of a YouTube video (`video` is the 11-character id), or None if
-/// it cannot be fetched. Titles are cached for the life of the process; a
-/// failed lookup is not cached, so it is retried next time.
+/// it cannot be fetched. Titles are cached for [`CACHE_TTL`]; a failed lookup
+/// is not cached, so it is retried next time.
 pub async fn title(video: &str) -> Option<String> {
     let id = to_id(video)?;
-    if let Some(cached) = lock_cache().get(&id) {
+    if let Some((cached, _)) = lock_cache().get(&id).filter(|(_, at)| at.elapsed() < CACHE_TTL) {
         return Some(cached.clone());
     }
     let url = format!("https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={id}&format=json");
@@ -82,11 +85,16 @@ pub async fn title(video: &str) -> Option<String> {
     if cache.len() >= CACHE_CAP {
         cache.clear();
     }
-    cache.insert(id, title.clone());
+    cache.insert(id, (title.clone(), Instant::now()));
     Some(title)
 }
 
-fn lock_cache() -> MutexGuard<'static, HashMap<String, String>> {
+/// Forgets the titles past their time.
+pub fn prune() {
+    lock_cache().retain(|_, (_, at)| at.elapsed() < CACHE_TTL);
+}
+
+fn lock_cache() -> MutexGuard<'static, HashMap<String, (String, Instant)>> {
     // A panic while holding the lock leaves a valid map behind, so keep using it.
     CACHE.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -191,7 +199,7 @@ mod tests {
     #[tokio::test]
     async fn title_is_served_from_cache() {
         let id = "TESTCACHE01";
-        super::lock_cache().insert(id.to_owned(), "Cached title".to_owned());
+        super::lock_cache().insert(id.to_owned(), ("Cached title".to_owned(), std::time::Instant::now()));
         assert_eq!(title(id).await.as_deref(), Some("Cached title"));
     }
 }
