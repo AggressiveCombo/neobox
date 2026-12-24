@@ -763,7 +763,7 @@ async function editorHitboxCredit(s) {
   const dialog = page.getByRole("dialog", { name: "Save to library", exact: true });
   await dialog.getByRole("radio", { name: "Private", exact: true, checked: true }).waitFor();
   check((await dialog.getByLabel("Description", { exact: true }).inputValue()) === credit, "the room's map lost its credit");
-  await button(dialog, "Upload").click();
+  await button(dialog, "Save").click();
   await toast(page, "Saved to your library");
 
   await gotoApp(page, s.base);
