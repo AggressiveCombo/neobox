@@ -115,8 +115,8 @@ pub enum RoomCmd {
     MapCommandDone { player: u32, done: &'static str, refresh: bool, result: Result<(), String> },
     /// The current map's library entry was reloaded.
     MapMetaLoaded { result: Result<RoomMap, String> },
-    /// A map the host asked for arrived from the library, decoded.
-    LibraryMapLoaded { player: u32, result: Result<(RoomMap, State), String> },
+    /// A map the host asked for arrived from the library, decoded. `pick`: the `map_pick` it answers.
+    LibraryMapLoaded { player: u32, pick: u64, result: Result<(RoomMap, State), String> },
     /// A finish time was saved for a signed-in player (`result`: whether it is their new best).
     RecordSaved { name: String, ticks: i64, result: Result<bool, String> },
     /// Free the held seats of an evicted account or address (its open sockets leave by themselves).
@@ -444,6 +444,8 @@ pub struct Room {
     map_name: String,
     /// The current map's library entry, when it comes from the library.
     map_meta: Option<MapMeta>,
+    /// Counts the host's map picks: a library map that arrives after a newer pick is dropped.
+    map_pick: u64,
     /// Maps of players' own on offer to the host, oldest first.
     offers: VecDeque<Offer>,
     next_offer: u32,
@@ -664,6 +666,7 @@ pub fn spawn(
         map_state,
         map_name,
         map_meta: None,
+        map_pick: 0,
         offers: VecDeque::new(),
         next_offer: 1,
         quick,
@@ -919,12 +922,17 @@ impl Room {
                 Err(e) => self.notice(player, &e),
             },
             RoomCmd::MapMetaLoaded { result } => {
-                if let Ok(m) = result {
+                // the map may have changed while its entry was read
+                if let Some(m) = result.ok().filter(|m| self.map_meta.as_ref().is_some_and(|cur| cur.id == m.id)) {
                     self.map_meta = Some(map_meta_of(&m));
                     self.room_changed();
                 }
             }
-            RoomCmd::LibraryMapLoaded { player, result } => self.library_map_loaded(player, result),
+            RoomCmd::LibraryMapLoaded { player, pick, result } => {
+                if pick == self.map_pick {
+                    self.library_map_loaded(player, result);
+                }
+            }
             #[cfg(test)]
             RoomCmd::Panic => panic!("the test asked for it"),
             RoomCmd::Evict(who) => {
@@ -1766,6 +1774,8 @@ impl Room {
                 let viewer = self.player(id).and_then(|p| p.account.as_ref()).map(|a| a.id);
                 let hub = self.hub.clone();
                 let tx = self.tx.clone();
+                self.map_pick += 1;
+                let pick = self.map_pick;
                 tokio::spawn(async move {
                     let result = match hub.backend.room_map(map, viewer).await {
                         Ok(mut found) => load_state(std::mem::take(&mut found.code)).await.map(|(code, state)| {
@@ -1774,7 +1784,7 @@ impl Room {
                         }),
                         Err(e) => Err(e),
                     };
-                    let _ = tx.send(RoomCmd::LibraryMapLoaded { player: id, result });
+                    let _ = tx.send(RoomCmd::LibraryMapLoaded { player: id, pick, result });
                 });
             }
             ClientMsg::GetMap => {
@@ -2014,6 +2024,7 @@ impl Room {
         if code.len() > MAX_MAP_CODE {
             return self.error(id, "map_too_large", "Map is too large");
         }
+        self.map_pick += 1;
         match load_state(code.trim().to_string()).await {
             Ok((code, state)) => {
                 self.map_code = code;
@@ -3346,6 +3357,44 @@ mod tests {
         assert_eq!(join(&room, back).await, host_id);
         settle(&room).await;
         assert_eq!(host_of(&room), Some(host_id));
+    }
+
+    /// A map answer that arrives after the host moved on changes nothing.
+    #[tokio::test]
+    async fn late_map_answers_do_not_undo_a_newer_pick() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut rx) = conn("Ann", "10.0.0.1");
+        let out = host.out.clone();
+        let id = join(&room, host).await;
+        let entry = |map_id: i64, name: &str, up: i64| RoomMap {
+            id: map_id,
+            name: name.into(),
+            author: "Bo".into(),
+            description: String::new(),
+            created: 0,
+            code: String::new(),
+            up,
+            down: 0,
+        };
+        let loaded = |pick, map_id, name| {
+            let result = Ok((entry(map_id, name, 0), State::from_map(&MapData::default())));
+            RoomCmd::LibraryMapLoaded { player: id, pick, result }
+        };
+        // nothing picked yet: an answer to pick 0 is the current one
+        let _ = room.tx.send(loaded(0, 1, "First"));
+        let paste = ClientMsg::SetMap { code: MapData::default().to_code(), name: Some("Pasted".into()) };
+        let _ = room.tx.send(RoomCmd::Msg { player: id, msg: paste, out });
+        let _ = room.tx.send(loaded(0, 2, "Stale"));
+        let _ = room.tx.send(RoomCmd::MapMetaLoaded { result: Ok(entry(1, "First", 9)) });
+        let state = lobby(&mut rx).await;
+        assert_eq!((state["map_name"].as_str(), state["map"].is_null()), (Some("Pasted"), true), "{state}");
+        let _ = room.tx.send(loaded(1, 3, "Third"));
+        let _ = room.tx.send(RoomCmd::MapMetaLoaded { result: Ok(entry(1, "First", 9)) });
+        let state = lobby(&mut rx).await;
+        assert_eq!((state["map"]["id"].as_i64(), state["map"]["up"].as_i64()), (Some(3), Some(0)), "{state}");
+        let _ = room.tx.send(RoomCmd::MapMetaLoaded { result: Ok(entry(3, "Third", 5)) });
+        assert_eq!(lobby(&mut rx).await["map"]["up"].as_i64(), Some(5));
     }
 
     #[tokio::test]
