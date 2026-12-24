@@ -79,8 +79,8 @@ function modeName(mode: number | null): string {
 const MODE_ICONS: Record<number, IconName> = {
   0: "swords",
   1: "heart",
-  2: "timer",
-  3: "flag",
+  2: "flag",
+  3: "flag-triangle-right",
   4: "users",
   5: "shield",
   6: "infinity",
@@ -487,7 +487,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       items.push(menuItem("Kick", () => kick(p.id, false), { icon: "user-x" }));
       items.push(menuItem("Ban", () => kick(p.id, true), { danger: true, icon: "ban" }));
     }
-    items.push(menuItem("Report", () => openPlayerReport(p), { icon: "flag" }));
+    items.push(menuItem("Report", () => openPlayerReport(p), { icon: "octagon-alert" }));
     return items;
   }
 
@@ -1209,6 +1209,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
             }
           },
         },
+        icon("clipboard", 16),
         "Use code",
       ),
       h("button", { type: "button", class: "room-btn", onclick: () => openLibrary("browse") }, icon("library-big", 16), "Library"),
@@ -1359,7 +1360,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
             )
           : null,
         h("button", { type: "button", class: "room-btn", "data-focus-key": "settings", onclick: () => ctx.store.set({ screen: "settings" }) }, icon("settings", 16), "Settings"),
-        h("button", { type: "button", class: "room-btn quiet", "data-focus-key": "leave", disabled: st.reconnecting, onclick: leave }, icon("log-out", 16), "Leave"),
+        h("button", { type: "button", class: "room-btn quiet", "data-focus-key": "leave", disabled: st.reconnecting, onclick: leave }, icon("arrow-left", 16), "Leave"),
       ),
     ];
   }
@@ -1496,7 +1497,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     const host = isHost();
     const nodes: Node[] = [];
     if (host && room.starting) nodes.push(h("button", { type: "button", class: "room-btn", "data-focus-key": "abort", onclick: abortStart }, icon("x", 16), "Abort start"));
-    if (host && room.in_match) nodes.push(h("button", { type: "button", class: "room-btn danger", "data-focus-key": "end", disabled: st.reconnecting, onclick: endMatch }, icon("x", 16), "End match"));
+    if (host && room.in_match) nodes.push(h("button", { type: "button", class: "room-btn danger", "data-focus-key": "end", disabled: st.reconnecting, onclick: endMatch }, icon("circle-stop", 16), "End match"));
     // the lobby opened from the match menu: the match keeps running behind it
     if (st.inMatch) nodes.push(h("button", { type: "button", class: "room-btn primary", "data-focus-key": "back", onclick: () => ctx.store.set({ screen: "match" }) }, icon("arrow-left", 16), "Back to game"));
     if (host && !room.in_match) nodes.push(h("button", { type: "button", class: "room-btn primary", "data-focus-key": "start", disabled: room.starting || st.reconnecting, onclick: start }, icon("play", 16), "Start"));

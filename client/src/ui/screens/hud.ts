@@ -379,7 +379,7 @@ export const hudScreen: HudFactory = (ctx) => {
   const leaveBtn = h(
     "button",
     { type: "button", class: "hud-leave", onclick: () => ctx.send({ t: "leave_room" }) },
-    icon("log-out", 18),
+    icon("arrow-left", 18),
     h("span", { class: "hud-chip-label" }, "Leave"),
   );
   // Quick play with nobody else in the game yet (the original's matchmaking notification).
@@ -455,7 +455,7 @@ export const hudScreen: HudFactory = (ctx) => {
         void endMatch();
       },
     },
-    icon("flag", 18),
+    icon("circle-stop", 18),
     h("span", null, "End match"),
   );
   const signOutItem = h("button", { type: "button", onclick: () => void signOut() }, icon("log-out", 18), h("span", null, "Sign out"));
@@ -525,7 +525,7 @@ export const hudScreen: HudFactory = (ctx) => {
     fullscreenLabel.textContent = full ? "Exit fullscreen" : "Fullscreen";
     fullBtn.hidden = full || !isTouchDevice() || !document.fullscreenEnabled;
     muteLabel.textContent = prefs.value.musicMuted ? "Unmute music" : "Mute music";
-    muteItem.replaceChildren(icon(prefs.value.musicMuted ? "volume-x" : "volume-2", 18), muteLabel);
+    muteItem.replaceChildren(icon(prefs.value.musicMuted ? "volume-2" : "volume-x", 18), muteLabel);
     volumeInput.value = String(Math.round(prefs.value.volume * 100));
     jukeboxItem.hidden = ctx.store.state.room === null || ctx.store.state.room.quick !== null;
     signOutItem.hidden = ctx.store.state.account === null;
@@ -552,7 +552,7 @@ export const hudScreen: HudFactory = (ctx) => {
   const unsubPrefs = prefs.subscribe(() => syncMenu());
   document.addEventListener("fullscreenchange", syncMenu);
 
-  const endBtn = h("button", { type: "button", class: "hud-end", hidden: true, onclick: endMatch }, icon("flag", 16), h("span", { class: "hud-chip-label" }, "End match"));
+  const endBtn = h("button", { type: "button", class: "hud-end", hidden: true, onclick: endMatch }, icon("circle-stop", 16), h("span", { class: "hud-chip-label" }, "End match"));
   // A phone's browser bars take a fifth of a landscape screen: full screen is one tap away until it is on.
   const fullBtn = h(
     "button",

@@ -417,7 +417,7 @@ function jukeboxDialog(
     { class: "jukebox-consent" },
     h("p", { class: "jukebox-note" }, YOUTUBE_PROMPT),
     youtubeLegalLinks(),
-    h("button", { type: "button", onclick: () => setYouTubeAllowed(true) }, icon("play", 18), "Allow YouTube"),
+    h("button", { type: "button", onclick: () => setYouTubeAllowed(true) }, icon("check", 18), "Allow YouTube"),
   );
   const toggle = h("button", {
     type: "button",

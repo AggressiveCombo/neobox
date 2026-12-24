@@ -90,7 +90,7 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
   const el = h(
     "div",
     { class: "editor-menu", id, role: "dialog", "aria-label": "Map menu", "data-open": "false" },
-    h("div", { class: "editor-menu-head" }, h("h2", null, icon("map", 20), "Map"), close),
+    h("div", { class: "editor-menu-head" }, h("h2", null, "Map"), close),
     h(
       "div",
       { class: "editor-menu-body" },
@@ -102,7 +102,7 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
           "div",
           { class: "editor-buttons" },
           textButton("globe", "Import from Hitbox.io", actions.importHitbox),
-          textButton("folder-open", "Load file", () => fileInput.click()),
+          textButton("upload", "Load file", () => fileInput.click()),
           textButton("download", "Download", actions.download),
           textButton("copy", "Copy map code", () => void copyCode()),
           textButton("file-plus", "New map", actions.newMap),
@@ -111,14 +111,14 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
       ),
       group("history", "Recent work", recentList),
       group("library-big", "Built-in maps", builtinList),
-      group("map", "My maps", mineList),
+      group("user", "My maps", mineList),
       group("star", "Favourites", favList),
       group(
         "clipboard",
         "Open from a code",
         h("div", { class: "editor-row" }, pasteInput, h("button", { type: "button", onclick: () => openPasted() }, icon("folder-open", 18), "Open")),
       ),
-      group("clipboard", "This map's code", codeBox),
+      group("copy", "This map's code", codeBox),
     ),
   );
   const button = h(
@@ -199,7 +199,7 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
     try {
       const maps = await ctx.maps();
       builtinList.replaceChildren(
-        ...maps.map((m) => h("button", { type: "button", class: "editor-item list-row", onclick: () => actions.openCode(m.code, m.name) }, icon("map", 18), m.name)),
+        ...maps.map((m) => h("button", { type: "button", class: "editor-item list-row", onclick: () => actions.openCode(m.code, m.name) }, m.name)),
       );
     } catch (err) {
       builtinList.replaceChildren(h("p", { class: "editor-status error" }, errorText(err)));
@@ -227,7 +227,6 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
         return h(
           "button",
           { type: "button", class: "editor-recent-item list-row", onclick: () => actions.openDraft(d) },
-          icon("history", 18),
           h("span", { class: "editor-recent-name" }, d.name ?? "Untitled map"),
           h("span", { class: "editor-recent-when" }, notes),
         );
@@ -243,7 +242,6 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
       const open = h(
         "button",
         { type: "button", class: "editor-item list-row", onclick: () => actions.openLibrary(m) },
-        icon("map", 18),
         `${m.name} · ${own ? mapState(m) : `by ${m.author}`}`,
       );
       if (!own) return open;
@@ -253,7 +251,7 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
         open,
         h(
           "button",
-          { type: "button", class: "danger editor-map-del", "aria-label": `Delete ${m.name}`, title: "Delete map", onclick: () => void remove(() => saver.remove(m)) },
+          { type: "button", class: "editor-map-del", "aria-label": `Delete ${m.name}`, title: "Delete map", onclick: () => void remove(() => saver.remove(m)) },
           icon("trash-2", 16),
         ),
       );
@@ -270,12 +268,11 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
         "button",
         // Open already, the one on screen is newer than this list.
         { type: "button", class: "editor-item list-row", onclick: () => (d.id === doc.id ? toggle(false) : actions.openDraft(d)) },
-        icon("map", 18),
         `${name} · On this device`,
       ),
       h(
         "button",
-        { type: "button", class: "danger editor-map-del", "aria-label": `Delete ${name}`, title: "Delete map", onclick: () => void remove(() => saver.removeFromDevice(d.id, name)) },
+        { type: "button", class: "editor-map-del", "aria-label": `Delete ${name}`, title: "Delete map", onclick: () => void remove(() => saver.removeFromDevice(d.id, name)) },
         icon("trash-2", 16),
       ),
     );

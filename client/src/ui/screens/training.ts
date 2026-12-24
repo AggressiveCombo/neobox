@@ -311,7 +311,7 @@ export const trainingScreen: ScreenFactory = (ctx) => {
       step.classList.toggle("is-done", i < lesson);
       step.classList.toggle("is-current", i === lesson);
     });
-    nextBtn.replaceChildren(last ? "Finish" : "Next", icon(last ? "flag" : "arrow-right", 18), startKey);
+    nextBtn.replaceChildren(last ? "Finish" : "Next", icon(last ? "check" : "arrow-right", 18), startKey);
     syncStart();
   }
 
