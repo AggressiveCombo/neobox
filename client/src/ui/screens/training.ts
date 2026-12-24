@@ -61,7 +61,7 @@ function lessons(): Child[][] {
   const bat = control("bat");
   const grab = control("grab");
   return [
-    ["Run with ", left, " and ", right, ". Jump with ", jump, ", and press it again in the air for a second jump. Jump off walls too."],
+    ["Run with ", left, " and ", right, ". Jump with ", h("span", { class: "nowrap" }, control("up"), ","), " and press it again in the air for a second jump. Jump off walls too."],
     ["Press ", jump, " in the air to use the second jump. Your marker turns yellow while it is ready; touching the ground or a wall recharges it."],
     ["Land on a dummy from above to knock it out. Your attacks damage it."],
     ["Hold ", push, " to push hard: a dummy pushed off the bottom of the arena is out."],
