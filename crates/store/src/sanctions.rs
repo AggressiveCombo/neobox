@@ -20,6 +20,8 @@ const MAX_REASON_CHARS: usize = 500;
 pub struct Sanction {
     pub until: Option<i64>,
     pub reason: String,
+    /// It followed someone's report, rather than the operator's own check.
+    pub reported: bool,
 }
 
 /// An active account suspension, for the admin page.
@@ -115,26 +117,38 @@ fn ban_key(ip: &str) -> Option<IpAddr> {
 
 /// The ids and terms of the bans in force at `t` that cover `key`, the longest first.
 fn bans_on(db: &Connection, key: IpAddr, t: i64) -> Result<Vec<(i64, Sanction)>> {
-    let mut stmt = db.prepare("SELECT until, reason, id, ip FROM ip_bans WHERE until > ?1 ORDER BY until DESC")?;
+    let mut stmt = db.prepare("SELECT until, reason, reported, id, ip FROM ip_bans WHERE until > ?1 ORDER BY until DESC")?;
     let mut rows = stmt.query([t])?;
     let mut found = Vec::new();
     while let Some(r) = rows.next()? {
-        if ban_key(&r.get::<_, String>(3)?) == Some(key) {
-            found.push((r.get(2)?, sanction_row(r)?));
+        if ban_key(&r.get::<_, String>(4)?) == Some(key) {
+            found.push((r.get(3)?, sanction_row(r)?));
         }
     }
     Ok(found)
 }
 
+/// Whether an open in-game report is against a player at `key`'s address.
+fn reported_address(db: &Connection, key: IpAddr) -> Result<bool> {
+    let mut stmt = db.prepare("SELECT player_ip FROM reports WHERE kind = 'player' AND status = 'open'")?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        if r.get::<_, Option<String>>(0)?.as_deref().and_then(ban_key) == Some(key) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn sanction_row(r: &Row<'_>) -> rusqlite::Result<Sanction> {
-    Ok(Sanction { until: to_option(r.get(0)?), reason: r.get(1)? })
+    Ok(Sanction { until: to_option(r.get(0)?), reason: r.get(1)?, reported: r.get(2)? })
 }
 
 /// The suspension in force for the account that lasts longest, if any.
 pub(crate) fn active_suspension(db: &Connection, account: i64, t: i64) -> Result<Option<Sanction>> {
     Ok(db
         .query_row(
-            "SELECT until, reason FROM suspensions WHERE account_id = ?1 AND until > ?2 ORDER BY until DESC LIMIT 1",
+            "SELECT until, reason, reported FROM suspensions WHERE account_id = ?1 AND until > ?2 ORDER BY until DESC LIMIT 1",
             params![account, t],
             sanction_row,
         )
@@ -143,8 +157,9 @@ pub(crate) fn active_suspension(db: &Connection, account: i64, t: i64) -> Result
 
 impl Store {
     /// Suspend an account for `days` days, or for good when `days` is `None`.
-    /// Its sessions are signed out at once.
-    pub fn suspend(&self, account: i64, days: Option<i64>, reason: &str) -> Result<()> {
+    /// Its sessions are signed out at once. `reported`: it followed a notice
+    /// from outside the game; an open in-game report counts by itself.
+    pub fn suspend(&self, account: i64, days: Option<i64>, reason: &str, reported: bool) -> Result<()> {
         let reason = reason_text(reason)?;
         let t = now();
         let until = end_time(days, t)?;
@@ -157,9 +172,15 @@ impl Store {
         if !exists {
             return Err(Error::NotFound);
         }
+        let reported: bool = reported
+            || tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM reports WHERE kind = 'player' AND player_account = ?1 AND status = 'open')",
+                [account],
+                |r| r.get(0),
+            )?;
         tx.execute(
-            "INSERT INTO suspensions (account_id, reason, created, until) VALUES (?1, ?2, ?3, ?4)",
-            params![account, reason, t, until],
+            "INSERT INTO suspensions (account_id, reason, created, until, reported) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![account, reason, t, until, reported],
         )?;
         tx.execute("DELETE FROM sessions WHERE account_id = ?1", [account])?;
         tx.commit()?;
@@ -181,16 +202,22 @@ impl Store {
     }
 
     /// Ban an IP address for `days` days, at most [`MAX_IP_BAN_DAYS`].
-    pub fn ban_ip(&self, ip: &str, days: i64, reason: &str) -> Result<()> {
+    /// `reported` as for [`Store::suspend`].
+    pub fn ban_ip(&self, ip: &str, days: i64, reason: &str, reported: bool) -> Result<()> {
         let ip = canonical_ip(ip).ok_or(Error::Invalid("That is not an IP address"))?;
         let reason = reason_text(reason)?;
         if !(1..=MAX_IP_BAN_DAYS).contains(&days) {
             return Err(Error::Invalid("IP bans last 1 to 365 days"));
         }
         let t = now();
-        self.db().execute(
-            "INSERT INTO ip_bans (ip, reason, created, until) VALUES (?1, ?2, ?3, ?4)",
-            params![ip, reason, t, t + days * DAY],
+        let db = self.db();
+        let reported = match ban_key(&ip) {
+            Some(key) => reported || reported_address(&db, key)?,
+            None => reported,
+        };
+        db.execute(
+            "INSERT INTO ip_bans (ip, reason, created, until, reported) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![ip, reason, t, t + days * DAY, reported],
         )?;
         Ok(())
     }
@@ -269,7 +296,7 @@ mod tests {
         let s = store();
         let id = raw_account(&s, "Sam");
         let token = s.create_session(id).unwrap();
-        s.suspend(id, Some(2), "  spamming  ").unwrap();
+        s.suspend(id, Some(2), "  spamming  ", false).unwrap();
         assert_eq!(s.session_account(&token).unwrap(), None);
         let sanction = s.active_suspension(id).unwrap().unwrap();
         assert_eq!(sanction.reason, "spamming");
@@ -297,7 +324,7 @@ mod tests {
     fn permanent_suspensions_have_no_end() {
         let s = store();
         let id = raw_account(&s, "Gone");
-        s.suspend(id, None, "cheating").unwrap();
+        s.suspend(id, None, "cheating", false).unwrap();
         assert_eq!(s.active_suspension(id).unwrap().unwrap().until, None);
         assert_eq!(s.sanctions().unwrap().suspensions[0].until, None);
     }
@@ -306,18 +333,58 @@ mod tests {
     fn suspension_needs_an_account_a_reason_and_a_sane_length() {
         let s = store();
         let id = raw_account(&s, "Pat");
-        assert_eq!(s.suspend(999, Some(1), "x"), Err(Error::NotFound));
-        assert!(matches!(s.suspend(id, Some(1), "  "), Err(Error::Invalid(_))));
-        assert!(matches!(s.suspend(id, Some(0), "x"), Err(Error::Invalid(_))));
-        assert!(matches!(s.suspend(id, Some(MAX_SANCTION_DAYS + 1), "x"), Err(Error::Invalid(_))));
+        assert_eq!(s.suspend(999, Some(1), "x", false), Err(Error::NotFound));
+        assert!(matches!(s.suspend(id, Some(1), "  ", false), Err(Error::Invalid(_))));
+        assert!(matches!(s.suspend(id, Some(0), "x", false), Err(Error::Invalid(_))));
+        assert!(matches!(s.suspend(id, Some(MAX_SANCTION_DAYS + 1), "x", false), Err(Error::Invalid(_))));
+    }
+
+    #[test]
+    fn a_sanction_says_whether_a_report_led_to_it() {
+        use crate::reports::{NewReport, ReportCategory, ReportKind, ReportedPlayer, Reporter};
+        let s = store();
+        let id = raw_account(&s, "Sam");
+        s.suspend(id, None, "cheating.", false).unwrap();
+        let text = crate::Error::Suspended(s.active_suspension(id).unwrap().unwrap()).to_string();
+        assert_eq!(
+            text,
+            "This account is suspended permanently: cheating. This followed our own check. \
+             To appeal, write to neobox@aggressivecombo.com; you can also go to court."
+        );
+        s.create_report(&NewReport {
+            kind: ReportKind::Player,
+            category: ReportCategory::Harassment,
+            reason: "spams".into(),
+            reporter: Reporter { account: None, name: "Ann".into(), ip: "10.0.0.1".into() },
+            room_code: "ABCD".into(),
+            room_name: "Room".into(),
+            player: Some(ReportedPlayer { id: 1, name: "Sam".into(), account: Some(id), ip: "2001:db8::2".into() }),
+            map: None,
+            chat: Vec::new(),
+        })
+        .unwrap();
+        s.suspend(id, None, "spam", false).unwrap();
+        s.ban_ip("2001:db8::1", 1, "spam", false).unwrap();
+        s.ban_ip("10.0.0.9", 1, "spam", false).unwrap();
+        assert!(s.ip_ban("2001:db8::1").unwrap().unwrap().reported);
+        assert!(!s.ip_ban("10.0.0.9").unwrap().unwrap().reported);
+        let followed: Vec<bool> = s
+            .db()
+            .prepare("SELECT reported FROM suspensions ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(followed, [false, true]);
     }
 
     #[test]
     fn ip_bans_match_the_canonical_address() {
         let s = store();
-        s.ban_ip("2001:DB8:0::1", 1, "abuse").unwrap();
-        assert!(matches!(s.ban_ip("10.0.0.1", 366, "x"), Err(Error::Invalid(_))));
-        assert!(matches!(s.ban_ip("10.0.0.1", 0, "x"), Err(Error::Invalid(_))));
+        s.ban_ip("2001:DB8:0::1", 1, "abuse", false).unwrap();
+        assert!(matches!(s.ban_ip("10.0.0.1", 366, "x", false), Err(Error::Invalid(_))));
+        assert!(matches!(s.ban_ip("10.0.0.1", 0, "x", false), Err(Error::Invalid(_))));
         let ban = s.ip_ban("2001:db8::1").unwrap().unwrap();
         assert_eq!(ban.reason, "abuse");
         assert!(s.ip_ban("10.0.0.1").unwrap().is_none());
@@ -327,6 +394,6 @@ mod tests {
         s.lift_ip_ban("2001:db8::2").unwrap();
         assert!(s.ip_ban("2001:db8::1").unwrap().is_none());
         assert_eq!(s.lift_ip_ban("2001:db8::1"), Err(Error::NotFound));
-        assert!(matches!(s.ban_ip("not an ip", 1, "x"), Err(Error::Invalid(_))));
+        assert!(matches!(s.ban_ip("not an ip", 1, "x", false), Err(Error::Invalid(_))));
     }
 }

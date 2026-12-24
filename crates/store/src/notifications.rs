@@ -20,15 +20,19 @@ pub struct Notification {
     pub read: bool,
 }
 
-/// Tell a player what an admin did to their content or name and why, and how
-/// to appeal (the DSA statement of reasons). `reported`: someone reported it,
-/// rather than the operator's own check. Call it in the action's transaction.
-pub(crate) fn notify_decision(db: &Connection, account: i64, what: &str, reason: &str, reported: bool) -> Result<()> {
+/// The end of a statement of reasons (DSA Art. 17): the reason, what the
+/// decision followed (`reported`: someone's report, rather than the operator's
+/// own check) and how to appeal.
+pub(crate) fn statement(reason: &str, reported: bool) -> String {
     let stop = if reason.ends_with(['.', '!', '?']) { "" } else { "." };
     let basis = if reported { "a report" } else { "our own check" };
-    let body = format!(
-        "{what} Reason: {reason}{stop} This followed {basis}. To appeal, write to {APPEAL_ADDRESS}; you can also go to court."
-    );
+    format!("{reason}{stop} This followed {basis}. To appeal, write to {APPEAL_ADDRESS}; you can also go to court.")
+}
+
+/// Tell a player what an admin did to their content or name, with the
+/// [`statement`] of why. Call it in the action's transaction.
+pub(crate) fn notify_decision(db: &Connection, account: i64, what: &str, reason: &str, reported: bool) -> Result<()> {
+    let body = format!("{what} Reason: {}", statement(reason, reported));
     db.execute(
         "INSERT INTO notifications (account, body, created, read) VALUES (?1, ?2, ?3, 0)",
         params![account, body, now()],

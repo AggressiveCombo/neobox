@@ -891,7 +891,8 @@ async fn account_password(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(
 #[derive(Deserialize)]
 struct SuspendBody {
     days: Option<i64>,
-    reason: String,
+    #[serde(flatten)]
+    why: Reason,
 }
 
 /// Suspend an account for `days` days, or for good when `days` is absent.
@@ -900,9 +901,14 @@ async fn account_suspend(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(i
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: SuspendBody = parse_body(&body)?;
-    let notice = format!("Your account was suspended: {}", b.reason);
-    db(&hub, move |s| s.suspend(id, b.days, &b.reason)).await?;
-    cluster::evict(&hub, crate::hub::Evict::Account(id), Some(&notice));
+    let sanction = db(&hub, move |s| {
+        s.suspend(id, b.days, &b.why.reason, b.why.reported)?;
+        s.active_suspension(id)
+    })
+    .await?;
+    // what they are told now is what signing in tells them
+    let notice = sanction.map(|s| Error::Suspended(s).to_string());
+    cluster::evict(&hub, crate::hub::Evict::Account(id), notice.as_deref());
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -962,7 +968,8 @@ async fn account_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id
 struct IpBanBody {
     ip: String,
     days: i64,
-    reason: String,
+    #[serde(flatten)]
+    why: Reason,
 }
 
 /// Ban an IP address for `days` days, at most a year.
@@ -971,10 +978,14 @@ async fn ip_ban(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes) ->
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: IpBanBody = parse_body(&body)?;
-    let (ip, notice) = (b.ip.trim().parse(), format!("This IP address is banned: {}", b.reason));
-    db(&hub, move |s| s.ban_ip(&b.ip, b.days, &b.reason)).await?;
-    if let Ok(ip) = ip {
-        cluster::evict(&hub, crate::hub::Evict::Ip(ip), Some(&notice));
+    let ip = b.ip.trim().parse();
+    let ban = db(&hub, move |s| {
+        s.ban_ip(&b.ip, b.days, &b.why.reason, b.why.reported)?;
+        s.ip_ban(&b.ip)
+    })
+    .await?;
+    if let (Ok(ip), Some(ban)) = (ip, ban) {
+        cluster::evict(&hub, crate::hub::Evict::Ip(ip), Some(&Error::Banned(ban).to_string()));
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }

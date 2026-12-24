@@ -252,7 +252,7 @@ mod tests {
     #[tokio::test]
     async fn a_banned_address_is_refused_and_others_pass() {
         let store = Arc::new(Store::open_in_memory().unwrap());
-        store.ban_ip("203.0.113.9", 1, "spam").unwrap();
+        store.ban_ip("203.0.113.9", 1, "spam", false).unwrap();
         let backend = Backend::Local(store);
         let msg = backend.ip_ban("203.0.113.9".parse().unwrap()).await.unwrap().unwrap();
         assert!(msg.starts_with("This IP address is banned until 2") && msg.contains(" UTC: spam."), "{msg}");

@@ -103,7 +103,7 @@ impl Store {
             )?,
             "suspensions": rows(
                 &db,
-                "SELECT id, reason, created, until FROM suspensions WHERE account_id = ?1 ORDER BY id",
+                "SELECT id, reason, created, until, reported FROM suspensions WHERE account_id = ?1 ORDER BY id",
                 id,
             )?,
             "feedback": rows(

@@ -80,15 +80,15 @@ impl std::fmt::Display for Error {
             Error::Internal(e) => write!(f, "internal error: {e}"),
             Error::Suspended(s) => write!(
                 f,
-                "This account is suspended {}: {}. To appeal, write to {APPEAL_ADDRESS}.",
+                "This account is suspended {}: {}",
                 sanctions::until_text(s.until),
-                s.reason
+                notifications::statement(&s.reason, s.reported)
             ),
             Error::Banned(s) => write!(
                 f,
-                "This IP address is banned {}: {}. To appeal, write to {APPEAL_ADDRESS}.",
+                "This IP address is banned {}: {}",
                 sanctions::until_text(s.until),
-                s.reason
+                notifications::statement(&s.reason, s.reported)
             ),
         }
     }
@@ -384,6 +384,10 @@ UPDATE prefs SET json = json_remove(json, '$.look') WHERE json_valid(json);
 "#), Migration::Sql(r#"
 -- A new description of a public map waits for review like a new name or code.
 ALTER TABLE maps ADD COLUMN pending_description TEXT;
+"#), Migration::Sql(r#"
+-- Whether a sanction followed a report, which its statement of reasons says.
+ALTER TABLE suspensions ADD COLUMN reported INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE ip_bans ADD COLUMN reported INTEGER NOT NULL DEFAULT 0;
 "#)];
 
 /// High-level database counts for the admin insights dashboard.

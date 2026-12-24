@@ -38,9 +38,10 @@ Terms screen (`client/src/terms.ts`); what is stored and for how long is the Pri
 ## Statements of reasons (DSA Art. 17)
 
 Every rejection, deletion of a map or clip, rename and suspension needs a reason. The admin page
-asks for it. The player gets it in a notification (a suspension: when they sign in or join a room),
-with how to appeal and whether it followed a report or your own check. In-game reports are
-recognised by themselves; tick "Someone reported it to us outside the game" for notices that came
+asks for it. The player gets it in a notification (a suspension or IP ban: in the message that
+disconnects them, and whenever they try to sign in or connect), with how to appeal and whether it
+followed a report or your own check. Open in-game reports are recognised by themselves; tick
+"Someone reported it to us outside the game" for notices that came
 another way, such as email. Write the reason so the player understands which rule they broke.
 
 ## Deleting accounts

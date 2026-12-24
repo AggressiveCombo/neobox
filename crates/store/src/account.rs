@@ -378,11 +378,13 @@ mod tests {
     fn suspended_accounts_cannot_log_in_until_the_suspension_ends() {
         let s = store();
         let id = s.register("Fay", PASSWORD).unwrap().id;
-        s.suspend(id, Some(3), "harassment").unwrap();
+        s.suspend(id, Some(3), "harassment", false).unwrap();
         let err = s.login("Fay", PASSWORD).unwrap_err();
         assert!(matches!(err, Error::Suspended(_)));
         assert!(err.to_string().starts_with("This account is suspended until 2"));
-        assert!(err.to_string().ends_with(": harassment. To appeal, write to neobox@aggressivecombo.com."));
+        assert!(err.to_string().ends_with(
+            ": harassment. This followed our own check. To appeal, write to neobox@aggressivecombo.com; you can also go to court."
+        ));
         s.lift_suspension(id).unwrap();
         assert_eq!(s.login("Fay", PASSWORD).unwrap().id, id);
     }
@@ -401,9 +403,13 @@ mod tests {
     fn permanent_suspension_says_permanently() {
         let s = store();
         let id = s.register("Hal", PASSWORD).unwrap().id;
-        s.suspend(id, None, "cheating").unwrap();
+        s.suspend(id, None, "cheating", false).unwrap();
         let msg = s.login("Hal", PASSWORD).unwrap_err().to_string();
-        assert_eq!(msg, "This account is suspended permanently: cheating. To appeal, write to neobox@aggressivecombo.com.");
+        assert_eq!(
+            msg,
+            "This account is suspended permanently: cheating. This followed our own check. \
+             To appeal, write to neobox@aggressivecombo.com; you can also go to court."
+        );
     }
 
     #[test]
