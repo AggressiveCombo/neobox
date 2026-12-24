@@ -883,7 +883,7 @@
 }
 
 /* Phones, either way up: one row of edit buttons in its own strip under the canvas, so nothing on the map hides behind
-   it, the nudge arrows over the canvas's bottom edge and zoom up the right edge. */
+   it, the nudge arrows in the canvas's bottom corner and zoom up the right edge. */
 @media (max-width: 600px), (max-height: 500px) {
   .editor-canvas {
     height: calc(100% - var(--control) - 16px);
@@ -918,11 +918,12 @@
     background: var(--hud-solid);
   }
 
+  /* In the bottom right corner, under the thumb and clear of the captions at the canvas's left. */
   .editor-float .editor-nudge {
+    right: 4px;
     bottom: calc(var(--control) + 20px);
-    left: 50%;
-    width: max-content;
-    transform: translateX(-50%);
+    gap: 2px;
+    padding: 2px;
   }
 
   .editor-float .editor-paint {
@@ -1058,6 +1059,13 @@
     height: 40dvh;
     transform: translateY(100%);
     transition: transform 260ms var(--ease), visibility 0s linear 260ms;
+  }
+
+  /* The empty map's prompt keeps left of the zoom column. */
+  .editor-viewport > .editor-empty {
+    left: 8px;
+    width: calc(100% - var(--control) - 32px);
+    transform: translateY(-50%);
   }
 
   /* Row 1: back, the name with its state, and the menu. Row 2: the actions, then the mode and Test play. */
