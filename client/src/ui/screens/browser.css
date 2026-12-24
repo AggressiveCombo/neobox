@@ -300,13 +300,18 @@ button.room-row {
 /* The password field of a locked room, opened inline under its row. */
 .room-password {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: 8px;
   padding: 0 12px 12px;
 }
 
+.room-password .field-error {
+  flex-basis: 100%;
+}
+
 .room-password input {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   background: var(--surface);
 }
@@ -315,7 +320,9 @@ button.room-row {
   min-height: var(--control);
 }
 
+/* The prompt's panel spans the page: a password field as wide would not read as one. */
 .invite-form .room-password {
+  max-width: 480px;
   padding: 0;
 }
 

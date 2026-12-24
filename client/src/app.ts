@@ -1164,6 +1164,8 @@ export function start(): Store<AppState> {
           }
           return;
         }
+        // Before the screen changes, so the browser mounts with it. Refused without one, the server is only asking.
+        if (msg.code === "wrong_password") store.set({ refusedPassword: joinSentPassword ? joinAttempt : null });
         // A list still loading shows the refusal on the browser (with Try again); a join leaves the room screen for the browser.
         const waiting = store.state.pending;
         if (waiting?.kind === "list") {
@@ -1172,7 +1174,7 @@ export function start(): Store<AppState> {
         }
         if (waiting?.kind === "room") store.set({ pending: null, screen: "browse" });
         // A refused join from a locked row keeps the row's field open; any other refused join asks for the password in the invite slot.
-        if (msg.code === "wrong_password" && joinAttempt !== null && store.state.openRoom !== joinAttempt) store.set({ invite: joinAttempt });
+        if (msg.code === "wrong_password" && joinAttempt !== null && store.state.openRoom !== joinAttempt) store.set({ invite: joinAttempt, openRoom: null });
         // Quick play found a room that filled up or closed meanwhile: skip it and look again (from home).
         if (matching !== null && roomCode === null && (msg.code === "room_full" || msg.code === "room_not_found")) {
           if (joinAttempt !== null) quickVisited.add(joinAttempt.toUpperCase());
@@ -1199,8 +1201,8 @@ export function start(): Store<AppState> {
           return;
         }
         if (msg.code === "bad_setting") store.set({ settingRefusals: store.state.settingRefusals + 1 });
-        // The password panel that just opened already says so: "Wrong password" would blame a guess nobody made.
-        if (msg.code === "wrong_password" && !joinSentPassword) return;
+        // The password field says it (browser.ts): a toast would repeat it, or blame a guess nobody made.
+        if (msg.code === "wrong_password") return;
         toast(msg.message, "error");
         return;
       }

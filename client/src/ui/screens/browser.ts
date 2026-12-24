@@ -143,18 +143,31 @@ export const browserScreen: ScreenFactory = (ctx) => {
     });
   }
 
-  /** Password prompt for a room the server refused without one (invite link or a join that failed). */
-  function inviteForm(code: string): HTMLFormElement {
+  /** The password field, Join button and error line for room `code`. A refused password is said under them until the
+   *  player types again. */
+  function passwordControls(code: string, label: string): [HTMLInputElement, HTMLButtonElement, HTMLParagraphElement] {
+    const refused = store.state.refusedPassword === code;
+    const error = h("p", { class: "field-error", id: uid("e"), role: "alert" }, refused ? "Wrong password. Try again." : null);
     const input = h("input", {
       type: "password",
       placeholder: "Password",
       autocomplete: "off",
-      "aria-label": `password for room ${code}`,
+      "aria-label": label,
+      "aria-describedby": error.id,
+      "aria-invalid": refused ? "true" : null,
       oninput: () => {
         join.disabled = input.value === "";
+        input.removeAttribute("aria-invalid");
+        setText(error, "");
       },
     });
     const join = h("button", { type: "submit", class: "primary", disabled: true }, icon("door-open", 18), "Join");
+    return [input, join, error];
+  }
+
+  /** Password prompt for a room the server refused without one (invite link or a join that failed). */
+  function inviteForm(code: string): HTMLFormElement {
+    const [input, join, error] = passwordControls(code, `password for room ${code}`);
     return h(
       "form",
       {
@@ -167,11 +180,11 @@ export const browserScreen: ScreenFactory = (ctx) => {
       },
       h("h2", null, icon("key-round", 20), `Room ${code} needs a password`),
       h("p", { class: "muted" }, "Enter the room's password to join."),
-      h("div", { class: "room-password" }, input, join),
+      h("div", { class: "room-password" }, input, join, error),
       h(
         "div",
         { class: "actions" },
-        h("button", { type: "button", "data-escape": "", onclick: () => store.set({ invite: null }) }, icon("x", 18), "Cancel"),
+        h("button", { type: "button", "data-escape": "", onclick: () => store.set({ invite: null, refusedPassword: null }) }, icon("x", 18), "Cancel"),
       ),
     );
   }
@@ -197,18 +210,10 @@ export const browserScreen: ScreenFactory = (ctx) => {
   }
 
   function joinForm(room: RoomInfo): HTMLFormElement {
-    const input = h("input", {
-      type: "password",
-      class: "join-password",
-      "data-focus-key": "password",
-      placeholder: "Password",
-      autocomplete: "off",
-      "aria-label": `password for ${room.name}`,
-      oninput: () => {
-        join.disabled = input.value === "";
-      },
-    });
-    const join = h("button", { type: "submit", class: "primary", "data-focus-key": "join", disabled: true }, icon("door-open", 18), "Join");
+    const [input, join, error] = passwordControls(room.code, `password for ${room.name}`);
+    input.className = "join-password";
+    input.dataset.focusKey = "password";
+    join.dataset.focusKey = "join";
     return h(
       "form",
       {
@@ -221,12 +226,13 @@ export const browserScreen: ScreenFactory = (ctx) => {
       },
       input,
       join,
+      error,
     );
   }
 
   function onRoomClick(room: RoomInfo): void {
     if (room.password) {
-      store.set({ openRoom: store.state.openRoom === room.code ? null : room.code });
+      store.set({ openRoom: store.state.openRoom === room.code ? null : room.code, refusedPassword: null });
       if (store.state.openRoom !== null) roomList.querySelector<HTMLInputElement>(".join-password")?.focus();
       return;
     }
@@ -317,7 +323,7 @@ export const browserScreen: ScreenFactory = (ctx) => {
     const focusKey = active instanceof HTMLElement ? active.dataset.focusKey : undefined;
     const items: HTMLLIElement[] = [];
     for (const room of shown) {
-      const key = JSON.stringify([room, store.state.openRoom === room.code, store.state.country]);
+      const key = JSON.stringify([room, store.state.openRoom === room.code, store.state.refusedPassword === room.code, store.state.country]);
       const cached = rowCache.get(room.code);
       if (cached !== undefined && cached.key === key) {
         items.push(cached.el);
@@ -410,6 +416,8 @@ export const browserScreen: ScreenFactory = (ctx) => {
   renderNotice(store.state.notice);
   renderRooms();
   renderInvite(store.state.invite);
+  // Back from a refused password: the cursor goes to the field, which may be far down the list. After app.ts's own focus.
+  if (store.state.refusedPassword !== null) requestAnimationFrame(() => el.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus());
 
   return {
     el,

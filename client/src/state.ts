@@ -92,6 +92,8 @@ export interface AppState {
   intent: QuickQueue | null;
   /** Room code that needs a password (invite link or a join that was refused). */
   invite: string | null;
+  /** Room code whose password the server just refused: the field that sent it says so. */
+  refusedPassword: string | null;
   /** Experience from the last game (shown by the post-game panel; cleared when it closes or a match starts). */
   xp: XpAward | null;
   /** Players typing a chat line: player id → time (performance.now()) of their last typing signal. */
@@ -157,6 +159,7 @@ export function initialState(): AppState {
     reconnecting: false,
     intent: null,
     invite: null,
+    refusedPassword: null,
     xp: null,
     typing: {},
     editorForRoom: false,
