@@ -1155,8 +1155,9 @@ async function openWipScreen(h, s, screen, label) {
 }
 
 /** The line is a thin full-width band at the top, reserved in layout: no visible text, control or canvas under it, and
- *  nothing moves after load. On the menu and in game views it is gone and takes no height; the menu keeps Bug and Suggest
- *  as finger-sized buttons. */
+ *  nothing moves after load. On a phone, a screen with its own page head takes the line into it: no height, Bug and
+ *  Suggest at the head's end. On the menu and in game views it is gone and takes no height; the menu keeps Bug and
+ *  Suggest as finger-sized buttons. */
 async function wipMark(s) {
   const need = (ok, message) => {
     if (!ok) throw new Error(message);
@@ -1186,13 +1187,22 @@ async function wipMark(s) {
           }
         } else {
           const { strip } = first;
-          const tall = vp.phone ? 44 : 24;
           if (!first.shown) bad.push("the line is hidden");
-          if (strip.height > tall || (vp.phone && strip.height < tall)) bad.push(`line ${strip.height}px tall, want ${vp.phone ? "44px for touch" : "24px or less"}`);
-          if (Math.abs(strip.top) > 0.5 || Math.abs(strip.left) > 0.5) bad.push(`strip at ${strip.left},${strip.top}, not the top-left corner`);
-          if (Math.abs(strip.width - first.vw) > 0.5) bad.push(`strip ${strip.width}px wide on a ${first.vw}px viewport`);
-          if (Math.abs(strip.height - first.want) > 0.5) bad.push(`strip ${strip.height}px tall, --wip-h is ${first.want}px`);
-          if (first.lines !== 1 || !first.fits) bad.push("strip text wraps or overflows");
+          if (vp.phone && screen !== "lobby") {
+            if (first.want !== 0) bad.push(`folded into the page head, yet takes ${first.want}px`);
+            if (Math.abs(strip.top) > 0.5 || strip.left + strip.width > first.vw + 0.5) bad.push(`folded buttons at ${strip.left},${strip.top}, off the head`);
+            for (const name of ["Report a bug", "Suggest an idea"]) {
+              const box = await h.page.locator("[data-wip]").getByRole("button", { name, exact: true }).boundingBox();
+              if (!box || box.width < 44 || box.height < 44) bad.push(`${name} is ${box?.width}x${box?.height}, under 44px`);
+            }
+          } else {
+            const tall = vp.phone ? 44 : 24;
+            if (strip.height > tall || (vp.phone && strip.height < tall)) bad.push(`line ${strip.height}px tall, want ${vp.phone ? "44px for touch" : "24px or less"}`);
+            if (Math.abs(strip.top) > 0.5 || Math.abs(strip.left) > 0.5) bad.push(`strip at ${strip.left},${strip.top}, not the top-left corner`);
+            if (Math.abs(strip.width - first.vw) > 0.5) bad.push(`strip ${strip.width}px wide on a ${first.vw}px viewport`);
+            if (Math.abs(strip.height - first.want) > 0.5) bad.push(`strip ${strip.height}px tall, --wip-h is ${first.want}px`);
+            if (first.lines !== 1 || !first.fits) bad.push("strip text wraps or overflows");
+          }
           if (first.srText === 0 || !first.srHidden) bad.push("no visually hidden status text");
           if (first.pointerEvents !== "none") bad.push("strip takes pointer events");
           if (first.ariaHidden !== "true") bad.push("visual strip text is not aria-hidden");
@@ -1204,7 +1214,7 @@ async function wipMark(s) {
     }
   }
   need(problems.length === 0, `WIP strip problems (${problems.length}):\n${problems.join("\n")}`);
-  return "a thin top line on settings, replay and lobby covering nothing; none on menu, training, editor and match; menu Bug and Suggest 44px; 7 screens x 3 viewports x 2 themes";
+  return "a thin top line on settings, replay and lobby covering nothing, taken into the page head on phones; none on menu, training, editor and match; menu Bug and Suggest 44px; 7 screens x 3 viewports x 2 themes";
 }
 
 /** Every sound and music file the page requests exists, and a UI click fetches a sound effect. */
