@@ -174,11 +174,11 @@ button.room-row {
   font-weight: 500;
 }
 
-.room-name > :not(.room-title) {
+.room-name > :not(.room-row-name) {
   flex: none;
 }
 
-.room-title {
+.room-row-name {
   min-width: 0;
   overflow-wrap: anywhere;
 }

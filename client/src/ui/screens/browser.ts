@@ -336,7 +336,7 @@ export const browserScreen: ScreenFactory = (ctx) => {
         "span",
         { class: "room-name" },
         icon("door-open", 18),
-        h("span", { class: "room-title" }, room.name, room.password ? lockIcon() : null),
+        h("span", { class: "room-row-name" }, room.name, room.password ? lockIcon() : null),
         room.quick !== null ? h("span", { class: "chip" }, "Quick") : null,
       ),
       h("span", { class: "room-mode" }, GAME_MODES.find((m) => m.id === room.mode)?.name ?? "Unknown"),
