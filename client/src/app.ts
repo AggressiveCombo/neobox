@@ -930,13 +930,15 @@ export function start(): Store<AppState> {
 
   /** Back to `screen` (the main menu by default), forgetting the room and any reconnect in progress. */
   function resetToMenu(screen: Screen = "menu", pending: Pending = null, keepEditor = true): void {
+    const lost = store.state.reconnecting;
     stopReconnect();
     pendingMatch = null;
     roomCode = null;
     resumeToken = null;
     server = null;
     pendingThen = null;
-    saveSeat();
+    // Left while the connection was down: the server still holds the seat, so joining that room again takes it back.
+    if (!lost) saveSeat();
     store.set({
       screen: keepEditor && editingRoomMap() ? "editor" : screen,
       pending,
