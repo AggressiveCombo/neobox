@@ -440,7 +440,7 @@ async function libraryFlow(s) {
   await goMenu(guest.page, s.base);
   await navTo(guest.page, "Library");
   await button(guest.page, "Mine").or(guest.page.getByRole("tab", { name: "Mine", exact: true })).first().click();
-  await guest.page.getByText("Sign in to see and upload your maps.", { exact: true }).waitFor();
+  await guest.page.getByText("Sign in to see and upload your maps. Maps you saved on this device without an account are in the Map editor, under Menu.", { exact: true }).waitFor();
   await button(guest.page, "Favourites").or(guest.page.getByRole("tab", { name: "Favourites", exact: true })).first().click();
   await guest.page.getByText("Sign in to see your favourite maps.", { exact: true }).waitFor();
 
