@@ -1029,7 +1029,7 @@ async function matchEditorSave(s) {
   return `Save dialog (Map name, Save) closes on Cancel; Save toasts "Saved to your library" (${name})`;
 }
 
-/** editor-save-dialog (guest variant): a guest's Save to library opens the modal that asks them to sign in. */
+/** editor-save-dialog (guest variant): a guest's Save opens the modal that keeps the map on this device or signs them in. */
 async function matchEditorGuest(s) {
   const guest = await s.open("edguest", { name: uniqueName("edg") });
   const { page } = guest;
@@ -1038,17 +1038,22 @@ async function matchEditorGuest(s) {
   await navTo(page, "Map editor");
   await editorCanvas(page).waitFor({ state: "visible" });
   await button(page, "Menu").click();
-  for (const name of ["Save to library", "Load file", "Download", "Copy map code", "New map"]) {
+  for (const name of ["Save on this device", "Load file", "Download", "Copy map code", "New map"]) {
     check(await page.getByRole("button", { name, exact: true }).first().isVisible(), `editor menu has no ${name}`);
   }
-  await page.getByRole("button", { name: "Save to library", exact: true }).click();
+  await page.getByRole("button", { name: "Save on this device", exact: true }).click();
   const modal = page.locator("dialog.modal[open]");
   await modal.waitFor({ state: "visible" });
   check((await modal.count()) === 1, `${await modal.count()} modals open for a guest save`);
-  await modal.getByText("Saving to the library needs an account.").waitFor({ state: "visible" });
-  await modal.getByRole("button", { name: /^(Cancel|Close)$/ }).first().click();
+  check(await modal.getByLabel("Map name", { exact: true }).isVisible(), "the guest's save dialog has no Map name field");
+  await modal.getByRole("button", { name: "Cancel", exact: true }).click();
   await modal.waitFor({ state: "hidden" });
-  return "guest Save to library shows the sign-in prompt in one modal";
+  await button(page, "Menu").click();
+  await page.getByRole("button", { name: "Save on this device", exact: true }).click();
+  await modal.getByRole("button", { name: "Sign in", exact: true }).click();
+  await modal.waitFor({ state: "hidden" });
+  await editorCanvas(page).waitFor({ state: "detached" });
+  return "guest Save asks for a name in one modal; Cancel closes it and Sign in goes to the account screen";
 }
 
 /**

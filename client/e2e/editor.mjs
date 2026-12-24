@@ -17,6 +17,7 @@ import {
   PASSWORD,
   regionServers,
   signedIn,
+  signUp,
   sleep,
   startMatch,
   startServer,
@@ -162,6 +163,179 @@ async function editorSaveFlow(s) {
   return "Ctrl+S and Save update the map, reopen shows it, drafts survive reload, Recent work, copy and replace";
 }
 
+/** Without an account Save keeps the map on this device: past the newest ten drafts, through a room, until it is deleted or uploaded. */
+async function editorGuestSave(s) {
+  const guest = await s.open("gsave", { name: uniqueName("gs") });
+  const { page } = guest;
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  let box = await openSoloEditor(page);
+  await state(page, "Not saved yet");
+  await drawBox(page, box, 0.2, 0.3);
+  await page.keyboard.press("Control+s");
+  const dialog = page.getByRole("dialog", { name: "Save on this device", exact: true });
+  await button(dialog, "Save").click();
+  await dialog.getByText("Give the map a name.").waitFor();
+  await dialog.getByLabel("Map name", { exact: true }).fill("Tower");
+  await button(dialog, "Save").click();
+  await toast(page, "Saved on this device");
+  await state(page, "Saved on this device");
+
+  // A later change is kept by itself, and Save asks nothing more.
+  await drawBox(page, box, 0.6, 0.3);
+  await state(page, "Saved on this device");
+  await draftWhere(page, (d) => d.touched === 2 && d.doc.b.length === 2, "with the second box");
+  await page.keyboard.press("Control+s");
+  check((await page.locator("dialog[open]").count()) === 0, "saving again opened a dialog");
+
+  // Newer work than the ten drafts that are kept pushes out unsaved work only.
+  await button(await openMenu(page), "New map").click();
+  await shapes(page, 0);
+  check((await page.locator("[role=alertdialog]").count()) === 0, "a saved map asked before it was put away");
+  box = await editorReady(page);
+  await page.evaluate(async () => {
+    const done = (r) => new Promise((ok, no) => ((r.onsuccess = () => ok(r.result)), (r.onerror = () => no(r.error))));
+    const db = await done(indexedDB.open("neobox.editor.drafts"));
+    const store = db.transaction("drafts", "readwrite").objectStore("drafts");
+    const tower = (await done(store.getAll())).find((d) => d.name === "Tower");
+    for (let i = 0; i < 12; i++) await done(store.put({ ...tower, id: `filler-${i}`, name: `Filler ${i}`, touched: 1, savedAt: tower.savedAt + 1 + i }));
+    db.close();
+  });
+  await drawBox(page, box, 0.4, 0.4);
+  await draftWhere(page, (d) => d.name === null && d.doc.b.length === 1, "of the third map");
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  await openSoloEditor(page);
+  let menu = await openMenu(page);
+  await menu.locator(".editor-recent-item").filter({ hasText: "Filler 11" }).waitFor();
+  check((await menu.locator(".editor-recent-item").filter({ hasText: /Filler/ }).count()) === 9, "the drafts were not tidied to ten");
+  check((await menu.locator(".editor-recent-item").filter({ hasText: "Tower" }).count()) === 0, "the saved map is under Recent work too");
+  await button(menu, "Close").click();
+  await openOwn(page, "Tower");
+  await button(page.getByRole("alertdialog", { name: "Replace the current map?", exact: true }), "Replace map").click();
+  await shapes(page, 2);
+  await state(page, "Saved on this device");
+
+  // Another map of that name: keep both numbers it, and replace leaves one.
+  await button(await openMenu(page), "New map").click();
+  await shapes(page, 0);
+  box = await editorReady(page);
+  await drawBox(page, box, 0.4, 0.4);
+  await page.keyboard.press("Control+s");
+  await dialog.getByLabel("Map name", { exact: true }).fill("tower");
+  await dialog.getByText("You already have a map called “Tower” on this device.").waitFor();
+  await button(dialog, "Keep both").click();
+  await state(page, "Saved on this device");
+  check((await page.getByLabel("Editor map name", { exact: true }).inputValue()) === "tower (2)", "the second map is not numbered");
+  await button(await openMenu(page), "New map").click();
+  await shapes(page, 0);
+  await drawBox(page, box, 0.3, 0.3);
+  await page.keyboard.press("Control+s");
+  await dialog.getByLabel("Map name", { exact: true }).fill("tower (2)");
+  await button(dialog, "Replace it").click();
+  await dialog.waitFor({ state: "detached" });
+  menu = await openMenu(page);
+  const rows = menu.locator(".editor-map-row");
+  await rows.nth(1).waitFor();
+  check((await rows.count()) === 2, `${await rows.count()} maps on this device after replacing one of two`);
+
+  // Deleting the map on screen leaves it as unsaved work.
+  await button(menu, "Delete tower (2)").click();
+  await button(page.getByRole("alertdialog"), "Delete map").click();
+  await toast(page, "Map deleted.");
+  check((await rows.count()) === 1, "the deleted map is still listed");
+  await button(menu, "Close").click();
+  await state(page, "Not saved yet");
+
+  // Saved from a room's editor and sent to the room, the map is still a saved one when the editor opens again.
+  await createRoom(guest, s.base, uniqueName("gsr"), { isPublic: false });
+  await button(page, "Change map").click();
+  await button(page, "Editor").click();
+  box = await editorReady(page);
+  await drawBox(page, box, 0.4, 0.2);
+  await page.keyboard.press("Control+s");
+  await dialog.getByLabel("Map name", { exact: true }).fill("Room map");
+  await button(dialog, "Save").click();
+  await state(page, "Saved on this device");
+  await button(page, "Use in room").click();
+  await page.locator(".room-map-name").filter({ hasText: "Room map" }).waitFor();
+  await button(page, "Change map").click();
+  await button(page, "Editor").click();
+  await editorReady(page);
+  await state(page, "Saved on this device");
+  await draftWhere(page, (d) => d.name === "Room map" && d.touched === 2, "of the room's saved map");
+  return "a guest's maps stay on the device past ten drafts and through a room; names, replace and delete work";
+}
+
+/** A map saved on this device goes to the library once its player signs in, and is then a library map only. */
+async function editorDeviceToLibrary(s) {
+  const user = await s.open("gsup");
+  const { page } = user;
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  const box = await openSoloEditor(page);
+  await drawBox(page, box, 0.2, 0.3);
+  await page.keyboard.press("Control+s");
+  const device = page.getByRole("dialog", { name: "Save on this device", exact: true });
+  await device.getByLabel("Map name", { exact: true }).fill("Moved in");
+  await button(device, "Save").click();
+  await state(page, "Saved on this device");
+  const name = uniqueName("gsup");
+  await signUp(user, s.base, name);
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  await openSoloEditor(page);
+  await state(page, "Saved on this device");
+  await page.keyboard.press("Control+s");
+  await saveNewMap(page, "Moved in");
+  await state(page, "Saved");
+  await draftWhere(page, (d) => d.link !== null && d.touched === 1, "linked to the library");
+  const menu = await openMenu(page);
+  await menu.locator(".editor-map-row").filter({ hasText: "Moved in ·" }).waitFor();
+  check((await menu.locator(".editor-map-row").count()) === 1, "the uploaded map is listed on this device too");
+  await button(menu, "Close").click();
+
+  // Signed out, a changed library map that is only downloaded does not pass for the library's copy later.
+  await user.context.request.post(`${s.base}/api/account/logout`);
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  await drawBox(page, await openSoloEditor(page), 0.6, 0.3);
+  await button(await openMenu(page), "Download").click();
+  await draftWhere(page, (d) => d.doc.b.length === 2, "with the second box");
+  const login = await user.context.request.post(`${s.base}/api/account/login`, { data: { name, password: PASSWORD, remember: false } });
+  check(login.ok(), `login: ${login.status()}`);
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  await openSoloEditor(page);
+  await shapes(page, 2);
+  await state(page, "Unsaved changes");
+  return "signing in and saving moves a device map to the library; a download made signed out does not read as saved there";
+}
+
+/** A browser that refuses storage says the map was not kept, and Save does not claim otherwise. */
+async function editorGuestSaveRefused(s) {
+  const { page, context } = await s.open("gsref");
+  await context.addInitScript(() => {
+    indexedDB.constructor.prototype.open = () => {
+      throw new DOMException("The operation is insecure.", "SecurityError");
+    };
+  });
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  const box = await openSoloEditor(page);
+  await drawBox(page, box, 0.2, 0.3);
+  await state(page, "Not kept on this device");
+  await page.keyboard.press("Control+s");
+  const dialog = page.getByRole("dialog", { name: "Save on this device", exact: true });
+  await dialog.getByLabel("Map name", { exact: true }).fill("Tower");
+  await button(dialog, "Save").click();
+  await toast(page, "This browser could not keep the map. Download it from the menu instead.");
+  check((await page.locator(".toast").filter({ hasText: "Saved on this device" }).count()) === 0, "Save claimed to have kept the map");
+  await button(dialog, "Cancel").click();
+  await state(page, "Not kept on this device");
+  return "a refused save says so and offers the download";
+}
+
 /** The room editor keeps updating the same library map, and its work survives Back. */
 async function editorRoomSave(s) {
   const user = await signedIn(s, "roomed");
@@ -262,6 +436,43 @@ async function editorRoomLost(s) {
   // The sockets the restart closed are expected, and so is a refused settings save: the new server has no accounts.
   user.problems = user.problems.filter((p) => !/WebSocket|wss?:\/\/|ERR_CONNECTION_REFUSED|status of 401/.test(p));
   return "kick and restart keep the editor and its work";
+}
+
+/** The room's map refused once is asked for again; one that never comes is not replaced by a blank map to edit. */
+async function editorRoomMapRefused(s) {
+  const host = await s.open("rmref", { name: uniqueName("rmr") });
+  const { page } = host;
+  let refusals = 0;
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      if (refusals > 0 && message === '{"t":"get_map"}') {
+        refusals--;
+        ws.send(JSON.stringify({ t: "error", code: "rate_limited", message: "You're doing that too much!" }));
+      } else server.send(message);
+    });
+  });
+  await createRoom(host, s.base, uniqueName("rmr"), { isPublic: false });
+  await page.waitForLoadState("networkidle");
+  refusals = 1;
+  await button(page, "Change map").click();
+  await button(page, "Editor").click();
+  await editorReady(page);
+  const count = await shapeCount(page);
+  check(count > 0, "the room's map opened blank after one refusal");
+  await button(page, "Back").click();
+  await page.locator("h1.room-title").waitFor();
+
+  refusals = Infinity;
+  await button(page, "Change map").click();
+  await button(page, "Editor").click();
+  const failed = page.getByRole("dialog", { name: "The room's map did not load", exact: true });
+  await failed.waitFor({ timeout: 30_000 });
+  refusals = 0;
+  await button(failed, "Try again").click();
+  await editorReady(page);
+  await shapes(page, count);
+  return "a refused map is asked for again; without it the editor offers Try again, which loads it";
 }
 
 /** Version history restores the code the last save replaced as an unsaved edit, which Undo takes back. */
@@ -867,6 +1078,10 @@ async function editorGameServerKick(s) {
 }
 
 export const editorScenarios = [
+  { name: "editor guest save", run: editorGuestSave },
+  { name: "editor device to library", run: editorDeviceToLibrary },
+  { name: "editor guest save refused", run: editorGuestSaveRefused },
+  { name: "editor room map refused", run: editorRoomMapRefused },
   { name: "editor replace keeps", run: editorReplaceKeeps },
   { name: "editor two devices", run: editorTwoDevices },
   { name: "editor two tabs", run: editorTwoTabs },
