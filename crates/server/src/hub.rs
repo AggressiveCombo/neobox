@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use neobox_store::Store;
 use crate::backend::{Backend, Remote};
-use tokio::sync::{mpsc, Semaphore};
+use tokio::sync::{mpsc, Semaphore, SemaphorePermit};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -317,9 +317,15 @@ struct Socket {
 /// Untrusted maps decode one at a time: a small code grows to many times its size while it is parsed.
 static DECODE: Semaphore = Semaphore::const_new(1);
 
+/// The turn to decode an untrusted map. Move it to the blocking thread that decodes, so a dropped request
+/// does not let the next decode start early.
+pub async fn decode_permit() -> SemaphorePermit<'static> {
+    DECODE.acquire().await.expect("the semaphore is never closed")
+}
+
 /// Runs `f`, a map decode, on a blocking thread once no other one runs. `None` if it panicked.
 pub async fn decoding<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-    let permit = DECODE.acquire().await.expect("the semaphore is never closed");
+    let permit = decode_permit().await;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         f()

@@ -4,7 +4,7 @@
 use crate::admin::client_ip;
 use crate::cluster;
 use crate::hitbox::{self, HitboxError, HitboxQuery};
-use crate::hub::{AccountRef, Hub, Limiter};
+use crate::hub::{decode_permit, AccountRef, Hub, Limiter};
 use crate::room::Voter;
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
@@ -757,7 +757,13 @@ async fn library_upload(
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many uploads, try again later"));
     }
     let visibility = parse_visibility(&b.visibility)?;
-    let id = db(&hub, move |s| s.upload(me, &b.name, &b.code, visibility, &b.description)).await?;
+    // the store decodes the code to check it
+    let permit = decode_permit().await;
+    let id = db(&hub, move |s| {
+        let _permit = permit;
+        s.upload(me, &b.name, &b.code, visibility, &b.description)
+    })
+    .await?;
     Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response())
 }
 
@@ -795,7 +801,12 @@ async fn library_update(
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many saves, try again later"));
     }
     let visibility = b.visibility.as_deref().map(parse_visibility).transpose()?;
+    let permit = match b.code {
+        Some(_) => Some(decode_permit().await),
+        None => None,
+    };
     let map = db(&hub, move |s| {
+        let _permit = permit;
         let cur = s.get(id, Some(me), false)?.map;
         let name = b.name.as_deref().unwrap_or(cur.latest_name());
         let description = b.description.as_deref().unwrap_or(&cur.description);

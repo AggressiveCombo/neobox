@@ -3,7 +3,7 @@
 
 use crate::admin::client_ip;
 use crate::api::{db, socket_account, Fail};
-use crate::hub::{Hub, Limiter};
+use crate::hub::{decode_permit, Hub, Limiter};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -75,12 +75,15 @@ async fn upload(
     if map_name.is_empty() || map_name.chars().count() > MAX_MAP_NAME_CHARS {
         return Err(Fail::from(Error::Invalid("Map name is missing or too long")).into_response());
     }
+    // checks queue here, so only one of them at a time waits for the turn to decode maps
     let permit = CHECK.acquire().await.expect("the semaphore is never closed");
+    // a recording brings its own maps, and keeps them decoded until the check ends
+    let decode = decode_permit().await;
     let (text, name) = (b.replay, recorder.clone());
     // other players' engines run what is uploaded: play it through here first, off the runtime (a recording crafted
     // to crash the simulation only ends this task)
     let checked = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+        let _permits = (permit, decode);
         check(&text, &name)
     })
     .await
