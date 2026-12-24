@@ -331,7 +331,15 @@ fn build<'g>(prev: &State, gs: &'g GameSettings) -> Ctx<'g> {
 
 /// Serialize every object, in bucket order, into a fresh state.
 fn serialize(mut ctx: Ctx<'_>, world: &mut World) -> State {
-    let mut next = State { settings: std::mem::take(&mut ctx.settings), ..State::default() };
+    // Room for every object that may live on: the lists do not grow step by step.
+    let mut next = State {
+        settings: std::mem::take(&mut ctx.settings),
+        spawns: Sparse::with_capacity(ctx.spawns.len()),
+        bodies: Sparse::with_capacity(ctx.bodies.len()),
+        joints: Sparse::with_capacity(ctx.joints.len()),
+        players: Sparse::with_capacity(ctx.players.len()),
+        ..State::default()
+    };
     // sounds: decrement, keep living ones
     for mut s in std::mem::take(&mut ctx.sounds) {
         s.ttl -= 1.0;
