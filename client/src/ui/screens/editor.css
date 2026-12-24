@@ -457,6 +457,16 @@
   background: color-mix(in srgb, var(--hud-ink) 80%, var(--hud-solid));
 }
 
+/* A finger leaves the button it tapped hovered; the darker tone then read as that one being off. */
+@media (hover: none) {
+  .editor-float button.icon:hover:not(:disabled, [aria-pressed="true"]),
+  .editor-float button.editor-zoom-level:hover:not(:disabled),
+  .editor-drawing button:not(.primary):hover:not(:disabled),
+  .editor-scope button:hover:not(:disabled) {
+    background: var(--hud-ink);
+  }
+}
+
 /* A disabled control keeps the surface of an enabled one and dims what is on it: a faded chip on the dark canvas read
    as a broken grey block. */
 .editor-float button:disabled,
@@ -753,6 +763,8 @@
   margin: 0;
   color: var(--muted);
   font-size: var(--step-small);
+  /* It quotes the map's name, which may be one long word. */
+  overflow-wrap: anywhere;
 }
 
 .editor-status.error {
@@ -813,19 +825,25 @@
 }
 
 .editor-version {
-  display: flex;
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
+  gap: 4px 12px;
 }
 
-.editor-version .map-thumb {
-  flex: none;
-  width: 96px;
-}
+/* On a phone the button goes under the date; beside it, the date broke into five lines. */
+@media (max-width: 480px) {
+  .editor-version {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
 
-.editor-version > .num {
-  flex: 1 1 auto;
-  min-width: 0;
+  .editor-version > .map-thumb {
+    grid-row: span 2;
+  }
+
+  .editor-version > button {
+    justify-self: start;
+  }
 }
 
 /* ----------------------------------------------------------------- phones */
