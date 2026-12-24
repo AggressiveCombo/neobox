@@ -469,17 +469,8 @@ impl ContactSolver {
                 let ax = impulse * psm.normal.x;
                 let ay = impulse * psm.normal.y;
 
-                let ba = store.body_mut(cc.body_a);
-                ba.sweep.c.x -= ka * ax;
-                ba.sweep.c.y -= ka * ay;
-                ba.sweep.a -= kla * (f * ay - d * ax);
-                ba.synchronize_transform();
-
-                let bb = store.body_mut(cc.body_b);
-                bb.sweep.c.x += kb * ax;
-                bb.sweep.c.y += kb * ay;
-                bb.sweep.a += klb * (b * ay - dd * ax);
-                bb.synchronize_transform();
+                store.body_mut(cc.body_a).correct(-(ka * ax), -(ka * ay), -(kla * (f * ay - d * ax)));
+                store.body_mut(cc.body_b).correct(kb * ax, kb * ay, klb * (b * ay - dd * ax));
             }
         }
         min_sep > -1.5 * LINEAR_SLOP

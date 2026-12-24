@@ -463,6 +463,25 @@ impl Body {
     /// `b2Body.SynchronizeTransform`.
     pub fn synchronize_transform(&mut self) {
         self.xf.r.set(self.sweep.a);
+        self.synchronize_position();
+    }
+
+    /// Moves the sweep by a position correction and the transform with it. The rotation belongs to `sweep.a` already, so it
+    /// is computed again only when that changes: not for a body that cannot turn, nor for a contact that needs no correction.
+    pub(crate) fn correct(&mut self, dx: f64, dy: f64, da: f64) {
+        self.sweep.c.x += dx;
+        self.sweep.c.y += dy;
+        let angle = self.sweep.a;
+        self.sweep.a += da;
+        if self.sweep.a.to_bits() != angle.to_bits() {
+            self.xf.r.set(self.sweep.a);
+        }
+        self.synchronize_position();
+    }
+
+    /// The transform's position for the sweep's centre and the transform's rotation.
+    #[inline]
+    fn synchronize_position(&mut self) {
         let r = self.xf.r;
         let lc = self.sweep.local_center;
         self.xf.position.x = self.sweep.c.x - (r.col1.x * lc.x + r.col2.x * lc.y);
@@ -640,11 +659,15 @@ pub fn set_angle(store: &mut Store, cm: &mut ContactManager, id: BodyId, angle: 
 /// `b2Body.SynchronizeFixtures`.
 pub fn synchronize_fixtures(store: &mut Store, bp: &mut BroadPhase, id: BodyId) {
     let mut xf1 = Transform::default();
-    let (c0, lc, a0) = {
+    let (c0, lc) = {
         let b = store.body(id);
-        (b.sweep.c0, b.sweep.local_center, b.sweep.a0)
+        if b.sweep.a0.to_bits() == b.sweep.a.to_bits() {
+            xf1.r = b.xf.r;
+        } else {
+            xf1.r.set(b.sweep.a0);
+        }
+        (b.sweep.c0, b.sweep.local_center)
     };
-    xf1.r.set(a0);
     let r = xf1.r;
     xf1.position.x = c0.x - (r.col1.x * lc.x + r.col2.x * lc.y);
     xf1.position.y = c0.y - (r.col1.y * lc.x + r.col2.y * lc.y);

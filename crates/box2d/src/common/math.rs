@@ -6,7 +6,7 @@
 //! keeping the JS semantics (`self`), and JS static `b2Math.X` becomes the free
 //! function [`math::x`](self) (e.g. `b2Math.MulMV` -> [`mul_mv`]).
 
-use libm::{cos as lm_cos, sin as lm_sin};
+use libm::sincos;
 
 /// `Math.round` (ties toward +inf, `-0` preserved for `-0.5 <= x < 0`).
 #[inline]
@@ -44,22 +44,12 @@ pub fn js_max(a: f64, b: f64) -> f64 {
     if a > b { a } else { b }
 }
 
-/// `SafeTrig.safeSin` of the archived library: `Math.round(Math.sin(t)*1e7)/1e7`.
+/// `SafeTrig.safeSin` and `safeCos` of the archived library: `Math.round(Math.sin(t)*1e7)/1e7` and the same of the cosine.
+/// Taken together, which reduces the angle once.
 #[inline]
-pub fn safe_sin(t: f64) -> f64 {
-    let mut t = lm_sin(t);
-    t *= 1e7;
-    t = js_round(t);
-    t / 1e7
-}
-
-/// `SafeTrig.safeCos` of the archived library: `Math.round(Math.cos(t)*1e7)/1e7`.
-#[inline]
-pub fn safe_cos(t: f64) -> f64 {
-    let mut t = lm_cos(t);
-    t *= 1e7;
-    t = js_round(t);
-    t / 1e7
+pub fn safe_sin_cos(t: f64) -> (f64, f64) {
+    let (s, c) = sincos(t);
+    (js_round(s * 1e7) / 1e7, js_round(c * 1e7) / 1e7)
 }
 
 /// `Number.MIN_VALUE` (smallest positive subnormal).
@@ -452,7 +442,7 @@ impl Mat22 {
     #[inline]
     pub fn set(&mut self, t: f64) {
         // most bodies of a map stand at angle 0; every other bit pattern, -0 too, takes the full path
-        let (c, s) = if t.to_bits() == 0 { (1.0, 0.0) } else { (safe_cos(t), safe_sin(t)) };
+        let (s, c) = if t.to_bits() == 0 { (0.0, 1.0) } else { safe_sin_cos(t) };
         self.col1.x = c;
         self.col2.x = -s;
         self.col1.y = s;
