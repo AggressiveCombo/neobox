@@ -169,7 +169,7 @@ async function openBrowse(page, base, name) {
 /** Browse's join-by-code field, its Join button, and its search field. */
 const codeField = (page) => page.getByLabel("Room code", { exact: true });
 const codeJoin = (page) => page.locator("form.code-join").getByRole("button", { name: "Join", exact: true });
-const roomSearch = (page) => page.getByPlaceholder("Room, map, mode or region", { exact: true });
+const roomSearch = (page) => page.getByPlaceholder("Map, mode or region", { exact: true });
 /** A listed room's row (the li), found by the room's name. */
 const roomItem = (page, roomName) => page.locator('ul[aria-label="rooms"] li.room-item').filter({ has: page.locator("button.room-row", { hasText: roomName }) });
 

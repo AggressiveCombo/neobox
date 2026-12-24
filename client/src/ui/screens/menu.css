@@ -218,6 +218,16 @@ button.home-account {
   cursor: default;
 }
 
+/* A locked account name is read, not typed: it takes its own line before it is cut. */
+.home-name:has(> input:read-only) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.home-name input.home-name-input:read-only {
+  flex: 1 0 min(12em, 100%);
+}
+
 .home-name > svg {
   color: var(--muted);
 }
@@ -255,6 +265,7 @@ button.home-account {
 .menu-retry {
   min-height: var(--control);
   padding-inline: 12px;
+  white-space: nowrap;
 }
 
 /* Offline chip in the top bar, beside the tools; what it means is said under the name (menu.ts). */

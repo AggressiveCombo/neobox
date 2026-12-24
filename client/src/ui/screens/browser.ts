@@ -88,7 +88,8 @@ export const browserScreen: ScreenFactory = (ctx) => {
 
   const searchInput = h("input", {
     type: "search",
-    placeholder: "Room, map, mode or region",
+    // Short enough to show whole on a narrow phone at large text; the label already says rooms.
+    placeholder: "Map, mode or region",
     autocomplete: "off",
     spellcheck: "false",
     oninput: () => renderRooms(),

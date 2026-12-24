@@ -1851,8 +1851,12 @@ dialog.modal:focus {
   gap: 10px;
 }
 /* The two kinds share the width: a short row in a full-width track looked unfinished. */
+.feedback-form .seg {
+  flex-wrap: wrap;
+}
 .feedback-form .seg-option {
   flex: 1;
+  white-space: nowrap;
 }
 /* The narrowest phones keep "Bug report" on one line by dropping the glyphs. */
 @media (max-width: 359px) {

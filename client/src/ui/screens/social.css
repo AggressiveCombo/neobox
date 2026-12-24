@@ -118,9 +118,10 @@
   background: var(--surface-2);
 }
 
-/* A name of the full 15 letters keeps one line: the actions move under it first. */
+/* A name of the full 15 letters keeps one line: the actions move under it first, and the name stays beside its square. */
 .friend-row > .row-main {
   flex-basis: 14rem;
+  flex-wrap: nowrap;
 }
 
 .friend-row > .row-actions {
