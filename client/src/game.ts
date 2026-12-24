@@ -93,7 +93,7 @@ export class MatchLoop {
   onServer(bytes: Uint8Array, receivedAt: number = performance.now()): void {
     if (!this.running) return;
     try {
-      if (this.d.engine.serverFrame(bytes, receivedAt)) this.d.net.send({ t: "resync" });
+      if (this.d.engine.serverFrame(bytes, receivedAt)) this.d.net.send({ t: "resync", reason: describeDesync(this.d.engine.netStats()) });
       const now = performance.now();
       // With no animation frames (hidden page) nothing else acknowledges the
       // server's ticks, and the server would resend a snapshot every few seconds.

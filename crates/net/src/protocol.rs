@@ -185,8 +185,12 @@ pub enum ClientMsg {
     /// Ask for the room's current map code (answered with `map_code`), for
     /// the map editor.
     GetMap,
-    /// Ask for a full state snapshot (desync recovery).
-    Resync,
+    /// Ask for a full state snapshot (desync recovery). `reason`: what went wrong ("gap 5-9", "hash 90"), for the
+    /// server's log; at most 40 bytes are kept.
+    Resync {
+        #[serde(default)]
+        reason: Option<String>,
+    },
     /// WebRTC offer (SDP) for the unreliable game data channel.
     RtcOffer { sdp: String },
 }
@@ -696,6 +700,12 @@ impl ServerFrame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resync_without_a_reason_is_still_understood() {
+        // pages built before the field send the bare tag
+        assert_eq!(serde_json::from_str::<ClientMsg>(r#"{"t":"resync"}"#).unwrap(), ClientMsg::Resync { reason: None });
+    }
 
     #[test]
     fn frames_roundtrip() {

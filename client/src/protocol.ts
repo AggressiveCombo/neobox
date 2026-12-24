@@ -57,7 +57,7 @@ export type ClientMsg =
   | { t: "editing"; open: boolean }
   | { t: "jukebox"; action: JukeboxAction; video?: string | null }
   | { t: "get_map" }
-  | { t: "resync" }
+  | { t: "resync"; reason?: string | null }
   | { t: "rtc_offer"; sdp: string };
 
 /** A map of the map library, as rooms show it. */

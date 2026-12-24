@@ -300,8 +300,8 @@ struct RPlayer {
     ws_sent: Option<u32>,
     /// The client sent an input frame since its last snapshot. A frozen page sends none, and gets no second snapshot.
     heard: bool,
-    /// The client asked for a snapshot; it goes out once [`SNAPSHOT_GAP`] allows.
-    wants_snapshot: bool,
+    /// A snapshot owed for another reason than lagging; it goes out once [`SNAPSHOT_GAP`] allows.
+    wanted: Option<Wanted>,
     snapshot_at: Option<Instant>,
     margin16: i32,
     /// The client frame number `margin16` was measured from.
@@ -340,7 +340,7 @@ impl RPlayer {
         self.ack_from = now;
         self.ws_sent = None;
         self.heard = false;
-        self.wants_snapshot = false;
+        self.wanted = None;
         // a reloaded page numbers its frames from 1 again: the old number would make its clock ignore them
         self.margin16 = 0;
         self.margin_frame = 0;
@@ -359,6 +359,14 @@ impl RPlayer {
 /// How long a data channel may confirm nothing, at round trip `rtt`, before it counts as stalled.
 fn udp_stall_limit(rtt: Duration) -> Duration {
     (UDP_STALL + 2 * rtt).min(UDP_STALL_MAX)
+}
+
+/// Why a client needs a snapshot; the log tells a desync from a player who went to spectate and back.
+enum Wanted {
+    /// Its seat changed.
+    Team,
+    /// It asked, saying what went wrong.
+    Resync(Option<String>),
 }
 
 struct Game {
@@ -1149,7 +1157,7 @@ impl Room {
             ack_from: Instant::now(),
             ws_sent: None,
             heard: false,
-            wants_snapshot: false,
+            wanted: None,
             snapshot_at: None,
             margin16: 0,
             margin_frame: 0,
@@ -1878,13 +1886,16 @@ impl Room {
                     let _ = tx.send(RoomCmd::MapSuggested { from: id, name, result });
                 });
             }
-            ClientMsg::Resync => {
+            ClientMsg::Resync { mut reason } => {
                 // the next tick sends it (see `send_batches`)
                 if self.game.is_none() {
                     return;
                 }
+                if let Some(r) = reason.as_mut() {
+                    r.truncate(r.floor_char_boundary(40));
+                }
                 if let Some(p) = self.player_mut(id) {
-                    p.wants_snapshot = true;
+                    p.wanted = Some(Wanted::Resync(reason));
                 }
             }
             // `SetMap` and `UseOffer` are awaited by `handle` (see `set_map`); the rest never reach a room
@@ -2081,7 +2092,7 @@ impl Room {
                 }
                 p.in_match = team != TEAM_SPECTATOR;
                 // the client learns its seat from a snapshot (`you` is set only while playing), paced like any other
-                p.wants_snapshot = true;
+                p.wanted.get_or_insert(Wanted::Team);
             }
         }
         if joined {
@@ -2520,11 +2531,16 @@ impl Room {
             // measured from what the client confirmed, on either path: a frozen page confirms nothing, and batches for
             // it would pile up on the socket
             let behind = from < first_kept || latest.saturating_sub(p.ack) > MAX_CATCHUP;
-            if p.wants_snapshot || behind {
+            if p.wanted.is_some() || behind {
                 // a page that has not answered the last snapshot is frozen: another would only queue up behind it
                 let answered = p.heard || p.snapshot_at.is_none();
-                if (p.wants_snapshot || answered) && p.snapshot_at.is_none_or(|t| now.duration_since(t) >= SNAPSHOT_GAP) {
-                    info!(room = %self.code, player = p.id, asked = p.wants_snapshot, "sending a snapshot");
+                if (p.wanted.is_some() || answered) && p.snapshot_at.is_none_or(|t| now.duration_since(t) >= SNAPSHOT_GAP) {
+                    let (why, reason) = match &p.wanted {
+                        Some(Wanted::Team) => ("team", None),
+                        Some(Wanted::Resync(r)) => ("resync", r.as_deref()),
+                        None => ("behind", None),
+                    };
+                    info!(room = %self.code, player = p.id, why, ?reason, "sending a snapshot");
                     let state = state.get_or_insert_with(|| g.m.snapshot());
                     p.text(&snapshot_msg(g, p.id, p.in_match, state));
                     p.restart_feed(latest, now);
@@ -2827,7 +2843,7 @@ mod tests {
         let (room, id, info, mut rx) = running_match(hub).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         for _ in 0..50 {
-            let _ = room.tx.send(RoomCmd::Msg { player: id, msg: ClientMsg::Resync, out: info.out.clone() });
+            let _ = room.tx.send(RoomCmd::Msg { player: id, msg: ClientMsg::Resync { reason: None }, out: info.out.clone() });
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let n = drain(&mut rx).1.iter().filter(|k| *k == "snapshot").count();
