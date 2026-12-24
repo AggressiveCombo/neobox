@@ -1056,10 +1056,11 @@ const syncThumb = (tr, m) => {
   paintThumb(tr.querySelector("canvas"), m);
 };
 function mapCell(m, chips = "") {
-  const desc = (label, text) => `<span class="sub desc" title="${esc(text)}">${label}${esc(text || "none")}</span>`;
-  // live_description is set only while a waiting update rewrites the description; empty means there was none
+  const desc = (label, text, cut = "whole") => `<span class="sub ${cut}" title="${esc(text)}">${label}${esc(text || "none")}</span>`;
+  // live_description is set only while a waiting update rewrites the description; empty means there was none. Both are
+  // shown whole: cut short, a change near the end would not show.
   const text = m.live_description != null ? desc("New description: ", m.description) + desc("Public description: ", m.live_description)
-    : m.description ? desc("", m.description) : "";
+    : m.description ? desc("", m.description, "desc") : "";
   return `<span class="name">${esc(m.name)}</span>` + (chips ? `<span class="chips">${chips}</span>` : "") +
     (m.live_name ? `<span class="sub">Public name: ${esc(m.live_name)}</span>` : "") + text;
 }
