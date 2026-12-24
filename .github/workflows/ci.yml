@@ -43,7 +43,10 @@ jobs:
           key: built-${{ steps.image.outputs.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('crates/**', 'maps/**', 'Cargo.toml', 'Cargo.lock', 'deploy/build.sh') }}
       - uses: Swatinem/rust-cache@v2
         if: steps.built.outputs.cache-hit != 'true'
+      # The version that builds the live client, and the one DEPLOY.md installs.
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
       - uses: actions/cache@v4
         with:
           path: ~/.bun/install/cache
@@ -78,6 +81,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
       - uses: actions/cache@v4
         with:
           path: ~/.bun/install/cache

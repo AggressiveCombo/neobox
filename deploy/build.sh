@@ -3,7 +3,7 @@
 #   neobox-server          the server binary
 #   client/                the web client (static files, incl. neobox.wasm)
 #   maps/                  built-in maps
-# Requirements: Rust (rustup) with the wasm32-unknown-unknown target, Bun.
+# Requirements: Rust (rustup) with the wasm32-unknown-unknown target, Bun 1.5.0 (as in .github/workflows/ci.yml).
 # BUILT=<directory> (optional, CI): takes neobox-server and neobox.wasm from there instead of building them, or leaves them
 # there when it has none. The caller keeps one directory per version of the sources.
 set -euo pipefail

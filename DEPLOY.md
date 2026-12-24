@@ -87,7 +87,7 @@ apt update && apt install -y caddy
 
 # build tools: Rust and Bun
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-curl -fsSL https://bun.sh/install | bash
+curl -fsSL https://bun.sh/install | bash -s bun-v1.5.0
 source ~/.cargo/env && export PATH="$HOME/.bun/bin:$PATH"
 ```
 
