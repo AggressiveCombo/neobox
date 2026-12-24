@@ -102,9 +102,8 @@ const NAME_BOX_GAP = 3;
 const NAME_BOX_PAD = 3;
 const NAME_BOX_FILL = "rgba(0, 0, 0, 0.6)";
 const NAME_TEXT = "rgba(255, 255, 255, 0.8)";
-/** Name labels: px gap between stacked labels, and the most upward shifts tried before a label stays overlapped. */
+/** Name labels: px gap between neighbouring labels. */
 const NAME_GAP = 2;
-const NAME_STACK_MAX = 4;
 /** The followed player's marker (the original's jump emblem) above the box: tip gap in CSS px, height and half width in player sides, and its 1 px outline. */
 const MARKER_GAP = 4; // box top to marker tip, CSS px (the original: about 4 device rows)
 const MARKER_HEIGHT = 0.38; // of the body side
@@ -168,6 +167,10 @@ const LABEL_PAD = 3;
 const LABEL_SPRITE_MAX = 64;
 /** A name label rendered once in device px; (ax, ay) is the text centre in it, CSS px. */
 interface LabelSprite { canvas: HTMLCanvasElement; w: number; h: number; ax: number; ay: number }
+
+function overlaps(a: Box, b: Box): boolean {
+  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+}
 
 /** `p`'s body lies wholly outside the view: no name label (your own gets the bubble instead). */
 function outOfView(p: PlayerRec, cam: Camera): boolean {
@@ -427,28 +430,35 @@ export class Overlay {
       const above = l.marked ? MARKER_GAP + MARKER_HEIGHT * l.unit : 0;
       return { left: l.x - l.w / 2, right: l.x + l.w / 2, top: l.y - NAME_BOX_H - above, bottom: l.y };
     };
-    // The local player's label keeps its place and is drawn last, on top. Others stack upward off it and off each other.
-    const placed: Box[] = [];
+    // Each label takes the first free spot: centred above its body, then higher or under it, then to a side; clear of its
+    // body, of the labels already placed and of the canvas objective bar. The local player's goes first (and is drawn
+    // last, on top).
+    const placed: Box[] = bar ? [bar] : [];
     const drawn: DrawRect[] = [];
-    for (const l of [...labels].sort((a, b) => Number(b.local) - Number(a.local))) {
-      if (!l.local) {
-        for (let step = 0; step < NAME_STACK_MAX; step++) {
-          const e = extent(l);
-          const hit = placed.some((b) => b.left < e.right && e.left < b.right && b.top < e.bottom && e.top < b.bottom);
-          if (!hit) break;
-          l.y -= NAME_BOX_H + NAME_GAP;
-        }
-      }
-      // A label past the view's edge moves in (the view clips what it leaves out): on small cards the name stays whole.
+    const step = NAME_BOX_H + NAME_GAP;
+    // A label past the view's edge moves in (the view clips what it leaves out): on small cards the name stays whole.
+    const put = (l: NameLabel, x: number, y: number): Box => {
+      l.x = x;
+      l.y = y;
       const e = extent(l);
-      const dx = e.left < 0 ? -e.left : e.right > cssW ? cssW - e.right : 0;
-      const dy = e.top < 0 ? -e.top : e.bottom > cssH ? cssH - e.bottom : 0;
-      l.x += dx;
-      l.y += dy;
-      // the canvas objective bar is drawn over labels: one it would cover goes under it
-      const c = extent(l);
-      if (bar && c.left < bar.right && bar.left < c.right && c.top < bar.bottom) l.y += bar.bottom + NAME_GAP - c.top;
-      placed.push(extent(l));
+      l.x += e.left < 0 ? -e.left : e.right > cssW ? cssW - e.right : 0;
+      l.y += e.top < 0 ? -e.top : e.bottom > cssH ? cssH - e.bottom : 0;
+      return extent(l);
+    };
+    for (const l of [...labels].sort((a, b) => Number(b.local) - Number(a.local))) {
+      const { x, y } = l;
+      const aside = l.w + NAME_GAP;
+      const body: Box = { left: x - l.unit / 2, right: x + l.unit / 2, top: y + NAME_BOX_GAP, bottom: y + NAME_BOX_GAP + l.unit };
+      // the bottom edge of a box hung under the body, its marker between them
+      const under = body.bottom + NAME_BOX_GAP + NAME_BOX_H + (l.marked ? MARKER_GAP + MARKER_HEIGHT * l.unit : 0);
+      const rows = [y, y - step, under, y - 2 * step, under + step, y - 3 * step, under + 2 * step];
+      const free = [x, x - aside, x + aside].some((col) =>
+        rows.some((row) => {
+          const e = put(l, col, row);
+          return !overlaps(body, e) && !placed.some((b) => overlaps(b, e));
+        }),
+      );
+      placed.push(free ? extent(l) : put(l, x, y));
       drawn.push({ kind: "label", id: l.player.id, z: 1, box: { left: l.x - l.w / 2, right: l.x + l.w / 2, top: l.y - NAME_BOX_H, bottom: l.y } });
     }
     for (const l of labels.sort((a, b) => Number(a.local) - Number(b.local))) {
