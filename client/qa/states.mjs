@@ -9,6 +9,7 @@ import {
   ADMIN_PASSWORD,
   DESKTOP,
   PASSWORD,
+  answerInvite,
   builtinMaps,
   button,
   createRoom,
@@ -411,8 +412,8 @@ export const STATES = [
   }),
   state("picker-colour", { dialog: true }, async (s) => {
     const { h } = await hostRoom(s);
-    await h.page.getByRole("button", { name: "Appearance", exact: true }).click();
-    await h.page.getByRole("dialog", { name: "Appearance colour" }).waitFor();
+    await h.page.getByRole("button", { name: "Your colour", exact: true }).click();
+    await h.page.getByRole("dialog", { name: "Your colour" }).waitFor();
     return h;
   }),
   state("report", { dialog: true }, async (s) => {
@@ -442,6 +443,7 @@ export const STATES = [
     const code = await createRoomMax(host, s.base, uniqueName("room"), 1);
     const guest = await s.open("guest", { name: uniqueName("guest") });
     await guest.page.goto(`${s.base}/${code}`);
+    await answerInvite(guest.page);
     await guest.page.getByRole("alert").filter({ hasText: "The room is full" }).waitFor();
     return guest;
   }),
@@ -538,6 +540,7 @@ export const STATES = [
     const { code } = await signedMatch(s);
     const late = await s.open("late", { name: uniqueName("late") });
     await late.page.goto(`${s.base}/${code}`);
+    await answerInvite(late.page);
     await late.page.getByRole("alert").filter({ hasText: "The room is full" }).waitFor();
     return late;
   }),
@@ -575,7 +578,12 @@ export const STATES = [
   state("replay-loaded", { fit: true }, async (s) => {
     const { host } = await inMatch(s);
     // End match opens the app's confirm dialog; the ended match then shows "Save replay" in the room lobby.
-    await host.page.locator(".hud-end").click();
+    if (await host.page.locator(".hud-end").isVisible()) await host.page.locator(".hud-end").click();
+    else {
+      // phones hold it in the match menu
+      await host.page.locator(".hud-menu-btn").click();
+      await host.page.getByRole("button", { name: "End match", exact: true }).first().click();
+    }
     const endDialog = host.page.getByRole("alertdialog", { name: "End the match?", exact: true });
     await endDialog.getByRole("button", { name: "End match", exact: true }).click();
     await button(host.page, "Save replay").waitFor();

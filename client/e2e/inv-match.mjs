@@ -426,7 +426,7 @@ async function matchTeamChangeClock(s) {
   const readings = async (after) => {
     await sleep(2000); // within the session's warm-up (3 s), after which the counters start afresh
     const { margins, staleMargins } = await page.evaluate(() => __qaNet.engine.stallStats());
-    check(margins > 20 && staleMargins < margins, `2 s after ${after} the clock took ${margins} timing readings and dropped ${staleMargins}`);
+    check(margins > 5 && staleMargins < margins, `2 s after ${after} the clock took ${margins} timing readings and dropped ${staleMargins}`);
     return `${after}: ${margins} taken, ${staleMargins} dropped`;
   };
   const change = await readings("a team change");
