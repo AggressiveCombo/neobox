@@ -234,9 +234,19 @@ async function versionEditor(s) {
   return "prompt shown; editor kept its unsaved box and did not reload";
 }
 
+/**
+ * A scenario that restarts the server: a reconnect while it is down is refused, and Chromium logs that as an error of the
+ * page. The prompt each of them waits for comes over the connection made after it.
+ */
+const acrossRestart = (run) => async (s) => {
+  const result = await run(s);
+  for (const h of s.handles) h.problems = h.problems.filter((p) => !/WebSocket connection to 'ws:\S+' failed: .*ERR_CONNECTION_REFUSED/.test(p));
+  return result;
+};
+
 export const versionScenarios = [
   { name: "version refused on the wire", run: versionWire },
-  { name: "version prompt and reload", run: versionReload, topology: versionTopology },
-  { name: "version mid-match restart", run: versionMatch, topology: versionTopology },
-  { name: "version editor keeps unsaved work", run: versionEditor, topology: versionTopology },
+  { name: "version prompt and reload", run: acrossRestart(versionReload), topology: versionTopology },
+  { name: "version mid-match restart", run: acrossRestart(versionMatch), topology: versionTopology },
+  { name: "version editor keeps unsaved work", run: acrossRestart(versionEditor), topology: versionTopology },
 ];
