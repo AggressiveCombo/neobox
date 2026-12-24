@@ -63,6 +63,9 @@ pub struct RecordBody {
     pub ticks: i64,
 }
 
+/// Refusal for a guest who takes an account's name.
+pub const NAME_TAKEN: &str = "That name belongs to an account. Sign in to use it, or pick another name";
+
 fn store_err(e: neobox_store::Error) -> String {
     e.to_string()
 }
@@ -101,6 +104,17 @@ impl Backend {
                 Ok(ban.map(|b| neobox_store::Error::Banned(b).to_string()))
             }
             Backend::Remote(r) => r.send(r.http.get(r.url(&format!("/internal/ip-ban?ip={ip}")))).await,
+        }
+    }
+
+    /// Whether an account has this name, which a guest may not take. Game nodes ask the main server.
+    pub async fn name_registered(&self, name: &str) -> Result<bool, String> {
+        match self {
+            Backend::Local(s) => {
+                let (s, name) = (s.clone(), name.to_string());
+                blocking(move || Ok(s.find_account(&name)?.is_some())).await
+            }
+            Backend::Remote(r) => r.send(r.http.get(r.url("/internal/name-taken")).query(&[("name", name)])).await,
         }
     }
 

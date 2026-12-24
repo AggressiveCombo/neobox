@@ -147,6 +147,7 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/internal/evict", post(eviction))
         .route("/internal/evidence", post(evidence))
         .route("/internal/ip-ban", get(ip_ban))
+        .route("/internal/name-taken", get(name_taken))
 }
 
 /// The ban message for an address, or `null` when it may connect. Game nodes ask the main server.
@@ -163,6 +164,21 @@ async fn ip_ban(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query
 #[derive(Deserialize)]
 struct IpQuery {
     ip: IpAddr,
+}
+
+async fn name_taken(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query<NameQuery>) -> Response {
+    if !authorized(&hub, &headers) {
+        return denied();
+    }
+    match hub.backend.name_registered(&q.name).await {
+        Ok(taken) => Json(taken).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct NameQuery {
+    name: String,
 }
 
 async fn heartbeat(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<Beat>) -> Response {

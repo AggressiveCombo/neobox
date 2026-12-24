@@ -728,6 +728,28 @@ async fn one_seat_per_account() {
     assert_eq!(closed.map(|f| f.reason.as_str().to_string()).as_deref(), Some("replaced"));
 }
 
+/// A guest cannot play under an account's name, however it is written; the account itself can.
+#[tokio::test]
+async fn guests_cannot_take_account_names() {
+    let server = Server::start();
+    let alice = server.register("Alice").await;
+    let url = server.ws();
+
+    let (ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.expect("connect");
+    let mut guest = Client { ws };
+    guest.send(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: "aLICE".into(), color: None, ticket: None, build: None }).await;
+    let code = guest
+        .until("refusal", |m| match m {
+            ServerMsg::Error { code, .. } => Some(Ok(code.clone())),
+            ServerMsg::Welcome { .. } => Some(Err("welcomed".into())),
+            _ => None,
+        })
+        .await;
+    assert_eq!(code.as_deref(), Ok("bad_name"));
+
+    Client::connect_as(&url, "Alice", Some(&alice)).await;
+}
+
 /// Invisible-only lines are dropped; bidi controls and zero-width characters are
 /// removed from the rest; emoji joined by zero-width joiners stay whole.
 #[tokio::test]

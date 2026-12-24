@@ -3,6 +3,7 @@
 
 use crate::admin::client_ip;
 use crate::api::{db, socket_account, Fail};
+use crate::backend::NAME_TAKEN;
 use crate::hub::{decode_permit, Hub, Limiter};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -67,6 +68,10 @@ async fn upload(
             let name = b.name.unwrap_or_default();
             if !valid_name(&name) {
                 return Err(Fail::from(Error::Invalid("Pick a valid name to record under")).into_response());
+            }
+            let asked = name.clone();
+            if db(&hub, move |s| s.find_account(&asked)).await.map_err(IntoResponse::into_response)?.is_some() {
+                return Err(Fail::from(Error::Invalid(NAME_TAKEN)).into_response());
             }
             (name, None)
         }

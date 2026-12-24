@@ -1,5 +1,6 @@
 //! One WebSocket connection: identification, room routing, I/O.
 
+use crate::backend::NAME_TAKEN;
 use crate::geo::distance_km;
 use crate::cluster::{self, Site};
 use crate::hub::{close, AccountRef, Close, ConnInfo, ConnStats, Hub, Out, Presence, RoomHandle};
@@ -343,6 +344,10 @@ impl Session {
                 }
                 if !valid_name(&name) {
                     return self.error("invalid_playername", "Names are 1-15 letters, digits, spaces or underscores");
+                }
+                // a guest must not pose as an account; when nobody can say, the name is let through
+                if self.account.is_none() && self.hub.backend.name_registered(&name).await == Ok(true) {
+                    return self.error("bad_name", NAME_TAKEN);
                 }
                 self.info = Some(ConnInfo {
                     xp,
