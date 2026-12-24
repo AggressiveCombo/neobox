@@ -554,8 +554,8 @@ button.home-account {
   white-space: nowrap;
 }
 
-/* A narrow drum (a zoomed or narrow phone) keeps every label whole: the training badge becomes a dot outside the
-   flow, the label wraps to two lines, and at the narrowest the icon goes too. The threshold is 340px, not less:
+/* A narrow drum (a zoomed or narrow phone) keeps every label whole: the training badge becomes the News option's
+   mark, outside the flow, the label wraps to two lines, and at the narrowest the icon goes too. The threshold is 340px, not less:
    at 200% text a 300-340px drum still gave "Training" 105px, so the "Start here" text chip is the first to go. */
 @container (max-width: 340px) {
   .drum-opt {
@@ -565,14 +565,13 @@ button.home-account {
 
   .home-badge {
     position: absolute;
-    top: 4px;
-    right: 4px;
-    width: 6px;
-    height: 6px;
+    top: calc(50% - 4px);
+    right: 8px;
+    width: 8px;
+    height: 8px;
     padding: 0;
     font-size: 0;
-    border-radius: 50%;
-    background: currentColor;
+    background: var(--accent-bright);
   }
 
   .drum-label {
