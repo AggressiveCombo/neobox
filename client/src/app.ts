@@ -263,7 +263,8 @@ export function start(): Store<AppState> {
   const wipWatch = new MutationObserver(() => {
     syncWipLine();
     syncSurround();
-    scheduleResize();
+    // The fade itself adds and removes a class: only a screen that draws a game view has anything to size.
+    if (backdrop || inGame()) scheduleResize();
   });
   let hud: HudHandle | null = null;
   let loop: MatchLoop | null = null;
@@ -332,11 +333,15 @@ export function start(): Store<AppState> {
   let lingering = false;
   let lingerTimer = 0;
   /** The last screen's view is done with: hidden, unless the menu or a game draws on it now, and handed over. */
-  function releaseView(): void {
+  function dropView(): void {
     window.clearTimeout(lingerTimer);
     lingering = false;
     if (mounted !== "menu") setViewShown(false);
     for (const undo of leaveTasks.splice(0)) undo();
+  }
+  /** The end of the wait: the view is dropped, and the canvases take the size the shown screen gives them. */
+  function releaseView(): void {
+    dropView();
     syncSurround();
     resizeAll();
   }
@@ -637,9 +642,10 @@ export function start(): Store<AppState> {
 
   /** Mount a screen factory's output, replacing whatever is shown. */
   function mount(screen: Screen): void {
-    // A change right after another one: the screen before the last is done with.
-    if (lingering) releaseView();
+    // Read before anything changes: afterwards it would cost a layout of the whole page.
     const held = current === null ? null : holdScreen(uiRoot, current.el);
+    // A change right after another one: the screen before the last is done with.
+    if (lingering) dropView();
     if (viewShown) sfx.stopLoops();
     current?.destroy();
     hud = null;
@@ -659,6 +665,8 @@ export function start(): Store<AppState> {
     wipWatch.observe(handle.el, { attributeFilter: ["class"] });
     syncWipLine();
     backdrop = screen === "menu";
+    // A page draws nothing on the game view, so the canvases take their size when it has faded in (below), not during it.
+    const sized = held === null || backdrop || inGame();
     uiRoot.replaceChildren(handle.el);
     // Before coversView, so the page's styles are worked out once.
     if (held !== null) playScreenTransition(uiRoot, held, handle.el);
@@ -667,10 +675,14 @@ export function start(): Store<AppState> {
     if (held !== null && viewShown && coversView(handle.el)) {
       lingering = true;
       lingerTimer = window.setTimeout(releaseView, ENTER_MS);
-    } else releaseView();
+    } else {
+      dropView();
+      syncSurround();
+      if (sized) resizeAll();
+    }
     if (from !== null) focusScreen(handle.el);
     // The controls of a new screen (and the transition's motion) set the band the game view fits between.
-    scheduleResize();
+    if (sized) scheduleResize();
     handle.el.addEventListener("animationend", (e) => {
       if (e.target === handle.el) scheduleResize();
     });
