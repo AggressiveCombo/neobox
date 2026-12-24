@@ -45,6 +45,15 @@ for (const [file, { entryPoint }] of Object.entries(result.metafile?.outputs ?? 
   await rm(`${out}/${basename(file)}.map`, { force: true });
 }
 
+// The menu waits for this font (src/main.ts), so it starts with the page, not after the stylesheet. Added here: Bun looks
+// for every file index.html names among the sources.
+const page = `${out}/index.html`;
+const html = await Bun.file(page).text();
+const font = '<link rel="preload" href="/fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>';
+const stylesheet = '<link rel="stylesheet"';
+if (!html.includes(stylesheet)) throw new Error("the built index.html has no stylesheet link to put the font before");
+await Bun.write(page, html.replace(stylesheet, () => font + stylesheet));
+
 await cp(`${root}/public`, out, { recursive: true });
 // The licence neobox ships under, next to the third-party notices (tools/licenses/generate.mjs).
 await cp(`${root}/../LICENSE`, `${out}/licenses/AGPL-3.0.txt`);
