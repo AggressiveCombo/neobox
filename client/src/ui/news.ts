@@ -228,7 +228,7 @@ export function openNews(): () => void {
   const counter = h("span", { class: "news-count", "aria-live": "polite" });
   const prev = h("button", { type: "button", class: "news-turn", "aria-label": "Previous", title: "Previous", onclick: () => show(index - 1) }, icon("arrow-left", 18));
   const next = h("button", { type: "button", class: "news-turn primary", "aria-label": "Next", title: "Next", onclick: () => show(index + 1) }, icon("arrow-right", 18));
-  const done = h("button", { type: "button", class: "news-done", onclick: () => close() }, icon("x", 18), "Close");
+  const done = h("button", { type: "button", class: "news-done", onclick: () => close() }, icon("x", 18), h("span", null, "Close"));
 
   // Every page sits in one grid cell; only the current one is visible. The body is as tall as the
   // tallest page, so the modal (and its buttons) keeps its place as the player pages through.

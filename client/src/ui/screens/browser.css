@@ -62,6 +62,24 @@
   min-height: var(--control);
 }
 
+/* A phone on its side: two columns, so the whole form is on screen; max players stands beside the switch and its note. */
+@media (max-height: 500px) and (min-width: 600px) {
+  .create-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 8px 16px;
+  }
+
+  .create-form > .field:nth-child(3) {
+    grid-row: span 2;
+  }
+
+  .create-form > p {
+    margin: 0;
+  }
+}
+
 /* The room list is the page: a slim toolbar, then rows on the ground colour with rules between them. */
 .room-browser {
   display: flex;
@@ -441,6 +459,50 @@ button.room-row {
 .room-error-text {
   margin: 0;
   color: var(--ink);
+}
+
+/* A phone on its side: labels beside their fields and tighter rows, so rooms are on the first screen. */
+@media (max-height: 500px) and (min-width: 600px) {
+  .browser.page,
+  .browser .page-inner {
+    gap: 12px;
+  }
+
+  .code-join .field,
+  .room-tools .field {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+  }
+
+  /* One label column, so the two inputs start at the same edge. */
+  .code-join .field-label,
+  .room-tools .field-label {
+    min-width: 7em;
+  }
+
+  .code-join .field input,
+  .room-tools .field input {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .code-join .field-error {
+    flex-basis: 100%;
+  }
+
+  .code-join button {
+    margin-top: 0;
+  }
+
+  .room-tools {
+    align-items: center;
+  }
+
+  .room-tools .field {
+    flex: 1 1 260px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

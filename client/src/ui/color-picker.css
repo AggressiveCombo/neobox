@@ -92,3 +92,20 @@
   border: 0;
   border-radius: 0;
 }
+
+/* A phone on its side: a smaller preview and short swatches, so the grid and the custom colour fit without scrolling. */
+@media (max-height: 500px) {
+  .color-picker {
+    gap: 8px;
+  }
+
+  .color-preview {
+    width: 40px;
+    height: 40px;
+  }
+
+  .color-swatch {
+    aspect-ratio: auto;
+    height: 44px;
+  }
+}

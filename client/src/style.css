@@ -1414,6 +1414,13 @@ dialog.modal:focus {
   padding: 0 min(24px, 8vw) 24px;
 }
 
+/* Phones: the foot's buttons share the width, so a pair that wraps stacks as two full rows, not two ragged stubs. */
+@media (max-width: 600px) {
+  .modal-actions > button {
+    flex: 1 1 auto;
+  }
+}
+
 /* A phone on its side: the dialog takes the height there is, so its body is more than a slit between head and actions. */
 @media (max-height: 500px) {
   dialog.modal {
@@ -1726,10 +1733,10 @@ dialog.modal:focus {
     padding: 0 12px;
   }
 }
-/* Phones held upright: a second bar over the page's own head read as two headers. On screens with a page head the line
-   takes no height, and Bug and Suggest sit at the head's end. The narrowest phones get Bug alone, whose form also
-   takes suggestions. */
-@media (max-width: 600px) and (orientation: portrait) {
+/* Phones, upright or on their side: a second bar over the page's own head read as two headers. On screens with a page head
+   the line takes no height, and Bug and Suggest sit at the head's end, which stays pinned under them. The narrowest phones
+   get Bug alone, whose form also takes suggestions. */
+@media (max-width: 600px) and (orientation: portrait), (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
   :root:has(.page-head) {
     --wip-h: 0px;
   }
@@ -1763,7 +1770,22 @@ dialog.modal:focus {
     height: 20px;
   }
   :root:has(.page-head) .page-head {
+    position: sticky;
+    min-height: 60px;
+  }
+  :root:has(.page-head) .page-head h1 {
+    font-size: 1.5rem;
+  }
+}
+@media (max-width: 600px) and (orientation: portrait) {
+  :root:has(.page-head) .page-head {
     padding-right: calc(var(--margin) - 12px + 88px);
+  }
+}
+/* On its side the head is not full bleed: its own right edge is already one margin in. */
+@media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+  :root:has(.page-head) .page-head {
+    padding-right: 88px;
   }
 }
 @media (max-width: 374px) and (orientation: portrait) {
@@ -1831,6 +1853,12 @@ dialog.modal:focus {
 /* The two kinds share the width: a short row in a full-width track looked unfinished. */
 .feedback-form .seg-option {
   flex: 1;
+}
+/* The narrowest phones keep "Bug report" on one line by dropping the glyphs. */
+@media (max-width: 359px) {
+  .feedback-form .seg-option svg {
+    display: none;
+  }
 }
 .feedback-textarea {
   width: 100%;

@@ -37,9 +37,13 @@
 }
 
 /* The pager (arrow, count, arrow) holds the left of the foot and Close the right, in one row on any phone. */
+.modal-actions:has(> .news-turn) {
+  gap: 4px;
+}
+
 .news-count {
   align-self: center;
-  min-width: 4.5em;
+  min-width: 4em;
   color: var(--muted);
   font-size: var(--step-small);
   font-variant-numeric: tabular-nums;
@@ -47,14 +51,33 @@
   white-space: nowrap;
 }
 
-.modal-actions .news-turn {
-  width: var(--control);
-  min-width: var(--control);
+.modal-actions > .news-turn {
+  flex: none;
+  width: 44px;
+  min-width: 44px;
   padding: 0;
 }
 
-.modal-actions .news-done {
+.modal-actions > .news-done {
+  flex: none;
   margin-left: auto;
+}
+
+/* The narrowest phones: Close is its cross. */
+@media (max-width: 359px) {
+  .modal-actions > .news-done {
+    width: 44px;
+    padding: 0;
+  }
+
+  .news-done span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* Pages share one cell, so the body is as tall as the longest page and the modal does not jump when paging. */
