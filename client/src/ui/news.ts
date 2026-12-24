@@ -20,6 +20,20 @@ interface NewsEntry {
  */
 const NEWS: NewsEntry[] = [
   {
+    date: "2026-12-24",
+    items: [
+      "Matches no longer turn choppy and late after you change team or your connection comes back.",
+      "Rooms have a new lobby: players, the map and the chat side by side, with Red and Blue apart, and tabs on a phone. The host can change the room's name, password and player limit, and mute a player. When the host loses their connection for 15 seconds, someone else takes over until they return.",
+      "Anyone can suggest a map to the host, their own unpublished maps too, from the lobby or straight from the editor.",
+      "Chat: type / to see every command and the values it takes.",
+      "In a match, names no longer cover each other, the scoreboard shows only what the mode counts, and shots are drawn over players.",
+      "Map editor: every tool has its name, and on a phone nothing covers the map or the buttons any more. Your map stays safe when you save it from two tabs or it changed somewhere else.",
+      "A public map's new description waits for approval, like its code, and the old one stays up until then.",
+      "The second colour, patterns, banners, titles and drawings for your block are gone again. Your colour stays.",
+      "Guests can no longer play under a name that belongs to an account.",
+    ],
+  },
+  {
     date: "2026-12-22",
     items: [
       "Phones and tablets: match settings have a place under the Match tab, the score has its own row on an upright phone, and an upright tablet plays without asking you to turn it.",
