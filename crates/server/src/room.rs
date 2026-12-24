@@ -1697,6 +1697,9 @@ impl Room {
                     Ok(confirm) => match s.validate() {
                         Ok(()) => {
                             let mode_changed = s.game_mode != self.settings.game_mode;
+                            if mode_changed {
+                                s.objective_limit = mode::default_limit(s.game_mode);
+                            }
                             self.settings = s;
                             if mode_changed {
                                 self.fit_teams();
@@ -1717,7 +1720,7 @@ impl Room {
                     return self.error(id, "not_host", "Only the host can reset settings");
                 }
                 let mode = self.settings.game_mode;
-                self.settings = GameSettings { game_mode: mode, ..GameSettings::default() };
+                self.settings = GameSettings { game_mode: mode, objective_limit: mode::default_limit(mode), ..GameSettings::default() };
                 self.system_chat("Settings reset");
                 if running {
                     self.system_chat("Settings apply from the next match");
@@ -3268,6 +3271,12 @@ mod tests {
         send(&room, id, &host, ClientMsg::SetSetting { key: "objectiveLimit".into(), value: "7".into() });
         send(&room, id, &host, ClientMsg::SetMode { mode: mode::KILLS });
         assert_eq!(lobby(&mut rx).await["settings"]["objective_limit"].as_f64(), Some(7.0));
+        // a mode set by name of setting, and a reset, start from that mode's score too
+        send(&room, id, &host, ClientMsg::SetSetting { key: "gameMode".into(), value: "2".into() });
+        assert_eq!(lobby(&mut rx).await["settings"]["objective_limit"].as_f64(), Some(3.0));
+        send(&room, id, &host, ClientMsg::SetSetting { key: "objectiveLimit".into(), value: "7".into() });
+        send(&room, id, &host, ClientMsg::ResetSettings);
+        assert_eq!(lobby(&mut rx).await["settings"]["objective_limit"].as_f64(), Some(3.0));
         send(&room, id, &host, ClientMsg::EndMatch);
         assert_eq!(codes(&room, &mut rx).await, ["no_match"]);
     }
