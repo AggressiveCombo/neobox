@@ -21,6 +21,8 @@ pub const MAX_MAP_NAME_CHARS: usize = 40;
 pub const MAX_DESCRIPTION_CHARS: usize = 300;
 /// Maps per account, counting every visibility.
 pub const MAX_MAPS_PER_ACCOUNT: i64 = 100;
+/// Bytes of map code an account may keep, over all its maps and their versions.
+const MAX_ACCOUNT_CODE_BYTES: i64 = 64 * 1024 * 1024;
 /// Favourites per account.
 pub const MAX_FAVOURITES: i64 = 500;
 /// Earlier codes kept per map.
@@ -355,6 +357,25 @@ fn map_reported(db: &Connection, id: i64) -> Result<bool> {
     )?)
 }
 
+/// Bytes of map code an account takes up: live, waiting for review and earlier versions together.
+fn code_bytes(db: &Connection, owner: i64) -> Result<i64> {
+    Ok(db.query_row(
+        "SELECT (SELECT COALESCE(SUM(size + COALESCE(LENGTH(CAST(pending_code AS BLOB)), 0)), 0) FROM maps WHERE owner_id = ?1) \
+         + (SELECT COALESCE(SUM(v.size), 0) FROM map_versions v JOIN maps m ON m.id = v.map_id WHERE m.owner_id = ?1)",
+        [owner],
+        |r| r.get(0),
+    )?)
+}
+
+/// Refuses a write that left the account over its quota, unless it took no more room than `before`.
+fn check_quota(db: &Connection, owner: i64, before: i64) -> Result<()> {
+    let after = code_bytes(db, owner)?;
+    if after > MAX_ACCOUNT_CODE_BYTES && after > before {
+        return Err(Error::Limit("Your maps take up more than 64 MB together; delete some first"));
+    }
+    Ok(())
+}
+
 /// Add a replaced code to the map's history and drop what no longer fits.
 fn keep_version(db: &Connection, map: i64, code: &str, saved: i64) -> Result<()> {
     db.execute(
@@ -460,6 +481,7 @@ impl Store {
         if count >= MAX_MAPS_PER_ACCOUNT {
             return Err(Error::Limit("You have too many maps; delete one first"));
         }
+        let before = code_bytes(&tx, owner)?;
         tx.execute(
             &format!(
                 "INSERT INTO maps (id, owner_id, name, code, size, visibility, status, plays, created, updated, description) \
@@ -469,6 +491,7 @@ impl Store {
         )
         .map_err(|e| if is_constraint(&e) { Error::NotFound } else { e.into() })?;
         let id = tx.last_insert_rowid();
+        check_quota(&tx, owner, before)?;
         tx.commit()?;
         Ok(id)
     }
@@ -644,6 +667,7 @@ impl Store {
         let latest_description = pending_description.as_deref().unwrap_or(&live_description);
         let code = code.unwrap_or(latest_code);
         let touched = name != latest_name || code != latest_code || description != latest_description;
+        let before = code_bytes(&tx, owner)?;
         if code != latest_code {
             keep_version(&tx, id, latest_code, saved)?;
         }
@@ -680,6 +704,7 @@ impl Store {
                 params![name, code, code.len() as i64, visibility.as_str(), status.as_str(), now(), description, touched, id],
             )?;
         }
+        check_quota(&tx, owner, before)?;
         let map = summary(&tx, id)?;
         tx.commit()?;
         Ok(map)
@@ -1451,6 +1476,24 @@ mod tests {
         decide(&s, m, reject("Rude")).unwrap();
         let kept = s.get(m, Some(o), false).unwrap().map;
         assert_eq!((kept.latest_description(), kept.update()), ("a new blurb", Some(Update::Rejected)));
+    }
+
+    #[test]
+    fn an_account_cannot_fill_the_disk_with_codes() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let big = format!("{}{}", valid_code(), " ".repeat(MAX_CODE_BYTES - valid_code().len()));
+        let ids: Vec<i64> = (0..MAX_ACCOUNT_CODE_BYTES as usize / MAX_CODE_BYTES)
+            .map(|i| s.upload(o, &format!("Map {i}"), &big, Visibility::Private, "").unwrap())
+            .collect();
+        let one_more = || s.upload(o, "One more", &valid_code(), Visibility::Private, "");
+        assert!(matches!(one_more(), Err(Error::Limit(_))));
+        s.update(o, ids[0], "Renamed", None, Visibility::Private, "").unwrap();
+        let saved = s.update(o, ids[0], "Renamed", Some(&valid_code()), Visibility::Private, "");
+        assert!(matches!(saved, Err(Error::Limit(_))), "the replaced code would be kept beside the new one");
+        assert_eq!(s.get(ids[0], Some(o), false).unwrap().code.len(), MAX_CODE_BYTES, "a refused save changes nothing");
+        s.delete_map(o, ids[1]).unwrap();
+        one_more().unwrap();
     }
 
     #[test]
