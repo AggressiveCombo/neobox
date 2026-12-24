@@ -1435,7 +1435,7 @@ dependencies = [
 name = "neobox-bots"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "neobox-net",
  "serde_json",
@@ -1456,7 +1456,7 @@ dependencies = [
 name = "neobox-net"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "miniz_oxide 0.8.9",
  "neobox-sim",
  "postcard",
@@ -1469,7 +1469,7 @@ name = "neobox-server"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "hmac",
  "maxminddb",
@@ -1508,7 +1508,7 @@ name = "neobox-store"
 version = "0.1.0"
 dependencies = [
  "argon2",
- "base64 0.22.1",
+ "base64 0.23.1",
  "neobox-net",
  "neobox-sim",
  "rand 0.10.5",

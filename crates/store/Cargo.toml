@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 argon2 = "0.6.0"
-base64 = "0.22"
+base64 = "0.23"
 neobox-net = { path = "../net" }
 neobox-sim = { path = "../sim" }
 rand = "0.10"
