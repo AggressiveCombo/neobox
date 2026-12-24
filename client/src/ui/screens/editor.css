@@ -51,6 +51,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  /* On a second row the actions stay at the right. */
+  margin-left: auto;
 }
 
 /* Test play's game mode: sized to its longest name, not the full width selects take elsewhere. */
@@ -597,13 +599,14 @@
 
 /* ------------------------------------------------------------------- menu */
 
+/* A drawer over the whole right side: a top bar that wraps to two rows would otherwise show half its buttons above it. */
 .editor-menu {
   position: absolute;
   z-index: 5;
-  top: 64px;
-  right: 12px;
-  width: min(400px, calc(100% - 24px));
-  max-height: calc(100% - 76px);
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(400px, 100%);
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -613,7 +616,7 @@
   box-shadow: var(--float-shadow);
   visibility: hidden;
   opacity: 0;
-  transform: translateY(-8px);
+  transform: translateX(16px);
   pointer-events: none;
   transition: opacity 160ms var(--ease), transform 200ms var(--ease), visibility 0s linear 200ms;
 }
@@ -797,7 +800,8 @@
 
 /* ----------------------------------------------------------------- phones */
 
-/* Below 900px the inspector is a sheet over the stage, opened from the footer. It slides in and stays out of focus and the accessibility tree while closed. */
+/* Below 900px the inspector is a sheet, opened from the tool rail. It slides in and stays out of focus and the accessibility
+   tree while closed; open, it takes its room from the stage, so it covers no control and the selection stays visible. */
 @media (max-width: 899px) {
   .editor-body {
     overflow: hidden;
@@ -817,6 +821,7 @@
   }
 
   .editor-side[data-open="true"] {
+    position: static;
     visibility: visible;
     transform: none;
     transition: transform 260ms var(--ease), visibility 0s;
@@ -841,50 +846,17 @@
   }
 }
 
-/* Narrow windows: the paint inputs sit behind one button, in a panel over the edit buttons. */
-@media (max-width: 899px), (max-height: 500px) {
-  .editor-float button.editor-paint-toggle {
-    display: inline-flex;
-  }
-
-  .editor-paint {
-    position: absolute;
-    z-index: 2;
-    bottom: calc(100% + 8px);
-    left: 0;
-    display: none;
-    align-items: flex-start;
-    padding: 8px 12px 12px;
-    background: var(--surface);
-    color: var(--ink);
-    box-shadow: var(--float-shadow);
-  }
-
-  .editor-paint[data-open="true"] {
-    display: flex;
-  }
-
-  .editor-paint-item {
-    flex-direction: column;
-    gap: 4px;
-  }
-}
-
-/* A phone's open sheet takes its room from the stage and the tool rail's place, so it covers no control and the
-   selection stays visible beside or above it. */
+/* A phone has no room for the sheet and the tool rail both. */
 @media (max-width: 600px), (max-width: 899px) and (max-height: 500px) {
-  .editor-side[data-open="true"] {
-    position: static;
-  }
-
   .editor-body:has(> .editor-side[data-open="true"]) > .editor-tools {
     display: none;
   }
 }
 
-/* Phones, either way up: one row of edit buttons in its own strip under the canvas, so nothing on the map hides behind
-   it, the nudge arrows in the canvas's bottom corner and zoom up the right edge. */
-@media (max-width: 600px), (max-height: 500px) {
+/* Narrow windows and phones either way up: one row of edit buttons in its own strip under the canvas, so nothing on the
+   map hides behind it, the paint inputs behind one of them, the nudge arrows in the canvas's bottom corner and zoom up
+   the right edge. */
+@media (max-width: 899px), (max-height: 500px) {
   .editor-canvas {
     height: calc(100% - var(--control) - 16px);
   }
@@ -926,8 +898,30 @@
     padding: 2px;
   }
 
-  .editor-float .editor-paint {
+  .editor-float button.editor-paint-toggle {
+    display: inline-flex;
+  }
+
+  .editor-paint {
+    position: absolute;
+    z-index: 2;
+    bottom: calc(100% + 8px);
     left: 4px;
+    display: none;
+    align-items: flex-start;
+    padding: 8px 12px 12px;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--float-shadow);
+  }
+
+  .editor-paint[data-open="true"] {
+    display: flex;
+  }
+
+  .editor-paint-item {
+    flex-direction: column;
+    gap: 4px;
   }
 
   /* The paint panel opens where the arrows are. */
@@ -1008,6 +1002,7 @@
     flex-direction: column;
     gap: 2px;
     width: 46px;
+    min-width: 46px;
     height: auto;
     min-height: 52px;
     font-size: 0.6875rem;
