@@ -150,7 +150,7 @@ export const UPDATE_PENDING_NOTE = "Live version stays up until the update is ap
 
 /** Visibility and approval state of one of your own maps, e.g. "Public · Awaiting approval". */
 export function mapState(map: LibraryMap): string {
-  if (map.status === "rejected" && map.reject_reason) return `Removed: ${map.reject_reason}`;
+  if (map.status === "rejected" && map.reject_reason) return `Rejected: ${map.reject_reason}`;
   const parts = [VISIBILITY_LABELS[map.visibility]];
   if (map.visibility === "public") parts.push(STATUS_LABELS[map.status]);
   if (map.update === "pending") parts.push("Update awaiting approval");
@@ -219,9 +219,33 @@ export function tabBar(current: LibraryTab, onSelect: (tab: LibraryTab) => void)
   );
 }
 
+/** A card: the preview (with a chip over it, if any), the name, and a foot pinned to the bottom so a row's lines align. */
+function card(thumb: HTMLElement, chip: Child, name: string, foot: Child[], onOpen: () => void): HTMLElement {
+  return h(
+    "button",
+    { type: "button", class: "map-card", onclick: onOpen },
+    thumb,
+    chip,
+    h("span", { class: "map-body" }, h("span", { class: "map-name" }, name), h("span", { class: "map-foot" }, foot)),
+  );
+}
+
+/** Upvotes and downvotes; plays when the source counts them. A narrow card keeps "plays" for screen readers only. */
+function cardStats(up: number, down: number, plays?: number): HTMLElement {
+  return h(
+    "span",
+    { class: "map-stats num" },
+    h("span", { title: "Upvotes" }, icon("thumbs-up", 14), String(up)),
+    h("span", { title: "Downvotes" }, icon("thumbs-down", 14), String(down)),
+    plays === undefined
+      ? null
+      : h("span", { title: "Plays" }, icon("play", 14), String(plays), h("span", { class: "map-plays-word" }, plays === 1 ? " play" : " plays")),
+  );
+}
+
 /**
  * A map as a card: the preview, then name, author, votes and plays. A staff pick
- * gets a chip; `withState` adds the visibility and approval state (your own maps).
+ * gets a chip; `withState` (your own maps) shows the visibility and approval state instead of the author.
  * When `onDelete` is given, a corner delete button sits beside the card button.
  */
 export function mapCard(
@@ -231,19 +255,11 @@ export function mapCard(
   withState = false,
   onDelete?: () => void,
 ): HTMLElement {
-  const lines: Child[] = [
-    h("span", { class: "map-name" }, map.name),
-    h("span", { class: "map-meta" }, `by ${map.author}`),
-    h(
-      "span",
-      { class: "map-stats num" },
-      h("span", { title: "Upvotes" }, icon("thumbs-up", 14), String(map.upvotes ?? Math.max(0, map.votes))),
-      h("span", { title: "Downvotes" }, icon("thumbs-down", 14), String(map.downvotes ?? Math.max(0, -map.votes))),
-      h("span", null, icon("play", 14), plural(map.plays, "play")),
-    ),
-  ];
-  if (map.pick) lines.push(h("span", { class: "chip" }, icon("award", 14), "Staff pick"));
-  if (withState) lines.push(h("span", { class: "map-state" }, mapState(map)));
+  const stats = cardStats(map.upvotes ?? Math.max(0, map.votes), map.downvotes ?? Math.max(0, -map.votes), map.plays);
+  const foot = withState
+    ? [stats, h("span", { class: "map-state" }, mapState(map))]
+    : [h("span", { class: "map-meta" }, `by ${map.author}`), stats];
+  const chip = map.pick ? h("span", { class: "chip map-pick" }, icon("award", 14), "Staff pick") : null;
   const del =
     onDelete === undefined
       ? null
@@ -251,36 +267,18 @@ export function mapCard(
           "button",
           {
             type: "button",
-            class: "map-card-delete danger",
+            class: "map-card-delete",
             "aria-label": `Delete ${map.name}`,
             title: "Delete map",
             onclick: onDelete,
           },
           icon("trash-2", 16),
         );
-  return h(
-    "li",
-    { class: del !== null ? "map-card-wrap" : undefined },
-    h("button", { type: "button", class: "map-card", onclick: onOpen }, previewThumb(ctx, map), h("span", { class: "map-body" }, lines)),
-    del,
-  );
+  return h("li", { class: del !== null ? "map-card-wrap" : undefined }, card(previewThumb(ctx, map), chip, map.name, foot, onOpen), del);
 }
 
 /** A Hitbox.io map as a card: local WASM preview, name, author and votes. */
 export function hitboxMapCard(ctx: AppCtx, map: HitboxMap, onOpen: () => void): HTMLElement {
-  const lines: Child[] = [
-    h("span", { class: "map-name" }, map.name),
-    h("span", { class: "map-meta" }, `by ${map.author}`),
-    h(
-      "span",
-      { class: "map-stats num" },
-      h("span", null, icon("thumbs-up", 14), String(map.upvotes)),
-      h("span", null, icon("thumbs-down", 14), String(map.downvotes)),
-    ),
-  ];
-  return h(
-    "li",
-    null,
-    h("button", { type: "button", class: "map-card", onclick: onOpen }, previewCodeThumb(ctx, map.code), h("span", { class: "map-body" }, lines)),
-  );
+  const foot = [h("span", { class: "map-meta" }, `by ${map.author}`), cardStats(map.upvotes, map.downvotes)];
+  return h("li", null, card(previewCodeThumb(ctx, map.code), null, map.name, foot, onOpen));
 }

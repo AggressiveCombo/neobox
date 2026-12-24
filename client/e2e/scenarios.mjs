@@ -302,7 +302,7 @@ async function library(s) {
   const card = page.locator("ul[aria-label=maps] li").filter({ hasText: name });
   await card.first().waitFor();
   const dlg = await openMap(page, name);
-  check(await dlg.getByRole("button", { name: "Upvote", exact: true }).isDisabled(), "the author can vote on their own map");
+  check(await dlg.getByRole("button", { name: /^Upvote/ }).isDisabled(), "the author can vote on their own map");
   await dlg.getByRole("button", { name: "Star", exact: true }).click();
   await dlg.getByRole("button", { name: "Starred", exact: true }).waitFor();
   await page.keyboard.press("Escape");
@@ -312,7 +312,7 @@ async function library(s) {
   const voter = await signedIn(s, "voter");
   await navTo(voter.page, "Library");
   let vote = await openMap(voter.page, name);
-  await vote.getByRole("button", { name: "Upvote", exact: true }).click();
+  await vote.getByRole("button", { name: /^Upvote/ }).click();
   await vote.locator('button[aria-pressed="true"]', { hasText: "Upvote" }).waitFor();
   await vote.getByTitle("Upvotes", { exact: true }).filter({ hasText: /^1$/ }).waitFor();
   await voter.page.keyboard.press("Escape");

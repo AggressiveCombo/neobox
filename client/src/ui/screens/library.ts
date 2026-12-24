@@ -28,7 +28,7 @@ import type { AppCtx, ScreenFactory } from "../../ctx";
 import type { ClientMsg } from "../../protocol";
 import type { AppState } from "../../state";
 import { h, type Child } from "../dom";
-import { icon } from "../icons";
+import { icon, type IconName } from "../icons";
 import { confirmDialog, field, openModal, page, pageHead, seg, setFieldError, uid, type SegOption } from "../kit";
 import {
   HITBOX_BROWSE_SORTS,
@@ -211,6 +211,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     "section",
     { class: "library-makers panel", "aria-label": "top makers this week", hidden: true },
     h("h2", null, icon("trophy", 20), "Top makers this week"),
+    h("p", { class: "library-makers-hint" }, "Upvotes and plays on their maps."),
     makersStatus,
     makersList,
   );
@@ -339,6 +340,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     maps = [];
     hitboxMaps = [];
     grid.replaceChildren();
+    moreBtn.hidden = true;
     paintChrome();
     reload();
   }
@@ -352,13 +354,22 @@ export const libraryScreen: ScreenFactory = (ctx) => {
 
   function onSearch(): void {
     clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(() => {
-      searchTimer = undefined;
-      q = searchInput.value.trim();
-      if (tab === "hitbox") syncHitboxSortOptions();
-      if (tab === "mine") paintList();
-      else reload();
-    }, SEARCH_DELAY_MS);
+    searchTimer = window.setTimeout(applySearch, SEARCH_DELAY_MS);
+  }
+
+  function applySearch(): void {
+    clearTimeout(searchTimer);
+    searchTimer = undefined;
+    q = searchInput.value.trim();
+    if (tab === "hitbox") syncHitboxSortOptions();
+    if (tab === "mine") paintList();
+    else reload();
+  }
+
+  function clearSearch(): void {
+    searchInput.value = "";
+    applySearch();
+    searchInput.focus();
   }
 
   function reload(): void {
@@ -408,8 +419,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       } catch (err) {
         if (req !== seq) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
-        status.textContent = errorText(err);
-        settled();
+        loadFailed(err, append);
         return;
       } finally {
         if (hitboxAbort === controller) hitboxAbort = null;
@@ -423,6 +433,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       maps = [];
       more = false;
       grid.replaceChildren();
+      moreBtn.hidden = true;
       emptyBox.hidden = true;
       status.textContent = "";
       settled();
@@ -437,8 +448,8 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       maps = append ? [...maps, ...got] : got;
     } catch (err) {
       if (req === seq) {
-        status.textContent = errorText(err);
-        settled();
+        if (append) pageNo -= 1;
+        loadFailed(err, append);
       }
       return;
     }
@@ -446,12 +457,45 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     settled();
   }
 
-  function emptyText(): string {
-    if (tab === "mine" && maps.length > 0) return `None of your maps match "${q}".`;
-    if (tab === "mine") return "No maps yet. Upload one; it shows in Browse once an admin approves it.";
-    if (tab === "favourites") return "No favourites yet. Star a map to keep it here.";
-    if (tab === "hitbox") return q === "" ? "No maps found on Hitbox.io." : `No Hitbox.io maps match "${q}".`;
-    return q === "" ? "No maps yet. Maps show here once an admin approves them." : `No maps match "${q}".`;
+  /** A failed next page keeps what is on screen; a failed list clears it, so old maps never pass for the answer. */
+  function loadFailed(err: unknown, append: boolean): void {
+    status.textContent = "";
+    if (append) {
+      ctx.toast(errorText(err), "error");
+    } else {
+      maps = [];
+      hitboxMaps = [];
+      grid.replaceChildren();
+      moreBtn.hidden = true;
+      showEmpty("triangle-alert", errorText(err), h("button", { type: "button", onclick: () => reload() }, icon("refresh-cw", 18), "Try again"));
+    }
+    settled();
+  }
+
+  function showEmpty(glyph: IconName, text: string, next: HTMLElement | null): void {
+    emptyBox.replaceChildren(icon(glyph, 40), h("p", { role: glyph === "triangle-alert" ? "alert" : undefined }, text), ...(next ? [next] : []));
+    emptyBox.hidden = false;
+  }
+
+  /** An empty list says why, and offers the way on. Your own maps' way on is Upload, in the toolbar. */
+  function paintEmpty(): void {
+    const searched = q !== "" && tab !== "favourites" && (tab !== "mine" || maps.length > 0);
+    const button = (glyph: IconName, label: string, onclick: () => void): HTMLElement =>
+      h("button", { type: "button", onclick }, icon(glyph, 18), label);
+    if (searched) {
+      const text = tab === "mine" ? `None of your maps match "${q}".` : tab === "hitbox" ? `No Hitbox.io maps match "${q}".` : `No maps match "${q}".`;
+      showEmpty("search-x", text, button("x", "Clear search", clearSearch));
+    } else if (tab === "mine") {
+      showEmpty("inbox", "No maps yet. Upload one; it shows in Browse once an admin approves it.", null);
+    } else if (tab === "favourites") {
+      // the first tab is Browse
+      showEmpty("inbox", "No favourites yet. Star a map to keep it here.", button("layout-grid", "Browse maps", () => scope.querySelector<HTMLElement>('[role="tab"]')?.click()));
+    } else if (tab === "hitbox") {
+      showEmpty("inbox", "No maps found on Hitbox.io.", null);
+    } else {
+      const toEditor = button("pencil-ruler", "Open the map editor", () => store.set({ screen: "editor", editorForRoom: false }));
+      showEmpty("inbox", "No maps yet. Maps show here once an admin approves them.", toEditor);
+    }
   }
 
   function paintHitboxList(fresh = false): void {
@@ -463,9 +507,8 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       grid.append(...hitboxMaps.slice(have).map((m) => hitboxMapCard(ctx, m, () => openHitboxDetail(m))));
     }
     status.textContent = "";
-    const empty = hitboxMaps.length === 0;
-    emptyBox.replaceChildren(...(empty ? [icon(q !== "" ? "search-x" : "inbox", 40), h("p", null, emptyText())] : []));
-    emptyBox.hidden = !empty;
+    if (hitboxMaps.length === 0) paintEmpty();
+    else emptyBox.hidden = true;
     moreBtn.hidden = !more;
   }
 
@@ -491,9 +534,8 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     if (!fresh && have.every((el, i) => el === els[i])) grid.append(...els.slice(have.length));
     else grid.replaceChildren(...els);
     status.textContent = "";
-    const empty = list.length === 0;
-    emptyBox.replaceChildren(...(empty ? [icon(q !== "" && (tab === "browse" || maps.length > 0) ? "search-x" : "inbox", 40), h("p", null, emptyText())] : []));
-    emptyBox.hidden = !empty;
+    if (list.length === 0) paintEmpty();
+    else emptyBox.hidden = true;
     moreBtn.hidden = !more;
     paintSelection();
   }
@@ -544,7 +586,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     }
   }
 
-  /** The Fastest Times of a library map: the table, or "No Records" before anyone has raced it. */
+  /** The Fastest Times of a library map: the table, or how to set the first one. */
   function recordsSection(id: number): HTMLElement {
     const text = h("p", { class: "status", role: "status", "aria-live": "polite" }, "Fetching…");
     const body = h("div");
@@ -554,7 +596,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       (rows) => {
         if (!section.isConnected) return;
         if (rows.length === 0) {
-          text.textContent = "No Records";
+          text.textContent = "No times yet. A race map keeps each finish time when its room has record mode on (/set recordMode true in chat).";
           return;
         }
         text.textContent = "";
@@ -643,6 +685,11 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     ctx.play(store.state.account?.name ?? (nameProblem(stored) === null ? stored : guestName()));
   }
 
+  /** The window's description, when the maker wrote one. */
+  function descLine(text: string): HTMLElement | null {
+    return text === "" ? null : h("p", { class: "map-desc" }, text);
+  }
+
   function openHitboxDetail(map: HitboxMap): void {
     // A room gets only the code, and Copy code copies only it: the editor and Upload look the author up by it.
     rememberOrigin(map.code, { id: map.id, name: map.name, author: map.author });
@@ -685,13 +732,16 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     if (hitboxDetail === null) return;
     const { map, info } = hitboxDetail;
     info.replaceChildren(
-      h("p", { class: "map-byline" }, `by ${map.author}`, h("span", { class: "chip" }, icon("globe", 14), "Hitbox.io")),
-      h("p", { class: "map-desc" }, map.description !== "" ? map.description : "No description."),
+      ...[
+        h("p", { class: "map-byline" }, `by ${map.author}`, h("span", { class: "chip" }, icon("globe", 14), "Hitbox.io")),
+        descLine(map.description),
+      ].filter((el) => el !== null),
+      h("div", { class: "map-play" }, hitboxRoomAction(map)),
       h(
         "p",
         { class: "map-stats num" },
-        h("span", null, icon("thumbs-up", 14), String(map.upvotes)),
-        h("span", null, icon("thumbs-down", 14), String(map.downvotes)),
+        h("span", { title: "Upvotes on Hitbox.io" }, icon("thumbs-up", 14), String(map.upvotes)),
+        h("span", { title: "Downvotes on Hitbox.io" }, icon("thumbs-down", 14), String(map.downvotes)),
       ),
       h(
         "div",
@@ -724,7 +774,6 @@ export const libraryScreen: ScreenFactory = (ctx) => {
           "Copy code",
         ),
       ),
-      h("div", { class: "map-play" }, hitboxRoomAction(map)),
     );
   }
 
@@ -770,56 +819,46 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     }
   }
 
-  /** The counts, description, actions and report link of the open map. Repainted after every change. */
+  /** The byline, description, play button, votes and other actions of the open map. Repainted after every change. */
   function paintInfo(): void {
     if (detail === null) return;
     const { map, info } = detail;
     const own = store.state.account?.name === map.author;
-    const up = map.my_vote === 1;
-    const down = map.my_vote === -1;
     const starred = map.favourite === true;
-    // the server refuses votes on your own map; a guest has to sign in first
-    const voteOff = own || store.state.account === null;
-    const voteTitle = own ? "You can't vote on your own map" : voteOff ? "Sign in to vote." : undefined;
-    info.replaceChildren(
-      h("p", { class: "map-byline" }, `by ${map.author}`, map.pick ? h("span", { class: "chip" }, icon("award", 14), "Staff pick") : null),
-      ...(own ? [h("p", { class: "map-state" }, mapState(map))] : []),
-      ...(map.update === "pending" ? [h("p", { class: "field-hint" }, UPDATE_PENDING_NOTE)] : []),
-      h("p", { class: "map-desc" }, map.description !== "" ? map.description : "No description."),
+    // The count sits on its button, so voting reads as the action it is. The server refuses votes on your own map;
+    // a guest's press asks them to sign in (vote).
+    const voteBtn = (v: 1 | -1, label: string, glyph: IconName, count: number): HTMLElement =>
       h(
-        "p",
-        { class: "map-stats num" },
-        h("span", { title: "Upvotes" }, icon("thumbs-up", 14), String(map.upvotes ?? Math.max(0, map.votes))),
-        h("span", { title: "Downvotes" }, icon("thumbs-down", 14), String(map.downvotes ?? Math.max(0, -map.votes))),
-        h("span", null, icon("play", 14), plural(map.plays, "play")),
-      ),
+        "button",
+        {
+          type: "button",
+          "aria-pressed": map.my_vote === v ? "true" : "false",
+          disabled: own,
+          title: own ? "You can't vote on your own map" : undefined,
+          onclick: () => void vote(map, v),
+        },
+        icon(glyph, 18),
+        label,
+        h("span", { class: "map-count num", title: `${label}s` }, String(count)),
+      );
+    info.replaceChildren(
+      ...[
+        h(
+          "p",
+          { class: "map-byline" },
+          `by ${map.author} · ${plural(map.plays, "play")}`,
+          map.pick ? h("span", { class: "chip" }, icon("award", 14), "Staff pick") : null,
+        ),
+        own ? h("p", { class: map.status === "rejected" ? "map-state is-rejected" : "map-state" }, mapState(map)) : null,
+        map.update === "pending" ? h("p", { class: "field-hint" }, UPDATE_PENDING_NOTE) : null,
+        descLine(map.description),
+      ].filter((el) => el !== null),
+      h("div", { class: "map-play" }, roomAction(map)),
       h(
         "div",
         { class: "map-actions" },
-        h(
-          "button",
-          {
-            type: "button",
-            "aria-pressed": up ? "true" : "false",
-            disabled: voteOff,
-            title: voteTitle,
-            onclick: () => void vote(map, 1),
-          },
-          icon("thumbs-up", 18),
-          "Upvote",
-        ),
-        h(
-          "button",
-          {
-            type: "button",
-            "aria-pressed": down ? "true" : "false",
-            disabled: voteOff,
-            title: voteTitle,
-            onclick: () => void vote(map, -1),
-          },
-          icon("thumbs-down", 18),
-          "Downvote",
-        ),
+        voteBtn(1, "Upvote", "thumbs-up", map.upvotes ?? Math.max(0, map.votes)),
+        voteBtn(-1, "Downvote", "thumbs-down", map.downvotes ?? Math.max(0, -map.votes)),
         h(
           "button",
           { type: "button", class: "map-star-btn", "aria-pressed": starred ? "true" : "false", onclick: () => void toggleFavourite(map) },
@@ -827,16 +866,10 @@ export const libraryScreen: ScreenFactory = (ctx) => {
           starred ? "Starred" : "Star",
         ),
         h("button", { type: "button", onclick: () => void copyCode(map) }, icon("copy", 18), "Copy code"),
-        ...(own
-          ? [
-              h("button", { type: "button", onclick: () => void openInEditor(map) }, icon("pencil-ruler", 18), "Open in editor"),
-              h("button", { type: "button", class: "danger", onclick: () => void confirmAndDelete(map) }, icon("trash-2", 18), "Delete map"),
-            ]
-          : []),
+        own ? h("button", { type: "button", onclick: () => void openInEditor(map) }, icon("pencil-ruler", 18), "Open in editor") : null,
       ),
-      h("div", { class: "map-play" }, roomAction(map)),
-      ...(own ? [] : [h("button", { type: "button", class: "quiet map-report", onclick: () => openReport(map) }, icon("flag", 18), "Report map")]),
     );
+    if (!own) info.append(h("button", { type: "button", class: "quiet map-report", onclick: () => openReport(map) }, icon("flag", 18), "Report map"));
   }
 
   async function confirmAndDelete(map: LibraryMap): Promise<void> {
@@ -865,9 +898,11 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     const check = async (): Promise<boolean> => {
       const code = input.value.trim();
       preview.hidden = code === "";
-      const problem = code === "" ? null : await previewCode(ctx, canvas, code);
-      setFieldError(input, problem);
-      return problem === null;
+      // the engine's reason ("bad base64") means nothing to a player
+      const valid = code === "" || (await previewCode(ctx, canvas, code)) === null;
+      preview.hidden = code === "" || !valid;
+      setFieldError(input, valid ? null : "That is not a valid map code.");
+      return valid;
     };
     input.addEventListener("input", () => {
       clearTimeout(previewTimer);
@@ -936,7 +971,17 @@ export const libraryScreen: ScreenFactory = (ctx) => {
         h("div", { class: "field" }, h("span", { class: "field-label" }, "Visibility"), visSeg.el),
         h("p", { class: "field-hint" }, "Public maps show in Browse once an admin approves them."),
         ...replacement.nodes,
-        h("div", { class: "actions" }, save),
+        h(
+          "div",
+          { class: "actions" },
+          save,
+          h(
+            "button",
+            { type: "button", class: "quiet map-delete", onclick: () => void confirmAndDelete(detail?.id === map.id ? detail.map : map) },
+            icon("trash-2", 18),
+            "Delete map",
+          ),
+        ),
       ),
     );
   }
@@ -983,7 +1028,9 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       field("Details (optional)", details),
       formError,
     );
-    modal = openModal({ title: "Report map", body: [form], actions: [cancel, send] });
+    const report = openModal({ title: "Report map", body: [form], actions: [cancel, send] });
+    report.dialog.classList.add("map-form");
+    modal = report;
   }
 
   function openUpload(): void {
@@ -1026,11 +1073,9 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       if (busy) return;
       const name = nameInput.value.trim();
       const code = codeInput.value.trim();
-      if (name === "" || code === "") {
-        setFieldError(nameInput, name === "" ? "Give the map a name." : null);
-        setFieldError(codeInput, code === "" ? "Paste the map code." : null);
-        return;
-      }
+      setFieldError(nameInput, name === "" ? "Give the map a name." : null);
+      if (code === "") setFieldError(codeInput, "Paste the map code.");
+      if (name === "" || code === "" || !(await codes.check())) return;
       busy = true;
       submit.disabled = true;
       formError.textContent = "";
@@ -1057,12 +1102,14 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       h("p", { class: "field-hint" }, "Public maps show in Browse once an admin approves them."),
       formError,
     );
-    modal = openModal({
+    const upload = openModal({
       title: "Upload a map",
       body: [form],
       actions: [cancel, submit],
       onclose: () => clearTimeout(previewTimer),
     });
+    upload.dialog.classList.add("map-form");
+    modal = upload;
   }
 
   /** What the detail's play action depends on: the room and whether the viewer hosts it. Room broadcasts that leave it unchanged do not repaint the detail. */

@@ -113,6 +113,7 @@ export function openLibraryPicker(
         maps = [];
         hitboxMaps = [];
         grid.replaceChildren();
+        moreBtn.hidden = true;
         syncToolbar();
         reload();
       }),
@@ -185,7 +186,7 @@ export function openLibraryPicker(
       } catch (err) {
         if (req !== seq) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
-        status.textContent = errorText(err);
+        loadFailed(err, append);
         return;
       } finally {
         if (inflight === controller) inflight = null;
@@ -201,7 +202,7 @@ export function openLibraryPicker(
       more = false;
       grid.replaceChildren();
       moreBtn.hidden = true;
-      status.textContent = "Sign in to see these maps.";
+      status.textContent = "Your maps and favourites need an account. Sign in under Profile in the main menu.";
       return;
     }
     status.textContent = "Loading…";
@@ -211,12 +212,30 @@ export function openLibraryPicker(
       maps = append ? [...maps, ...got] : got;
       more = tab === "browse" && got.length === LIBRARY_PAGE_SIZE;
     } catch (err) {
-      if (req === seq) status.textContent = errorText(err);
+      if (req !== seq) return;
+      if (append) page -= 1;
+      loadFailed(err, append);
       return;
     }
     grid.replaceChildren(...maps.map((m) => mapCard(ctx, m, () => void pick(m), tab === "mine")));
-    status.textContent = maps.length === 0 ? (q === "" ? "No maps here yet." : "No maps match that search.") : "";
+    status.textContent = maps.length === 0 ? emptyText() : "";
     moreBtn.hidden = !more;
+  }
+
+  function emptyText(): string {
+    if (tab === "mine") return "No maps yet. Upload one in the Library, or save one from the map editor.";
+    if (tab === "favourites") return "No favourites yet. Star a map in the Library to keep it here.";
+    return q === "" ? "No maps yet. Maps show here once an admin approves them." : `No maps match "${q}".`;
+  }
+
+  /** A failed next page keeps what is shown; a failed list clears it, so old maps never pass for the answer. */
+  function loadFailed(err: unknown, append: boolean): void {
+    status.textContent = errorText(err);
+    if (append) return;
+    maps = [];
+    hitboxMaps = [];
+    grid.replaceChildren();
+    moreBtn.hidden = true;
   }
 
   async function pick(map: LibraryMap): Promise<void> {
