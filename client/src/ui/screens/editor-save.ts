@@ -120,7 +120,7 @@ export function librarySave(
     }
   }
 
-  function ownLink(): LibraryMap | null {
+  function ownLink(): LibraryLink | null {
     const account = ctx.store.state.account;
     return account !== null && doc.link?.author === account.name ? doc.link : null;
   }
@@ -224,6 +224,8 @@ export function librarySave(
     // Unreachable or gone: Save says so.
     const now = await getMap(link.id).catch(() => null);
     if (!now || doc.link !== link) return;
+    // A draft from before links kept their code: the clean map on screen is what the link held.
+    if (link.code === undefined && !doc.dirty) link.code = await encode(ctrl.doc);
     if (sameMap(now, link)) doc.relink(now);
     // A draft with changes keeps the revision it started from, so Save asks first.
     else if (doc.dirty) return;
