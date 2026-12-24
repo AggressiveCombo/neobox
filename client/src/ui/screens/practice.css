@@ -37,6 +37,14 @@
   margin: 0;
 }
 
+/* Beside the maps the message goes under Start: the line kept for it would read as a gap between the panel and Start. */
+@media (min-width: 601px) {
+  .practice-actions > .offline-status,
+  .practice-actions > .offline-error {
+    order: 1;
+  }
+}
+
 /* The details disclosure is a touch target: 48px tall, not the bare text line. */
 .practice-page .offline-error summary {
   display: flex;
