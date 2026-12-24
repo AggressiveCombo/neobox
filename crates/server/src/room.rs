@@ -2606,7 +2606,11 @@ impl Room {
                     self.room_changed();
                 }
             }
-            AdminCmd::Say { text } => self.system_chat(&format!("[admin] {}", text.chars().take(MAX_CHAT_LEN).collect::<String>())),
+            AdminCmd::Say { text } => {
+                let text: String = text.chars().take(MAX_CHAT_LEN).collect();
+                self.keep_chat("admin", &text);
+                self.system_chat(&format!("[admin] {text}"));
+            }
             AdminCmd::SetHost { player } => {
                 // the administrator's choice stands when an away host comes back
                 self.away_host = None;
