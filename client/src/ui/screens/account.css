@@ -151,6 +151,11 @@
 }
 
 @media (min-width: 861px) {
+  /* The actions' row takes its own height; Security's row takes what a taller profile leaves. */
+  .account-member {
+    grid-template-rows: auto 1fr;
+  }
+
   .account-profile {
     grid-column: 1;
     grid-row: 1 / span 2;
