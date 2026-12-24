@@ -6,8 +6,10 @@
 }
 
 /* A removal from a room, kept on screen until dismissed (not a toast that fades). */
-.browser-notice {
+/* A row, not .panel's stack (its rules load later, so both classes): in a column the message's 200px basis was its height. */
+.panel.browser-notice {
   display: flex;
+  flex-direction: row;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
