@@ -1539,6 +1539,24 @@ body:has(.hud-root) #update-ready {
   animation: appear 360ms var(--ease) both;
 }
 
+/* A script that never arrives or never starts says so instead of spinning forever; CSS only, as the script is what failed. */
+.boot-slow {
+  max-width: 40ch;
+  margin: 0;
+  padding-inline: var(--margin);
+  color: var(--muted);
+  text-align: center;
+  text-wrap: balance;
+  animation: boot-slow 200ms var(--ease) 8s both;
+}
+
+@keyframes boot-slow {
+  from {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
 /* --------------------------------------------------------------- motion */
 
 @keyframes appear {
@@ -1622,6 +1640,11 @@ body:has(.hud-root) #update-ready {
 
 :root[data-motion="reduce"] .loader {
   animation: none;
+}
+
+/* The stalled-load line keeps its wait: without it, every load would flash it. */
+:root[data-motion="reduce"] #boot .boot-slow {
+  animation-delay: 8s !important;
 }
 
 /* ---------------------------------------------------------------- phone */
