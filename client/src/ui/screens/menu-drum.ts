@@ -32,7 +32,7 @@ export interface Drum {
 }
 
 /** Angle between neighbouring options on the cylinder, degrees. */
-const STEP_DEG = 14;
+const STEP_DEG = 11;
 const SIN_STEP = Math.sin((STEP_DEG * Math.PI) / 180);
 /** Options turned past this from the front are on the far side of the cylinder and not drawn. */
 const FRONT_DEG = 60;
@@ -58,6 +58,8 @@ const STICK_FIRST_MS = 400;
 const STICK_REPEAT_MS = 220;
 const HINT_ID = "home-drum-hint";
 const PITCH_FALLBACK_PX = 40;
+/** Most the rows grow to fill a tall window. */
+const MAX_GROW = 2.2;
 
 /** Connected pads; WebKit has no `navigator.getGamepads`, so there are none. */
 function pads(): (Gamepad | null)[] {
@@ -238,14 +240,19 @@ export function mountDrum(
   }
 
   function layout(): void {
-    // --drum-pitch is in rem (it scales with the text size); the layout works in px.
+    // The sizes are in rem (they scale with the text size); the layout works in px.
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-    const p = parseFloat(getComputedStyle(listbox).getPropertyValue("--drum-pitch")) * rem;
-    pitch = Number.isFinite(p) && p > 0 ? p : PITCH_FALLBACK_PX;
+    const css = getComputedStyle(listbox);
+    const size = (name: string): number => parseFloat(css.getPropertyValue(name)) || 0;
+    const base = size("--drum-pitch") * rem || PITCH_FALLBACK_PX;
+    // Where the window is as tall as the column (--drum-fit rows of it), the rows grow with it instead of leaving it empty.
+    const fit = size("--drum-fit");
+    const grow = fit > 0 ? Math.min(MAX_GROW, Math.max(1, listbox.clientHeight / fit / base)) : 1;
+    listbox.style.setProperty("--drum-grow", grow.toFixed(3));
+    pitch = base * grow;
     radius = pitch / SIN_STEP;
     half = listbox.clientHeight / 2;
-    const full = parseFloat(getComputedStyle(listbox).getPropertyValue("--drum-opt-h")) * rem;
-    optH = Number.isFinite(full) && full > 0 ? full : 0;
+    optH = size("--drum-opt-h") * rem * grow;
     render();
   }
 

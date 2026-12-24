@@ -3,6 +3,7 @@
 /* One scroll area: the news body takes what the dialog can give it, so the pager never moves or leaves the screen. */
 .news-modal .modal-body {
   overflow: hidden;
+  scrollbar-gutter: auto;
 }
 
 .news-body {
@@ -11,6 +12,7 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
   /* The foot fades out so a bullet cut at the edge reads as scrolled, not clipped. */
   padding-bottom: 24px;
   mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);

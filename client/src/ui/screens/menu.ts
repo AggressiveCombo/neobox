@@ -19,20 +19,33 @@ import { hasUnreadNews, openNews } from "../news";
 import { notificationBell } from "../notifications";
 import { sourceUrl } from "../../version";
 import { feedbackButton } from "../feedback";
+import { squircle } from "../squircle";
 import { type DrumItem, mountDrum } from "./menu-drum";
 
 const STATS_REFRESH_MS = 10_000;
 
-/** The view's mask while a clip plays: the card's rounded corners (menu.css .menu-square's radius). */
-const CARD_CLIP = "inset(0 round 18px)";
+/** The clip card's corner: this share of its shorter side, up to a limit in px. A squircle needs a wider box than a circle to look as round. */
+const CORNER_SHARE = 0.085;
+const CORNER_MAX = 72;
 
-/** The destinations, in drum order. The description is the hint shown while the option is centred. */
-const DESTINATIONS: { label: string; screen: Screen; icon: IconName; desc: string }[] = [
-  { label: "Training", screen: "training", icon: "dumbbell", desc: "Learn the moves against dummies that never attack." },
-  { label: "Practice", screen: "practice", icon: "swords", desc: "Play alone on a built-in or pasted map, offline." },
-  { label: "Library", screen: "library", icon: "library-big", desc: "Browse maps, your own maps and your favourites." },
-  { label: "Friends", screen: "friends", icon: "users", desc: "Your friends and friend requests." },
+/** A place the drum opens. The description is the hint shown while the option is centred. */
+interface Destination {
+  label: string;
+  screen: Screen;
+  icon: IconName;
+  desc: string;
+}
+
+/** The places above Quick play and below Browse rooms, in drum order: enough above for the window to be full at load. */
+const ABOVE: readonly Destination[] = [
   { label: "Replay", screen: "replay", icon: "film", desc: "Watch saved matches again." },
+  { label: "Friends", screen: "friends", icon: "users", desc: "Your friends and friend requests." },
+  { label: "Library", screen: "library", icon: "library-big", desc: "Browse maps, your own maps and your favourites." },
+  { label: "Profile", screen: "account", icon: "user", desc: "Your account and your level." },
+];
+const BELOW: readonly Destination[] = [
+  { label: "Training", screen: "training", icon: "dumbbell", desc: "Learn the moves against dummies that never attack." },
+  { label: "Practice", screen: "practice", icon: "target", desc: "Play alone on a built-in or pasted map, offline." },
   { label: "Map editor", screen: "editor", icon: "pencil-ruler", desc: "Draw your own floating maps and try them." },
   { label: "Settings", screen: "settings", icon: "settings", desc: "Controls, sound and display." },
   { label: "About", screen: "about", icon: "info", desc: "What neobox is, credits and the licence." },
@@ -344,7 +357,9 @@ export const menuScreen: ScreenFactory = (ctx) => {
   const square = h("div", { class: "menu-square", "aria-hidden": "true" }, h("span", { class: "mark" }), shadowRibbon);
   const art = h("div", { class: "menu-art" }, square);
 
-  const cardFrame = h("div", { class: "menu-clip-frame", "aria-hidden": "true", hidden: true });
+  // The card is there from the start, as a plain tile with its shadow: the clip fades in on it.
+  const cardTile = h("div", { class: "menu-clip-tile" });
+  const cardFrame = h("div", { class: "menu-clip-frame", "aria-hidden": "true", hidden: true }, cardTile);
   const outgoingCanvas = h("canvas", { class: "menu-clip-outgoing" });
   const outgoingHost = h("div", { class: "menu-clip-under", "aria-hidden": "true", hidden: true }, outgoingCanvas);
   if (glHost?.parentElement) {
@@ -355,6 +370,22 @@ export const menuScreen: ScreenFactory = (ctx) => {
   const SLIDE_MS = 740;
   let slideRaf = 0;
   let hasOutgoingSnap = false;
+  let live = false;
+
+  /** The card's size and corner, px: its outline is a path, so it is drawn again whenever the card changes size. */
+  let cardW = 0;
+  let cardH = 0;
+  let corner = 0;
+  const cardSize = new ResizeObserver(([entry]) => {
+    ({ width: cardW, height: cardH } = entry!.contentRect);
+    corner = Math.min(CORNER_MAX, Math.min(cardW, cardH) * CORNER_SHARE);
+    // A phone on its side shows no card (menu.css).
+    cardFrame.hidden = cardW === 0;
+    const outline = squircle(cardW, cardH, corner);
+    for (const el of [cardTile, outgoingHost, square]) el.style.clipPath = outline;
+    if (live && slideRaf === 0 && !hasOutgoingSnap) setMask(outline);
+  });
+  cardSize.observe(square);
 
   /** The card takes the arena's shape (width / height); CSS fits it generously inside the right column. */
   function setCardAspect(aspect: number): void {
@@ -414,7 +445,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
   function startSlideIn(): void {
     if (!hasOutgoingSnap || reducedMotion()) {
       stopSlide();
-      setMask(CARD_CLIP);
+      setMask(squircle(cardW, cardH, corner));
       return;
     }
     const startAt = performance.now();
@@ -423,12 +454,12 @@ export const menuScreen: ScreenFactory = (ctx) => {
       const t = Math.min(1, Math.max(0, (now - startAt) / SLIDE_MS));
       // Smooth quartic ease-out for a weighty, cinematic card glide.
       const e = 1 - (1 - t) ** 4;
-      const w = square.clientWidth || 1;
+      const w = cardW;
       const dx = (1 - e) * w;
-      const leftR = Math.max(0, Math.min(18, 18 - dx));
 
       setViewTransform(`translate3d(${dx.toFixed(2)}px, 0, 0)`);
-      setMask(`inset(0 ${dx.toFixed(2)}px 0 0 round ${leftR.toFixed(1)}px 18px 18px ${leftR.toFixed(1)}px)`);
+      // The part inside the card: cut at the card's right edge, its left edge straight until it meets the card's.
+      setMask(squircle(cardW, cardH, corner, Math.max(0, corner - dx), dx));
 
       const panX = -0.22 * e * w;
       const scale = 1 - 0.03 * e;
@@ -444,7 +475,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
       } else {
         slideRaf = 0;
         stopSlide();
-        setMask(CARD_CLIP);
+        setMask(squircle(cardW, cardH, corner));
       }
     };
     slideRaf = requestAnimationFrame(step);
@@ -459,12 +490,14 @@ export const menuScreen: ScreenFactory = (ctx) => {
     (state) => {
       square.classList.toggle("is-live", state === "live");
       square.classList.toggle("is-idle", state === "idle");
-      cardFrame.hidden = state !== "live";
+      live = state === "live";
       if (state === "idle") {
         stopSlide();
         setCardAspect(1.6);
       }
-      if (!hasOutgoingSnap) setMask(state === "live" ? CARD_CLIP : "inset(50%)");
+      if (hasOutgoingSnap) return;
+      setMask(live ? squircle(cardW, cardH, corner) : "inset(50%)");
+      if (live && !reducedMotion()) for (const el of [glHost, overlay]) el?.animate({ opacity: [0, 1] }, { duration: 240, easing: "ease-out" });
     },
     setCardAspect,
     {
@@ -472,7 +505,6 @@ export const menuScreen: ScreenFactory = (ctx) => {
       onReady: startSlideIn,
     },
   );
-
 
   const form = h(
     "form",
@@ -494,10 +526,21 @@ export const menuScreen: ScreenFactory = (ctx) => {
 
   // The training badge marks the first visit only; choosing Training dismisses it for good.
   const trainingBadge = h("span", { class: "home-badge", "aria-hidden": "true", hidden: readFlag(TRAINING_SEEN_KEY) }, "Start here");
-  // Every destination, in drum order: Profile and News above, then Quick play (selected at load, so the window shows
-  // options above and below it, not an empty end) and Browse rooms, then the rest.
+  const place = (d: Destination): DrumItem => ({
+    id: d.screen,
+    label: d.label,
+    icon: d.icon,
+    hint: d.desc,
+    extra: d.screen === "training" ? trainingBadge : undefined,
+    run: () => {
+      if (d.screen === "training") {
+        writeFlag(TRAINING_SEEN_KEY);
+        trainingBadge.hidden = true;
+      }
+      store.set({ screen: d.screen });
+    },
+  });
   const items: DrumItem[] = [
-    { id: "account", label: "Profile", icon: "user", hint: "Your account and your level.", run: () => store.set({ screen: "account" }) },
     {
       id: "news",
       label: "News",
@@ -509,24 +552,10 @@ export const menuScreen: ScreenFactory = (ctx) => {
         unreadMark.hidden = !hasUnreadNews();
       },
     },
+    ...ABOVE.map(place),
     { id: "quick", label: "Quick play", icon: "zap", hint: "Jump into a match now.", run: () => store.set({ screen: "quick" }) },
     { id: "browse", label: "Browse rooms", icon: "door-open", hint: "Pick a room to join, or start one.", run: () => go() },
-    ...DESTINATIONS.map(
-      (d): DrumItem => ({
-        id: d.screen,
-        label: d.label,
-        icon: d.icon,
-        hint: d.desc,
-        extra: d.screen === "training" ? trainingBadge : undefined,
-        run: () => {
-          if (d.screen === "training") {
-            writeFlag(TRAINING_SEEN_KEY);
-            trainingBadge.hidden = true;
-          }
-          store.set({ screen: d.screen });
-        },
-      }),
-    ),
+    ...BELOW.map(place),
   ];
   const drum = mountDrum(
     items,
@@ -619,10 +648,15 @@ export const menuScreen: ScreenFactory = (ctx) => {
       unsubPrefs();
       document.removeEventListener("fullscreenchange", syncFullscreen);
       unmountClips();
-      stopSlide();
-      cardFrame.remove();
-      outgoingHost.remove();
-      setMask("");
+      cardSize.disconnect();
+      cancelAnimationFrame(slideRaf);
+      // The clip's last frame and its card stay, still, while a page fades in over them.
+      ctx.afterLeave(() => {
+        stopSlide();
+        cardFrame.remove();
+        outgoingHost.remove();
+        setMask("");
+      });
       drum.destroy();
       el.remove();
     },

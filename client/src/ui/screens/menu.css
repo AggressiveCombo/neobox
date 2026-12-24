@@ -1,17 +1,18 @@
-/* Home (ui/screens/menu.ts). Desktop: a grid. The left column holds the wordmark, the name,
-   the two ways in and the destination index, as one block centred in the window's height; the
-   right column is a giant turned square, centred in it, where a clip plays (the GL view is masked
-   to the square by menu.ts).
-   Phone and tablet portrait (<=860px): one column in this order: wordmark, name and play, the index, then the square
-   bleeding off the right edge so the first screen holds everything that matters. */
+/* Home (ui/screens/menu.ts). Desktop: a grid. The right column is the clip card (the GL view, masked to it by menu.ts), as
+   wide as a card of the window's height; the left one holds the wordmark, the name and the destinations and takes the rest,
+   its text and rows sized to fill it. Phone and tablet portrait (<=860px): one column, wordmark, name, destinations, card. */
 
-/* The home page is transparent so the GL view can show through the square. The free rows
-   above and below the left block share the spare height, so nothing gathers at one edge. */
+/* The home page is transparent so the GL view can show through the card. On a window wider than both columns can fill the
+   page stops growing and stays centred. */
 .page.home {
   position: relative;
   background: transparent;
   display: grid;
-  grid-template-columns: minmax(0, clamp(340px, 28vw, 480px)) minmax(0, 1fr);
+  /* The card at its usual shape and the full height between the tools and the footer. */
+  --stage: calc((100dvh - 128px) * 1.6);
+  grid-template-columns: minmax(clamp(340px, 22vw, 520px), 1fr) minmax(0, var(--stage));
+  max-width: calc(640px + 32px + var(--stage) + 2 * var(--margin));
+  margin-inline: auto;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   column-gap: 32px;
   row-gap: clamp(10px, 1.6dvh, 18px);
@@ -30,17 +31,19 @@
   padding-top: calc(4px + env(safe-area-inset-top));
 }
 
+/* The tools' boxes reach past the column so their icons line up with the wordmark and the card. */
 .home-tools {
   display: flex;
   align-items: center;
   gap: 2px;
+  margin-right: -14px;
 }
 
 /* Bug and Suggest, at the other end of the tool row. */
 .home-feedback {
   display: flex;
   gap: 2px;
-  margin-right: auto;
+  margin-inline: -8px auto;
 }
 
 /* Bug and Suggest look like the tools across the row: the same box, ink, icon size and weight. */
@@ -148,13 +151,15 @@ button.home-account {
   flex-direction: column;
   gap: clamp(8px, 1.4dvh, 14px);
   min-width: 0;
+  container-type: inline-size;
 }
 
 .home-title {
   display: flex;
   align-items: center;
-  gap: 14px;
-  font-size: clamp(2.25rem, min(4.2vw, 7.2dvh), 4.75rem);
+  gap: 0.18em;
+  /* The mark and the word are about 4.3em wide: they span the column. */
+  font-size: clamp(2.25rem, min(22.5cqi, 14dvh), 9rem);
   font-weight: 500;
   letter-spacing: -0.045em;
   line-height: 0.9;
@@ -291,6 +296,11 @@ button.home-account {
   .home-feedback,
   .home-tools {
     gap: 0;
+    margin-inline: 0;
+  }
+
+  .home-feedback {
+    margin-right: auto;
   }
 
   .home-feedback-btn span {
@@ -336,8 +346,8 @@ button.home-account {
   display: none;
 }
 
-/* Right column: generous showcase stage for the live cycling replays. container-type: size lets the
-   card size to the exact remaining height/width without ever pushing the page into a scrollbar. */
+/* Right column: the stage of the card. container-type: size fits the card to the space left without ever pushing the page
+   into a scrollbar. */
 .menu-art {
   grid-column: 2;
   grid-row: 2 / 4;
@@ -357,17 +367,15 @@ button.home-account {
 
 .menu-square {
   position: relative;
-  width: min(96cqw, calc(96cqh * var(--card-aspect, 1.6)));
+  width: min(100cqw, calc(100cqh * var(--card-aspect, 1.6)));
   height: auto;
   aspect-ratio: var(--card-aspect, 1.6);
   display: grid;
   place-items: center;
-  overflow: hidden;
-  /* Outer shadow lives on .menu-clip-frame BEHIND #gl-host so it never bleeds over the replay's edges or corners. */
-  border-radius: 18px;
 }
 
-/* Outer frame + drop shadow positioned strictly BEHIND #gl-host so no shadow ever paints over gameplay. */
+/* The card itself, behind the game view: a tile in the squircle outline menu.ts gives everything of the card (clip-path), and
+   its shadow. The clip fades in on it, so the card has one shape and place from the first frame. */
 .menu-clip-frame {
   position: fixed;
   left: var(--view-x);
@@ -375,10 +383,15 @@ button.home-account {
   width: var(--view-w);
   height: var(--view-h);
   z-index: 0;
-  border-radius: 18px;
-  background: var(--brand-tile);
-  box-shadow: 0 22px 60px -16px rgb(0 0 0 / 0.52);
+  /* On the frame, not the tile: a clip-path cuts the shadow of its own element away. */
+  filter: drop-shadow(0 12px 24px rgb(0 0 0 / 0.24));
   pointer-events: none;
+}
+
+.menu-clip-tile {
+  width: 100%;
+  height: 100%;
+  background: var(--surface);
 }
 
 /* Outgoing replay snapshot positioned directly underneath #gl-host during the overlapping slide transition. */
@@ -389,7 +402,6 @@ button.home-account {
   width: var(--view-w);
   height: var(--view-h);
   z-index: 0;
-  border-radius: 18px;
   overflow: hidden;
   pointer-events: none;
 }
@@ -417,11 +429,7 @@ button.home-account {
   will-change: transform, opacity;
 }
 
-/* No clip can play (menu.ts: is-idle): a quiet panel with the mark in the middle. Square: the card is not. */
-.menu-square.is-idle {
-  background: var(--surface);
-}
-
+/* No clip can play (menu.ts: is-idle): the card's tile with the mark in the middle. */
 .menu-square .mark {
   width: auto;
   height: 28%;
@@ -451,11 +459,12 @@ button.home-account {
 .drum {
   --drum-pitch: 2.5rem;
   --drum-opt-h: 2.25rem;
+  /* Rows' worth of height the turned options cover: the window is this many tall before the rows grow (menu-drum.ts --drum-grow). */
+  --drum-fit: 9.4;
   position: relative;
   container-type: inline-size;
   flex: 1 1 auto;
   min-height: 190px;
-  max-height: 440px;
   overflow: hidden;
   touch-action: none;
   user-select: none;
@@ -470,17 +479,17 @@ button.home-account {
 .drum-opt {
   position: absolute;
   top: 50%;
-  left: 8px;
-  right: 8px;
+  left: 0;
+  right: 0;
   height: var(--drum-opt-h);
   margin-top: calc(var(--drum-opt-h) / -2);
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 16px;
+  gap: calc(12px * var(--drum-grow, 1));
+  padding: 0 calc(16px * var(--drum-grow, 1));
   border-radius: 10px;
   color: var(--ink);
-  font-size: var(--step-body);
+  font-size: calc(var(--step-body) * var(--drum-grow, 1));
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
@@ -490,6 +499,8 @@ button.home-account {
 
 .drum-opt svg {
   flex: none;
+  width: calc(22px * var(--drum-grow, 1));
+  height: calc(22px * var(--drum-grow, 1));
   color: var(--accent);
 }
 
@@ -528,7 +539,6 @@ button.home-account {
   min-height: 2.8em;
   color: var(--muted);
   font-size: var(--step-small);
-  text-align: center;
 }
 
 @media (forced-colors: active) {
@@ -634,17 +644,17 @@ button.home-privacy {
   /* Inline like its sibling links: vertical hit padding stays within .page.home's bottom padding so it never creates scrollable overflow. */
   padding: 4px 0;
   margin-block: -4px;
-  min-width: 48px;
+  min-width: 0;
   min-height: 0;
   background: none;
 }
 
-/* Touch: 44px tall hit areas from vertical padding that the negative margin takes back out of the layout. */
+/* Touch: hit areas of 44px both ways, from padding that the negative margin takes back out of the layout. */
 @media (pointer: coarse) {
   .home-links a,
   button.home-privacy {
-    padding: 13px 0;
-    margin-block: -13px;
+    padding: 13px 4px;
+    margin: -13px -4px;
   }
 }
 
@@ -661,8 +671,8 @@ button.quiet.home-privacy:active:not(:disabled) {
     display: flex;
     flex-direction: column;
     height: auto;
-    gap: 24px;
-    padding-bottom: calc(32px + env(safe-area-inset-bottom));
+    gap: 16px;
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
   }
 
   .home-top {
@@ -673,7 +683,7 @@ button.quiet.home-privacy:active:not(:disabled) {
   .home-copy {
     order: 1;
     align-self: stretch;
-    gap: 20px;
+    gap: 12px;
   }
 
   .home-title {
@@ -692,6 +702,7 @@ button.quiet.home-privacy:active:not(:disabled) {
   }
 
   .drum {
+    --drum-fit: 0;
     --drum-pitch: 2.375rem;
     --drum-opt-h: 2.5rem;
     height: 266px;
@@ -707,7 +718,7 @@ button.quiet.home-privacy:active:not(:disabled) {
 
   /* The art box is the card's height: the card takes its own shape in flow, not a square with the card centred in it. */
   .menu-square {
-    width: min(92vw, calc(44dvh * var(--card-aspect, 1.6)));
+    width: min(100%, calc(44dvh * var(--card-aspect, 1.6)));
     height: auto;
     aspect-ratio: var(--card-aspect, 1.6);
   }
@@ -725,7 +736,7 @@ button.quiet.home-privacy:active:not(:disabled) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1fr) auto;
     column-gap: 32px;
-    row-gap: 12px;
+    row-gap: 10px;
   }
 
   .menu-art {
@@ -760,6 +771,7 @@ button.quiet.home-privacy:active:not(:disabled) {
   }
 
   .drum {
+    --drum-fit: 0;
     --drum-pitch: 2.5rem;
     --drum-opt-h: 2.25rem;
     height: 200px;
@@ -778,12 +790,12 @@ button.quiet.home-privacy:active:not(:disabled) {
 /* Taller touch rows: the window grows so the rows at its edges stay whole. */
 @media (pointer: coarse) and (max-width: 860px) and (orientation: portrait) {
   .drum {
-    height: 18.125rem;
+    height: 19.875rem;
   }
 }
 
 @media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
   .drum {
-    height: min(14.75rem, 62dvh);
+    height: min(14.5rem, 61dvh);
   }
 }

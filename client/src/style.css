@@ -104,15 +104,17 @@
   --step-display: clamp(3.5rem, 1.6rem + 8vw, 9rem);
 
   --margin: clamp(16px, 3vw, 40px);
-  /* The content column's width on wide screens. A page with less to show narrows it on its own class. */
-  --page-column: 1200px;
+  /* The content column, one width on every page, so the head stays in place from page to page: the window less its margins,
+     and at most four fifths of a wide one. A page lays its content out to fill it. */
+  --page-column: clamp(1200px, 80vw, 2000px);
   --gap: 16px;
   --control: 44px;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --fast: 140ms;
   --tilt: -30deg;
-  /* The work-in-progress line's height (.wip-mark below): every full-window layer starts below it. */
-  --wip-h: 24px;
+  /* The work-in-progress line's height (.wip-mark below), and the room it takes: every full-window layer starts below it. */
+  --wip-line: 24px;
+  --wip-h: var(--wip-line);
 }
 
 :root[data-theme="dark"] {
@@ -308,10 +310,15 @@ button,
   pointer-events: none;
 }
 
+/* The menu fits its window, and its card is centred between equal margins: no track to keep. */
+#ui:has(> .page.home) {
+  scrollbar-gutter: auto;
+}
+
 /* Engines without scrollbar-gutter (Safari before 18.2): a page always keeps its scrollbar's track, so a page that starts
    to scroll does not narrow and move sideways (E52, E74). Game screens show no page, so the view gets no track. */
 @supports not (scrollbar-gutter: stable) {
-  #ui:has(> .page) {
+  #ui:has(> .page:not(.home)) {
     overflow-y: scroll;
   }
 }
@@ -338,6 +345,8 @@ button,
   width: 100%;
   max-width: var(--page-column);
   margin-inline: auto;
+  /* As tall as the window leaves: a part of the page that can use the height grows into it. */
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -361,6 +370,12 @@ button,
   flex: 1;
   min-width: 0;
   overflow-wrap: break-word;
+}
+
+/* Its box reaches past the column, so the arrow starts where the content does. */
+.page-head .page-back {
+  margin-left: -12px;
+  padding-inline: 12px;
 }
 
 /* Bar titles in the playing views are headings that keep the bar's text size. */
@@ -777,9 +792,12 @@ select {
   cursor: pointer;
 }
 
+/* The scrollbar's track is kept, so the text does not wrap again when the first line too many brings the scrollbar. */
 textarea {
   min-height: 96px;
   resize: vertical;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
 }
 
 /* Checkboxes: a square with a smaller filled square when on (box in a box). */
@@ -1249,14 +1267,13 @@ table.data .r {
   text-decoration: none;
 }
 
-/* Loading: one box tipping over, again and again. */
+/* Loading: one box tipping over on the spot, again and again. */
 .loader {
   display: inline-block;
   width: 18px;
   height: 18px;
   background: var(--ink);
-  animation: box-tip 900ms var(--ease) infinite;
-  transform-origin: 100% 100%;
+  animation: box-tip 900ms infinite;
 }
 
 .loader.accent {
@@ -1265,11 +1282,16 @@ table.data .r {
 
 @keyframes box-tip {
   0% {
-    transform: translateX(-100%) rotate(0deg);
+    animation-timing-function: ease-out;
+  }
+  /* On its edge the box stands half its diagonal over the ground. */
+  30% {
+    transform: translateY(-20.7%) rotate(45deg);
+    animation-timing-function: ease-in;
   }
   60%,
   100% {
-    transform: translateX(-100%) rotate(90deg);
+    transform: rotate(90deg);
   }
 }
 
@@ -1388,7 +1410,8 @@ dialog.modal:focus {
   outline: none;
 }
 
-/* The head and the actions stay in view; only the body between them scrolls when the viewport is short. */
+/* The head and the actions stay in view; only the body between them scrolls when the viewport is short. Its scrollbar runs
+   in the padding (ui/scrollbars.ts), so the content is as wide as the head and the actions with it or without it. */
 .modal-head {
   flex: none;
   padding: 24px 24px 0;
@@ -1405,10 +1428,11 @@ dialog.modal:focus {
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
+  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 16px 24px;
+  padding: 16px calc(24px - var(--thin-scrollbar, 0px)) 16px 24px;
 }
 
 .modal-actions {
@@ -1536,12 +1560,12 @@ body:has(.hud-root) #update-ready {
   flex-direction: column;
   align-items: center;
   gap: 28px;
+  animation: appear 200ms var(--ease) both;
 }
 
 .boot-mark {
   width: 56px;
   height: 56px;
-  animation: appear 360ms var(--ease) both;
 }
 
 /* A script that never arrives or never starts says so instead of spinning forever; CSS only, as the script is what failed. */
@@ -1591,21 +1615,31 @@ body:has(.hud-root) #update-ready {
   animation-delay: 80ms;
 }
 
-/* Screen changes (ui/transition.ts): a crossfade. The new screen fades in while a frozen copy
-   of the old one fades out over it. Nothing travels, so the shared chrome (head, back, title)
-   stays where it is. */
+/* Screen changes (ui/transition.ts): a crossfade. The new screen fades in while a still copy of the old one fades out
+   over it, in a box of the window's old size. Nothing travels, inside the copy either: put back in the page, its own
+   entrances would play again. */
 .screen-in {
   animation: screen-in 240ms var(--ease) both;
 }
 
-#ui > .screen-out {
-  /* Id-level specificity: a screen's own `position: relative` must not win, or the copy stays in the row and halves the entering page. */
-  position: absolute;
-  left: 0;
-  right: 0;
+.screen-out {
+  position: fixed;
   z-index: 1;
-  pointer-events: none !important;
+  display: flex;
+  overflow: hidden;
   animation: screen-out 160ms var(--ease) both;
+}
+
+.screen-out,
+.screen-out * {
+  pointer-events: none !important;
+}
+
+.screen-out *,
+.screen-out *::before,
+.screen-out *::after {
+  animation: none !important;
+  transition: none !important;
 }
 
 @keyframes screen-in {
@@ -1726,8 +1760,9 @@ body:has(.hud-root) #update-ready {
   margin: 0;
 }
 /* Work in progress: one quiet line across the top of the window, with Bug and Suggest at its end. It takes its own height
-   (--wip-h on the root), and every full-window layer starts below it (#ui, .hud-root, #ui > .offline.playing, the game
-   view in app.ts). Game views and the main menu drop it (app.ts, data-wip-off): a match needs the height and its menu
+   (--wip-h on the root), and every full-window layer starts below it (#ui, .hud-root, .offline.playing, the game
+   view in app.ts). Game views and the main menu drop it (app.ts, data-wip-off, which index.html starts with so the line
+   never shows before the first screen): a match needs the height and its menu
    has Bug and Suggest; the main menu has its own. */
 .wip-mark {
   position: fixed;
@@ -1737,9 +1772,11 @@ body:has(.hud-root) #update-ready {
   z-index: 90;
   display: flex;
   align-items: center;
-  height: var(--wip-h);
+  height: var(--wip-line);
   padding: 0 8px;
   overflow: hidden;
+  /* It comes and goes with the screens' own crossfade ("Screen changes" above). */
+  transition: opacity 240ms var(--ease);
   /* The edge is drawn inside the line, so Bug and Suggest keep its full height. */
   box-shadow: inset 0 -1px var(--line);
   background: var(--surface);
@@ -1790,7 +1827,7 @@ body:has(.hud-root) #update-ready {
 /* Touch: one finger tall, so Bug and Suggest meet the 44px touch-target floor. */
 @media (pointer: coarse) {
   :root {
-    --wip-h: 44px;
+    --wip-line: 44px;
   }
   .wip-actions {
     gap: 6px;
@@ -1805,10 +1842,10 @@ body:has(.hud-root) #update-ready {
    the line takes no height, and Bug and Suggest sit at the head's end, which stays pinned under them. The narrowest phones
    get Bug alone, whose form also takes suggestions. */
 @media (max-width: 600px) and (orientation: portrait), (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
-  :root:has(.page-head) {
+  :root:has(.page-head:not(.screen-out *)) {
     --wip-h: 0px;
   }
-  :root:has(.page-head) .wip-mark {
+  :root:has(.page-head:not(.screen-out *)) .wip-mark {
     top: env(safe-area-inset-top);
     left: auto;
     right: calc(var(--margin) - 12px);
@@ -1818,49 +1855,49 @@ body:has(.hud-root) #update-ready {
     box-shadow: none;
     background: none;
   }
-  :root:has(.page-head) .wip-mark > [aria-hidden],
-  :root:has(.page-head) .wip-btn span {
+  :root:has(.page-head:not(.screen-out *)) .wip-mark > [aria-hidden],
+  :root:has(.page-head:not(.screen-out *)) .wip-btn span {
     display: none;
   }
-  :root:has(.page-head) .wip-actions {
+  :root:has(.page-head:not(.screen-out *)) .wip-actions {
     position: static;
     align-items: center;
     gap: 0;
   }
-  :root:has(.page-head) .wip-btn {
+  :root:has(.page-head:not(.screen-out *)) .wip-btn {
     width: 44px;
     min-width: 44px;
     height: 44px;
     padding: 0;
   }
-  :root:has(.page-head) .wip-btn svg {
+  :root:has(.page-head:not(.screen-out *)) .wip-btn svg {
     width: 20px;
     height: 20px;
   }
-  :root:has(.page-head) .page-head {
+  :root:has(.page-head:not(.screen-out *)) .page-head {
     position: sticky;
     min-height: 60px;
   }
-  :root:has(.page-head) .page-head h1 {
+  :root:has(.page-head:not(.screen-out *)) .page-head h1 {
     font-size: 1.5rem;
   }
 }
 @media (max-width: 600px) and (orientation: portrait) {
-  :root:has(.page-head) .page-head {
+  :root:has(.page-head:not(.screen-out *)) .page-head {
     padding-right: calc(var(--margin) - 12px + 88px);
   }
 }
 /* On its side the head is not full bleed: its own right edge is already one margin in. */
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
-  :root:has(.page-head) .page-head {
+  :root:has(.page-head:not(.screen-out *)) .page-head {
     padding-right: 88px;
   }
 }
 @media (max-width: 374px) and (orientation: portrait) {
-  :root:has(.page-head) .wip-btn + .wip-btn {
+  :root:has(.page-head:not(.screen-out *)) .wip-btn + .wip-btn {
     display: none;
   }
-  :root:has(.page-head) .page-head {
+  :root:has(.page-head:not(.screen-out *)) .page-head {
     padding-right: calc(var(--margin) - 12px + 44px);
   }
 }
@@ -1868,7 +1905,9 @@ body:has(.hud-root) #update-ready {
   --wip-h: 0px;
 }
 :root[data-wip-off] .wip-mark {
-  display: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 160ms var(--ease), visibility 0s 160ms;
 }
 /* Notifications (ui/notifications.ts): the list in the modal; the bell is in the menu's tools (menu.css). */
 .notify-list {

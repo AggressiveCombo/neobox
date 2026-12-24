@@ -70,6 +70,11 @@ export interface AppCtx {
   setObjectiveInTopbar(on: boolean): void;
   /** Open the global bug report or suggestion dialog from any screen. */
   openFeedback(kind: "bug" | "suggestion"): void;
+  /**
+   * For a screen's destroy: runs `undo` once the game view is off. A screen's last frame stays up while a page fades in over
+   * it, so what the screen put on the view (a mask, a card behind it) must stay as long.
+   */
+  afterLeave(undo: () => void): void;
 }
 
 /** A mounted screen. The app calls `update` after every store change and `destroy` when leaving. */

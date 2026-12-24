@@ -50,7 +50,8 @@ import { newVersionOut } from "./sw-update";
 import { closeModalsAbove, confirmDialog, modalPopPending, openModal, pushDeferredModals, takeModalPop } from "./ui/kit";
 import { needsServer, offlinePage } from "./ui/offline-page";
 import { showToast } from "./ui/toast";
-import { playScreenTransition } from "./ui/transition";
+import { publishScrollbarWidth } from "./ui/scrollbars";
+import { ENTER_MS, holdScreen, playScreenTransition } from "./ui/transition";
 
 const SCREEN_FACTORIES: Record<Exclude<Screen, "match">, ScreenFactory> = {
   menu: menuScreen,
@@ -202,6 +203,7 @@ export function start(): Store<AppState> {
   const glHost = byId("gl-host");
   const uiRoot = byId("ui");
   const toastHost = byId("toasts");
+  publishScrollbarWidth();
 
   let engine: Engine | null = null;
   let renderer: Renderer | null = null;
@@ -304,6 +306,7 @@ export function start(): Store<AppState> {
   const inGame = (): boolean => mounted === "match" || current?.el.classList.contains("playing") === true;
   /** The surround shows behind game views only, from before their first frame: the menu clip's backdrop is drawn on the page's own ground. */
   const syncSurround = (): void => {
+    if (lingering) return;
     const shown = !backdrop && (viewShown || inGame());
     if (shown === surroundShown) return;
     surroundShown = shown;
@@ -320,8 +323,23 @@ export function start(): Store<AppState> {
   // Screens that stop drawing (a match ends, a menu clip is unmounted) must not leave
   // their last frame behind the next screen.
   window.setInterval(() => {
-    if (performance.now() - lastPresent > VIEW_IDLE_MS) setViewShown(false);
+    if (!lingering && performance.now() - lastPresent > VIEW_IDLE_MS) setViewShown(false);
   }, VIEW_IDLE_MS);
+
+  /** What a destroyed screen left on the game view (ctx.afterLeave), undone once the view is off. */
+  const leaveTasks: (() => void)[] = [];
+  /** The last screen's final frame stays up, still, under the page that fades in over it. */
+  let lingering = false;
+  let lingerTimer = 0;
+  /** The last screen's view is done with: hidden, unless the menu or a game draws on it now, and handed over. */
+  function releaseView(): void {
+    window.clearTimeout(lingerTimer);
+    lingering = false;
+    if (mounted !== "menu") setViewShown(false);
+    for (const undo of leaveTasks.splice(0)) undo();
+    syncSurround();
+    resizeAll();
+  }
 
   /** The view aspect of the map being shown (scene.viewAspect of the last match, replay or local game frame). */
   let viewAspect = CLASSIC_ASPECT;
@@ -330,6 +348,7 @@ export function start(): Store<AppState> {
   const present: Present = (names, tickHz, chrome = true) => {
     const fb = engine?.framebuffer();
     if (!fb) return null;
+    if (lingering) releaseView();
     ensureRenderer(chrome);
     // The renderer is created asynchronously: until it exists nothing is drawn, so the view stays hidden and the caller
     // is told nothing was shown (a clip's first frame would otherwise go live as an empty page-colour square).
@@ -507,6 +526,7 @@ export function start(): Store<AppState> {
       overlay.showObjective = !on;
     },
     openFeedback: (kind) => openFeedbackModal(ctx, kind),
+    afterLeave: (undo) => void leaveTasks.push(undo),
   };
 
   // A signed-in player, or a tab that already holds a seat in the room (a reload), joins at once; a guest first gives the name
@@ -610,11 +630,17 @@ export function start(): Store<AppState> {
     document.documentElement.toggleAttribute("data-wip-off", off);
   }
 
+  /** The screen's own ground covers the window (a page, the lobby), so nothing under it shows once it has faded in. */
+  function coversView(el: HTMLElement): boolean {
+    return [el, el.firstElementChild].some((n) => n !== null && !/^transparent$|, 0\)$/.test(getComputedStyle(n).backgroundColor));
+  }
+
   /** Mount a screen factory's output, replacing whatever is shown. */
   function mount(screen: Screen): void {
-    // Hide the game view before the leaving screen clears its clip mask (the menu's destroy) and the new screen mounts:
-    // an unmasked frame (the GL view and its letterbox shadow) would show for a moment. present shows it again on the next frame.
-    if (screen !== "menu") setViewShown(false);
+    // A change right after another one: the screen before the last is done with.
+    if (lingering) releaseView();
+    const held = current === null ? null : holdScreen(uiRoot, current.el);
+    if (viewShown) sfx.stopLoops();
     current?.destroy();
     hud = null;
     offlineShown = needsServer(screen) && !navigator.onLine;
@@ -627,23 +653,21 @@ export function start(): Store<AppState> {
       handle = offlineShown ? offlinePage(ctx, screen, () => reopen(screen)) : SCREEN_FACTORIES[screen](ctx);
     }
     const from = mounted;
-    const leaving = current?.el ?? null;
-    const scrollTop = uiRoot.scrollTop;
     current = handle;
     mounted = screen;
     wipWatch.disconnect();
     wipWatch.observe(handle.el, { attributeFilter: ["class"] });
     syncWipLine();
-    const wasBackdrop = backdrop;
     backdrop = screen === "menu";
-    // At once: a menu clip held behind a dialog draws nothing, so the game views' dark surround would stay under the menu.
-    syncSurround();
-    if (backdrop !== wasBackdrop) resizeAll();
     uiRoot.replaceChildren(handle.el);
-    if (from !== null) {
-      playScreenTransition(uiRoot, leaving, handle.el, scrollTop);
-      focusScreen(handle.el);
-    }
+    // Under a page that fades in, the menu's clip or the match's last frame stays and is covered. Any other change takes it
+    // off at once: a game or the menu draws its own view, and without motion there is nothing to wait for.
+    if (held !== null && viewShown && coversView(handle.el)) {
+      lingering = true;
+      lingerTimer = window.setTimeout(releaseView, ENTER_MS);
+    } else releaseView();
+    if (held !== null) playScreenTransition(uiRoot, held, handle.el);
+    if (from !== null) focusScreen(handle.el);
     // The controls of a new screen (and the transition's motion) set the band the game view fits between.
     scheduleResize();
     handle.el.addEventListener("animationend", (e) => {
@@ -842,7 +866,7 @@ export function start(): Store<AppState> {
     let right = winW;
     let top = top0;
     let bottom = winH;
-    for (const el of document.querySelectorAll<HTMLElement>(".playfield-clear")) {
+    for (const el of document.querySelectorAll<HTMLElement>(".playfield-clear:not(.screen-out *)")) {
       const r = el.getBoundingClientRect();
       if (r.height !== 0 && r.left > winW / 2) right = Math.min(right, r.left);
       if (r.height === 0 || r.left > winW / 2 || r.right < winW / 2) continue;
@@ -873,6 +897,8 @@ export function start(): Store<AppState> {
 
   /** Size the game canvases to the view rect (the original's aspect, centred in the window) and publish it. */
   function resizeAll(): void {
+    // The last screen's frame keeps its place until the new screen covers it (releaseView resizes then).
+    if (lingering) return;
     const view = gameView();
     publishView(view);
     overlay.setView(view);
