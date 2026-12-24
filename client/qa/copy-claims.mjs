@@ -39,7 +39,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { API } from "typescript/async";
 
 export const METRIC = "copy.claims.unsourced";
 
@@ -136,16 +137,17 @@ function limitsIn(expr) {
     if (ts.isBinaryExpression(n) && LIMIT_OPS.has(n.operatorToken.kind)) {
       for (const side of [n.left, n.right]) if (ts.isNumericLiteral(side)) out.push(Number(side.text));
     }
-    ts.forEachChild(n, walk);
+    n.forEachChild(walk);
   };
   walk(expr);
   return out.filter((v) => v > 1);
 }
 
 
-function tsStrings(file, src) {
+async function tsStrings(api, file, src) {
   const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, kind);
+  await using parsed = await api.createSourceFile(file, src, { scriptKind: kind });
+  const sf = parsed.sourceFile;
   const out = [];
   const visit = (node, thresholds) => {
     if (ts.isIfStatement(node)) {
@@ -164,7 +166,7 @@ function tsStrings(file, src) {
     } else if (ts.isJsxText(node)) {
       add(decodeEntities(node.getText(sf)).replace(/\s+/g, " ").trim());
     }
-    ts.forEachChild(node, (c) => visit(c, thresholds));
+    node.forEachChild((c) => visit(c, thresholds));
   };
   visit(sf, []);
   return out;
@@ -217,17 +219,18 @@ function copyFiles(dir, out = []) {
 }
 
 /** Player-facing copy strings: [{file, line, text, thresholds}], file relative to the repo root. */
-export function extractSourceStrings(srcDir) {
+export async function extractSourceStrings(srcDir) {
   const { root, scanDir } = resolveSrc(srcDir);
   const files = copyFiles(scanDir);
   const index = path.join(root, "client", "index.html");
   if (fs.existsSync(index)) files.push(index);
+  await using api = new API();
   const out = [];
   for (const full of files) {
     const file = path.relative(root, full).split(path.sep).join("/");
     const src = fs.readFileSync(full, "utf8");
     const ext = path.extname(full);
-    const found = ext === ".html" ? htmlStrings(src) : ext === ".json" ? jsonStrings(src) : tsStrings(full, src);
+    const found = ext === ".html" ? htmlStrings(src) : ext === ".json" ? jsonStrings(src) : await tsStrings(api, full, src);
     for (const s of found) {
       const threshold = s.thresholds.length > 0 && /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(s.text);
       if (threshold || isProse(s.text)) out.push({ file, line: s.line, text: s.text, thresholds: s.thresholds });
@@ -379,9 +382,9 @@ export function loadRegister(file) {
  * Runs the detector. Returns {metrics: {[METRIC]: N}, failures, claims}. N counts flagged claims with no passing
  * entry (unregistered, untrue, basis hitbox, or missing evidence). Register problems are listed in failures only.
  */
-export function runCopyClaims({ srcDir = REPO, register = { claims: [] }, visibleStrings = [] } = {}) {
+export async function runCopyClaims({ srcDir = REPO, register = { claims: [] }, visibleStrings = [] } = {}) {
   const { root } = resolveSrc(srcDir);
-  const source = extractSourceStrings(srcDir);
+  const source = await extractSourceStrings(srcDir);
   const known = new Set(source.map((s) => s.text));
   const extra = [];
   for (const v of visibleStrings) {
@@ -421,11 +424,11 @@ function parseArgs(argv) {
   return args;
 }
 
-function main(argv) {
+async function main(argv) {
   const args = parseArgs(argv);
   const srcDir = args.src ? path.resolve(args.src) : REPO;
   const register = loadRegister(args.register ? path.resolve(args.register) : DEFAULT_REGISTER);
-  const res = runCopyClaims({ srcDir, register });
+  const res = await runCopyClaims({ srcDir, register });
   const n = res.metrics[METRIC];
   console.log(`${METRIC}=${n}`);
   console.log(`flagged claims: ${res.claims.length}, sourced: ${res.claims.length - n}`);
@@ -435,7 +438,7 @@ function main(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    process.exitCode = main(process.argv.slice(2));
+    process.exitCode = await main(process.argv.slice(2));
   } catch (err) {
     console.error(`copy-claims: ${err.message}`);
     process.exitCode = 2;

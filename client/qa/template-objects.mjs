@@ -7,30 +7,34 @@
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { API, TypeFlags } from "typescript/async";
 
 const CLIENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const configPath = path.join(CLIENT, "tsconfig.json");
-const config = ts.getParsedCommandLineOfConfigFile(configPath, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} });
-if (!config) throw new Error(`cannot read ${configPath}`);
-const program = ts.createProgram(config.fileNames, config.options);
-const checker = program.getTypeChecker();
+await using api = new API();
+const project = (await api.createSnapshot({ openProjects: [configPath] })).getConfiguredProject(configPath);
+if (!project) throw new Error(`cannot read ${configPath}`);
+const { program, checker } = project;
 
-const PRIMITIVE = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.EnumLike | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Never;
-const UNCHECKED = ts.TypeFlags.Any | ts.TypeFlags.Unknown;
+const PRIMITIVE = TypeFlags.StringLike | TypeFlags.NumberLike | TypeFlags.BigIntLike | TypeFlags.BooleanLike | TypeFlags.EnumLike | TypeFlags.Null | TypeFlags.Undefined | TypeFlags.Never;
+const UNCHECKED = TypeFlags.Any | TypeFlags.Unknown;
 
 /** True when a value of type `t` can print as "[object Object]" (or as an array's comma join). */
-function printsAsObject(t) {
-  if (t.isUnion()) return t.types.some(printsAsObject);
+async function printsAsObject(t) {
+  if (t.isUnionType()) {
+    for (const part of await t.getTypes()) if (await printsAsObject(part)) return true;
+    return false;
+  }
   if (t.flags & (PRIMITIVE | UNCHECKED)) return false;
   if (t.isTypeParameter()) {
-    const c = checker.getBaseConstraintOfType(t);
-    return c !== undefined && c !== t && printsAsObject(c);
+    const c = await checker.getBaseConstraintOfType(t);
+    return c !== undefined && c !== t && (await printsAsObject(c));
   }
-  if (checker.isArrayType(t) || checker.isTupleType(t)) return true;
+  if ((await checker.isArrayType(t)) || (await checker.isTupleType(t))) return true;
   // A declared toString other than Object.prototype's means the type chose its own text.
-  const own = t.getProperty("toString");
-  const decl = own?.declarations?.[0];
+  const own = await t.getProperty("toString");
+  const decl = await own?.declarations[0]?.resolve();
   if (decl) {
     const parent = decl.parent;
     const owner = parent && (ts.isInterfaceDeclaration(parent) || ts.isClassDeclaration(parent)) ? parent.name?.text : undefined;
@@ -40,20 +44,21 @@ function printsAsObject(t) {
 }
 
 const hits = [];
-for (const sf of program.getSourceFiles()) {
-  const file = path.relative(CLIENT, sf.fileName).replaceAll("\\", "/");
-  if (sf.isDeclarationFile || !file.startsWith("src/") || /\.test\.tsx?$/.test(file)) continue;
+for (const name of await program.getSourceFileNames()) {
+  const file = path.relative(CLIENT, name).replaceAll("\\", "/");
+  if (!file.startsWith("src/") || /\.d\.ts$|\.test\.tsx?$/.test(file)) continue;
+  const sf = await program.getSourceFile(name);
+  const printed = [];
   const visit = (node) => {
-    if (ts.isTemplateSpan(node) && !ts.isTaggedTemplateExpression(node.parent.parent)) {
-      const t = checker.getTypeAtLocation(node.expression);
-      if (printsAsObject(t)) {
-        const { line } = sf.getLineAndCharacterOfPosition(node.expression.getStart(sf));
-        hits.push(`${file}:${line + 1}: \${${node.expression.getText(sf)}} is ${checker.typeToString(t)}`);
-      }
-    }
-    ts.forEachChild(node, visit);
+    if (ts.isTemplateSpan(node) && !ts.isTaggedTemplateExpression(node.parent.parent)) printed.push(node.expression);
+    node.forEachChild(visit);
   };
   visit(sf);
+  for (const [i, t] of (await checker.getTypeAtLocation(printed)).entries()) {
+    if (!(await printsAsObject(t))) continue;
+    const { line } = sf.getLineAndCharacterOfPosition(printed[i].getStart(sf));
+    hits.push(`${file}:${line + 1}: \${${printed[i].getText(sf)}} is ${await checker.typeToString(t)}`);
+  }
 }
 
 for (const h of hits) console.log(h);

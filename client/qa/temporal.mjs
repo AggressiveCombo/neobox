@@ -1194,7 +1194,7 @@ async function toastShift(s) {
 /** Copy claims need no browser: the source strings and the register decide. */
 async function copyClaims(ctx) {
   const register = loadRegister(path.join(QA_DIR, "copy-claims.json"));
-  const res = runCopyClaims({ srcDir: ctx.src ? path.resolve(ctx.src) : undefined, register });
+  const res = await runCopyClaims({ srcDir: ctx.src ? path.resolve(ctx.src) : undefined, register });
   return { metrics: res.metrics, detail: res.failures.slice(0, 5).join(" | ") || undefined };
 }
 
