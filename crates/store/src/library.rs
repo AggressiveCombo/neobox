@@ -638,6 +638,22 @@ impl Store {
         visibility: Visibility,
         description: &str,
     ) -> Result<MapSummary> {
+        self.update_from(None, owner, id, name, code, visibility, description)
+    }
+
+    /// `update` for a change made from revision `seen`: `Conflict` when the map has moved on since, so a stale copy
+    /// cannot write over a newer save unseen.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_from(
+        &self,
+        seen: Option<i64>,
+        owner: i64,
+        id: i64,
+        name: &str,
+        code: Option<&str>,
+        visibility: Visibility,
+        description: &str,
+    ) -> Result<MapSummary> {
         let name = check_map_name(name)?;
         let description = check_description(description)?;
         if let Some(code) = code {
@@ -647,8 +663,8 @@ impl Store {
         let tx = db.transaction()?;
         let (current_owner, status, old_visibility) = meta(&tx, id)?;
         check_manage(current_owner, status, old_visibility, owner, false)?;
-        let (live_name, live_code, live_description, pending_name, pending_code, pending_description, saved) = tx.query_row(
-            "SELECT name, code, description, pending_name, pending_code, pending_description, updated FROM maps WHERE id = ?1",
+        let (live_name, live_code, live_description, pending_name, pending_code, pending_description, saved, rev) = tx.query_row(
+            "SELECT name, code, description, pending_name, pending_code, pending_description, updated, rev FROM maps WHERE id = ?1",
             [id],
             |r| {
                 Ok((
@@ -659,9 +675,13 @@ impl Store {
                     r.get::<_, Option<String>>(4)?,
                     r.get::<_, Option<String>>(5)?,
                     r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
                 ))
             },
         )?;
+        if seen.is_some_and(|seen| seen != rev) {
+            return Err(Error::Conflict("This map was saved somewhere else since you opened it."));
+        }
         let latest_name = pending_name.as_deref().unwrap_or(&live_name);
         let latest_code = pending_code.as_deref().unwrap_or(&live_code);
         let latest_description = pending_description.as_deref().unwrap_or(&live_description);
@@ -1494,6 +1514,18 @@ mod tests {
         assert_eq!(s.get(ids[0], Some(o), false).unwrap().code.len(), MAX_CODE_BYTES, "a refused save changes nothing");
         s.delete_map(o, ids[1]).unwrap();
         one_more().unwrap();
+    }
+
+    #[test]
+    fn a_change_made_from_an_older_revision_is_refused() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let m = s.upload(o, "Map", &valid_code(), Visibility::Private, "").unwrap();
+        let newer = s.update_from(Some(0), o, m, "Map", Some(edited_code().as_str()), Visibility::Private, "").unwrap();
+        let stale = s.update_from(Some(0), o, m, "Map", Some(valid_code().as_str()), Visibility::Private, "");
+        assert!(matches!(stale, Err(Error::Conflict(_))));
+        assert_eq!(s.get(m, Some(o), false).unwrap().code, edited_code(), "the newer save stays");
+        s.update_from(Some(newer.rev), o, m, "Map", Some(valid_code().as_str()), Visibility::Private, "").unwrap();
     }
 
     #[test]

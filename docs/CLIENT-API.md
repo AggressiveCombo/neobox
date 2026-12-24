@@ -294,13 +294,16 @@ their newest `name` and `description` (and `code`); everyone else, and rooms, ge
 | --- | --- | --- |
 | `GET /api/library?sort=&q=&page=` | | listed maps, 24 per page |
 | `GET /api/library/mine`, `GET /api/library/favourites` | | maps |
-| `POST /api/library` | `{name, description, code, visibility}` | 201 `{id}` |
+| `POST /api/library` | `{name, description, code, visibility}` | 201, the map |
 | `GET /api/library/{id}` | | a map with its `code` |
-| `PATCH /api/library/{id}` | any of `{name, description, code, visibility}` | the map (owner only) |
+| `PATCH /api/library/{id}` | any of `{name, description, code, visibility}`, and `rev` | the map (owner only) |
 | `DELETE /api/library/{id}` | | 204 (owner only) |
 | `POST /api/library/delete` | `{ids}`, at most 100 | `{deleted}`: the ids deleted; others are skipped |
 | `GET /api/library/{id}/versions` | | `[{id, size, created}]`, newest first (owner only) |
 | `GET /api/library/{id}/versions/{version}` | | `{id, size, created, code}` (owner only) |
+
+A `PATCH` with `rev`, the revision the change was made from, is refused (409) when the map
+has moved on since.
 
 The server keeps the newest 10 earlier codes of a map, at most 4 MB per map. Changing a
 map's public code clears its fastest times. Each account may upload 10 new maps and save a

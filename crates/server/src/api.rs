@@ -767,12 +767,13 @@ async fn library_upload(
     let visibility = parse_visibility(&b.visibility)?;
     // the store decodes the code to check it
     let permit = decode_permit().await;
-    let id = db(&hub, move |s| {
+    let map = db(&hub, move |s| {
         let _permit = permit;
-        s.upload(me, &b.name, &b.code, visibility, &b.description)
+        let id = s.upload(me, &b.name, &b.code, visibility, &b.description)?;
+        Ok(s.get(id, Some(me), false)?.map)
     })
     .await?;
-    Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response())
+    Ok((StatusCode::CREATED, Json(own_json(&hub, me, vec![map]).await?.remove(0))).into_response())
 }
 
 async fn library_get(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Json<MapDetailJson>, Fail> {
@@ -794,6 +795,8 @@ struct PatchBody {
     description: Option<String>,
     visibility: Option<String>,
     code: Option<String>,
+    /// The revision the change was made from: 409 when the map has moved on since.
+    rev: Option<i64>,
 }
 
 /// Fields left out keep their current value. Answers with the map as it is now.
@@ -818,7 +821,7 @@ async fn library_update(
         let cur = s.get(id, Some(me), false)?.map;
         let name = b.name.as_deref().unwrap_or(cur.latest_name());
         let description = b.description.as_deref().unwrap_or(cur.latest_description());
-        s.update(me, id, name, b.code.as_deref(), visibility.unwrap_or(cur.visibility), description)
+        s.update_from(b.rev, me, id, name, b.code.as_deref(), visibility.unwrap_or(cur.visibility), description)
     })
     .await?;
     Ok(Json(own_json(&hub, me, vec![map]).await?.remove(0)))

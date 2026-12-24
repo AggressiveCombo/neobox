@@ -186,12 +186,15 @@ export const uploadMap = (body: {
   description: string;
   code: string;
   visibility: Visibility;
-}): Promise<{ id: number }> => request<{ id: number }>("POST", "/api/library", body);
+}): Promise<LibraryMap> => request<LibraryMap>("POST", "/api/library", body);
 
-/** Fields left out keep their value. Resolves with the map as its author now sees it. */
+/**
+ * Fields left out keep their value. With `rev`, the revision the change was made from, a map that has moved on since is
+ * left alone (409). Resolves with the map as its author now sees it.
+ */
 export const updateMap = (
   id: number,
-  patch: { name?: string; description?: string; visibility?: Visibility; code?: string },
+  patch: { name?: string; description?: string; visibility?: Visibility; code?: string; rev?: number },
 ): Promise<LibraryMap> => request<LibraryMap>("PATCH", `/api/library/${id}`, patch);
 
 export const deleteMap = (id: number): Promise<void> => request<void>("DELETE", `/api/library/${id}`);
