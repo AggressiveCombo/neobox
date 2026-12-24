@@ -314,6 +314,14 @@ details.panel-group[open] {
   background: var(--surface-2);
 }
 
+/* A mouse needs less than a finger's width; the name takes the rest. */
+@media (pointer: fine) {
+  .object-row > .object-toggle {
+    width: 32px;
+    min-width: 0;
+  }
+}
+
 .object-swatch {
   flex: none;
   width: 14px;
@@ -321,12 +329,16 @@ details.panel-group[open] {
   border: 1px solid var(--line-strong);
 }
 
+/* Two lines: the panel is narrow, and one line of a long name showed only its first word. */
 .object-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
 }
 
 .object-tag {

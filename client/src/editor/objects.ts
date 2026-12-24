@@ -118,7 +118,7 @@ export function createObjectsList(ctrl: EditorController): ObjectsList {
       draggable ? grip(ref.i) : null,
       h(
         "button",
-        { type: "button", class: "object-name", "aria-current": selected ? "true" : null, "data-key": `object:${key}`, onclick: (e: Event) => pick(ref, e as MouseEvent) },
+        { type: "button", class: "object-name", title: label.text, "aria-current": selected ? "true" : null, "data-key": `object:${key}`, onclick: (e: Event) => pick(ref, e as MouseEvent) },
         icon(label.icon, 16),
         swatch,
         h("span", { class: "object-text" }, label.text),
