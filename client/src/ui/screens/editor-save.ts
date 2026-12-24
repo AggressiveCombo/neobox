@@ -18,9 +18,10 @@ import {
 } from "../../account";
 import type { AppCtx } from "../../ctx";
 import type { EditorController } from "../../editor/controller";
-import { creditLine, deleteDraft, listDrafts, type Draft, type LibraryLink } from "../../editor/drafts";
+import { deleteDraft, listDrafts, type Draft, type LibraryLink } from "../../editor/drafts";
 import { decodeMap, mapText } from "../../editor/io";
 import type { DocumentSource, OpenDocument } from "../../editor/open-document";
+import { creditLine } from "../../editor/origins";
 import type { Obj } from "../../editor/schema";
 import { h, type Child } from "../dom";
 import { icon } from "../icons";

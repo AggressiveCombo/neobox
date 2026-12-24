@@ -3,9 +3,10 @@
 
 import { errorText } from "../account";
 import type { EditorController } from "./controller";
-import { claimDraft, draftId, putClosingDraft, putDraft, type Draft, type HitboxOrigin, type LibraryLink } from "./drafts";
+import { claimDraft, draftId, putClosingDraft, putDraft, type Draft, type LibraryLink } from "./drafts";
 import type { History } from "./history";
 import { mapText } from "./io";
+import type { HitboxOrigin } from "./origins";
 import type { Obj } from "./schema";
 
 const DRAFT_MS = 400;

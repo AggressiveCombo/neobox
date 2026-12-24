@@ -52,9 +52,9 @@ import {
   type LibraryTab,
 } from "../map-list";
 import { signInPrompt } from "./account";
-import { queueEditorMap } from "./editor";
+import { queueEditorMap } from "./editor-entry";
 import { guestName, nameProblem, readStoredName } from "./menu";
-import { creditLine, originOf, rememberOrigin } from "../../editor/drafts";
+import { creditLine, originOf, rememberOrigin } from "../../editor/origins";
 
 const SEARCH_DELAY_MS = 300;
 const PREVIEW_DELAY_MS = 300;

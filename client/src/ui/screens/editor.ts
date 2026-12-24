@@ -8,10 +8,11 @@
 import { errorText, getMap, type LibraryMap } from "../../account";
 import type { ScreenFactory } from "../../ctx";
 import { EditorController, lagVerdict, type Tool } from "../../editor/controller";
-import { listDrafts, originOf, putDraft, type Draft, type HitboxOrigin } from "../../editor/drafts";
+import { listDrafts, putDraft, type Draft } from "../../editor/drafts";
 import { objectLabel } from "../../editor/objects";
 import { decodeMap, downloadMap, isEmptyDoc, mapText, readMapFile } from "../../editor/io";
 import { keptDraft, OpenDocument, type DocumentSource } from "../../editor/open-document";
+import { originOf } from "../../editor/origins";
 import { createPanel } from "../../editor/panel";
 import { MAP, emptyDoc, list, type Obj } from "../../editor/schema";
 import { testPlayProblem } from "../../editor/testplay-rules";
@@ -25,23 +26,9 @@ import { icon, type IconName } from "../icons";
 import { confirmDialog, iconButton, openModal, uid } from "../kit";
 import { openLibraryPicker, type PickedMap } from "../library-picker";
 import { canvasControls, setAttr, setDisabled } from "./editor-controls";
+import { takeQueuedMap, type QueuedMap } from "./editor-entry";
 import { editorMenu } from "./editor-menu";
 import { librarySave, mapGone } from "./editor-save";
-
-/** A map another screen asks the editor to open (Library -> Open in editor). */
-export interface QueuedMap {
-  name: string;
-  code: string;
-  link?: LibraryMap;
-  origin?: HitboxOrigin;
-}
-
-let queuedMap: QueuedMap | null = null;
-
-/** Open this map in the editor the next time the editor screen mounts. */
-export function queueEditorMap(map: QueuedMap): void {
-  queuedMap = map;
-}
 
 /** Tool groups in rail order; a divider sits between them. */
 const TOOL_GROUPS: { tool: Tool; label: string; key: string; icon: IconName }[][] = [
@@ -686,16 +673,14 @@ export const editorScreen: ScreenFactory = (ctx) => {
   refresh();
   const room = ctx.store.state.room;
   if (inRoom && room && roomHost(ctx.store.state)) {
-    queuedMap = null;
+    takeQueuedMap();
     void loadRoomMap(room);
   } else if (inRoom) {
     // Not the host: a map of their own to suggest, the last one worked on here.
     ctx.send({ t: "editing", open: true });
     void openSolo(null);
   } else {
-    const queued = queuedMap;
-    queuedMap = null;
-    void openSolo(queued);
+    void openSolo(takeQueuedMap());
   }
 
   return {

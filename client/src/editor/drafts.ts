@@ -6,28 +6,8 @@ import type { LibraryMap } from "../account";
 import { local } from "../storage";
 import { CLOSING_DRAFT_KEY, DRAFTS_DB, DRAFT_KEY, DRAFT_META_KEY } from "../storage-keys";
 import { isEmptyDoc, parseMap } from "./io";
+import type { HitboxOrigin } from "./origins";
 import type { Obj } from "./schema";
-
-/** The Hitbox.io map a document was imported from, credited when it is saved. */
-export interface HitboxOrigin {
-  id: number;
-  name: string;
-  author: string;
-}
-
-/** The description line that gives a Hitbox.io map's author their credit. */
-export const creditLine = (origin: HitboxOrigin): string => `Original map "${origin.name}" by ${origin.author} on Hitbox.io`;
-
-/** The origins of the Hitbox.io codes picked or copied in this tab: a code alone does not say whose map it is. */
-const origins = new Map<string, HitboxOrigin>();
-
-export function rememberOrigin(code: string, origin: HitboxOrigin): void {
-  origins.set(code.trim(), origin);
-}
-
-export function originOf(code: string): HitboxOrigin | null {
-  return origins.get(code.trim()) ?? null;
-}
 
 /**
  * The library map a document is linked to, as it was when the document started from it. `code` is what the library held

@@ -1077,7 +1077,44 @@ async function editorGameServerKick(s) {
   return "kicked from a room on a game server, still in the editor with the work";
 }
 
+/** The editor is a script of its own that comes after the start: opened sooner it says it is loading, and a failure offers Reload. */
+async function editorBundleLate(s) {
+  const h = await s.open("late", { name: uniqueName("late") });
+  const { page } = h;
+  // the page names its own scripts; any other one is the editor's
+  const own = await (await fetch(s.base)).text();
+  const editorScript = (url) => /^\/chunk-.*\.js$/.test(url.pathname) && !own.includes(url.pathname);
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await page.route(editorScript, async (route) => {
+    await held;
+    await route.abort();
+  });
+  await page.goto(s.base);
+  await navTo(page, "Map editor");
+  await page.getByText("Loading the map editor…", { exact: true }).waitFor();
+  release();
+  await page.getByRole("heading", { name: "The map editor did not load" }).waitFor();
+  await page.unroute(editorScript);
+
+  let deliver;
+  const slow = new Promise((resolve) => (deliver = resolve));
+  await page.route(editorScript, async (route) => {
+    await slow;
+    await route.continue();
+  });
+  await button(page, "Reload").click();
+  await menuName(page).waitFor();
+  await navTo(page, "Map editor");
+  await page.getByText("Loading the map editor…", { exact: true }).waitFor();
+  deliver();
+  await editorReady(page);
+  h.problems = h.problems.filter((p) => !/ERR_FAILED/.test(p));
+  return "loading, then the editor; a script that fails offers Reload, which gets it";
+}
+
 export const editorScenarios = [
+  { name: "editor bundle late", run: editorBundleLate },
   { name: "editor guest save", run: editorGuestSave },
   { name: "editor device to library", run: editorDeviceToLibrary },
   { name: "editor guest save refused", run: editorGuestSaveRefused },

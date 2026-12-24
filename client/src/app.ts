@@ -31,7 +31,7 @@ import { startAccountSync } from "./account";
 import { accountScreen } from "./ui/screens/account";
 import { friendsScreen } from "./ui/screens/friends";
 import { libraryScreen } from "./ui/screens/library";
-import { editorScreen } from "./ui/screens/editor";
+import { loadEditor, openEditor } from "./ui/screens/editor-entry";
 import { quickScreen } from "./ui/screens/quick";
 import { trainingScreen } from "./ui/screens/training";
 import { privacyScreen } from "./ui/screens/privacy";
@@ -53,7 +53,7 @@ import { showToast } from "./ui/toast";
 import { publishScrollbarWidth } from "./ui/scrollbars";
 import { ENTER_MS, holdScreen, playScreenTransition } from "./ui/transition";
 
-const SCREEN_FACTORIES: Record<Exclude<Screen, "match">, ScreenFactory> = {
+const SCREEN_FACTORIES: Record<Exclude<Screen, "match" | "editor">, ScreenFactory> = {
   menu: menuScreen,
   about: aboutScreen,
   doctor: doctorScreen,
@@ -69,7 +69,6 @@ const SCREEN_FACTORIES: Record<Exclude<Screen, "match">, ScreenFactory> = {
   account: accountScreen,
   friends: friendsScreen,
   library: libraryScreen,
-  editor: editorScreen,
 };
 
 /** What the browser tab calls each screen (WCAG 2.4.2). A room is called by its name. */
@@ -293,7 +292,8 @@ export function start(): Store<AppState> {
     for (const frame of pending.frames) loop?.onServer(frame.bytes, frame.at);
   });
   // Screens that need the engine show its failure inline with Try again, so the background load reports nothing itself.
-  engineLoader.get().catch(() => {});
+  // The editor's bundle comes after it: nothing on the menu waits for either, and the editor needs both.
+  engineLoader.get().catch(() => {}).then(loadEditor).catch(() => {});
 
   /** When the game view was last drawn; the view hides once nothing has drawn it for a moment. */
   let lastPresent = 0;
@@ -655,6 +655,8 @@ export function start(): Store<AppState> {
       const hudHandle = hudScreen(ctx);
       hud = hudHandle;
       handle = hudHandle;
+    } else if (screen === "editor") {
+      handle = openEditor(ctx, () => mount(screen));
     } else {
       handle = offlineShown ? offlinePage(ctx, screen, () => reopen(screen)) : SCREEN_FACTORIES[screen](ctx);
     }

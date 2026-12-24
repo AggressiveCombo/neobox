@@ -1,6 +1,7 @@
 // Production build: bundles index.html (and everything it imports from src/)
 // into dist/ (or $NEOBOX_CLIENT_OUT) and copies public/ next to it. dev/ is never imported here.
 import { cp, readdir, rm } from "node:fs/promises";
+import { basename } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 
 const root = import.meta.dir;
@@ -18,6 +19,9 @@ const result = await Bun.build({
   entrypoints: [`${root}/index.html`],
   outdir: out,
   minify: true,
+  // The map editor (src/ui/screens/editor-entry.ts) is a file of its own.
+  splitting: true,
+  metafile: true,
   sourcemap: "linked",
   target: "browser",
   // Absolute asset URLs: a relative "./chunk-*.js" in index.html resolves under the page path, so a deep
@@ -31,6 +35,13 @@ const result = await Bun.build({
 if (!result.success) {
   for (const log of result.logs) console.error(log);
   process.exit(1);
+}
+
+// Every style is in the page's own stylesheet. Bun writes the split-off script's once more, to a file that nothing links.
+for (const [file, { entryPoint }] of Object.entries(result.metafile?.outputs ?? {})) {
+  if (!file.endsWith(".css") || entryPoint === "index.html") continue;
+  await rm(`${out}/${basename(file)}`);
+  await rm(`${out}/${basename(file)}.map`);
 }
 
 await cp(`${root}/public`, out, { recursive: true });
@@ -134,6 +145,7 @@ async function writeServiceWorker(dir: string, build: string): Promise<void> {
 
 let total = 0;
 for (const o of result.outputs) {
+  if (!(await Bun.file(o.path).exists())) continue;
   const gz = Bun.gzipSync(new Uint8Array(await o.arrayBuffer())).byteLength;
   total += gz;
   console.log(`${o.path.replace(root, "")}  ${o.size} B  (gzip ${gz} B)`);

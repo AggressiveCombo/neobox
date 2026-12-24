@@ -5,7 +5,7 @@
 import { errorText, getMap, LIBRARY_PAGE_SIZE, type LibraryMap } from "../account";
 import { fetchHitboxMaps, type HitboxMap, type HitboxSearchBy, type HitboxSort } from "../api";
 import type { AppCtx } from "../ctx";
-import { rememberOrigin, type HitboxOrigin } from "../editor/drafts";
+import { rememberOrigin, type HitboxOrigin } from "../editor/origins";
 import { h } from "./dom";
 import { icon } from "./icons";
 import { openModal } from "./kit";
