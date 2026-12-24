@@ -750,6 +750,14 @@ async function trainingCamera(s) {
   const { page } = h;
   await page.goto(s.base);
   await menuName(page).waitFor();
+  // Always the same game, the one that starts at the hall's left end. In one of twenty games a dummy starts right beside the
+  // player, who then pushes it along for a minute instead of walking.
+  await page.waitForFunction(() => globalThis.__qaEngine);
+  await page.evaluate(() => {
+    const engine = globalThis.__qaEngine;
+    const start = engine.localStart.bind(engine);
+    engine.localStart = (match, player) => start({ ...match, seed: 4 }, player);
+  });
   await navTo(page, "Training");
   await page.locator(".training-text").waitFor();
   await waitForPixels(h, "training canvas");
