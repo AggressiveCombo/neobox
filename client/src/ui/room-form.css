@@ -1,0 +1,16 @@
+/* The room form (room-form.ts), in its dialog. */
+.room-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* A phone on its side: two columns, so the whole form is on screen. */
+@media (max-height: 500px) and (min-width: 600px) {
+  .room-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 8px 16px;
+  }
+}

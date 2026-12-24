@@ -89,7 +89,7 @@ async function createRoomOf(h, base, roomName, { max, password } = {}) {
   await playFromMenu(page, null);
   await button(page, "New room").click();
   await page.getByRole("heading", { name: "Create a room", exact: true }).waitFor();
-  await page.getByLabel("room name", { exact: true }).fill(roomName);
+  await page.getByLabel("Room name", { exact: true }).fill(roomName);
   if (password) await page.getByLabel("Password", { exact: true }).fill(password);
   if (max) {
     const seats = page.getByLabel("Max players", { exact: true });

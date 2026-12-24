@@ -64,7 +64,7 @@ async function passwordRoom(s, name) {
   const h = await signedIn(s, "host");
   await playFromMenu(h.page, null);
   await button(h.page, "New room").click();
-  await h.page.getByLabel("room name").fill(name);
+  await h.page.getByLabel("Room name").fill(name);
   await h.page.locator('input[autocomplete="new-password"]').fill(PASSWORD);
   const pub = h.page.getByLabel("Public");
   if (!(await pub.isChecked())) await pub.click();
@@ -229,7 +229,7 @@ async function createRoomMax(h, base, roomName, max) {
   await playFromMenu(page, null);
   await button(page, "New room").click();
   await page.getByRole("heading", { name: "Create a room", exact: true }).waitFor();
-  await page.getByLabel("room name", { exact: true }).fill(roomName);
+  await page.getByLabel("Room name", { exact: true }).fill(roomName);
   await page.getByLabel("Max players").fill(String(max));
   await button(page, "Create room").click();
   await roomTitle(page, roomName).waitFor();

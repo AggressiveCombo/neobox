@@ -51,35 +51,6 @@
   opacity: 0.45;
 }
 
-/* The create-room form, in a modal from the page head. */
-.create-form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.create-form .check {
-  min-height: var(--control);
-}
-
-/* A phone on its side: two columns, so the whole form is on screen; max players stands beside the switch and its note. */
-@media (max-height: 500px) and (min-width: 600px) {
-  .create-form {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-    gap: 8px 16px;
-  }
-
-  .create-form > .field:nth-child(3) {
-    grid-row: span 2;
-  }
-
-  .create-form > p {
-    margin: 0;
-  }
-}
-
 /* The room list is the page: a slim toolbar, then rows on the ground colour with rules between them. */
 .room-browser {
   display: flex;

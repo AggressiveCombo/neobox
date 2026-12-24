@@ -6,15 +6,13 @@
 import type { ScreenFactory } from "../../ctx";
 import {
   GAME_MODES,
-  MAX_ROOM_NAME_LEN,
-  ROOM_MAX_PLAYERS,
-  ROOM_MIN_PLAYERS,
   type RoomInfo,
 } from "../../protocol";
 import { clear, h, setText } from "../dom";
 import { countryName, flagUrl, formatDistance, sortRooms } from "../../rooms";
-import { field, openModal, page, pageHead, setFieldError, toggle, uid } from "../kit";
+import { field, page, pageHead, setFieldError, toggle, uid } from "../kit";
 import { icon } from "../icons";
+import { openRoomForm, type RoomDraft } from "../room-form";
 import { youtubeAllowed } from "../../youtube-consent";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -58,18 +56,8 @@ function jukeboxCell(box: { video: string; title: string }): HTMLElement {
   return h("span", { class: "room-jukebox", title: box.title }, thumb, h("span", { class: "chip" }, "YouTube"), h("span", { class: "room-track" }, box.title));
 }
 
-/** Parse a max-players field, clamp it to the allowed range and write it back. */
-function clampMaxPlayers(input: HTMLInputElement): number {
-  const parsed = Number.parseInt(input.value, 10);
-  const clamped = Number.isFinite(parsed)
-    ? Math.min(ROOM_MAX_PLAYERS, Math.max(ROOM_MIN_PLAYERS, parsed))
-    : DEFAULT_MAX_PLAYERS;
-  input.value = String(clamped);
-  return clamped;
-}
-
 /** The create-room form's values until a room is created. Kept in memory, so a connection drop that closes the modal keeps them. */
-const createDraft = { name: "", password: "", max: DEFAULT_MAX_PLAYERS, isPublic: true };
+const createDraft: RoomDraft = { name: "", password: "", max: DEFAULT_MAX_PLAYERS, isPublic: true };
 
 export const browserScreen: ScreenFactory = (ctx) => {
   const { store } = ctx;
@@ -138,83 +126,19 @@ export const browserScreen: ScreenFactory = (ctx) => {
   const noticeSlot = h("div", { class: "browser-notice-slot" });
   const inviteSlot = h("div", { class: "invite-slot" });
 
-  /** The create-room form in a modal: it opens with the draft (what was typed since the last room was created). */
+  /** The create-room form: it opens with the draft (what was typed since the last room was created). */
   function openCreateRoom(): void {
-    const roomName = h("input", {
-      type: "text",
-      maxlength: MAX_ROOM_NAME_LEN,
-      autocomplete: "off",
-      "aria-label": "room name",
-      value: createDraft.name,
-      oninput: () => {
-        createDraft.name = roomName.value;
-      },
-    });
-    const roomPassword = h("input", {
-      type: "password",
-      autocomplete: "new-password",
-      value: createDraft.password,
-      oninput: () => {
-        createDraft.password = roomPassword.value;
-      },
-    });
-    const maxInput = h("input", {
-      type: "number",
-      min: ROOM_MIN_PLAYERS,
-      max: ROOM_MAX_PLAYERS,
-      step: 1,
-      value: createDraft.max,
-      onchange: () => {
-        createDraft.max = clampMaxPlayers(maxInput);
-      },
-    });
-    const isPublic = h("input", {
-      type: "checkbox",
-      role: "switch",
-      checked: createDraft.isPublic,
-      onchange: () => {
-        createDraft.isPublic = isPublic.checked;
-      },
-    });
-
-    // Each modal gets its own id: a closing modal stays in the DOM for its exit animation, so a shared id would match it.
-    const formId = uid("create-room");
-    const form = h(
-      "form",
-      {
-        id: formId,
-        class: "create-form",
-        onsubmit: (e: Event) => {
-          e.preventDefault();
-          const password = roomPassword.value;
-          ctx.send({
-            t: "create_room",
-            name: roomName.value.trim(),
-            password: password === "" ? null : password,
-            max_players: clampMaxPlayers(maxInput),
-            public: isPublic.checked,
-          });
-          Object.assign(createDraft, { name: "", password: "", max: DEFAULT_MAX_PLAYERS, isPublic: true });
-          modal.close();
-        },
-      },
-      field(
-        "Room name",
-        roomName,
-        store.state.name.trim() ? `Leave empty for "${store.state.name.trim()}'s game".` : "Leave empty for a default name.",
-      ),
-      field("Password", roomPassword, "Optional. Players type it to join."),
-      field("Max players", maxInput, `${ROOM_MIN_PLAYERS} to ${ROOM_MAX_PLAYERS} players`),
-      h("label", { class: "check" }, isPublic, "Public"),
-      h("p", { class: "field-hint" }, "Public rooms show in the list. Private rooms open only with the code."),
-    );
-    // The submit button sits in the modal's action row, outside the form, so it names the form.
-    const submit = h("button", { type: "submit", class: "primary" }, icon("plus", 18), "Create room");
-    submit.setAttribute("form", formId);
-    const modal = openModal({
+    const name = store.state.name.trim();
+    openRoomForm({
       title: "Create a room",
-      body: [form],
-      actions: [h("button", { type: "button", onclick: () => modal.close() }, icon("x", 18), "Cancel"), submit],
+      action: "Create room",
+      actionIcon: "plus",
+      draft: createDraft,
+      nameHint: name ? `Leave empty for "${name}'s game".` : "Leave empty for a default name.",
+      onsubmit(fields) {
+        ctx.send({ t: "create_room", ...fields });
+        Object.assign(createDraft, { name: "", password: "", max: DEFAULT_MAX_PLAYERS, isPublic: true });
+      },
     });
   }
 

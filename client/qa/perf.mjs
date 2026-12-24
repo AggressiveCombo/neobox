@@ -561,7 +561,7 @@ async function createActions(s, base, { cpu }) {
     await page.getByRole("heading", { name: "Create a room", exact: true }).waitFor();
     const roomName = uniqueName("room");
     // getByRole skips a create modal still fading out (closed dialogs leave the accessibility tree); getByLabel matched it too.
-    await page.getByRole("textbox", { name: "room name", exact: true }).fill(roomName);
+    await page.getByRole("textbox", { name: "Room name", exact: true }).fill(roomName);
     ms.push(await timedClick(page, button(page, "Create room"), roomHeader(page).filter({ hasText: roomName })));
     await button(page, "Leave").click();
     await browseHeading(page).waitFor();

@@ -140,7 +140,7 @@ async function createRoomRaw(h, base, typed, { isPublic }) {
   await playFromMenu(page, null);
   await button(page, "New room").click();
   await page.getByRole("heading", { name: "Create a room", exact: true }).waitFor();
-  await page.getByLabel("room name", { exact: true }).fill(typed);
+  await page.getByLabel("Room name", { exact: true }).fill(typed);
   const box = page.getByLabel("Public", { exact: true });
   if ((await box.isChecked()) !== isPublic) await box.setChecked(isPublic);
   await button(page, "Create room").click();

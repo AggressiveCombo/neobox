@@ -282,7 +282,7 @@ async function openCreateForm(page) {
   await playFromMenu(page, null);
   await button(page, "New room").click();
   await page.getByRole("heading", { name: "Create a room", exact: true }).waitFor({ state: "visible" });
-  await page.getByLabel("room name", { exact: true }).fill(uniqueName("room"));
+  await page.getByLabel("Room name", { exact: true }).fill(uniqueName("room"));
 }
 
 /** Installs a per-frame reader of the current page's shared chrome (head box, Back, title, primary column) into window.__chrome; window.__chromeSel says which elements (set per page). */
