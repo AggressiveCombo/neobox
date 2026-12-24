@@ -107,3 +107,11 @@ jobs:
         run: |
           chmod +x ../dist-server/neobox-server ../dist-server/geoip-update.sh
           bun run e2e --jobs 3 --shard ${{ matrix.shard }}/6
+      # A race seen once is gone in the next run: the pages as the failed scenario left them.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: screenshots-${{ matrix.shard }}
+          path: client/e2e/shots
+          if-no-files-found: ignore
+          retention-days: 7
