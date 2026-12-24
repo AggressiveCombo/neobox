@@ -162,6 +162,16 @@
   padding: 0 14px;
 }
 
+/* The play and pause glyphs filled: as outlines, pause reads as "00" at button size. */
+.replay-view .replay-play svg {
+  fill: currentColor;
+}
+
+/* The options are dark chips here; the light track behind them read as white frames. */
+.replay-controls .seg {
+  background: none;
+}
+
 .replay-controls .seg-option {
   min-height: var(--control);
 }
@@ -224,14 +234,15 @@
     flex: 1;
   }
 
-  /* The file name gets its own row under Close and the follow select, so it wraps at full width. */
+  /* Close, the file name and Scores on one row; the follow select gets its own full-width row below. */
   .replay-view .offline-top {
     flex-wrap: wrap;
   }
 
-  .replay-view .offline-title {
+  .replay-view .offline-top select {
     order: 3;
     flex: 1 0 100%;
+    max-width: none;
   }
 
   /* the rest of the first row, so "Follow" and a name fit */
@@ -393,6 +404,12 @@
     flex: 1 1 auto;
     min-width: 0;
     padding: 4px 8px;
+  }
+
+  .replay-view .offline-top select {
+    order: 0;
+    flex: none;
+    max-width: 40%;
   }
 
   .replay-step button {

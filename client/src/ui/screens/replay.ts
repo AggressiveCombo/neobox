@@ -293,9 +293,12 @@ export const replayScreen: ScreenFactory = (ctx) => {
     try {
       loaded = eng.replayLoad(text);
     } catch (err) {
-      // the parser's own detail ("expected ident at line 1 column 2") means nothing to a player
-      const why = errText(err);
-      showPicker(`${name} cannot be opened: ${why.startsWith("not a neobox replay") ? "it is not a neobox replay" : why}.`);
+      console.warn(`replay ${name}:`, err);
+      showPicker(
+        errText(err).includes("not supported by this version")
+          ? `${name} was saved by another version of neobox and cannot be played.`
+          : `${name} is not a neobox replay. Choose a file saved with Save replay.`,
+      );
       return;
     }
     if (loaded.end <= loaded.first) {
