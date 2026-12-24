@@ -102,7 +102,7 @@ export function openColorPicker(initial: number, onSave: (color: number) => void
   );
 
   const { close } = openModal({
-    title: "Appearance colour",
+    title: "Your colour",
     body: [
       h(
         "div",
