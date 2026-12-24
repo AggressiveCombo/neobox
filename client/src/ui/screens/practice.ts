@@ -15,6 +15,7 @@ import { type EngineStatus, engineStatus } from "../engine-status";
 import { icon } from "../icons";
 import { field, page, pageHead, seg } from "../kit";
 import { openLibraryPicker } from "../library-picker";
+import { previewCodeThumb } from "../map-list";
 import { rotateGate, touchControls } from "./hud";
 import "./practice.css";
 
@@ -186,7 +187,15 @@ export const practiceScreen: ScreenFactory = (ctx) => {
     loop.start();
   }
 
-  /** The map rows: built-in maps, then a pasted code if it is not one of them (shown as the current pick, not a button). */
+  /** Each map's preview by its code: picking another map keeps the drawn ones. */
+  const thumbs = new Map<string, HTMLElement>();
+  function thumbOf(code: string): HTMLElement {
+    let el = thumbs.get(code);
+    if (el === undefined) thumbs.set(code, (el = previewCodeThumb(ctx, code)));
+    return el;
+  }
+
+  /** The map cards: built-in maps, then a pasted code if it is not one of them (shown as the current pick, not a button). */
   function renderMaps(): void {
     if (!setup) return;
     const items: Node[] = [];
@@ -219,15 +228,15 @@ export const practiceScreen: ScreenFactory = (ctx) => {
           "button",
           {
             type: "button",
-            class: "offline-choice list-row",
+            class: "offline-choice",
             "aria-pressed": String(selected),
             onclick: () => {
               choice = { name: m.name, code: m.code };
               renderMaps();
             },
           },
-          icon("map", 18),
-          m.name,
+          thumbOf(m.code),
+          h("span", { class: "practice-map-name" }, m.name),
         ),
       );
     }
@@ -236,8 +245,8 @@ export const practiceScreen: ScreenFactory = (ctx) => {
         h(
           "div",
           { class: "offline-choice", "aria-current": "true" },
-          choice.name,
-          h("span", { class: "practice-choice-note" }, choice.source ?? "Pasted code"),
+          thumbOf(choice.code),
+          h("span", { class: "practice-map-name" }, choice.name, h("span", { class: "practice-choice-note" }, choice.source ?? "Pasted code")),
         ),
       );
     }
@@ -378,7 +387,7 @@ export const practiceScreen: ScreenFactory = (ctx) => {
         h(
           "div",
           { class: "panel practice-side" },
-          h("h2", null, icon("map", 20), "More maps"),
+          h("h2", null, icon("layout-grid", 20), "More maps"),
           h(
             "div",
             { class: "practice-sources" },
@@ -391,7 +400,7 @@ export const practiceScreen: ScreenFactory = (ctx) => {
             field("Map code", code),
             h("button", { type: "button", onclick: () => void useCode() }, icon("clipboard", 18), "Use code"),
           ),
-          h("h2", null, icon("book-open", 20), "Rules"),
+          h("h2", null, icon("sliders-horizontal", 20), "Rules"),
           rulesSeg.el,
           hint,
         ),

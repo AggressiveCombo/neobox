@@ -1,10 +1,14 @@
 /* Information pages: About (ui/screens/about.ts) and Privacy (ui/screens/privacy.ts). */
 
+/* What neobox is, the links beside it, the credits under both. */
 .info-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 56px;
-  align-items: start;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  gap: 32px 56px;
+}
+
+.info-credits {
+  grid-column: 1 / -1;
 }
 
 /* Long unbroken runs (URLs, pasted strings, translated filler) wrap instead of widening the column. */
@@ -17,7 +21,9 @@
 
 .info-main {
   display: grid;
+  align-content: start;
   gap: 18px;
+  max-width: 80ch;
   font-size: var(--step-body);
   line-height: 1.55;
 }
@@ -34,7 +40,7 @@
 
 .info-links {
   display: grid;
-  gap: 6px;
+  gap: 14px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -61,19 +67,8 @@
 }
 
 .info-credits {
-  display: grid;
-  gap: 16px;
-  align-content: start;
-  padding: 24px;
-  background: var(--surface);
   font-size: var(--step-small);
   line-height: 1.5;
-}
-
-.info-credits h2 {
-  margin: 0;
-  font-size: var(--step-lead);
-  font-weight: 500;
 }
 
 .info-credits .boxed-list {
@@ -81,50 +76,59 @@
   padding: 0;
   list-style: none;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 16px 32px;
 }
 
 .info-credits strong {
   font-weight: 500;
 }
 
-/* Long-form text (privacy notice): centred reading column inside the standard page column so the header matches every other screen. */
+/* Long-form text (privacy notice, terms): each section's heading beside its text, so the text keeps a readable line and the
+   page its column. */
 .doc {
   display: grid;
   gap: 36px;
-  width: 100%;
-  max-width: 44rem;
-  margin-inline: auto;
   font-size: var(--step-body);
   line-height: 1.6;
 }
 
-/* The date and contact line above the text, on the text's column. */
-.legal-top {
-  width: 100%;
-  max-width: 44rem;
-  margin-inline: auto;
-}
-
 .doc-section {
   display: grid;
-  gap: 12px;
+  /* The text ends with the column. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 80ch);
+  gap: 12px 56px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
 }
 
 .doc-section h2 {
+  grid-area: 1 / 1;
   margin: 0;
   font-size: var(--step-lead);
   font-weight: 500;
 }
 
 .doc-section p {
+  grid-column: 2;
   margin: 0;
+}
+
+@media (max-width: 900px) {
+  .doc-section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .doc-section h2,
+  .doc-section p {
+    grid-area: auto;
+  }
 }
 
 /* Doctor: one row per check, its status icon, name and value, and below them what it means for play. */
 .doctor-list {
   display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -138,6 +142,17 @@
   gap: 4px 12px;
   padding: 12px 14px;
   background: var(--surface);
+}
+
+/* An odd one out takes the whole last row. */
+.doctor-row:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 900px) {
+  .doctor-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .doctor-icon {

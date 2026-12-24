@@ -11,6 +11,8 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
+  /* The page is the drop target: anywhere under the title will do. */
+  flex: 1 1 auto;
   min-height: 240px;
   padding: 32px 24px;
   background: var(--surface);
@@ -255,7 +257,7 @@
 
 /* Playing view. offline.css insets the layer by 8px; the bar's Close and follow select and the dock sit
    16px from the side edges. Vertical padding stays as offline.css sets it (landscape phones shrink it). */
-#ui > .offline.playing.replay-view {
+:is(#ui, .screen-out) > .offline.playing.replay-view {
   padding-left: calc(env(safe-area-inset-left, 0px) + 16px);
   padding-right: calc(env(safe-area-inset-right, 0px) + 16px);
 }
@@ -341,7 +343,7 @@
 /* Phones in portrait: the scoreboard stacks in the column under the bar, so it never sits over the dock, and the layer
    scrolls when text scaling makes the column taller than the screen. The landscape rule below keeps its own placement. */
 @media (max-width: 600px) and (orientation: portrait) {
-  #ui > .offline.playing.replay-view {
+  :is(#ui, .screen-out) > .offline.playing.replay-view {
     overflow-y: auto;
   }
 

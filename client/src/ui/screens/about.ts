@@ -142,6 +142,11 @@ export const aboutScreen: ScreenFactory = (ctx) => {
           h("button", { type: "button", onclick: () => ctx.store.set({ screen: "privacy" }) }, "Privacy"),
           h("button", { type: "button", onclick: () => ctx.store.set({ screen: "terms" }) }, "Terms"),
         ),
+      ),
+      h(
+        "section",
+        { class: "panel info-more" },
+        h("h2", { class: "panel-title" }, "More"),
         h(
           "ul",
           { class: "info-links" },
@@ -168,8 +173,8 @@ export const aboutScreen: ScreenFactory = (ctx) => {
       ),
       h(
         "section",
-        { class: "info-credits" },
-        h("h2", null, icon("book-open", 20), "Third-party assets"),
+        { class: "panel info-credits" },
+        h("h2", { class: "panel-title" }, icon("book-open", 20), "Third-party assets"),
         h(
           "ul",
           { class: "boxed-list" },

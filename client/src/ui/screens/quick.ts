@@ -16,6 +16,8 @@ import { previewCode } from "../map-list";
 import { nameProblem, readStoredName, saveTypedName, writeStoredName } from "./menu";
 
 const REFRESH_MS = 30_000;
+/** The preview is drawn again once the card has kept a new size this long. */
+const REDRAW_MS = 150;
 
 /** The rotation, fetched once per page load. */
 let modesP: Promise<QuickMode[]> | null = null;
@@ -72,63 +74,70 @@ export const quickScreen: ScreenFactory = (ctx) => {
   const nameBlock = h("div", { class: "quick-name" }, field("Name", nameInput));
 
   const cards = new Map<string, Card>();
+  /** The previews' size observers, dropped with the screen. */
+  const sizes: ResizeObserver[] = [];
   const cardBox = h("div", { class: "quick-cards" }, h("p", { class: "muted" }, "Loading…"));
 
-  /** A map preview of the carousel; `code` drawn into a fresh canvas. */
-  function thumb(map: QuickMode["maps"][number]): HTMLElement {
-    const canvas = h("canvas", { "aria-hidden": "true" });
-    const label = map.author ? `${map.name} by ${map.author}` : map.name;
-    const box = h("div", { class: "map-thumb quick-thumb", title: label, role: "img", "aria-label": label }, canvas);
-    void previewCode(ctx, canvas, map.code).then((err) => {
-      if (err !== null) box.replaceChildren(h("span", { class: "thumb-missing" }, "no preview"));
-    });
-    return box;
-  }
-
-  /**
-   * The mode's rotation as the original shows it: the current map in the middle, the previous and
-   * next one beside it, and arrows that step through the rotation.
-   */
+  /** The mode's rotation: one map large, its name and place under it, and arrows that step through the others. */
   function carousel(mode: QuickMode): HTMLElement | null {
     const maps = mode.maps;
     if (maps.length === 0) return null;
-    const caption = h("p", { class: "quick-map-name", "aria-live": "polite" });
-    if (maps.length === 1) {
-      const only = h("div", { class: "quick-thumbs" }, thumb(maps[0]!));
-      only.children[0]?.classList.add("quick-thumb-mid");
-      caption.textContent = maps[0]!.author ? `${maps[0]!.name} by ${maps[0]!.author}` : maps[0]!.name;
-      return h("div", { class: "quick-maps" }, only, caption);
-    }
     let at = 0;
-    const thumbs = h("div", { class: "quick-thumbs" });
+    const canvas = h("canvas", { "aria-hidden": "true" });
+    const missing = h("span", { class: "thumb-missing", hidden: true }, "No preview");
+    const box = h("div", { class: "quick-map", role: "img" }, canvas, missing);
+    const caption = h("p", { class: "quick-map-name", "aria-live": "polite" });
+    const place = h("p", { class: "quick-map-place num" });
     const draw = (): void => {
-      const n = maps.length;
-      thumbs.replaceChildren(thumb(maps[(at + n - 1) % n]!), thumb(maps[at]!), thumb(maps[(at + 1) % n]!));
-      thumbs.children[1]?.classList.add("quick-thumb-mid");
-      const current = maps[at]!;
-      caption.textContent = current.author ? `${current.name} by ${current.author}` : current.name;
+      const map = maps[at]!;
+      const label = map.author ? `${map.name} by ${map.author}` : map.name;
+      box.title = label;
+      box.setAttribute("aria-label", label);
+      caption.textContent = label;
+      place.textContent = `${at + 1} of ${maps.length}`;
+      void previewCode(ctx, canvas, map.code).then((err) => {
+        if (maps[at] === map) missing.hidden = err === null;
+      });
     };
-    const step = (d: number) => (): void => {
-      at = (at + d + maps.length) % maps.length;
-      draw();
-    };
+    // The canvas holds as many pixels as the box had when it was drawn.
+    let timer = 0;
+    const size = new ResizeObserver(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(draw, REDRAW_MS);
+    });
+    size.observe(box);
+    sizes.push(size);
     draw();
+    const arrow = (d: 1 | -1, label: string): HTMLElement =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "quick-arrow",
+          "aria-label": `${label} ${mode.title} map`,
+          onclick: () => {
+            at = (at + d + maps.length) % maps.length;
+            draw();
+          },
+        },
+        icon(d < 0 ? "arrow-left" : "arrow-right", 20),
+      );
+    const text = h("div", { class: "quick-map-text" }, caption, maps.length > 1 ? place : null);
     return h(
       "div",
       { class: "quick-carousel" },
-      h(
-        "div",
-        { class: "quick-maps" },
-        h("button", { type: "button", class: "quick-arrow", "aria-label": `Previous ${mode.title} map`, onclick: step(-1) }, icon("arrow-left", 20)),
-        thumbs,
-        h("button", { type: "button", class: "quick-arrow", "aria-label": `Next ${mode.title} map`, onclick: step(1) }, icon("arrow-right", 20)),
-      ),
-      caption,
+      box,
+      h("div", { class: "quick-map-bar" }, maps.length > 1 ? arrow(-1, "Previous") : null, text, maps.length > 1 ? arrow(1, "Next") : null),
     );
+  }
+
+  function dropSizes(): void {
+    for (const s of sizes.splice(0)) s.disconnect();
   }
 
   function buildCards(modes: QuickMode[]): void {
     cards.clear();
+    dropSizes();
     if (modes.length === 0) {
       cardBox.replaceChildren(h("p", { class: "empty" }, icon("inbox", 40), "This server has no quick play."));
       return;
@@ -145,7 +154,7 @@ export const quickScreen: ScreenFactory = (ctx) => {
         const el = h(
           "article",
           { class: "quick-card" },
-          h("div", { class: "quick-card-head" }, h("h2", null, icon("swords", 20), mode.title), count),
+          h("div", { class: "quick-card-head" }, h("h2", null, mode.title), count),
           h("p", { class: "quick-text" }, mode.description),
           carousel(mode),
           playButton,
@@ -280,6 +289,7 @@ export const quickScreen: ScreenFactory = (ctx) => {
     },
     destroy() {
       destroyed = true;
+      dropSizes();
       window.clearInterval(timer);
       el.remove();
     },

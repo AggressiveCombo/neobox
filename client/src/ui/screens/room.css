@@ -1,8 +1,6 @@
 /* Room lobby. Built on the style.css tokens; no local colours, no borders except focus rings. */
 
 .room-screen {
-  /* Three columns with a readable chat need more than the pages' 1200px. */
-  --page-column: 1600px;
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -28,9 +26,10 @@ body:has(#ui > .room-screen) {
   --toast-clear: 72px;
 }
 
+/* The margin is each part's own padding, so the panels stand on the pages' column. */
 .room-screen > * {
   width: 100%;
-  max-width: var(--page-column);
+  max-width: calc(var(--page-column) + 2 * var(--margin));
   margin-inline: auto;
   box-sizing: border-box;
 }
@@ -39,10 +38,13 @@ body:has(#ui > .room-screen) {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  /* In a window too low or narrow for the columns, all of it scrolls. The scrollbar runs in the margin (ui/scrollbars.ts). */
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 16px var(--margin);
+  padding: 16px calc(var(--margin) - var(--thin-scrollbar, 0px)) 16px var(--margin);
   min-width: 0;
 }
 
@@ -181,7 +183,6 @@ body:has(#ui > .room-screen) {
   grid-template-areas: "roster match chat";
   grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 4fr);
   gap: 16px;
-  align-items: start;
 }
 
 .room-col {
@@ -189,6 +190,11 @@ body:has(#ui > .room-screen) {
   flex-direction: column;
   gap: 16px;
   min-width: 0;
+}
+
+/* The columns end on one line: the players, the match settings and the chat take what their columns have left. */
+.room-screen :is(.room-players, .room-settings-panel, .room-chat) {
+  flex: 1 0 auto;
 }
 
 .room-col-roster {
@@ -213,13 +219,12 @@ body:has(#ui > .room-screen) {
     align-items: stretch;
   }
 
+  /* The scrollbar runs in the gap beside the column (ui/scrollbars.ts): its panels keep their width when it comes and goes. */
   .room-col {
     overflow-y: auto;
+    scrollbar-gutter: stable;
     scrollbar-width: thin;
-  }
-
-  .room-col > * {
-    flex: none;
+    margin-right: calc(-1 * var(--thin-scrollbar, 0px));
   }
 
   .room-col > .room-chat {
@@ -229,7 +234,7 @@ body:has(#ui > .room-screen) {
 
 @media (min-width: 1500px) {
   .room-main {
-    grid-template-columns: minmax(0, 7fr) minmax(0, 4fr) minmax(0, 4fr);
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr) minmax(0, 4fr);
   }
 
   /* Red and Blue side by side. A container query would do, but it makes the panel the row menu's fixed frame. */
@@ -651,8 +656,22 @@ button.room-menu-item.is-danger {
 
 .room-map-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* Use code, then the four other places a map comes from, two by two. */
+.room-map-controls .actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.room-map-controls .actions > :is(.room-btn, .room-file) {
+  justify-content: center;
+}
+
+.room-map-controls .actions > :first-child {
+  grid-column: 1 / -1;
 }
 
 .room-map-list button[aria-pressed="true"] {
@@ -848,11 +867,12 @@ button.room-menu-item.is-danger {
   flex: 1 1 0;
   min-height: 200px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 12px;
+  padding: 12px max(0px, calc(12px - var(--thin-scrollbar, 0px))) 12px 12px;
   background: var(--ground);
 }
 
@@ -905,7 +925,7 @@ button.room-menu-item.is-danger {
   gap: 12px;
   max-width: none;
   margin: 0;
-  padding: 12px max(var(--margin), calc((100% - var(--page-column)) / 2 + var(--margin))) calc(12px + env(safe-area-inset-bottom));
+  padding: 12px max(var(--margin), calc((100% - var(--page-column)) / 2)) calc(12px + env(safe-area-inset-bottom));
   background: var(--surface);
   box-shadow: 0 -1px 0 var(--line);
   box-sizing: border-box;

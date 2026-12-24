@@ -17,25 +17,36 @@
   margin-bottom: 16px;
 }
 
+/* No removal to tell, no password to ask: no box, and no gap, for them. */
+.browser-notice-slot:empty,
+.invite-slot:empty {
+  display: none;
+}
+
 .browser-notice p {
   margin: 0;
   flex: 1 1 200px;
 }
 
-/* Join by code: the field and the Join button in one row. */
-/* Top-aligned, and the button set down by the label and its gap, so a message under the field leaves it level. */
+/* Join by code, at the end of the toolbar. Top-aligned, and the button set down by the label and its gap, so a message under
+   the field leaves it level. */
 .code-join {
   display: flex;
+  flex: none;
+  order: 1;
   align-items: flex-start;
   gap: 8px;
-  max-width: 420px;
+  width: 320px;
+  padding-left: 24px;
+  border-left: 1px solid var(--line);
 }
 
 .code-join .field {
   flex: 1 1 auto;
 }
 
-.code-join button {
+.code-join button,
+.room-tools > :is(.check, .room-total) {
   margin-top: calc(var(--step-small) * 1.45 + 6px);
 }
 
@@ -53,8 +64,9 @@
   opacity: 0.45;
 }
 
-/* The room list is the page: a slim toolbar, then rows on the ground colour with rules between them. */
+/* The room list is the page: a toolbar, then rows on the ground colour with rules between them, down to the window's foot. */
 .room-browser {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -63,12 +75,11 @@
 
 .room-tools {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 12px 24px;
 }
 
-.room-tools .field {
+.room-tools > .field {
   flex: 1 1 260px;
 }
 
@@ -76,9 +87,11 @@
   min-height: var(--control);
 }
 
+/* Its width is kept while the list loads, so the search does not change size when the count comes in. */
 .room-total {
-  margin: 0 0 0 auto;
+  min-width: 5em;
   line-height: var(--control);
+  text-align: right;
   white-space: nowrap;
 }
 
@@ -281,7 +294,7 @@ button.room-row {
 }
 
 .room-credit {
-  margin: 0;
+  margin: auto 0 0;
 }
 
 .room-credit a {
@@ -332,31 +345,33 @@ button.room-row {
   text-align: center;
 }
 
-/* No rows yet: keep a clean centered empty state without forcing viewport overflow. */
-.room-browser:has(> .empty:not([hidden])) {
-  min-height: 220px;
-}
-
-/* Wide screens: the list is framed without overshooting the viewport height. */
-@media (min-width: 901px) {
-  .room-browser {
-    min-height: 220px;
-    padding: 16px 24px 24px;
-    border: 1px solid var(--line);
-  }
-}
-
+/* Not wide enough for one row: the code first, then the search and its switch. */
 @media (max-width: 900px) {
-  .room-tools .field {
-    flex-basis: 100%;
+  .room-tools {
+    flex-wrap: wrap;
+  }
+
+  .code-join {
+    order: -1;
+    flex: 1 0 100%;
+    width: auto;
+    padding: 0;
+    border: 0;
   }
 }
 
 /* Phone: one column; each room is a small block: name, then mode and map, then where and players. */
 @media (max-width: 600px) {
-  .code-join {
-    flex: none;
-    max-width: none;
+  .room-tools > .field {
+    flex-basis: 100%;
+  }
+
+  .room-tools > :is(.check, .room-total) {
+    margin-top: 0;
+  }
+
+  .room-total {
+    margin-left: auto;
   }
 
   .room-head {
@@ -472,16 +487,13 @@ button.room-row {
     flex-basis: 100%;
   }
 
-  .code-join button {
+  .code-join button,
+  .room-tools > :is(.check, .room-total) {
     margin-top: 0;
   }
 
   .room-tools {
     align-items: center;
-  }
-
-  .room-tools .field {
-    flex: 1 1 260px;
   }
 }
 

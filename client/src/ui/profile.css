@@ -12,9 +12,23 @@ dialog.modal.profile-dialog .modal-body {
 }
 
 .profile {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.profile .profile,
+.profile-main {
   display: grid;
   gap: 24px;
   min-width: 0;
+}
+
+/* As wide as a page (Account): the maps beside the player instead of under them. */
+@container (min-width: 900px) {
+  .profile .profile {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 56px;
+  }
 }
 
 .profile-head {
@@ -161,11 +175,6 @@ dialog.modal.profile-dialog .modal-body {
   white-space: nowrap;
 }
 
-.profile-map-name > svg.icon {
-  margin-right: 6px;
-  vertical-align: -2px;
-}
-
 .profile-map-figs {
   display: flex;
   flex: none;
@@ -196,7 +205,8 @@ dialog.modal.profile-dialog .modal-body {
 }
 
 @media (max-height: 640px) {
-  .profile {
+  .profile .profile,
+  .profile-main {
     gap: 16px;
   }
 

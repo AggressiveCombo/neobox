@@ -91,7 +91,6 @@ export const editorScreen: ScreenFactory = (ctx) => {
   const emptyEl = h(
     "p",
     { class: "empty editor-empty" },
-    icon("map", 40),
     h("span", { class: "editor-empty-text" }, "Your map is empty. Start with a platform: choose Box, then drag it on the canvas."),
     h("button", { type: "button", class: "primary", onclick: () => ctrl.setTool("rect") }, icon("square", 18), "Draw a platform"),
   );

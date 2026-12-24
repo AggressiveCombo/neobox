@@ -36,8 +36,45 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   min-width: 0;
-  /* Room below the last section, so the nav can scroll any section to the top. */
-  padding-bottom: 80vh;
+}
+
+/* A section's settings: one column, or two where the panel is wide enough for both. */
+.settings-section {
+  container-type: inline-size;
+}
+
+.settings-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px 56px;
+  align-items: start;
+}
+
+.settings-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  justify-items: start;
+  min-width: 0;
+}
+
+.settings-item > :is(.settings-field, .settings-item, .touch-preview, .settings-pad) {
+  width: 100%;
+}
+
+.settings-item:has(> :is(.settings-item, .check, .touch-preview, .settings-field + .settings-field)) {
+  gap: 20px;
+}
+
+@container (min-width: 820px) {
+  .settings-columns,
+  .settings-section .sound-settings {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings-controls {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
 }
 
 /* #ui's scroll padding already clears the page head: more than a little here landed a jumped-to section below the
@@ -53,12 +90,16 @@
 }
 
 .settings-sub {
-  margin: 8px 0 0;
+  margin: 0;
   font-size: var(--step-body);
 }
 
+/* What the key capture asks or refuses. Without a word it takes no room, the hint above it is said once. */
+.settings-notice:empty {
+  margin-top: -16px;
+}
+
 .settings-notice {
-  min-height: 1.5em;
   margin: 0;
   color: var(--muted);
   transition: color var(--fast) var(--ease);
@@ -73,6 +114,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+}
+
+/* Quiet, so its icon starts where the settings above it do. */
+.settings-undo .quiet {
+  margin-left: -16px;
 }
 
 /* The colour's name and chip, then its two buttons: each pair wraps as one. */
@@ -91,7 +137,8 @@
 
 .sound-settings {
   display: grid;
-  gap: 12px;
+  gap: 16px 56px;
+  align-items: start;
 }
 
 /* Sliders: a label and its value on one line, the slider below. */
@@ -347,7 +394,7 @@
 .touch-cell[data-slot="grab"] { grid-area: grab; }
 
 .touch-layout .settings-sub {
-  margin: 12px 0 4px;
+  margin-bottom: 4px;
 }
 
 .touch-layout > .settings-group {
@@ -425,12 +472,12 @@
     gap: 40px;
   }
 
-  /* Pinned where it starts, under the sticky page head (its measured height, kit.ts headSize) and the page's 32px gap:
+  /* Pinned where it starts, under the sticky page head (its measured height, kit.ts headSize) and the page's 20px gap:
      any other top makes it jump when the page begins to scroll. */
   .settings-nav {
     flex-direction: column;
     position: sticky;
-    top: calc(var(--page-head-h, 72px) + 32px);
+    top: calc(var(--page-head-h, 72px) + 20px);
     gap: 8px;
   }
 

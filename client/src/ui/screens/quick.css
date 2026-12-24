@@ -1,36 +1,47 @@
-/* Quick play screen (ui/screens/quick.ts). Page, button, field and loader base styles come from style.css;
-   the map thumbnails (.map-thumb) from library.css. */
+/* Quick play screen (ui/screens/quick.ts). Page, button, field and loader base styles come from style.css. */
 
 .quick-name {
   max-width: 420px;
 }
 
+/* The cards measure the page: the map is as large as the window leaves, up to three quarters of its width. */
+.quick .page-inner {
+  container-type: inline-size;
+}
+
 .quick-cards {
+  flex: 1 1 auto;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-  align-items: stretch;
+}
+
+@media (min-width: 701px) {
+  .quick-cards {
+    max-height: calc(37.5cqi + 17rem);
+  }
 }
 
 .quick-cards > .muted {
   margin: 0;
 }
 
-/* One tile per mode: the mode's name is the hero; the players playing, the rule and the maps follow. */
+/* One tile per mode: its name and the players playing, the rule, a map of its rotation, Play. */
 .quick-card {
   display: flex;
   flex-direction: column;
   gap: 16px;
   min-width: 0;
-  padding: 20px;
-  box-shadow: inset 0 0 0 1px var(--line);
+  padding: 24px;
+  background: var(--surface);
 }
 
 .quick-card-head {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
   min-width: 0;
 }
 
@@ -63,62 +74,59 @@
   background: var(--good);
 }
 
-/* The rule, whole; it takes up the slack, so both tiles' maps and buttons stay level. */
+/* The rule, whole, on two lines in every tile, so their maps start level. */
 .quick-text {
-  flex: 1 0 auto;
   margin: 0;
   min-width: 0;
-  color: var(--ink);
+  min-height: 2lh;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
 
-/* The rotation: prev and next beside the current map, which sits in the middle. */
-.quick-carousel,
-.quick-maps {
+.quick-carousel {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
-.quick-carousel {
-  max-width: 400px;
+.quick-map {
+  position: relative;
+  flex: 1 1 200px;
+  min-height: 200px;
+  background: var(--surface-2);
+}
+
+.quick-map canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  margin: 0 auto;
+  height: 100%;
 }
 
-.quick-carousel > .quick-maps {
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
+.quick-map .thumb-missing {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+  background: var(--surface-2);
 }
 
-.quick-thumbs {
-  display: grid;
-  flex: 1 1 auto;
-  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr) minmax(0, 0.7fr);
+.quick-map .thumb-missing[hidden] {
+  display: none;
+}
+
+/* The map's name between the arrows, its place in the rotation under it. */
+.quick-map-bar {
+  display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
+}
+
+.quick-map-text {
+  flex: 1;
   min-width: 0;
-}
-
-.quick-thumbs:has(> :only-child) {
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-}
-
-.quick-thumbs:has(> :only-child) > * {
-  width: min(100%, 240px);
-}
-
-.quick-thumb {
-  opacity: 0.5;
-  transition: opacity var(--fast) var(--ease), transform var(--fast) var(--ease);
-}
-
-.quick-thumb-mid,
-.quick-thumbs > :only-child {
-  opacity: 1;
+  text-align: center;
 }
 
 .quick-arrow {
@@ -129,17 +137,27 @@
   padding: 0;
 }
 
+.quick-card button.quick-arrow {
+  background: var(--surface-2);
+}
+
+.quick-card button.quick-arrow:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
 .quick-map-name {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.quick-map-place {
   margin: 0;
   color: var(--muted);
   font-size: var(--step-small);
-  text-align: center;
-  overflow-wrap: anywhere;
 }
 
 .quick-choose {
   width: 100%;
-  margin-top: auto;
 }
 
 .quick-choose:disabled {
@@ -154,7 +172,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 16px 20px;
-  margin-top: 24px;
   padding: 20px 24px;
   background: var(--surface);
 }
@@ -169,10 +186,14 @@
 }
 
 .quick-status {
-  min-height: 1.4em;
-  margin: 16px 0 0;
+  margin: 0;
   color: var(--muted);
   font-size: var(--step-small);
+}
+
+/* Kept in the page while it is empty (it is announced), without the page's gap. */
+.quick-status:empty {
+  margin-top: -20px;
 }
 
 @media (max-width: 700px) {
@@ -203,10 +224,6 @@
   .quick-card {
     padding: 16px;
     gap: 14px;
-  }
-
-  .quick-thumbs {
-    gap: 6px;
   }
 
   .quick-wait {

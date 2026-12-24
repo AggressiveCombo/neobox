@@ -382,7 +382,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     try {
       const got = await listMakers();
       makersList.replaceChildren(
-        ...got.map((m) => h("li", null, h("span", { class: "maker-name" }, icon("circle-user", 16), m.name), h("span", { class: "maker-score num" }, String(m.score)))),
+        ...got.map((m) => h("li", null, h("span", { class: "maker-name" }, m.name), h("span", { class: "maker-score num" }, String(m.score)))),
       );
       makersStatus.textContent = got.length === 0 ? "Nobody has earned votes or plays this week yet." : "";
     } catch (err) {
@@ -489,7 +489,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       showEmpty("inbox", "No maps yet. Upload one; it shows in Browse once an admin approves it.", null);
     } else if (tab === "favourites") {
       // the first tab is Browse
-      showEmpty("inbox", "No favourites yet. Star a map to keep it here.", button("layout-grid", "Browse maps", () => scope.querySelector<HTMLElement>('[role="tab"]')?.click()));
+      showEmpty("inbox", "No favourites yet. Star a map to keep it here.", button("search", "Browse maps", () => scope.querySelector<HTMLElement>('[role="tab"]')?.click()));
     } else if (tab === "hitbox") {
       showEmpty("inbox", "No maps found on Hitbox.io.", null);
     } else {
@@ -591,7 +591,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     const text = h("p", { class: "status", role: "status", "aria-live": "polite" }, "Fetching…");
     const body = h("div");
     // It scrolls sideways when the table is wider (large text, phones): focusable and named, so the keyboard can scroll it.
-    const section = h("section", { class: "map-records", tabindex: "0", "aria-label": "Fastest Times" }, h("h3", null, icon("trophy", 20), "Fastest Times"), text, body);
+    const section = h("section", { class: "map-records", tabindex: "0", "aria-label": "Fastest Times" }, h("h3", null, icon("timer", 20), "Fastest Times"), text, body);
     listRecords(id).then(
       (rows) => {
         if (!section.isConnected) return;
@@ -869,7 +869,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
         own ? h("button", { type: "button", onclick: () => void openInEditor(map) }, icon("pencil-ruler", 18), "Open in editor") : null,
       ),
     );
-    if (!own) info.append(h("button", { type: "button", class: "quiet map-report", onclick: () => openReport(map) }, icon("flag", 18), "Report map"));
+    if (!own) info.append(h("button", { type: "button", class: "quiet map-report", onclick: () => openReport(map) }, icon("octagon-alert", 18), "Report map"));
   }
 
   async function confirmAndDelete(map: LibraryMap): Promise<void> {

@@ -33,7 +33,9 @@ export const friendsScreen: ScreenFactory = (ctx) => {
   let timer: number | undefined;
 
   const status = h("p", { class: "status", role: "status", "aria-live": "polite" });
-  const groups = h("div", { class: "friend-groups" });
+  /** Requests to answer and sent ones, under the form; the friends beside them. */
+  const asks = h("div", { class: "friend-groups" });
+  const mates = h("div", { class: "friend-mates" });
   const nameInput = h("input", {
     type: "text",
     placeholder: "Friend's name",
@@ -58,7 +60,7 @@ export const friendsScreen: ScreenFactory = (ctx) => {
 
   const addForm = h(
     "form",
-    { class: "friend-add", onsubmit: onAdd },
+    { class: "panel friend-add", onsubmit: onAdd },
     h("h2", null, icon("user-plus", 20), "Add a friend"),
     nameInput,
     h("button", { type: "submit", class: "primary" }, icon("send", 18), "Send request"),
@@ -148,10 +150,10 @@ export const friendsScreen: ScreenFactory = (ctx) => {
   function sectionFor(title: string, name: IconName): { el: HTMLElement; head: HTMLElement; list: HTMLElement; empty: HTMLElement } {
     let s = sections.get(title);
     if (s === undefined) {
-      const head = h("h2", null, icon(name, 20), title);
+      const head = h("h2", { class: "panel-title" }, icon(name, 20), title);
       const list = h("ul", { class: "friend-list", "aria-label": title });
       const empty = h("p", { class: "empty" });
-      s = { el: h("section", { class: "section friend-section" }, head, list), head, list, empty };
+      s = { el: h("section", { class: "panel friend-section" }, head, list), head, list, empty };
       sections.set(title, s);
     }
     return s;
@@ -189,7 +191,7 @@ export const friendsScreen: ScreenFactory = (ctx) => {
       });
     const group = (title: string, name: IconName, items: HTMLElement[], empty: string): void => {
       const s = sectionFor(title, name);
-      s.empty.replaceChildren(icon(name, 40), empty);
+      s.empty.textContent = empty;
       order(s.list, items);
       order(s.el, [s.head, items.length > 0 ? s.list : s.empty]);
       shown.push(s.el);
@@ -197,8 +199,8 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     if (incoming.length > 0) group("Requests", "bell", rows(incoming, requestRow), "");
     if (outgoing.length > 0) group("Sent", "send", rows(outgoing, requestRow), "");
     group("Friends", "users", rows(mine, friendRow), "No friends yet. Add one by name.");
-    order(groups, shown);
-    el.classList.toggle("is-empty", friends.length === 0);
+    order(mates, shown.splice(-1));
+    order(asks, shown);
     for (const key of built.keys()) if (!seen.has(key)) built.delete(key);
   }
 
@@ -216,7 +218,7 @@ export const friendsScreen: ScreenFactory = (ctx) => {
       body.replaceChildren(signInPrompt(ctx, "Friends need an account. Sign in to add friends and see when they are online."));
       return;
     }
-    body.replaceChildren(h("div", { class: "friends-main" }, addForm, status, groups));
+    body.replaceChildren(h("div", { class: "friends-main" }, h("div", { class: "friends-side" }, addForm, status, asks), mates));
     paint();
     void refresh();
     timer = window.setInterval(() => void refresh(), REFRESH_MS);

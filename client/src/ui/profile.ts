@@ -10,7 +10,7 @@ import { xpForLevel } from "../levels";
 import { reducedMotion } from "./a11y";
 import { h } from "./dom";
 import { icon, type IconName } from "./icons";
-import { avatar, openModal } from "./kit";
+import { avatar, loading, openModal } from "./kit";
 
 /** How long the numbers take to count up to their values (once per card). */
 const COUNT_MS = 700;
@@ -25,7 +25,7 @@ export function showProfile(_ctx: AppCtx, name: string): void {
 export function profileSummary(name: string, loaded?: (p: PlayerProfile) => void): HTMLElement {
   const root = h("div", { class: "profile enter" });
   const load = (): void => {
-    root.replaceChildren(status("Loading profile…"));
+    root.replaceChildren(loading("Loading profile…"));
     getPlayer(name).then(
       (p) => {
         root.replaceChildren(card(p));
@@ -85,34 +85,38 @@ function card(p: PlayerProfile): HTMLElement {
     { class: "profile enter" },
     h(
       "div",
-      { class: "profile-head" },
-      avatar(p.name, p.color),
+      { class: "profile-main" },
       h(
         "div",
-        { class: "profile-id" },
-        h("div", { class: "profile-name-row" }, h("p", { class: "profile-name" }, p.name), p.role ? roleBadge(p.role) : null),
-        h("div", { class: "profile-level" }, h("span", {}, `Level ${p.level}`), h("span", { class: "num" }, `${p.xp.toLocaleString()} xp`)),
-        meter,
-        h("p", { class: "profile-xp" }, `${(to - p.xp).toLocaleString()} xp to level ${p.level + 1}`),
+        { class: "profile-head" },
+        avatar(p.name, p.color),
+        h(
+          "div",
+          { class: "profile-id" },
+          h("div", { class: "profile-name-row" }, h("p", { class: "profile-name" }, p.name), p.role ? roleBadge(p.role) : null),
+          h("div", { class: "profile-level" }, h("span", {}, `Level ${p.level}`), h("span", { class: "num" }, `${p.xp.toLocaleString()} xp`)),
+          meter,
+          h("p", { class: "profile-xp" }, `${(to - p.xp).toLocaleString()} xp to level ${p.level + 1}`),
+        ),
       ),
-    ),
-    h(
-      "div",
-      { class: "profile-stats" },
-      stat("gamepad-2", "Games", s.games),
-      stat("trophy", "Wins", s.wins),
-      stat("flag", "Rounds won", s.rounds_won),
-      stat("swords", "Kills", s.kills),
-      stat("skull", "Deaths", s.deaths),
-      stat("timer", "Time played", s.play_seconds, playTime),
-    ),
-    h(
-      "ul",
-      { class: "profile-facts" },
-      h("li", {}, icon("calendar", 16), `Joined ${joinedDate(p.joined)}`),
-      h("li", {}, icon("map", 16), plural(p.published, "map published", "maps published")),
-      h("li", {}, icon("crown", 16), plural(p.records, "fastest time", "fastest times")),
-      h("li", {}, icon("users", 16), plural(p.friends, "friend", "friends")),
+      h(
+        "div",
+        { class: "profile-stats" },
+        stat("gamepad-2", "Games", s.games),
+        stat("trophy", "Wins", s.wins),
+        stat("flag", "Rounds won", s.rounds_won),
+        stat("swords", "Kills", s.kills),
+        stat("skull", "Deaths", s.deaths),
+        stat("clock", "Time played", s.play_seconds, playTime),
+      ),
+      h(
+        "ul",
+        { class: "profile-facts" },
+        h("li", {}, icon("calendar", 16), `Joined ${joinedDate(p.joined)}`),
+        h("li", {}, icon("map", 16), plural(p.published, "map published", "maps published")),
+        h("li", {}, icon("timer", 16), plural(p.records, "fastest time", "fastest times")),
+        h("li", {}, icon("users", 16), plural(p.friends, "friend", "friends")),
+      ),
     ),
     mapsSection(p),
   );
@@ -141,15 +145,15 @@ function roleBadge(role: PlayerRole): HTMLElement {
 }
 
 function mapsSection(p: PlayerProfile): HTMLElement {
-  const body = p.maps.length === 0 ? h("p", { class: "muted small empty" }, icon("map", 40), "No listed maps yet.") : h("ul", {}, p.maps.map(mapRow));
-  return h("section", { class: "profile-maps" }, h("h3", {}, icon("map", 20), "Top maps"), body);
+  const body = p.maps.length === 0 ? h("p", { class: "muted small" }, "No listed maps yet.") : h("ul", {}, p.maps.map(mapRow));
+  return h("section", { class: "profile-maps" }, h("h3", {}, "Top maps"), body);
 }
 
 function mapRow(m: PlayerMap): HTMLElement {
   return h(
     "li",
     {},
-    h("span", { class: "profile-map-name", title: m.name }, icon("map", 16), m.name),
+    h("span", { class: "profile-map-name", title: m.name }, m.name),
     h(
       "span",
       { class: "profile-map-figs" },

@@ -141,6 +141,11 @@ function switchField(
   };
 }
 
+/** What belongs together: a setting with its label and hint, or one column of a section's settings. */
+function item(...content: Child[]): HTMLElement {
+  return h("div", { class: "settings-item" }, ...content);
+}
+
 function swatch(rgb: number, title: string): HTMLElement {
   return h("span", { class: "swatch", title, style: `background:${cssHex(rgb)}` });
 }
@@ -300,7 +305,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
   const touchLayout = h(
     "div",
     { class: "touch-layout" },
-    h("h3", { class: "settings-sub" }, icon("smartphone", 20), "Button layout"),
+    h("h3", { class: "settings-sub" }, "Button layout"),
     h("p", { class: "field-hint" }, "Pick what each button does. An action already in use moves to the button you changed."),
     h("div", { class: "touch-slots" }, touchSlotRows),
     h(
@@ -591,7 +596,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
       h("h2", { id: `settings-${id}-title`, tabindex: "-1" }, name ? icon(name, 20) : null, title),
       hint ? h("p", { class: "field-hint" }, hint) : null,
       ...content,
-      h("div", { class: "settings-group" }, h("button", { type: "button", class: "quiet", onclick: () => resetSection(id, title) }, icon("rotate-ccw", 18), `Reset ${title.toLowerCase()} to defaults`)),
+      h("div", { class: "settings-group settings-undo" }, h("button", { type: "button", class: "quiet", onclick: () => resetSection(id, title) }, icon("rotate-ccw", 18), `Reset ${title.toLowerCase()} to defaults`)),
     );
     bodies.set(id, el);
     return el;
@@ -649,18 +654,13 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     "Controls",
     "Click a key to change it. Up to three keys per action.",
     noticeEl,
-    bindList,
-    h("h3", { class: "settings-sub" }, icon("gamepad-2", 20), "Gamepad (fixed)"),
-    gamepad,
+    h("div", { class: "settings-columns settings-controls" }, bindList, item(h("h3", { class: "settings-sub" }, "Gamepad (fixed)"), gamepad)),
   );
   const touchSection = section(
     "touch",
     "Touch",
     "The on-screen controls on phones and tablets.",
-    touchSize.el,
-    touchPreview,
-    leftHanded.el,
-    touchLayout,
+    h("div", { class: "settings-columns" }, item(touchSize.el, touchPreview, leftHanded.el), touchLayout),
   );
 
   const el = page(
@@ -668,7 +668,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     pageHead({
       title: "Settings",
       back,
-      actions: [h("button", { type: "button", class: "quiet", onclick: () => store.set({ screen: "account" }) }, icon("circle-user", 18), "Account")],
+      actions: [h("button", { type: "button", onclick: () => store.set({ screen: "account" }) }, icon("user", 18), "Account")],
     }),
     h(
       "div",
@@ -683,31 +683,36 @@ export const settingsScreen: ScreenFactory = (ctx) => {
           "display",
           "Display",
           null,
-          h("div", { class: "settings-group" }, h("span", { class: "field-label" }, "Theme"), themeSeg.el),
-          scale.el,
-          h("p", { class: "field-hint" }, "Lower is faster but less sharp."),
-          antialias.el,
-          stageMap.el,
-          stats.el,
           h(
             "div",
-            { class: "settings-group" },
-            h("span", { class: "settings-color" }, h("span", { class: "field-label" }, "Your colour"), colorSwatch),
-            h("span", { class: "settings-color" }, chooseColor, autoColor),
+            { class: "settings-columns" },
+            item(
+              item(h("span", { class: "field-label" }, "Theme"), themeSeg.el),
+              item(scale.el, h("p", { class: "field-hint" }, "Lower is faster but less sharp.")),
+              item(
+                h("span", { class: "settings-color" }, h("span", { class: "field-label" }, "Your colour"), colorSwatch),
+                h("span", { class: "settings-color" }, chooseColor, autoColor),
+                colorNote,
+              ),
+            ),
+            item(antialias.el, stageMap.el, stats.el),
           ),
-          colorNote,
         ),
         section(
           "access",
           "Accessibility",
           "Motion, text size and reading aids. Changes apply straight away.",
-          h("div", { class: "settings-group" }, h("span", { class: "field-label" }, "Motion"), motionSeg.el),
-          h("p", { class: "field-hint" }, "Reduce stops slides, pop-ups and hover movement. System follows your device setting."),
-          h("div", { class: "settings-group" }, h("span", { class: "field-label" }, "Text size"), textSeg.el),
-          h("p", { class: "field-hint" }, "Scales the text in the menus."),
-          readable.el,
-          captions.el,
-          paletteGroup,
+          h(
+            "div",
+            { class: "settings-columns" },
+            item(
+              item(h("span", { class: "field-label" }, "Motion"), motionSeg.el, h("p", { class: "field-hint" }, "Reduce stops slides, pop-ups and hover movement. System follows your device setting.")),
+              item(h("span", { class: "field-label" }, "Text size"), textSeg.el, h("p", { class: "field-hint" }, "Scales the text in the menus.")),
+              readable.el,
+              captions.el,
+            ),
+            paletteGroup,
+          ),
         ),
         section("chat", "Chat", null, filterProfanity.el),
         h(

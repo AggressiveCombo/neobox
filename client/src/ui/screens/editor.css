@@ -118,6 +118,8 @@
   gap: 6px;
   padding: 8px 0;
   overflow-y: auto;
+  /* A scrollbar would take a sixth of the rail and push its tiles off centre. */
+  scrollbar-width: none;
   /* Scroll cue: the shadows at the ends show only where the rail has more tiles to scroll to. The covers are local, so they move with the tiles. */
   background:
     linear-gradient(var(--ground) 30%, transparent) top / 100% 40px no-repeat local,
@@ -253,24 +255,20 @@
   left: 50%;
   transform: translate(-50%, -50%);
   width: min(360px, calc(100% - 32px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
   margin: 0;
   padding: 16px;
   background: var(--hud);
   color: var(--hud-ink);
+  text-align: center;
   pointer-events: none;
-}
-
-.editor-viewport > .editor-empty > .icon {
-  color: inherit;
 }
 
 .editor-empty button {
   pointer-events: auto;
-}
-
-/* The prompt's own display (flex, from .empty) must not override the hidden attribute. */
-.editor-empty[hidden] {
-  display: none;
 }
 
 .editor-foot {
@@ -634,7 +632,8 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: 8px 20px 24px;
+  scrollbar-width: thin;
+  padding: 8px calc(20px - var(--thin-scrollbar, 0px)) 24px 20px;
 }
 
 /* ------------------------------------------------------------------- menu */
@@ -650,8 +649,10 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
-  padding: 20px;
+  padding: 20px calc(20px - var(--thin-scrollbar, 0px)) 20px 20px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
   background: var(--surface);
   box-shadow: var(--float-shadow);
   visibility: hidden;

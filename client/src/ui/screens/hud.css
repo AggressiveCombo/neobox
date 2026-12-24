@@ -344,6 +344,7 @@
   width: min(280px, 80vw);
   max-height: calc(100vh - var(--wip-h) - var(--hud-top) - 80px);
   overflow-y: auto;
+  scrollbar-width: thin;
   padding: 8px;
   background: var(--surface);
   color: var(--ink);

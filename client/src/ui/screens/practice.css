@@ -1,19 +1,13 @@
-/* Practice setup (practice.ts). Map rows on the left; the paste field and the
+/* Practice setup (practice.ts). Map cards on the left; the paste field and the
    rules sit in a panel beside them, Start below it. On phones it is one column
    and Start is a footer under the scrolling setup. The in-game bar is styled by offline.css. */
 
-/* The page's column box is the same on every screen (style.css .page-inner); this screen's
-   content is capped and centred inside it, so the column's edges do not move between screens. */
-.practice-page .page-inner > * {
-  width: 100%;
-  max-width: 1040px;
-  margin-inline: auto;
-}
-
 .practice-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
-  gap: 32px;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 26%);
+  /* The side panel takes its own height, Start sits right under it. */
+  grid-template-rows: auto 1fr;
+  gap: 24px;
   align-items: start;
 }
 
@@ -51,32 +45,30 @@
   cursor: pointer;
 }
 
-/* Map rows: large, full width, the chosen one is ink. */
+/* Map cards: the preview, then the name; the chosen one is ink. */
 .practice-page .offline-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
 
-.practice-page .offline-list > p {
+.practice-page .offline-list > :is(p, .empty, .offline-error) {
+  grid-column: 1 / -1;
   margin: 0;
-  padding: 12px 0;
 }
 
 .practice-page .offline-choice {
-  flex-direction: row;
-  align-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: flex-start;
-  gap: 12px;
+  gap: 0;
   width: 100%;
-  min-height: 56px;
-  padding: 8px 20px;
+  min-height: 0;
+  padding: 4px;
   background: var(--surface);
   color: var(--ink);
-  font-size: var(--step-lead);
-  font-weight: 500;
   text-align: left;
-  overflow-wrap: anywhere;
 }
 
 .practice-page .offline-choice:hover:not(:disabled) {
@@ -90,16 +82,25 @@
   color: var(--ground);
 }
 
-.practice-choice-note {
-  flex: none;
-  margin-left: auto;
-  font-size: var(--step-small);
-  font-weight: 400;
-  color: var(--muted);
+/* A little wider than the library's, so four of them and Start show at once. */
+.practice-page .offline-choice canvas {
+  aspect-ratio: 16 / 9;
 }
 
-.practice-page .offline-choice[aria-current="true"] .practice-choice-note {
-  color: var(--ground);
+.practice-map-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  padding: 10px 12px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.practice-choice-note {
+  font-size: var(--step-small);
+  font-weight: 400;
 }
 
 /* Where else a map can come from: two buttons sharing the row. */
@@ -179,8 +180,13 @@
   .practice-page > .page-inner {
     flex: 1 1 auto;
     min-height: 0;
+    /* To the window's edges, as panels are: a box ending at the margin would cut them, and scroll sideways. */
+    width: auto;
+    margin: 20px calc(-1 * var(--margin)) 0;
+    padding-inline: var(--margin) calc(var(--margin) - var(--thin-scrollbar, 0px));
     overflow-y: auto;
-    margin-top: 20px;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
     padding-bottom: 24px;
   }
 
@@ -195,6 +201,7 @@
 @media (max-width: 600px) {
   .practice-grid {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
     gap: 24px;
   }
 
@@ -205,9 +212,8 @@
     grid-row: auto;
   }
 
-  .practice-page .offline-choice {
-    min-height: 52px;
-    font-size: var(--step-body);
+  .practice-page .offline-list {
+    gap: 12px;
   }
 
   /* the phone page gap (style.css .page) */

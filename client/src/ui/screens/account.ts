@@ -185,7 +185,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
       ),
       h(
         "section",
-        { class: "account-aside" },
+        { class: "panel account-aside" },
         h("h2", null, icon("star", 20), "Your level"),
         levelMeter(guestXp()),
         h(
@@ -248,7 +248,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
         h(
           "form",
           { class: "account-subform", onsubmit: changeSubmit },
-          h("h3", null, icon("key-round", 20), "Change password"),
+          h("h3", null, "Change password"),
           field("Current password", oldPassword),
           field("New password", newPassword, PASSWORD_HINT),
           h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, icon("key-round", 18), "Change password")),
@@ -256,17 +256,19 @@ export const accountScreen: ScreenFactory = (ctx) => {
         h(
           "form",
           { class: "account-subform danger-zone", onsubmit: deleteSubmit },
-          h("h3", null, icon("trash-2", 20), "Delete account"),
+          h("h3", null, "Delete account"),
           h("p", { class: "field-hint" }, "Deletes your account, friends, uploaded maps and clips. This can't be undone."),
           field("Your name, to confirm", confirmName),
           field("Password", deletePassword),
-          h("div", { class: "actions" }, h("button", { type: "submit", class: "danger" }, icon("trash-2", 18), "Delete account")),
+          h(
+            "div",
+            { class: "actions" },
+            h("button", { type: "submit", class: "danger" }, icon("trash-2", 18), "Delete account"),
+            h("button", { type: "button", onclick: () => exportData(account.name) }, icon("download", 18), "Download my data"),
+          ),
         ),
       ),
     );
-
-    const signOutBtn = h("button", { type: "button", class: "quiet", onclick: signOut }, icon("log-out", 18), "Sign out");
-    const exportBtn = h("button", { type: "button", class: "quiet", onclick: () => exportData(account.name) }, icon("file-plus", 18), "Download my data");
 
     return h(
       "div",
@@ -277,19 +279,6 @@ export const accountScreen: ScreenFactory = (ctx) => {
         h("h2", { class: "sr-only" }, "Profile"),
         profileSummary(account.name),
       ),
-      // Before Security: Sign out is the everyday control, the password and delete forms are not.
-      h(
-        "section",
-        { class: "panel account-session" },
-        h("h2", { class: "panel-title" }, icon("user", 20), "Account"),
-        h(
-          "div",
-          { class: "actions" },
-          h("button", { type: "button", class: "quiet", onclick: () => store.set({ screen: "friends" }) }, icon("users", 18), "Friends"),
-          exportBtn,
-          signOutBtn,
-        ),
-      ),
       security,
       status,
     );
@@ -297,6 +286,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
 
   function render(state: AppState): void {
     shownId = state.account?.id ?? null;
+    for (const button of memberActions) button.hidden = state.account === null;
     body.replaceChildren(state.account ? memberView(state.account) : guestView());
     say("");
   }
@@ -324,9 +314,14 @@ export const accountScreen: ScreenFactory = (ctx) => {
     }, "Your data was downloaded.");
   }
 
+  /** The page's actions: a signed-in player's only. */
+  const memberActions = [
+    h("button", { type: "button", onclick: () => store.set({ screen: "friends" }) }, icon("users", 18), "Friends"),
+    h("button", { type: "button", onclick: signOut }, icon("log-out", 18), "Sign out"),
+  ];
   const el = page(
     "account-page",
-    pageHead({ title: "Account", back: () => store.set({ screen: returnScreen(store.state) }) }),
+    pageHead({ title: "Account", back: () => store.set({ screen: returnScreen(store.state) }), actions: memberActions }),
     body,
   );
 

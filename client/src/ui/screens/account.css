@@ -13,9 +13,9 @@
   border: 0;
 }
 
-/* A hidden element stays hidden, whatever display the layout gives it. */
-.account-page [hidden] {
-  display: none !important;
+/* A guest's page has no actions: no box, and no gap, for them. */
+.account-page .page-actions:not(:has(> :not([hidden]))) {
+  display: none;
 }
 
 .account-page .actions {
@@ -24,9 +24,8 @@
 
 .account-guest {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 340px);
-  gap: 32px;
-  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
 }
 
 .account-form {
@@ -53,11 +52,6 @@
     grid-column: 1 / -1;
     margin-block: 0;
   }
-}
-
-/* Quiet actions line their icons up with the panel's heading, not one padding in. */
-.account-session .quiet {
-  margin-left: -16px;
 }
 
 /* A field's error says the rule again, so it takes the hint's place. */
@@ -104,22 +98,12 @@
   gap: 12px;
 }
 
-.account-aside {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding-top: 8px;
-}
-
-.account-aside > h2 {
-  margin: 0;
-}
 
 .account-perks {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin: 0;
+  gap: 16px;
+  margin: 8px 0 0;
   padding: 0;
   list-style: none;
 }
@@ -141,47 +125,15 @@
   color: var(--accent);
 }
 
-/* Signed in: on desktop the profile on the left, the account's actions and Security on the right. On a phone the panels
-   read in order, one column. */
+/* Signed in: the profile, then Security. */
 .account-member {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 340px);
-  gap: 16px 32px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
 }
 
-@media (min-width: 861px) {
-  /* The actions' row takes its own height; Security's row takes what a taller profile leaves. */
-  .account-member {
-    grid-template-rows: auto 1fr;
-  }
-
-  .account-profile {
-    grid-column: 1;
-    grid-row: 1 / span 2;
-  }
-
-  .account-session {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .account-member > .account-security {
-    grid-column: 2;
-    grid-row: 2;
-  }
-
-  .account-member > .status {
-    grid-column: 1;
-    grid-row: 3;
-  }
-}
-
-/* No top maps yet: the empty line sits flush left with the rest of the profile panel, not centred. */
-.account-profile .profile-maps .empty:has(> svg.icon) {
-  align-items: flex-start;
-  padding: 8px 0;
-  text-align: left;
+.account-member > .status:empty {
+  margin-top: -24px;
 }
 
 .account-subform > h3 {
@@ -217,7 +169,7 @@
   align-items: center;
   gap: 12px;
   min-height: 56px;
-  padding: 0 20px;
+  padding: 0 24px;
   cursor: pointer;
   font-weight: 500;
   list-style: none;
@@ -239,11 +191,12 @@
   transform: rotate(180deg);
 }
 
+/* The two forms side by side, their buttons level. */
 .account-security-body {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-  padding: 0 20px 20px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 56px;
+  padding: 0 24px 24px;
 }
 
 /* A closed disclosure keeps its content laid out in Chromium (content-visibility), so its controls stayed clickable-looking off-screen. */
@@ -277,13 +230,8 @@
     gap: 24px;
   }
 
-  .account-member {
+  .account-security-body {
     grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
-  }
-
-  .account-aside {
-    padding-top: 0;
   }
 }
 

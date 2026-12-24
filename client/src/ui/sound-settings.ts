@@ -76,17 +76,12 @@ export function soundSettingsSection(): HTMLElement {
     if (!root.isConnected) unsubscribe();
   });
 
-  // What silences everything first, the levels, the other switches, then the one that is about privacy.
+  // What silences everything first, the other switches and the one that is about privacy; the levels beside them.
   const root = h(
     "div",
     { class: "sound-settings" },
-    muteAll.el,
-    master.el,
-    music.el,
-    effects.el,
-    jukebox.el,
-    ...switches.map((s) => s.el),
-    h("div", { class: "settings-field" }, youtube, youtubeLegalLinks()),
+    h("div", { class: "settings-item" }, muteAll.el, ...switches.map((s) => s.el), h("div", { class: "settings-field" }, youtube, youtubeLegalLinks())),
+    h("div", { class: "settings-item" }, master.el, music.el, effects.el, jukebox.el),
   );
 
   const sync = (p: Prefs): void => {

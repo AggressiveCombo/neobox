@@ -266,7 +266,6 @@ export const browserScreen: ScreenFactory = (ctx) => {
       h(
         "span",
         { class: "room-name" },
-        icon("door-open", 18),
         h("span", { class: "room-row-name" }, room.name, room.password ? lockIcon() : null),
         room.quick !== null ? h("span", { class: "chip" }, "Quick") : null,
       ),
@@ -364,7 +363,7 @@ export const browserScreen: ScreenFactory = (ctx) => {
       rooms.length === 0
         ? "No open rooms right now. Create one and invite friends."
         : "No rooms match. Clear the search or show full rooms.";
-    emptyHint.replaceChildren(icon(rooms.length === 0 ? "door-open" : "search", 40), hint);
+    emptyHint.replaceChildren(icon(rooms.length === 0 ? "door-open" : "search-x", 40), hint);
     emptyHint.hidden = busy || shown.length > 0;
     roomList.hidden = busy;
     const failure = store.state.pending?.kind === "list" ? store.state.pending.error : null;
@@ -387,6 +386,7 @@ export const browserScreen: ScreenFactory = (ctx) => {
     h(
       "div",
       { class: "room-tools" },
+      codeForm,
       field("Search rooms", searchInput),
       toggle("Hide full rooms", false, (on) => {
         hideFull = on;
@@ -411,7 +411,7 @@ export const browserScreen: ScreenFactory = (ctx) => {
     h("p", { class: "room-credit muted small" }, h("a", { href: "https://db-ip.com", target: "_blank", rel: "noopener" }, "IP Geolocation by DB-IP")),
   );
 
-  const el = page("browser", head, noticeSlot, codeForm, inviteSlot, roomsSection);
+  const el = page("browser", head, noticeSlot, inviteSlot, roomsSection);
 
   renderNotice(store.state.notice);
   renderRooms();

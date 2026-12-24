@@ -51,7 +51,6 @@
   position: relative;
   flex: 1 1 240px;
   min-width: 0;
-  max-width: 420px;
 }
 
 .library-search > .icon {
@@ -105,7 +104,12 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
   align-items: start;
-  gap: 32px;
+  gap: 24px;
+}
+
+/* The makers show beside Browse only: the other tabs' maps take their column. */
+.library-layout:has(> .library-makers[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .library-main {
@@ -123,7 +127,7 @@
 /* Cards: the square preview on top, then name, author, counts. */
 .map-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 16px;
   margin: 0;
   padding: 0;

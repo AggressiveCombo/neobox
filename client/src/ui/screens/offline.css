@@ -11,12 +11,6 @@
 
 /* Setup pages */
 
-.offline-page .page-inner > * {
-  width: 100%;
-  max-width: 880px;
-  margin-inline: auto;
-}
-
 /* Server screens with no connection: what is unavailable, and Retry. */
 .offline-state {
   display: grid;
@@ -71,131 +65,9 @@
   overflow-wrap: anywhere;
 }
 
-/* Map tiles: a square swatch with the map's initial, then its name. */
-.offline-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-  gap: 8px;
-}
-
-.offline-list > p {
-  grid-column: 1 / -1;
-}
-
-.offline-choice {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  min-height: 0;
-  padding: 10px;
-  background: var(--surface);
-  text-align: left;
-}
-
-.offline-choice:hover:not(:disabled) {
-  background: var(--surface-2);
-}
-
-.offline-choice[aria-pressed="true"],
-.offline-choice[aria-pressed="true"]:hover:not(:disabled) {
-  background: var(--ink);
-  color: var(--ground);
-}
-
-.offline-tile {
-  display: grid;
-  place-items: center;
-  aspect-ratio: 1;
-  background: var(--surface-3);
-  color: var(--ink);
-  font-size: var(--step-lead);
-  font-weight: 500;
-  line-height: 1;
-}
-
-.offline-choice[aria-pressed="true"] .offline-tile {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.offline-choice-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-
-.offline-choice-hint {
-  color: var(--muted);
-  font-size: var(--step-small);
-}
-
-.offline-choice[aria-pressed="true"] .offline-choice-hint {
-  color: inherit;
-  opacity: 0.8;
-}
-
-/* Replay picker: one drop zone that is also the file button. */
-.offline-drop {
-  position: relative;
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: 6px;
-  min-height: 200px;
-  padding: 24px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: var(--step-small);
-  text-align: center;
-  cursor: pointer;
-  transition: background-color var(--fast) var(--ease);
-}
-
-.offline-drop:hover,
-.offline-drop.drag-over {
-  background: var(--surface-2);
-}
-
-.offline-drop:focus-within {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-.offline-drop-mark {
-  width: 40px;
-  height: 40px;
-  margin-bottom: 8px;
-  background: var(--ink);
-  position: relative;
-}
-
-.offline-drop-mark::after {
-  content: "";
-  position: absolute;
-  inset: 30%;
-  background: var(--accent);
-}
-
-.offline-drop strong {
-  color: var(--ink);
-  font-size: var(--step-lead);
-  font-weight: 500;
-}
-
-/* The file input stays focusable and keeps the label's name, but is not drawn. */
-.offline-drop input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
 /* Playing layer */
 
-#ui > .offline.playing {
+:is(#ui, .screen-out) > .offline.playing {
   position: fixed;
   inset: var(--wip-h) 0 0 0;
   z-index: 2;
@@ -214,7 +86,7 @@
   user-select: none;
 }
 
-#ui > .offline.playing > * {
+:is(#ui, .screen-out) > .offline.playing > * {
   pointer-events: auto;
 }
 
@@ -454,7 +326,7 @@
 }
 
 @media (max-height: 500px) {
-  #ui > .offline.playing {
+  :is(#ui, .screen-out) > .offline.playing {
     padding-block: 4px;
   }
 
