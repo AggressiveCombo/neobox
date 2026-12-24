@@ -297,6 +297,11 @@ button.room-row {
   margin: auto 0 0;
 }
 
+/* With no rooms the hint takes the free space on both sides: a third share here would lift it off the middle. */
+.empty:not([hidden]) ~ .room-credit {
+  margin-top: 0;
+}
+
 .room-credit a {
   display: inline-block;
   padding-block: 8px;
