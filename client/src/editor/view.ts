@@ -563,13 +563,12 @@ function frameOf(doc: Obj): { cx: number; cy: number; width: number; height: num
   return { cx: clampAxis(arenaW / 2, width, arenaW), cy: clampAxis(arenaH / 2, height, arenaH), width, height };
 }
 
-/** Text with a dark halo, readable on any background. */
+/** Text on a dark chip: an outline around the letters turned to mud on a light map background. */
 function label(c: CanvasRenderingContext2D, text: string, x: number, y: number, colour = INK): void {
-  c.lineWidth = 3;
-  c.strokeStyle = INK_HALO;
-  c.lineJoin = "round";
-  c.strokeText(text, x, y);
-  c.lineJoin = "miter";
+  const { width, fontBoundingBoxAscent: up, fontBoundingBoxDescent: down } = c.measureText(text);
+  const left = c.textAlign === "center" ? x - width / 2 : x;
+  c.fillStyle = INK_HALO;
+  c.fillRect(left - 4, y - up - 1, width + 8, up + down + 2);
   c.fillStyle = colour;
   c.fillText(text, x, y);
 }
@@ -854,9 +853,9 @@ function drawMarker(c: CanvasRenderingContext2D, kind: MarkerKind, o: Obj, S: (p
       const colour = teamColour(num(o, TURRET.team, 1), TURRET_NEUTRAL);
       const range = num(o, TURRET.range, 5) * scale;
       c.arc(p.x, p.y, Math.max(0, range), 0, TAU);
-      // A dark halo under the dots, or a light background swallows a neutral turret's range.
-      dash(c, [2, 6]);
-      for (const [stroke, line] of [[FRAME_HALO, 3], [colour, 1.5]] as const) {
+      // A dark halo under the dashes, or a light background swallows a neutral turret's range.
+      dash(c, [4, 5]);
+      for (const [stroke, line] of [[INK_HALO, 3.5], [colour, 1.5]] as const) {
         c.lineWidth = line;
         c.strokeStyle = stroke;
         c.stroke();
