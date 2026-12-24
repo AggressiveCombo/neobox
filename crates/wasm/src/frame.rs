@@ -1122,21 +1122,23 @@ impl FrameBuilder {
                 self.quad_line(px, py, cx + w * ca.cos(), cy + w * ca.sin(), 0.04, rgba(0xdddddd, 0.7));
             }
             // grab lines (the original's grab-line routine): from each held grab point on the player to the
-            // grabbed body's anchor
+            // grabbed body's anchor, 2 reference pixels wide with a dot of radius 0.02 at the anchor
             let pa = interp_angle(pp, p, t);
+            let line = 2.0 * self.px;
             let (hu, eu) = (gs.player_width / 2.0, gs.player_height / 2.0);
             for (dir, a) in p.grabs.iter().enumerate() {
                 if a.state != ATTACH_ON || a.kind != kind::BODY as f64 || a.target < 0.0 {
                     continue;
                 }
-                let Some(body) = cur.bodies.get(a.target as u32) else { continue };
+                // a body that just wrapped keeps its attach until the next tick: no line across the arena
+                let Some(body) = cur.bodies.get(a.target as u32).filter(|b| !b.teleported) else { continue };
                 let (bx, by, ba) = body_pose(prev.bodies.get(a.target as u32), body, t);
                 let (sx, sy) = GRAB_DIR[dir];
                 let (ox, oy) = rotate(sx * hu, sy * eu, pa);
                 let (tx, ty) = rotate(a.ax, a.ay, ba);
                 let (ex, ey) = (bx + tx, by + ty);
-                self.quad_line(px + ox, py + oy, ex, ey, 0.04, rgba(0xbbbbbb, 0.7));
-                self.ring(ex, ey, 0.02, 0.04, rgba(0xbbbbbb, 0.7));
+                self.quad_line(px + ox, py + oy, ex, ey, line, rgba(0xbbbbbb, 0.7));
+                self.ring(ex, ey, 0.02, line, rgba(0xbbbbbb, 0.7));
             }
             self.bat_head(pp, p, t, gs, px, py);
             if p.bat_frame >= 0.0 && p.bat_frame < gs.bat_fire_on + gs.bat_fire_frames {
