@@ -1324,6 +1324,9 @@ async function matchSounds(s) {
   await guest.page.keyboard.down("KeyZ");
   await asked(host, "emitted", dash);
   await guest.page.keyboard.up("KeyZ");
+  // Held long on a slow machine, the dash key spends the stamina a push needs to start, and none comes back while push is held.
+  const released = await guest.page.evaluate(() => globalThis.__qaTick.tick);
+  await guest.page.waitForFunction((tick) => globalThis.__qaTick.tick >= tick + 20, released);
   await guest.page.keyboard.down("KeyX");
   await asked(guest, "emitted", pushEmpty);
   await guest.page.keyboard.up("KeyX");
