@@ -5,6 +5,7 @@
 use crate::collision::aabb::{AABB, RayCastInput, RayCastOutput};
 use crate::common::math::{MIN_VALUE, Mat22, Transform, Vec2, cross_vf, mul_mv, mul_x, subtract_vv};
 use crate::common::settings::{B2_PI, LINEAR_SLOP};
+use std::sync::Arc;
 
 /// `b2Shape.e_circleShape` / `b2Shape.e_polygonShape`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,11 +338,18 @@ fn compute_centroid(vertices: &[Vec2], count: usize) -> Vec2 {
     e
 }
 
-/// `b2Shape` variant dispatch (`b2CircleShape` | `b2PolygonShape`).
+/// `b2Shape` variant dispatch (`b2CircleShape` | `b2PolygonShape`). A polygon is shared, not copied: the world is rebuilt every
+/// tick with the same shapes, and none changes once it is made.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Circle(CircleShape),
-    Polygon(PolygonShape),
+    Polygon(Arc<PolygonShape>),
+}
+
+impl From<PolygonShape> for Shape {
+    fn from(p: PolygonShape) -> Shape {
+        Shape::Polygon(Arc::new(p))
+    }
 }
 
 impl Shape {

@@ -97,7 +97,7 @@ fn physics_shape(s: &MapShape) -> Option<Shape> {
         let pts: Vec<Vec2> = s.points.iter().map(|p| v2(p[0] + s.x, p[1] + s.y)).collect();
         let mut p = PolygonShape::new();
         p.set_as_array(&pts, pts.len());
-        Some(Shape::Polygon(p))
+        Some(p.into())
     } else {
         // the original would throw creating a fixture without a shape
         None
@@ -578,11 +578,11 @@ pub(crate) fn projectile_create(ctx: &mut Ctx<'_>, world: &mut World, i: usize) 
     } else if e.shape == PROJ_ROCKET {
         let mut p = PolygonShape::new();
         p.set_as_box(2.5 * e.size, e.size);
-        shapes.push(Shape::Polygon(p));
+        shapes.push(p.into());
     } else if e.shape == PROJ_CAPSULE {
         let mut p = PolygonShape::new();
         p.set_as_box(1.5 * e.size, e.size);
-        shapes.push(Shape::Polygon(p));
+        shapes.push(p.into());
         let mut c1 = CircleShape::new(e.size);
         c1.set_local_position(v2(1.5 * -e.size, 0.0));
         shapes.push(Shape::Circle(c1));
@@ -848,7 +848,7 @@ pub(crate) fn turret_create(ctx: &mut Ctx<'_>, world: &mut World, i: usize) {
     }
     let mut p = PolygonShape::new();
     p.set_as_array(&pts, pts.len());
-    world.create_fixture(body, &FixtureDef::new(Shape::Polygon(p)));
+    world.create_fixture(body, &FixtureDef::new(p.into()));
     let store = world.store_mut();
     let b = store.body_mut(body);
     b.set_linear_velocity(v2(o.row.vx, o.row.vy));
@@ -988,7 +988,7 @@ pub(crate) fn cap_create(ctx: &mut Ctx<'_>, world: &mut World, i: usize) {
     let pts = [v2(-h - 0.5, 0.0), v2(-h, -0.5), v2(h, -0.5), v2(h + 0.5, 0.0)];
     let mut p = PolygonShape::new();
     p.set_as_array(&pts, pts.len());
-    world.create_fixture(body, &FixtureDef::new(Shape::Polygon(p)));
+    world.create_fixture(body, &FixtureDef::new(p.into()));
 }
 
 pub(crate) fn cap_begin_contact(ctx: &mut Ctx<'_>, store: &mut Store, i: usize, other: BodyId) {
@@ -1147,7 +1147,7 @@ pub(crate) fn pickup_create(ctx: &mut Ctx<'_>, world: &mut World, i: usize) {
     let body = world.create_body(&bd);
     let mut p = PolygonShape::new();
     p.set_as_box(2.0, 0.5);
-    world.create_fixture(body, &FixtureDef::new(Shape::Polygon(p)));
+    world.create_fixture(body, &FixtureDef::new(p.into()));
     o.body = Some(body);
 }
 

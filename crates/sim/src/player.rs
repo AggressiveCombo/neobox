@@ -10,7 +10,7 @@ use crate::step::{effect, fixture_owner, kind, sort_near, sound, tag, v2, Ctx};
 use neobox_box2d::math::Vec2;
 use neobox_box2d::{
     BodyDef as B2BodyDef, BodyId, BodyType, ContactId, ContactImpulse, DistanceJointDef, FixtureDef, JointDef, PolygonShape,
-    Shape, Store, World,
+    Store, World,
 };
 use std::sync::Arc;
 
@@ -170,7 +170,7 @@ pub(crate) fn create(ctx: &mut Ctx<'_>, world: &mut World, i: usize) {
     let body = world.create_body(&def);
     let mut shape = PolygonShape::new();
     shape.set_as_box(p.half_width, p.half_height);
-    let mut fd = FixtureDef::new(Shape::Polygon(shape));
+    let mut fd = FixtureDef::new(shape.into());
     fd.density = 2.0 / (2.0 * p.half_width * p.half_height * 2.0);
     fd.friction = FRICTION;
     fd.restitution = RESTITUTION;
@@ -862,7 +862,7 @@ fn parachute(ctx: &mut Ctx<'_>, world: &mut World, i: usize, input: &Input) {
     let canopy = world.create_body(&def);
     let mut shape = PolygonShape::new();
     shape.set_as_box(2.0 * half_width, 0.5 * half_height);
-    let mut fd = FixtureDef::new(Shape::Polygon(shape));
+    let mut fd = FixtureDef::new(shape.into());
     fd.density = 1.3;
     fd.friction = 0.3;
     fd.restitution = 0.3;

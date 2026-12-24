@@ -95,18 +95,18 @@ fn make_shape(sh: &Value) -> Shape {
         "box" => {
             let mut p = PolygonShape::new();
             p.set_as_box(fnum(&sh["hx"]), fnum(&sh["hy"]));
-            Shape::Polygon(p)
+            p.into()
         }
         "orientedBox" => {
             let mut p = PolygonShape::new();
             p.set_as_oriented_box(fnum(&sh["hx"]), fnum(&sh["hy"]), fvec(&sh["center"]), fnum(&sh["angle"]));
-            Shape::Polygon(p)
+            p.into()
         }
         "polygon" => {
             let pts: Vec<Vec2> = farr(&sh["vertices"]).iter().map(fvec).collect();
             let mut p = PolygonShape::new();
             p.set_as_array(&pts, pts.len());
-            Shape::Polygon(p)
+            p.into()
         }
         "circle" => {
             let mut c = CircleShape::new(fnum(&sh["radius"]));
