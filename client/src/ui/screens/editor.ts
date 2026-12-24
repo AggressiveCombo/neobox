@@ -8,7 +8,7 @@
 import { errorText, getMap, type LibraryMap } from "../../account";
 import type { ScreenFactory } from "../../ctx";
 import { EditorController, lagVerdict, type Tool } from "../../editor/controller";
-import { listDrafts, putDraft, type Draft, type HitboxOrigin } from "../../editor/drafts";
+import { listDrafts, originOf, putDraft, type Draft, type HitboxOrigin } from "../../editor/drafts";
 import { objectLabel } from "../../editor/objects";
 import { decodeMap, downloadMap, isEmptyDoc, mapText, readMapFile } from "../../editor/io";
 import { OpenDocument, type DocumentSource } from "../../editor/open-document";
@@ -333,7 +333,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
     }
   }
 
-  const openCode = (code: string, name: string | null): Promise<void> => open(async () => ({ doc: decodeMap(await ctx.engine(), code), name }));
+  const openCode = (code: string, name: string | null): Promise<void> =>
+    open(async () => ({ doc: decodeMap(await ctx.engine(), code), name, origin: originOf(code) }));
 
   /** A library map, fetched afresh: your own may have been saved since the list was drawn. */
   const openLibraryMap = (map: LibraryMap): Promise<void> =>
@@ -458,7 +459,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
     if (destroyed || !inRoom) return;
     if (!entry) {
       const map = await heldDoc();
-      if (!destroyed) doc.open({ doc: map, name: held.name || null, room: room.code, sent: held.code });
+      // A Hitbox.io map the host sent keeps its author's credit.
+      if (!destroyed) doc.open({ doc: map, name: held.name || null, origin: originOf(held.code), room: room.code, sent: held.code });
       return;
     }
     const { code, ...link } = entry;

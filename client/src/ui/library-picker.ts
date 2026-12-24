@@ -5,7 +5,7 @@
 import { errorText, getMap, LIBRARY_PAGE_SIZE, type LibraryMap } from "../account";
 import { fetchHitboxMaps, type HitboxMap, type HitboxSearchBy, type HitboxSort } from "../api";
 import type { AppCtx } from "../ctx";
-import type { HitboxOrigin } from "../editor/drafts";
+import { rememberOrigin, type HitboxOrigin } from "../editor/drafts";
 import { h } from "./dom";
 import { icon } from "./icons";
 import { openModal } from "./kit";
@@ -233,7 +233,10 @@ export function openLibraryPicker(
 
   function pickHitbox(map: HitboxMap): void {
     modal.close();
-    onPick({ id: null, name: map.name, code: map.code, map: null, origin: { id: map.id, name: map.name, author: map.author } });
+    const origin = { id: map.id, name: map.name, author: map.author };
+    // A room gets only the code: its editor looks the author up by it.
+    rememberOrigin(map.code, origin);
+    onPick({ id: null, name: map.name, code: map.code, map: null, origin });
   }
 
   syncToolbar();

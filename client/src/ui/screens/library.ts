@@ -53,6 +53,7 @@ import {
 } from "../map-list";
 import { signInPrompt } from "./account";
 import { queueEditorMap } from "./editor";
+import { creditLine, originOf, rememberOrigin } from "../../editor/drafts";
 
 const SEARCH_DELAY_MS = 300;
 const PREVIEW_DELAY_MS = 300;
@@ -623,6 +624,8 @@ export const libraryScreen: ScreenFactory = (ctx) => {
   }
 
   function openHitboxDetail(map: HitboxMap): void {
+    // A room gets only the code, and Copy code copies only it: the editor and Upload look the author up by it.
+    rememberOrigin(map.code, { id: map.id, name: map.name, author: map.author });
     const info = h("div", { class: "map-info" });
     const modal = openModal({
       title: map.name,
@@ -986,6 +989,21 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     const descInput = descriptionInput();
     const codes = codeField("Map code", "Paste a map code");
     const codeInput = codes.input;
+    let chosen = false;
+    const visibilitySeg = seg("Visibility", VISIBILITY_OPTIONS, visibility, (v) => {
+      visibility = v;
+      chosen = true;
+    });
+    // A code from a Hitbox.io map keeps its author's credit, and someone else's map starts private.
+    let filled = "";
+    codeInput.addEventListener("input", () => {
+      const origin = originOf(codeInput.value);
+      const credit = origin ? creditLine(origin) : "";
+      // What an earlier code filled in goes; what the player wrote stays.
+      descInput.value = [credit, descInput.value.replace(filled, "").trim()].filter(Boolean).join(" ");
+      filled = credit;
+      if (!chosen) visibilitySeg.set((visibility = origin ? "private" : "public"));
+    });
     const formError = h("p", { class: "field-error", role: "alert" });
     const submit = h("button", { type: "submit", class: "primary", form: formId }, icon("upload", 18), "Upload map");
     const cancel = h("button", { type: "button", onclick: () => modal?.close() }, icon("x", 18), "Cancel");
@@ -1022,9 +1040,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       field("Name", nameInput),
       field("Description", descInput),
       ...codes.nodes,
-      h("div", { class: "field" }, h("span", { class: "field-label" }, "Visibility"), seg("Visibility", VISIBILITY_OPTIONS, visibility, (v) => {
-        visibility = v;
-      }).el),
+      h("div", { class: "field" }, h("span", { class: "field-label" }, "Visibility"), visibilitySeg.el),
       h("p", { class: "field-hint" }, "Public maps show in Browse once an admin approves them."),
       formError,
     );
