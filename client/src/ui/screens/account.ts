@@ -173,6 +173,8 @@ export const accountScreen: ScreenFactory = (ctx) => {
         toggle("Stay signed in", false, (on) => {
           remember = on;
         }),
+        // Above the buttons that caused it, not under the small print.
+        status,
         h(
           "div",
           { class: "actions account-submit" },
@@ -180,7 +182,6 @@ export const accountScreen: ScreenFactory = (ctx) => {
           h("button", { type: "button", onclick: createAccount }, icon("user-plus", 18), "Create account"),
         ),
         h("p", { class: "muted small account-legal" }, "By creating an account you agree to the ", termsLink(store), ". What we keep: ", privacyLink(store), "."),
-        status,
       ),
       h(
         "section",

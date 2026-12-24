@@ -33,6 +33,16 @@
   gap: 16px;
 }
 
+/* An empty message line adds no gap; it stays in the tree so its first message is announced. */
+.account-form > .status:empty {
+  margin-top: -16px;
+}
+
+/* Quiet actions line their icons up with the panel's heading, not one padding in. */
+.account-session .quiet {
+  margin-left: -16px;
+}
+
 /* A field's error says the rule again, so it takes the hint's place. */
 .account-page .field:has(> .field-error:not(:empty)) > .field-hint {
   display: none;
