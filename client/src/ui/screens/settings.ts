@@ -598,6 +598,8 @@ export const settingsScreen: ScreenFactory = (ctx) => {
   }
 
   const navItems = new Map<SectionId, HTMLElement>();
+  /** The section last picked in the nav. */
+  let jumped: SectionId | null = null;
   const sectionNav = h(
     "nav",
     { class: "settings-nav", "aria-label": "Settings sections" },
@@ -609,7 +611,9 @@ export const settingsScreen: ScreenFactory = (ctx) => {
           class: "quiet settings-nav-item",
           // The first section's top would stop short of the page top (its scroll margin); the page itself goes there.
           onclick: () => {
+            jumped = id;
             (i === 0 ? el : bodies.get(id))?.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+            markCurrentSection(); // a jump within the page's end moves nothing
             // Focus moves to the heading jumped to, so a jump to the section already in view still has an effect.
             bodies.get(id)?.querySelector("h2")?.focus({ preventScroll: true });
           },
@@ -623,10 +627,16 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     }),
   );
   // The nav marks the section being read: the last one whose top has reached the top of the view, the first before any has.
+  // At the page's end the last sections cannot reach the top: there it is the one picked in the nav if it shows, else the last.
   function markCurrentSection(): void {
     if (!el.isConnected) return;
     let current: SectionId = LISTED[0].id;
-    for (const { id } of LISTED) if ((bodies.get(id)?.getBoundingClientRect().top ?? Infinity) <= 160) current = id;
+    const top = (id: SectionId): number => bodies.get(id)?.getBoundingClientRect().top ?? Infinity;
+    for (const { id } of LISTED) if (top(id) <= 160) current = id;
+    const scroller = el.parentElement;
+    if (scroller && scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1) {
+      current = jumped !== null && top(jumped) >= 0 ? jumped : LISTED[LISTED.length - 1].id;
+    }
     for (const [id, item] of navItems) {
       if (id === current) item.setAttribute("aria-current", "location");
       else item.removeAttribute("aria-current");
