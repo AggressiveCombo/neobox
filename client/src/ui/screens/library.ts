@@ -53,6 +53,7 @@ import {
 } from "../map-list";
 import { signInPrompt } from "./account";
 import { queueEditorMap } from "./editor";
+import { guestName, nameProblem, readStoredName } from "./menu";
 import { creditLine, originOf, rememberOrigin } from "../../editor/drafts";
 
 const SEARCH_DELAY_MS = 300;
@@ -610,17 +611,36 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       ctx.toast(errorText(err), "error");
       return;
     }
-    // The server answers with the new room's state, which moves the app to the room screen;
-    // the map is set then. Give up waiting if the room never arrives.
-    const unsubscribe = store.subscribe((s) => {
-      if (s.room === null) return;
-      clearTimeout(timer);
-      unsubscribe();
-      ctx.send(message);
-    });
-    const timer = setTimeout(unsubscribe, ROOM_WAIT_MS);
-    ctx.send({ t: "create_room", name: roomName(map.name), password: null, max_players: ROOM_MAX_PLAYERS, public: true });
+    newRoomWith(message, map.name);
     detail?.close();
+  }
+
+  /**
+   * A new room that plays the map `message` sets. The server answers with the room's state, which moves the app to the
+   * room screen; the map is sent then. A tab that has not been on a server screen yet connects first.
+   */
+  function newRoomWith(message: ClientMsg, mapName: string): void {
+    if (!navigator.onLine) {
+      ctx.toast("You are offline: rooms need the server.", "error");
+      return;
+    }
+    let asked = false;
+    const step = (s: AppState): void => {
+      if (s.room !== null) {
+        clearTimeout(timer);
+        unsubscribe();
+        ctx.send(message);
+      } else if (!asked && s.serverName !== "") {
+        asked = true;
+        ctx.send({ t: "create_room", name: roomName(mapName), password: null, max_players: ROOM_MAX_PLAYERS, public: true });
+      }
+    };
+    const unsubscribe = store.subscribe(step);
+    // Give up waiting if the room never arrives.
+    const timer = setTimeout(unsubscribe, ROOM_WAIT_MS);
+    if (store.state.serverName !== "") return step(store.state);
+    const stored = store.state.name || readStoredName();
+    ctx.play(store.state.account?.name ?? (nameProblem(stored) === null ? stored : guestName()));
   }
 
   function openHitboxDetail(map: HitboxMap): void {
@@ -657,14 +677,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
   }
 
   function playHitboxInNewRoom(map: HitboxMap): void {
-    const unsubscribe = store.subscribe((s) => {
-      if (s.room === null) return;
-      clearTimeout(timer);
-      unsubscribe();
-      ctx.send({ t: "set_map", code: map.code, name: map.name });
-    });
-    const timer = setTimeout(unsubscribe, ROOM_WAIT_MS);
-    ctx.send({ t: "create_room", name: roomName(map.name), password: null, max_players: ROOM_MAX_PLAYERS, public: true });
+    newRoomWith({ t: "set_map", code: map.code, name: map.name }, map.name);
     hitboxDetail?.close();
   }
 
