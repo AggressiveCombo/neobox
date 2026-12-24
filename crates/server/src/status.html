@@ -197,7 +197,7 @@
     align-items: center;
     gap: 12px;
     min-height: 64px;
-    padding-top: calc(8px + env(safe-area-inset-top));
+    padding-top: calc(clamp(12px, 2vw, 28px) + env(safe-area-inset-top));
     padding-bottom: 8px;
     padding-inline: max(0px, calc((100% - var(--page-column)) / 2));
     background: var(--ground);

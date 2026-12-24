@@ -89,7 +89,7 @@
       if (d.ok) {
         setBanner("is-ok", "All systems operational", `${ms} ms · checked ${now}`);
       } else {
-        setBanner("is-warn", "Degraded performance", `${ms} ms · checked ${now}`);
+        setBanner("is-warn", "Some services are not working", `${ms} ms · checked ${now}`);
       }
 
       kOnline.textContent = String(d.online ?? 0);
@@ -98,21 +98,14 @@
       kUptime.textContent = fmtUptime(d.uptime_secs);
       buildEl.textContent = d.build ? `Build: ${d.build}` : "Build: dev";
 
-      const svcRows = (d.services || []).map((s) =>
-        makeRow(
-          s.name,
-          s.detail,
-          s.status === "operational" ? "is-ok" : s.status === "degraded" ? "is-warn" : "is-bad",
-          s.status === "operational" ? "Operational" : s.status === "degraded" ? "Degraded" : "Down",
-        ),
-      );
+      const states = { operational: ["is-ok", "Operational"], degraded: ["is-warn", "Degraded"], off: ["is-off", "Off"], down: ["is-bad", "Down"] };
+      const svcRows = (d.services || []).map((s) => makeRow(s.name, s.detail, ...states[s.status]));
       servicesEl.replaceChildren(...svcRows);
 
-      const nodeRows = (d.nodes || []).map((n) => {
-        const region = n.region || n.country || "Default";
-        const detail = `${region} · ${n.online} online · ${n.rooms} rooms · ${n.matches} live`;
-        return makeRow(n.name, detail, "is-ok", "Operational");
-      });
+      const count = (n, word) => `${n} ${word}${n === 1 ? "" : word === "match" ? "es" : "s"}`;
+      const nodeRows = (d.nodes || []).map((n) =>
+        makeRow(n.name, `${count(n.online, "player")} · ${count(n.rooms, "room")} · ${count(n.matches, "match")}`, "is-ok", "Operational"),
+      );
       nodesEl.replaceChildren(...nodeRows);
     } catch {
       const now = new Date().toLocaleTimeString();

@@ -74,7 +74,7 @@ async fn api_status(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
     let mut players_in_rooms = local_in_rooms;
 
     let mut nodes = vec![NodeStatus {
-        name: if hub.cfg.region.is_empty() { "Primary".into() } else { format!("{} (Primary)", hub.cfg.region) },
+        name: if hub.cfg.region.is_empty() { "Main server".into() } else { format!("{}, main server", hub.cfg.region) },
         region: if hub.cfg.region.is_empty() { "Primary".into() } else { hub.cfg.region.clone() },
         country: hub.server_country(),
         online: local_online,
@@ -111,22 +111,23 @@ async fn api_status(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
         ServiceStatus {
             name: "Game server",
             status: if shutting_down { "degraded" } else { "operational" },
-            detail: if shutting_down { "Restarting…".into() } else { "Accepting WebSocket connections".into() },
+            detail: if shutting_down { "Restarting".into() } else { "Accepting players".into() },
         },
         ServiceStatus {
-            name: "Accounts & map library",
+            name: "Accounts and map library",
             status: if db_ok { "operational" } else { "down" },
-            detail: if db_ok { "Database responding normally".into() } else { "Database unavailable".into() },
+            detail: if db_ok { "Sign-in and maps work".into() } else { "Database unavailable".into() },
         },
+        // a feature this server does not run is off, not a fault
         ServiceStatus {
-            name: "WebRTC UDP transport",
-            status: if webrtc_on { "operational" } else { "degraded" },
-            detail: if webrtc_on { "Low-latency UDP data channels active".into() } else { "WebSocket fallback only".into() },
+            name: "Low-latency connection (WebRTC)",
+            status: if webrtc_on { "operational" } else { "off" },
+            detail: if webrtc_on { "Matches use it when the network allows".into() } else { "Matches run over WebSocket".into() },
         },
         ServiceStatus {
             name: "Hitbox.io map search",
-            status: if hitbox_on { "operational" } else { "degraded" },
-            detail: if hitbox_on { "Server-side map search enabled".into() } else { "Disabled on this server".into() },
+            status: if hitbox_on { "operational" } else { "off" },
+            detail: if hitbox_on { "Search for Hitbox.io maps".into() } else { "Not offered on this server".into() },
         },
     ];
 
