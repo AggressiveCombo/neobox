@@ -21,7 +21,7 @@ serde_json = "1"
 base64 = "0.23"
 rand = "0.10"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-str0m = { version = "0.25", default-features = false, features = ["rust-crypto"] }
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 maxminddb = { version = "0.34", features = ["mmap"] }
 hmac = "0.13"
