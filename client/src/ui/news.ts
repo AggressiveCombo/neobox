@@ -20,6 +20,13 @@ interface NewsEntry {
  */
 const NEWS: NewsEntry[] = [
   {
+    date: "2026-12-25",
+    items: [
+      "Online matches feel more direct on networks that block neobox's fast connection, as some schools and offices do: what the others do reaches you about 15 milliseconds sooner.",
+      "On a phone's connection, the game is ready to play about 0.2 seconds sooner.",
+    ],
+  },
+  {
     date: "2026-12-24",
     items: ["Replays on the main menu play to their end. A clip saved with /record used to stop there 4 seconds early, often just before the moment it was saved for. Clips saved before play whole too."],
   },
