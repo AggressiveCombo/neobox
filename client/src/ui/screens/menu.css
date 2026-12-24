@@ -170,6 +170,11 @@ button.home-account {
   height: 0.55em;
 }
 
+/* Without its tile the box itself starts at the column's edge: its corner is 9% into the tile. */
+:root[data-theme="dark"] .home-title .mark {
+  margin-left: -0.05em;
+}
+
 .home-form {
   display: flex;
   flex-direction: column;

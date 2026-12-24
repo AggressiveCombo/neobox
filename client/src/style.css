@@ -66,7 +66,7 @@
  */
 :root {
   color-scheme: light;
-  /* The logo's own colours (public/logo.svg): fixed in both themes. */
+  /* The logo's own colours (public/logo.svg). The dark theme leaves the tile out: black shows as a faint square there. */
   --brand-tile: #000000;
   --brand: linear-gradient(90deg, #0095ff, #0080ff);
   --brand-flat: #0080ff;
@@ -121,6 +121,7 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --brand-tile: transparent;
   --ground: #0a0a0a;
   --surface: #161616;
   --surface-2: #202020;
