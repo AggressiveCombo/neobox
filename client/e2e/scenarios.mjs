@@ -925,7 +925,7 @@ async function news(s) {
   return "players online, news dialog";
 }
 
-/** /record in a match saves a clip that plays behind the main menu. */
+/** /record in a match saves a clip that reaches the tick on screen when it was typed, and plays behind the main menu. */
 async function clips(s) {
   const m = await matchWithGuest(s, { clipboard: false });
   const { host } = m;
@@ -933,14 +933,59 @@ async function clips(s) {
   await sleep(7000);
   await host.page.keyboard.press("Enter");
   await host.page.keyboard.type("/record");
+  // Read in the page as Enter goes down, before the chat box handles it.
+  await host.page.evaluate(() => {
+    const read = (e) => {
+      if (e.key === "Enter") globalThis.__shownAtRecord = globalThis.__qaNet.engine.shownTick();
+    };
+    addEventListener("keydown", read, { capture: true, once: true });
+  });
   await host.page.keyboard.press("Enter");
   await host.page.getByText("Clip saved", { exact: false }).first().waitFor({ timeout: 15_000 });
+  const shown = await host.page.evaluate(() => globalThis.__shownAtRecord);
+  const [saved] = await (await fetch(`${s.base}/api/clips`)).json();
+  const end = clipEnd(await (await fetch(`${s.base}/api/clips/${saved.id}`)).json());
+  check(shown > 0 && end >= shown, `the clip ends at tick ${end}, and /record was typed at tick ${shown}`);
   const viewer = await s.open("clip-viewer", { name: uniqueName("cv") });
   await viewer.page.goto(s.base);
   await menuName(viewer.page).waitFor();
   await viewer.page.locator(".menu-square.is-live").waitFor({ timeout: 20_000 });
   await waitForPixels(viewer, "menu clip canvas");
-  return "clip recorded and played behind the menu";
+  return `clip up to tick ${end} (typed at ${shown}), played behind the menu`;
+}
+
+/** The tick a replay ends at: its first one and the count its ticks start with (LEB128). */
+function clipEnd(replay) {
+  const bytes = Buffer.from(replay.ticks, "base64");
+  let count = 0;
+  for (let i = 0; ; i++) {
+    count += (bytes[i] & 127) * 2 ** (7 * i);
+    if (bytes[i] < 128) return replay.first_tick + count;
+  }
+}
+
+/** The menu plays a clip to its last tick, which is the moment it was recorded for: the 15 s demo, then the next one. */
+async function clipsPlayWhole(s) {
+  const end = clipEnd(JSON.parse(readFileSync(path.join(import.meta.dirname, "../public/clips/demo.json"), "utf8")));
+  const { page } = await s.open("clip-whole");
+  await page.goto(s.base);
+  await page.locator(".menu-square.is-live").waitFor({ timeout: 20_000 });
+  const reached = await page.evaluate(
+    () =>
+      new Promise((done) => {
+        let last = 0;
+        const look = () => {
+          const { tick } = globalThis.__qaClip;
+          if (tick < last) return done(last);
+          last = tick;
+          requestAnimationFrame(look);
+        };
+        look();
+      }),
+  );
+  // a frame advances a clip by 1.5 ticks at most
+  check(reached >= end - 2, `the menu left the clip at tick ${reached.toFixed(1)} of ${end}`);
+  return `the demo played to tick ${reached.toFixed(1)} of ${end}`;
 }
 
 /**
@@ -2768,6 +2813,7 @@ export const scenarios = [
   { name: "opponent stamina", run: opponentStamina },
   { name: "news", run: news },
   { name: "clips", run: clips },
+  { name: "clips play whole", run: clipsPlayWhole },
   { name: "clips leave quietly", run: clipsLeaveQuietly },
   { name: "replay", run: replay },
   { name: "practice", run: practice },

@@ -49,6 +49,8 @@ export interface NeoboxExports {
   nb_map_decode(code: number, codeLen: number): number;
   nb_replay_export(names: number, namesLen: number): number;
   nb_replay_clip(names: number, namesLen: number, maxSecs: number, minSecs: number): number;
+  nb_shown_tick(): number;
+  nb_recorded_tick(): number;
   nb_replay_load(json: number, jsonLen: number): number;
   nb_replay_frame(tickF: number, follow: number): number;
   nb_replay_close(): void;
@@ -395,6 +397,16 @@ export class Engine {
   replayClip(names: [number, string][], maxSecs: number, minSecs: number): string | null {
     const text = this.textCall(JSON.stringify(names), (p, n) => this.x.nb_replay_clip(p, n, maxSecs, minSecs));
     return text === "" ? null : text;
+  }
+
+  /** Newest tick of the running online match, a few ahead of what the server has confirmed. 0 without one. */
+  shownTick(): number {
+    return this.x.nb_shown_tick();
+  }
+
+  /** The tick at which the recording ends. 0 without one. */
+  recordedTick(): number {
+    return this.x.nb_recorded_tick();
   }
 
   /** Load a replay (decompressed JSON text) for watching. */

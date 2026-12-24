@@ -10,6 +10,8 @@ import { HttpError } from "./http-error";
 const CLIP_SECS = 15;
 /** Shortest clip worth uploading, seconds. */
 const MIN_CLIP_SECS = 5;
+/** Longest wait for the server to confirm what is on screen; on a dead line the clip ends at what it did confirm. */
+const CONFIRM_WAIT_MS = 2000;
 
 /** One clip in the listing (GET /api/clips), newest first. */
 export interface ClipSummary {
@@ -28,13 +30,17 @@ async function clipRequest(path: string, init?: RequestInit): Promise<Response> 
 }
 
 /**
- * Cut the last 15 s of the current match and upload it under the room's map.
+ * Cut the last 15 s of the current match, up to what is on screen now, and upload it under the room's map.
  * Resolves to the chat notice text describing the outcome; never rejects.
  */
 export async function recordClip(ctx: AppCtx): Promise<string> {
   try {
     const eng = await ctx.engine();
     const names = (ctx.store.state.room?.players ?? []).map((p): [number, string] => [p.id, p.name]);
+    // The screen runs a few ticks ahead of the server, and the recording holds only what the server has confirmed.
+    const shown = eng.shownTick();
+    const deadline = performance.now() + CONFIRM_WAIT_MS;
+    while (eng.recordedTick() < shown && performance.now() < deadline) await new Promise((done) => setTimeout(done, 20));
     const replay = eng.replayClip(names, CLIP_SECS, MIN_CLIP_SECS);
     if (replay === null) return `Nothing to clip yet: a clip needs at least ${MIN_CLIP_SECS} seconds of play.`;
     // signed-in players are credited by their account; guests by their player name

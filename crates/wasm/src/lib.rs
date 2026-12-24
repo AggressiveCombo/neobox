@@ -770,6 +770,18 @@ pub unsafe extern "C" fn nb_replay_clip(names: u32, len: u32, max_secs: f64, min
     })
 }
 
+/// Newest tick of the running online match: ahead of the ticks the server has confirmed. 0 without one.
+#[unsafe(no_mangle)]
+pub extern "C" fn nb_shown_tick() -> u32 {
+    with(|a| a.session.as_ref().map_or(0, ClientSession::head))
+}
+
+/// The tick at which the recording ends, which holds only confirmed ticks. 0 without one.
+#[unsafe(no_mangle)]
+pub extern "C" fn nb_recorded_tick() -> u32 {
+    with(|a| a.recorder.as_ref().map_or(0, ReplayRecorder::next_tick))
+}
+
 /// # Safety
 /// `json`/`len` must describe readable memory.
 ///

@@ -21,6 +21,10 @@ interface NewsEntry {
 const NEWS: NewsEntry[] = [
   {
     date: "2026-12-24",
+    items: ["Replays on the main menu play to their end. A clip saved with /record used to stop there 4 seconds early, often just before the moment it was saved for. Clips saved before play whole too."],
+  },
+  {
+    date: "2026-12-24",
     items: [
       "The main menu and every page use the whole window: a larger menu with the replay on its own card, bigger maps in Quick play and Practice, and Friends, Profile, Settings and the lobby side by side.",
       "One name for your page: Profile, in the menu and everywhere else. Your password, your data and deleting your account are under Account on it.",

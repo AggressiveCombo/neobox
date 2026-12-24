@@ -23,8 +23,6 @@ Object.assign(globalThis, { __qaClip: qaClip });
 const RETRY_MS = 15_000;
 /** A clip that has not arrived after this long is skipped: a stalled download would hold the last clip's frame on screen for good. */
 const FETCH_TIMEOUT_MS = 8_000;
-/** Cap how long one clip holds the menu showcase before sliding to the next, seconds. */
-const MAX_CLIP_SHOW_SECS = 11;
 /** Clips that crashed the engine, skipped for the rest of the page's life. */
 const crashed = new Set<number>();
 
@@ -59,8 +57,6 @@ interface Playing {
   names: ReadonlyMap<number, string>;
   follow: number;
   tick: number;
-  /** Tick at which this clip hands off to the next replay in the showcase. */
-  stopTick: number;
   /** Set once its first frame reached the screen: the card is live. */
   shown: boolean;
 }
@@ -153,9 +149,7 @@ export function mountMenuClips(
     }
     eng = engine;
     const follow = info.names.find(([, name]) => name === clip.recorder)?.[0] ?? info.players[0]?.[0] ?? -1;
-    const maxTicks = Math.max(1, Math.round(MAX_CLIP_SHOW_SECS * info.hz));
-    const stopTick = Math.min(info.end, info.first + maxTicks);
-    return { clip, info, names: new Map(info.names), follow, tick: info.first, stopTick, shown: false };
+    return { clip, info, names: new Map(info.names), follow, tick: info.first, shown: false };
   }
 
   /** The next clip in the engine: the one already downloading, else a new download. Null when nothing loads. */
@@ -362,9 +356,10 @@ export function mountMenuClips(
     p.tick += (dt / 1000) * p.info.hz;
     qaClip.tick = p.tick;
     qaClip.dtMs = dt;
-    if (p.tick >= p.stopTick) {
+    // Played to its end: a clip ends at the moment its player typed /record for.
+    if (p.tick >= p.info.end) {
       // Render the outgoing clip's last frame right now so the WebGL buffer is live for the slide snapshot.
-      p.tick = Math.min(p.tick, p.info.end);
+      p.tick = p.info.end;
       if (draw(eng, p)) transition?.beforeSwitch();
       playing = null;
       qaClip.tick = -1;
