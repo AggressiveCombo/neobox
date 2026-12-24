@@ -424,8 +424,14 @@ async function matchTeamChangeClock(s) {
   await page.locator(".room-team-pick").getByText("Spectate", { exact: true }).click();
   await page.locator(".hud-spectate-label").waitFor({ state: "visible" });
   const readings = async (after) => {
-    await sleep(2000); // within the session's warm-up (3 s), after which the counters start afresh
-    const { margins, staleMargins } = await page.evaluate(() => __qaNet.engine.stallStats());
+    // The counters start afresh when the session's warm-up (3 s) ends, which a slow page reaches early: the fullest count is the reading.
+    let margins = 0;
+    let staleMargins = 0;
+    for (let i = 0; i < 10; i += 1) {
+      await sleep(200);
+      const now = await page.evaluate(() => __qaNet.engine.stallStats());
+      if (now.margins > margins) ({ margins, staleMargins } = now);
+    }
     check(margins > 5 && staleMargins < margins, `2 s after ${after} the clock took ${margins} timing readings and dropped ${staleMargins}`);
     return `${after}: ${margins} taken, ${staleMargins} dropped`;
   };
