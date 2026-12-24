@@ -941,7 +941,7 @@ export function start(): Store<AppState> {
   /** Back to `screen` (the main menu by default), forgetting the room and any reconnect in progress. */
   function resetToMenu(screen: Screen = "menu", pending: Pending = null, keepEditor = true): void {
     const lost = store.state.reconnecting;
-    stopReconnect();
+    clearReconnect();
     pendingMatch = null;
     roomCode = null;
     resumeToken = null;
@@ -951,6 +951,8 @@ export function start(): Store<AppState> {
     if (!lost) saveSeat();
     store.set({
       screen: keepEditor && editingRoomMap() ? "editor" : screen,
+      // With the room, in one change: a screen that saw the link back while the room was still set would talk to it.
+      reconnecting: false,
       pending,
       myId: null,
       serverName: "",
@@ -979,8 +981,10 @@ export function start(): Store<AppState> {
     roomCode = null;
     resumeToken = null;
     saveSeat();
-    stopReconnect();
+    clearReconnect();
     store.set({
+      // With the room, as in resetToMenu.
+      reconnecting: false,
       room: null,
       chat: [],
       inMatch: false,
@@ -1139,8 +1143,8 @@ export function start(): Store<AppState> {
         resumeToken = msg.token;
         store.set({ myId: msg.you });
         if (resuming || store.state.reconnecting) {
-          resuming = false;
-          stopReconnect();
+          clearReconnect();
+          store.set({ reconnecting: false });
         }
         return;
       case "error": {
@@ -1338,12 +1342,11 @@ export function start(): Store<AppState> {
     }
   }
 
-  function stopReconnect(): void {
+  function clearReconnect(): void {
     if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
     reconnectTimer = null;
     reconnectAttempt = 0;
     resuming = false;
-    if (store.state.reconnecting) store.set({ reconnecting: false });
   }
 
   /** Open a fresh socket for the resume. A stalled attempt is replaced; nothing happens while the link is up. */

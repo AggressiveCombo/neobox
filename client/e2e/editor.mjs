@@ -257,8 +257,10 @@ async function editorRoomLost(s) {
   await startServer({ port: server.port });
   await page.locator(".reconnect-banner").waitFor({ state: "hidden", timeout: 30_000 });
   await stillThere(second.count, "after a server restart");
-  // The sockets the restart closed are expected.
-  user.problems = user.problems.filter((p) => !/WebSocket|wss?:\/\/|ERR_CONNECTION_REFUSED/.test(p));
+  await toast(page, "The server restarted, so that room is gone");
+  check((await page.locator(".toast").filter({ hasText: "Join a room first" }).count()) === 0, "the editor talked to the room that is gone");
+  // The sockets the restart closed are expected, and so is a refused settings save: the new server has no accounts.
+  user.problems = user.problems.filter((p) => !/WebSocket|wss?:\/\/|ERR_CONNECTION_REFUSED|status of 401/.test(p));
   return "kick and restart keep the editor and its work";
 }
 
