@@ -1,0 +1,6 @@
+# The Rust that builds and tests neobox everywhere: here, in CI and for the live server. rustup installs it by itself.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]

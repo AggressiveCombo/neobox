@@ -85,8 +85,8 @@ curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmo
 curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
 apt update && apt install -y caddy
 
-# build tools: Rust and Bun
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+# build tools: Bun, and rustup, which gets the Rust version neobox names at the first build
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
 curl -fsSL https://bun.sh/install | bash -s bun-v1.5.0
 source ~/.cargo/env && export PATH="$HOME/.bun/bin:$PATH"
 ```

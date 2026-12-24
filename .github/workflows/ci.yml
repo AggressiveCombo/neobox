@@ -18,7 +18,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust (rust-toolchain.toml)
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           key: quick
@@ -31,8 +32,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        id: rust
+      - name: Install Rust (rust-toolchain.toml)
+        run: rustup toolchain install
       - id: image
         run: echo "os=$ImageOS" >> "$GITHUB_OUTPUT"
       # The server and the game module an earlier run built from the same sources: most commits change neither.
@@ -40,7 +41,7 @@ jobs:
         id: built
         with:
           path: built
-          key: built-${{ steps.image.outputs.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('crates/**', 'maps/**', 'Cargo.toml', 'Cargo.lock', 'deploy/build.sh') }}
+          key: built-${{ steps.image.outputs.os }}-${{ hashFiles('crates/**', 'maps/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'deploy/build.sh') }}
       - uses: Swatinem/rust-cache@v2
         if: steps.built.outputs.cache-hit != 'true'
       # The version that builds the live client, and the one DEPLOY.md installs.
