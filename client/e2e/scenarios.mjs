@@ -506,7 +506,7 @@ async function reconnectSlowEngine(s) {
   await guest.page.reload();
   const didAsk = await Promise.race([requested.then(() => true), sleep(10_000).then(() => false)]);
   check(didAsk, "the reloaded page did not ask for the engine");
-  await guest.page.getByText("match in progress", { exact: true }).waitFor();
+  await guest.page.locator(".room-dock-status").getByText("Match in progress", { exact: true }).waitFor();
   // the resumed snapshot follows the room on the same socket: let it land while the engine still waits
   await sleep(500);
   check((await guest.page.locator(".hud-leave").count()) === 0, "the match opened before the engine loaded");
