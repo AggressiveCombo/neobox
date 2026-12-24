@@ -3,7 +3,7 @@
 //! back tick-for-tick and yields the same KO order and final scores; two server
 //! runs of the log agree.
 
-use neobox_net::{checksum, InputFrame, MatchStart, Replay, ReplayPlayer, ReplayRecorder, ServerMatch};
+use neobox_net::{checksum, InputFrame, MatchStart, Replay, ReplayPlayer, ReplayRecorder, ServerMatch, TickEvent};
 use neobox_sim::input::{BAT, LEFT, RIGHT, UP};
 use neobox_sim::settings::mode;
 use neobox_sim::{GameSettings, MapData, State};
@@ -102,6 +102,25 @@ fn server_and_replay() -> (Vec<State>, Vec<State>) {
     }
     assert_eq!(replayed.len(), TICKS as usize + 1, "replay must reach the final tick");
     (server_states, replayed)
+}
+
+/// A join and a leave between two ticks leave the player out, whatever came between.
+#[test]
+fn leaving_before_the_tick_undoes_a_join() {
+    let mut server = ServerMatch::new(start()).unwrap();
+    server.join(2, 1.0);
+    server.leave(2);
+    server.step();
+    assert!(server.state.round.players.get(2).is_none());
+    server.join(3, 1.0);
+    server.step();
+    // moved to another team and then gone, all before the next tick
+    server.leave(3);
+    server.join(3, 1.0);
+    server.leave(3);
+    let data = server.step();
+    assert!(server.state.round.players.get(3).is_none());
+    assert_eq!(data.events, [TickEvent::Leave(3)]);
 }
 
 #[test]

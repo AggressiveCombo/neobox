@@ -260,7 +260,11 @@ impl ServerMatch {
 
     /// A player leaves at the current tick.
     pub fn leave(&mut self, player: u32) {
-        self.current.events.push(TickEvent::Leave(player));
+        // a tick applies its leaves before its joins, so a join still waiting for it would outlive this leave
+        self.current.events.retain(|e| !matches!(e, TickEvent::Join(p, _) if *p == player));
+        if !self.current.events.iter().any(|e| matches!(e, TickEvent::Leave(p) if *p == player)) {
+            self.current.events.push(TickEvent::Leave(player));
+        }
         self.neutralize(player);
     }
 
