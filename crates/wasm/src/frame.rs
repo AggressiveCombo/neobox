@@ -8,8 +8,8 @@ use neobox_sim::step::kind;
 use neobox_sim::{GameSettings, JOINT_DISTANCE, JOINT_PRISMATIC};
 use std::collections::{HashMap, HashSet};
 
-pub const LAYOUT_VERSION: u32 = 11;
-pub const HEADER_WORDS: usize = 51;
+pub const LAYOUT_VERSION: u32 = 12;
+pub const HEADER_WORDS: usize = 52;
 pub const PLAYER_WORDS: usize = 14;
 pub const SOUND_WORDS: usize = 5;
 pub const SCORE_WORDS: usize = 15;
@@ -1073,6 +1073,16 @@ impl FrameBuilder {
         for &(_, id) in above {
             self.place_body(prev, cur, id, t, &mut fixed);
         }
+        // grapple points: the original's marker and range circle
+        if !self.thumbnail {
+            for (_, g) in cur.grapples.iter() {
+                let Some((x, y)) = joint_point(prev, cur, g.body, g.x, g.y, t) else { continue };
+                self.ring(x, y, g.range, self.px, rgba(0xffffff, 0.2));
+                self.ring(x, y, g.range - self.px, self.px, rgba(0, 0.15));
+                self.disc(x, y, 0.35, rgba(0x0a0a0a, 0.6));
+                self.ring(x, y, 0.18, 0.07, rgba(0xffffff, 0.9));
+            }
+        }
         // capture points
         for c in &cur.caps {
             let h = c.width / 2.0;
@@ -1162,6 +1172,8 @@ impl FrameBuilder {
             }
         }
         self.trail_record(cur, meta);
+        // everything from here is drawn over the players, as the original draws its later objects
+        let over_players = (self.verts.len() / 3) as u32;
         for (id, q) in cur.projectiles.iter() {
             self.projectile(prev.projectiles.get(id), q, id, t, meta);
         }
@@ -1177,6 +1189,7 @@ impl FrameBuilder {
         w[0] = LAYOUT_VERSION;
         w[1] = (self.verts.len() / 3) as u32;
         w[2] = HEADER_WORDS as u32;
+        w[51] = over_players;
         w.extend_from_slice(&self.verts);
         // players
         w[3] = cur.players.len() as u32;

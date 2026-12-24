@@ -97,11 +97,11 @@ Little-endian. Word = 4 bytes. View it as both `Uint32Array` and
 `Float32Array` over `memory.buffer` at `nb_frame_ptr()` (re-create the views
 if `memory.buffer` changed).
 
-Header (words 0..50):
+Header (words 0..51):
 
 | Word | Type | Field |
 | --- | --- | --- |
-| 0 | u32 | layout version (11) |
+| 0 | u32 | layout version (12) |
 | 1 | u32 | world vertex count |
 | 2 | u32 | world vertex offset (words) |
 | 3 | u32 | player count |
@@ -149,12 +149,14 @@ Header (words 0..50):
 | 48 | f32 | side of a player's square (world units) |
 | 49 | u32 | projectile count |
 | 50 | u32 | projectile offset (words) |
+| 51 | u32 | first world vertex drawn over the players (projectiles, their trails and effects); those before it are drawn under them |
 
 World vertices: 3 words each `x f32, y f32, colour u32`; the colour's bytes
 in memory are R, G, B, A (i.e. `r | g << 8 | b << 16 | a << 24`, ready for a
 `unorm8x4` / normalized `UNSIGNED_BYTE` attribute), not premultiplied.
 Positions are already interpolated, in world units (+y is down). Draw as a
-triangle list in buffer order (back to front): bodies by z-index, with the
+triangle list in buffer order (back to front), the players between the two
+parts word 51 marks: bodies by z-index, with the
 joint lines over the bodies below z 0 and under the rest. A shape with
 "closed" off is not drawn, except a scenery polygon, which is filled. Pieces
 of one split outline (shape key `"part": true`, written by the editor) are not

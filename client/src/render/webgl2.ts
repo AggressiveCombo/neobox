@@ -1,5 +1,5 @@
 // WebGL2 backend: one interleaved VBO (position vec2, colour vec4 normalised u8), one
-// uniform transform per draw, alpha blending. Draw order: background, world, players.
+// uniform transform per draw, alpha blending. Draw order: background, world, players, projectiles and effects.
 
 import type { Camera } from "../camera";
 import { worldXf } from "../camera";
@@ -100,6 +100,7 @@ class WebGl2Renderer implements Renderer {
     this.drawSpan(geo.background, xf);
     this.drawSpan(geo.world, xf);
     this.drawSpan(geo.players, xf);
+    this.drawSpan(geo.over, xf);
     if (geo.map) {
       const { width, height } = this.canvas;
       const [x, y, w, h] = mapRect(geo.map, width, height);
@@ -111,6 +112,7 @@ class WebGl2Renderer implements Renderer {
       this.drawSpan(geo.mapBackground, mxf);
       this.drawSpan(geo.world, mxf);
       this.drawSpan(geo.players, mxf);
+      this.drawSpan(geo.over, mxf);
       gl.disable(gl.SCISSOR_TEST);
       gl.viewport(0, 0, width, height);
     }

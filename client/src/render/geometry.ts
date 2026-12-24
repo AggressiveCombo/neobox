@@ -193,7 +193,9 @@ export class Geometry {
   readonly background: Span = { first: 0, count: 0 };
   readonly world: Span = { first: 0, count: 0 };
   readonly players: Span = { first: 0, count: 0 };
-  /** The stage map's backdrop; it shows the world and player spans again under its own camera. */
+  /** The world's projectiles and effects, drawn over the players. */
+  readonly over: Span = { first: 0, count: 0 };
+  /** The stage map's backdrop; it shows the world, player and over spans again under its own camera. */
   readonly mapBackground: Span = { first: 0, count: 0 };
   /** The stage map of the current frame, or none. */
   map: StageMap | null = null;
@@ -287,8 +289,11 @@ export class Geometry {
     const dst = this.u32;
     const to = this.used * WORDS_PER_VERTEX;
     for (let i = 0; i < words; i++) dst[to + i] = src[scene.worldOffset + i];
+    const under = Math.min(scene.overPlayers, count);
     this.world.first = this.used;
-    this.world.count = count;
+    this.world.count = under;
+    this.over.first = this.used + under;
+    this.over.count = count - under;
     this.used += count;
   }
 

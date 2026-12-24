@@ -10,7 +10,7 @@ import { createWebGpuRenderer } from "./webgpu";
 
 export interface Renderer {
   readonly kind: "webgpu" | "webgl2";
-  /** Build geometry from scene.view and draw background, world, then players. */
+  /** Build geometry from scene.view and draw background, world, players, then projectiles and effects. */
   draw(scene: Scene, cam: Camera): void;
   /** Backing-store size in device pixels. */
   resize(widthPx: number, heightPx: number): void;

@@ -292,6 +292,7 @@ class WebGpuRenderer implements Renderer {
     this.drawSpan(pass, geo.background, 0);
     this.drawSpan(pass, geo.world, 1);
     this.drawSpan(pass, geo.players, 2);
+    this.drawSpan(pass, geo.over, 1);
     if (geo.map) {
       const [x, y, w, h] = mapRect(geo.map, this.canvas.width, this.canvas.height);
       pass.setViewport(x, y, w, h, 0, 1);
@@ -299,6 +300,7 @@ class WebGpuRenderer implements Renderer {
       this.drawSpan(pass, geo.mapBackground, MAP_SLOT);
       this.drawSpan(pass, geo.world, MAP_SLOT);
       this.drawSpan(pass, geo.players, MAP_SLOT);
+      this.drawSpan(pass, geo.over, MAP_SLOT);
     }
     pass.end();
     device.queue.submit([encoder.finish()]);

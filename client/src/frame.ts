@@ -1,5 +1,5 @@
 // Decodes the frame buffer header and records (docs/CLIENT-API.md "Frame buffer").
-// Layout: little-endian words; header words 0..50; world verts (3 words), players
+// Layout: little-endian words; header words 0..51; world verts (3 words), players
 // (14 words), sounds (5 words), score rows (15 words), kill triples (3 words), damage bars (4 words), turrets (5 words),
 // bat hits (3 words, predicted: hit visuals), bat hits (4 words, confirmed: event log), parallax spans (3 words),
 // projectiles (4 words).
@@ -158,6 +158,8 @@ export interface Scene {
   rollbacksPerSec: number;
   worldOffset: number;
   worldCount: number;
+  /** World vertices from this index (projectiles and effects) are drawn over the players. */
+  overPlayers: number;
   /** Extent of the map's static bodies as drawn (world units); infinite when it has none. Moving bodies, projectiles and effects are not in it. */
   fixedX0: number;
   fixedY0: number;
@@ -330,6 +332,7 @@ export function readScene(fb: FrameView): Scene {
     rollbacksPerSec: f32[29] ?? 0,
     worldOffset: u32[2] ?? 0,
     worldCount: u32[1] ?? 0,
+    overPlayers: u32[51] ?? 0,
     fixedX0: f32[38] ?? Infinity,
     fixedY0: f32[39] ?? Infinity,
     fixedX1: f32[40] ?? -Infinity,
