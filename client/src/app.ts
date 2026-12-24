@@ -463,7 +463,7 @@ export function start(): Store<AppState> {
     disconnect,
     roomMap: () => {
       const { promise, resolve, reject } = Promise.withResolvers<{ code: string; name: string }>();
-      if (store.state.room === null || net.status !== "open" || store.state.reconnecting) {
+      if (store.state.room === null) {
         reject(new Error("There is no connection to the room."));
         return promise;
       }
@@ -478,7 +478,8 @@ export function start(): Store<AppState> {
         waiter(null);
       }, 20_000);
       mapWaiters.push(waiter);
-      net.send({ t: "get_map" });
+      // While the connection is being restored it goes out with the seat ("joined").
+      if (net.status === "open" && !store.state.reconnecting) net.send({ t: "get_map" });
       return promise;
     },
     changeRoomMap: (msg) => {
@@ -715,6 +716,10 @@ export function start(): Store<AppState> {
   };
   syncTitle(store.state);
   store.subscribe(syncTitle);
+  // A map request outlives a dropped connection (it is sent again once the seat is resumed), not the room.
+  store.subscribe((state) => {
+    if (state.room === null) for (const waiter of mapWaiters.splice(0)) waiter(null);
+  });
   // The open row's password field belongs to the browser: it closes when another screen shows or a room is entered.
   store.subscribe((state, prev) => {
     if (state.openRoom === null) return;
@@ -1191,6 +1196,8 @@ export function start(): Store<AppState> {
         if (resuming || store.state.reconnecting) {
           clearReconnect();
           store.set({ reconnecting: false });
+          // The dropped connection took the request with it.
+          if (mapWaiters.length > 0) net.send({ t: "get_map" });
         }
         return;
       case "error": {
@@ -1461,7 +1468,6 @@ export function start(): Store<AppState> {
 
   function onStatus(status: NetStatus, notice: CloseNotice | undefined, unexpected: boolean): void {
     store.set({ connection: status, connectDetail: notice?.label ?? "" });
-    if (status === "closed") for (const waiter of mapWaiters.splice(0)) waiter(null);
     if (switching) return;
     if (status === "open") {
       const name = pendingName ?? (store.state.reconnecting ? store.state.name : null);

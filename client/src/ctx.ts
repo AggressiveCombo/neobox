@@ -55,7 +55,7 @@ export interface AppCtx {
   disconnect(screen?: Screen): void;
   /** Built-in maps from /api/maps (cached). */
   maps(): Promise<BuiltinMap[]>;
-  /** The current room's map code and name (asks the server; rejects outside a room, when the connection drops or after 20 s). */
+  /** The current room's map code and name (asks the server, again after a dropped connection; rejects outside a room or after 20 s). */
   roomMap(): Promise<{ code: string; name: string }>;
   /** Change the room's map; resolves once the room has it, rejects with the server's refusal (or after 20 s). */
   changeRoomMap(msg: Extract<ClientMsg, { t: "set_map" | "set_library_map" }>): Promise<void>;

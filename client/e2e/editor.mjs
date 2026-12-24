@@ -475,6 +475,60 @@ async function editorRoomMapRefused(s) {
   return "a refused map is asked for again; without it the editor offers Try again, which loads it";
 }
 
+/**
+ * The connection drops while the editor waits for the room's map: the map is asked for again on the next one, without a word.
+ * An editor opened while the connection is down gets it the same way.
+ */
+async function editorRoomMapReconnect(s) {
+  const host = await s.open("rmcon", { name: uniqueName("rmc") });
+  const { page } = host;
+  let drop = false;
+  let dropped = 0;
+  let cut = () => {};
+  let reopen = Promise.resolve();
+  await page.routeWebSocket(/\/ws/, async (ws) => {
+    await reopen;
+    const server = ws.connectToServer();
+    let gone = false;
+    cut = () => {
+      gone = true;
+      void server.close();
+      void ws.close({ code: 1001 });
+    };
+    ws.onMessage((message) => {
+      if (drop && message === '{"t":"get_map"}') {
+        drop = false;
+        dropped++;
+        cut();
+      } else if (!gone) server.send(message);
+    });
+  });
+  await createRoom(host, s.base, uniqueName("rmc"), { isPublic: false });
+  await page.waitForLoadState("networkidle");
+  drop = true;
+  await button(page, "Change map").click();
+  await button(page, "Editor").click();
+  await editorReady(page);
+  check(dropped === 1, "the connection never dropped while the map was asked for");
+  check((await shapeCount(page)) > 0, "the room's map opened blank after the reconnect");
+  check((await page.getByRole("dialog").count()) === 0, "a dropped connection left a dialog");
+
+  await button(page, "Back").click();
+  await page.locator("h1.room-title").waitFor();
+  let connect;
+  reopen = new Promise((resolve) => (connect = resolve));
+  cut();
+  await page.locator(".reconnect-banner").waitFor({ state: "visible" });
+  await button(page, "Change map").click();
+  await button(page, "Editor").click();
+  await page.getByText("Loading the room's map…", { exact: true }).waitFor();
+  connect();
+  await editorReady(page);
+  check((await shapeCount(page)) > 0, "the room's map opened blank after opening the editor without a connection");
+  check((await page.getByRole("dialog").count()) === 0, "opening the editor without a connection left a dialog");
+  return "the room's map arrives over the next connection, asked for before the drop and during it";
+}
+
 /** Version history restores the code the last save replaced as an unsaved edit, which Undo takes back. */
 async function editorVersions(s) {
   const user = await signedIn(s, "vers");
@@ -1119,6 +1173,7 @@ export const editorScenarios = [
   { name: "editor device to library", run: editorDeviceToLibrary },
   { name: "editor guest save refused", run: editorGuestSaveRefused },
   { name: "editor room map refused", run: editorRoomMapRefused },
+  { name: "editor room map reconnect", run: editorRoomMapReconnect },
   { name: "editor replace keeps", run: editorReplaceKeeps },
   { name: "editor two devices", run: editorTwoDevices },
   { name: "editor two tabs", run: editorTwoTabs },
