@@ -1413,7 +1413,7 @@ export const matchInvScenarios = [
   { name: "inv match gamepad", inv: ["gamepad-map"], run: matchPad },
   { name: "inv match spectate", inv: ["hud-spectate", "chat-spectate-step"], run: matchSpectate },
   { name: "inv match spectate join", inv: ["hud-spectate"], run: matchSpectateJoin },
-  { name: "inv match team change clock", inv: [], run: matchTeamChangeClock },
+  { name: "inv match team change clock", inv: [], run: matchTeamChangeClock, serial: true },
   { name: "inv match gamepad actions", inv: ["gamepad-push", "gamepad-bat", "gamepad-rocket", "gamepad-grab"], run: matchPadActions },
   { name: "match pedal axis", run: matchPedalAxis },
   { name: "inv match blur", inv: ["kb-blur-clear"], run: matchBlurClear },

@@ -282,8 +282,8 @@ async function liveRegions(s) {
 
 export const livenessScenarios = [
   { name: "live regions", run: (s) => liveRegions(linked(s, { route: s.env.browser.browserType().name() !== "chromium" })) },
-  { name: "liveness blackhole", run: (s) => blackhole(linked(s)) },
+  { name: "liveness blackhole", run: (s) => blackhole(linked(s)), serial: true },
   { name: "liveness slow link", run: (s) => slowLink(linked(s)) },
-  { name: "liveness offline", run: (s) => offlineLink(linked(s, { route: s.env.browser.browserType().name() !== "chromium" })) },
+  { name: "liveness offline", run: (s) => offlineLink(linked(s, { route: s.env.browser.browserType().name() !== "chromium" })), serial: true },
   { name: "liveness drop closes create room", run: (s) => dropClosesCreateRoom(linked(s)) },
 ];

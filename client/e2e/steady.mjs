@@ -225,8 +225,8 @@ async function scrollbarsTakeNoRoom(s) {
 }
 
 export const steadyScenarios = [
-  { name: "steady menu load", run: menuLoad },
-  { name: "steady screen changes", run: leavingStandsStill },
-  { name: "steady page entry", run: pagesOpenInPlace },
+  { name: "steady menu load", run: menuLoad, serial: true },
+  { name: "steady screen changes", run: leavingStandsStill, serial: true },
+  { name: "steady page entry", run: pagesOpenInPlace, serial: true },
   { name: "steady scrollbars", run: scrollbarsTakeNoRoom },
 ];

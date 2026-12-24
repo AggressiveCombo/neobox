@@ -1161,6 +1161,7 @@ async function openWipScreen(h, s, screen, label) {
   if (screen === "lobby" || screen === "hud") await createRoom(h, s.base, uniqueName("wip"));
   else if (label) await navTo(page, label);
   if (screen === "hud") await startMatch(h, []);
+  await page.waitForFunction(() => !document.querySelector(".screen-out")); // the screen before it, still fading out
   await sleep(700);
 }
 
@@ -1168,32 +1169,30 @@ async function openWipScreen(h, s, screen, label) {
  *  nothing moves after load. On a phone, a screen with its own page head takes the line into it: no height, Bug and
  *  Suggest at the head's end. On the menu and in game views it is gone and takes no height; the menu keeps Bug and
  *  Suggest as finger-sized buttons. */
-async function wipMark(s) {
+async function wipMark(s, vp) {
   const need = (ok, message) => {
     if (!ok) throw new Error(message);
   };
   const problems = [];
-  for (const vp of WIP_VIEWPORTS) {
-    const h = await s.open(`wip-${vp.label}`, { phone: vp.phone, viewport: vp.viewport, name: uniqueName("wip") });
-    for (const theme of ["light", "dark"]) {
-      await h.page.emulateMedia({ colorScheme: theme });
-      for (const [screen, label, lined] of WIP_SCREENS) {
-        const where = `${vp.label} ${theme} ${screen}`;
-        await openWipScreen(h, s, screen, label);
-        const first = await h.page.evaluate(wipProbe);
-        await sleep(1000);
-        const second = await h.page.evaluate(wipProbe);
-        const bad = [];
-        const moved = first ? wipMoved(first, second) : "";
-        if (moved) bad.push(`layout moved within 1s after load: ${moved}`);
-        if (!first) bad.push("the page has no WIP strip ([data-wip] is absent)");
-        else if (!lined) {
-          if (first.shown || first.want !== 0) bad.push(`the line shows, or takes ${first.want}px`);
-          if (screen === "menu") {
-            for (const name of ["Report a bug", "Suggest an idea"]) {
-              const box = await h.page.locator("header.home-top").getByRole("button", { name, exact: true }).boundingBox();
-              if (!box || box.width < 44 || box.height < 44) bad.push(`${name} is ${box?.width}x${box?.height}, under 44px`);
-            }
+  const h = await s.open(`wip-${vp.label}`, { phone: vp.phone, viewport: vp.viewport, name: uniqueName("wip") });
+  for (const theme of ["light", "dark"]) {
+    await h.page.emulateMedia({ colorScheme: theme });
+    for (const [screen, label, lined] of WIP_SCREENS) {
+      const where = `${vp.label} ${theme} ${screen}`;
+      await openWipScreen(h, s, screen, label);
+      const first = await h.page.evaluate(wipProbe);
+      await sleep(1000);
+      const second = await h.page.evaluate(wipProbe);
+      const bad = [];
+      const moved = first ? wipMoved(first, second) : "";
+      if (moved) bad.push(`layout moved within 1s after load: ${moved}`);
+      if (!first) bad.push("the page has no WIP strip ([data-wip] is absent)");
+      else if (!lined) {
+        if (first.shown || first.want !== 0) bad.push(`the line shows, or takes ${first.want}px`);
+        if (screen === "menu") {
+          for (const name of ["Report a bug", "Suggest an idea"]) {
+            const box = await h.page.locator("header.home-top").getByRole("button", { name, exact: true }).boundingBox();
+            if (!box || box.width < 44 || box.height < 44) bad.push(`${name} is ${box?.width}x${box?.height}, under 44px`);
           }
         } else {
           const { strip } = first;
@@ -1213,18 +1212,25 @@ async function wipMark(s) {
             if (Math.abs(strip.height - first.want) > 0.5) bad.push(`strip ${strip.height}px tall, --wip-h is ${first.want}px`);
             if (first.lines !== 1 || !first.fits) bad.push("strip text wraps or overflows");
           }
-          if (first.srText === 0 || !first.srHidden) bad.push("no visually hidden status text");
-          if (first.pointerEvents !== "none") bad.push("strip takes pointer events");
-          if (first.ariaHidden !== "true") bad.push("visual strip text is not aria-hidden");
-          if (first.hits.length) bad.push(`strip covers ${first.hits.slice(0, 6).join(", ")}`);
-          if (second && (second.strip.top !== strip.top || second.strip.height !== strip.height)) bad.push("the strip moved within 1s after load");
+        } else {
+          const tall = vp.phone ? 44 : 24;
+          if (strip.height > tall || (vp.phone && strip.height < tall)) bad.push(`line ${strip.height}px tall, want ${vp.phone ? "44px for touch" : "24px or less"}`);
+          if (Math.abs(strip.top) > 0.5 || Math.abs(strip.left) > 0.5) bad.push(`strip at ${strip.left},${strip.top}, not the top-left corner`);
+          if (Math.abs(strip.width - first.vw) > 0.5) bad.push(`strip ${strip.width}px wide on a ${first.vw}px viewport`);
+          if (Math.abs(strip.height - first.want) > 0.5) bad.push(`strip ${strip.height}px tall, --wip-h is ${first.want}px`);
+          if (first.lines !== 1 || !first.fits) bad.push("strip text wraps or overflows");
         }
-        if (bad.length) problems.push(`${where}: ${bad.join("; ")}`);
+        if (first.srText === 0 || !first.srHidden) bad.push("no visually hidden status text");
+        if (first.pointerEvents !== "none") bad.push("strip takes pointer events");
+        if (first.ariaHidden !== "true") bad.push("visual strip text is not aria-hidden");
+        if (first.hits.length) bad.push(`strip covers ${first.hits.slice(0, 6).join(", ")}`);
+        if (second && (second.strip.top !== strip.top || second.strip.height !== strip.height)) bad.push("the strip moved within 1s after load");
       }
+      if (bad.length) problems.push(`${where}: ${bad.join("; ")}`);
     }
   }
   need(problems.length === 0, `WIP strip problems (${problems.length}):\n${problems.join("\n")}`);
-  return "a thin top line on settings, replay and lobby covering nothing, taken into the page head on phones; none on menu, training, editor and match; menu Bug and Suggest 44px; 7 screens x 3 viewports x 2 themes";
+  return "a thin top line on settings, replay and lobby covering nothing, taken into the page head on phones; none on menu, training, editor and match; menu Bug and Suggest 44px; 7 screens x 2 themes";
 }
 
 /** Every sound and music file the page requests exists, and a UI click fetches a sound effect. */
@@ -2731,8 +2737,8 @@ export const scenarios = [
   { name: "drum after a button", run: drumAfterButton },
   { name: "drum ends", run: drumEnds },
   { name: "drum rows", run: drumRows },
-  { name: "drum fast wheel", run: drumFastWheel },
-  { name: "drum fast wheel under load", run: (s) => drumFastWheel(s, { load: true }) },
+  { name: "drum fast wheel", run: drumFastWheel, serial: true },
+  { name: "drum fast wheel under load", run: (s) => drumFastWheel(s, { load: true }), serial: true },
   { name: "drum ignores an unarmed pad", run: drumIgnoresUnarmedPad },
   { name: "drum enter on load", run: drumEnterOnLoad },
   { name: "settings back stays", run: settingsBackStays },
@@ -2761,11 +2767,11 @@ export const scenarios = [
   { name: "jukebox", run: jukebox },
   { name: "jukebox in match", run: jukeboxInMatch },
   { name: "jukebox consent", run: jukeboxConsent },
-  { name: "wip mark", timeoutMs: 400_000, run: wipMark },
+  ...WIP_VIEWPORTS.map((vp) => ({ name: `wip mark ${vp.label}`, run: (s) => wipMark(s, vp) })),
   { name: "lobby signals", run: lobbySignals },
   { name: "training", run: training },
-  { name: "training knockout", run: trainingKnockout },
-  { name: "training camera", run: trainingCamera },
+  { name: "training knockout", run: trainingKnockout, serial: true },
+  { name: "training camera", run: trainingCamera, serial: true },
   { name: "opponent stamina", run: opponentStamina },
   { name: "news", run: news },
   { name: "clips", run: clips },

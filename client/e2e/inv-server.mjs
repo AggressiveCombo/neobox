@@ -456,7 +456,7 @@ const edgeCases = [
   { name: "edge replaced account", run: replacedAccount, inv: ["replaced"] },
   { name: "edge disconnect hold", run: disconnectHold, inv: ["timeout"] },
   { name: "edge page leave", run: pageLeave, inv: ["leave-page"] },
-  { name: "edge idle kick", run: idleKick, serial: true, inv: ["kicked-idle"] },
+  { name: "edge idle kick", run: idleKick, inv: ["kicked-idle"] },
   { name: "edge bad ticket", topology: regionServers, run: badTicket, inv: ["err-bad-ticket"] },
   { name: "edge room cap", topology: roomCapTopology, run: roomCap, inv: ["err-server-full-rooms"] },
   { name: "edge connection cap", topology: connCapTopology, run: connCap, inv: ["conn-too-many-ip"] },
