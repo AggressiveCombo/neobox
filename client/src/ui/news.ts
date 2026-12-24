@@ -226,31 +226,27 @@ export function openNews(): () => void {
   );
   list.replaceChildren(...pages);
   const counter = h("span", { class: "news-count", "aria-live": "polite" });
-  const prev = h("button", { type: "button", class: "news-turn", "aria-label": "Previous", title: "Previous", onclick: () => show(index - 1) }, icon("arrow-left", 18));
-  const next = h("button", { type: "button", class: "news-turn primary", "aria-label": "Next", title: "Next", onclick: () => show(index + 1) }, icon("arrow-right", 18));
-  const done = h("button", { type: "button", class: "news-done", onclick: () => close() }, icon("x", 18), h("span", null, "Close"));
+  // Newest first, so paging forward reads older news: the buttons say which way they go.
+  const newer = h("button", { type: "button", "aria-label": "Newer news", onclick: () => show(index - 1) }, icon("arrow-left", 18), h("span", null, "Newer"));
+  const older = h("button", { type: "button", "aria-label": "Older news", onclick: () => show(index + 1) }, icon("arrow-right", 18), h("span", null, "Older"));
+  const done = h("button", { type: "button", onclick: () => close() }, "Close");
 
-  // Every page sits in one grid cell; only the current one is visible. The body is as tall as the
-  // tallest page, so the modal (and its buttons) keeps its place as the player pages through.
   function show(i: number): void {
     index = Math.min(NEWS.length - 1, Math.max(0, i));
-    pages.forEach((page, n) => {
-      const current = n === index;
-      page.classList.toggle("is-active", current);
-      page.setAttribute("aria-hidden", String(!current));
-    });
+    pages.forEach((page, n) => page.classList.toggle("is-active", n === index));
     list.scrollTop = 0;
     counter.textContent = `${index + 1} of ${NEWS.length}`;
-    prev.disabled = index === 0;
-    next.disabled = index === NEWS.length - 1;
+    newer.disabled = index === 0;
+    older.disabled = index === NEWS.length - 1;
   }
 
   show(0);
-  const { close } = openModal({
+  const { dialog, close } = openModal({
     title: "Update news",
     body: [list],
-    actions: [prev, counter, next, done],
+    actions: [h("div", { class: "news-pager" }, newer, counter, older), done],
   });
+  dialog.classList.add("news-modal");
   return () => close();
 }
 

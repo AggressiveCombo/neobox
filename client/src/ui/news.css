@@ -1,11 +1,14 @@
 /* Update news dialog (ui/news.ts). Built on openModal: dialog.modal, .modal-body, .modal-actions. */
 
+/* One scroll area: the news body takes what the dialog can give it, so the pager never moves or leaves the screen. */
+.news-modal .modal-body {
+  overflow: hidden;
+}
+
 .news-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--gap);
-  min-height: min(12rem, 30dvh);
-  max-height: min(56dvh, 460px);
+  flex: 0 1 auto;
+  height: min(56dvh, 460px);
+  min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
   /* The foot fades out so a bullet cut at the edge reads as scrolled, not clipped. */
@@ -36,14 +39,15 @@
   overflow-wrap: anywhere;
 }
 
-/* The pager (arrow, count, arrow) holds the left of the foot and Close the right, in one row on any phone. */
-.modal-actions:has(> .news-turn) {
-  gap: 4px;
+.news-pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
 }
 
 .news-count {
-  align-self: center;
-  min-width: 4em;
+  min-width: 8ch;
   color: var(--muted);
   font-size: var(--step-small);
   font-variant-numeric: tabular-nums;
@@ -51,47 +55,20 @@
   white-space: nowrap;
 }
 
-.modal-actions > .news-turn {
-  flex: none;
-  width: 44px;
-  min-width: 44px;
-  padding: 0;
-}
-
-.modal-actions > .news-done {
-  flex: none;
-  margin-left: auto;
-}
-
-/* The narrowest phones: Close is its cross. */
-@media (max-width: 359px) {
-  .modal-actions > .news-done {
-    width: 44px;
-    padding: 0;
-  }
-
-  .news-done span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+/* The arrows carry it where the words would push Close onto a second row. */
+@media (max-width: 500px) {
+  .news-pager button span {
+    display: none;
   }
 }
 
-/* Pages share one cell, so the body is as tall as the longest page and the modal does not jump when paging. */
 .news-page {
-  grid-area: 1 / 1;
-  display: grid;
-  gap: var(--gap);
-  align-content: start;
-  visibility: hidden;
-  opacity: 0;
-  transition: opacity var(--fast) var(--ease), visibility var(--fast) var(--ease);
+  display: none;
 }
 
 .news-page.is-active {
-  visibility: visible;
-  opacity: 1;
+  display: grid;
+  gap: var(--gap);
+  align-content: start;
+  animation: fade-in var(--fast) var(--ease);
 }

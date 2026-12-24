@@ -252,12 +252,12 @@ async function menuButtons(s) {
   await news.waitFor();
   const pages = Number(/^1 of (\d+)$/.exec((await news.locator(".news-count").textContent()) ?? "")?.[1] ?? 0);
   check(pages >= 1, "news modal does not open on page 1 of N");
-  const next = news.getByRole("button", { name: "Next", exact: true });
+  const older = news.getByRole("button", { name: "Older news", exact: true });
   if (pages > 1) {
-    await next.click();
+    await older.click();
     await news.getByText(`2 of ${pages}`, { exact: false }).waitFor();
   } else {
-    check(await next.isDisabled(), "Next is enabled on the only news page");
+    check(await older.isDisabled(), "Older is enabled on the only news page");
   }
   check(!(await dot.isVisible().catch(() => false)), "dot still shown while news is open");
   await page.keyboard.press("Escape");
