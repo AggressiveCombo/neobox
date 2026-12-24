@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use neobox_net::{valid_name, verify_clip, Replay, ReplayError};
-use neobox_store::{anonymise_replay, Error, MAX_CLIP_BYTES, MAX_MAP_NAME_CHARS};
+use neobox_store::{anonymise_replay, limit_key, Error, MAX_CLIP_BYTES, MAX_MAP_NAME_CHARS};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, LazyLock};
@@ -58,7 +58,7 @@ async fn upload(
     headers: HeaderMap,
     Json(b): Json<UploadBody>,
 ) -> Result<Response, Response> {
-    if !UPLOADS.allow(client_ip(&hub, &headers, peer)) {
+    if !UPLOADS.allow(limit_key(client_ip(&hub, &headers, peer))) {
         let body = serde_json::json!({ "error": "Too many clips, try again later" });
         return Err((StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response());
     }

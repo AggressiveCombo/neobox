@@ -8,7 +8,7 @@ use crate::room::{json, RoomCmd};
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use neobox_net::*;
-use neobox_store::FriendState;
+use neobox_store::{limit_key, FriendState};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
@@ -112,6 +112,7 @@ impl Drop for IpSlot {
 
 /// Claim one of `ip`'s slots, or `None` when it is at the cap.
 pub fn take_ip_slot(hub: &Arc<Hub>, ip: IpAddr) -> Option<IpSlot> {
+    let ip = limit_key(ip);
     let mut per_ip = hub.ip_conns.lock().unwrap();
     if per_ip.get(&ip).copied().unwrap_or(0) >= hub.cfg.max_conns_per_ip {
         return None;
@@ -215,15 +216,16 @@ impl Session {
         let name: String = clean_label(&name).trim().chars().take(MAX_ROOM_NAME_LEN).collect();
         let name = if name.is_empty() { format!("{}'s game", self.info.as_ref().unwrap().name) } else { name };
         let code = self.hub.new_code();
+        let owner = limit_key(self.ip);
         // checked and inserted under one lock: connections of one address create rooms side by side
         let opened = {
             let mut rooms = self.hub.rooms.lock().unwrap();
             if rooms.len() >= self.hub.cfg.max_rooms {
                 Err(("server_full", "Too many rooms right now, try again later"))
-            } else if rooms.values().filter(|r| r.owner == self.ip).count() >= MAX_ROOMS_PER_IP {
+            } else if rooms.values().filter(|r| r.owner == owner).count() >= MAX_ROOMS_PER_IP {
                 Err(("too_many_rooms", "Too many rooms are open from your network. Try again in a minute."))
             } else {
-                let room = crate::room::spawn(self.hub.clone(), code.clone(), self.ip, name, password.clone(), max_players, public, setup);
+                let room = crate::room::spawn(self.hub.clone(), code.clone(), owner, name, password.clone(), max_players, public, setup);
                 rooms.insert(code, room.clone());
                 Ok(room)
             }

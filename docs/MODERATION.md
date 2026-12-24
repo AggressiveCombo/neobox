@@ -32,7 +32,7 @@ Terms screen (`client/src/terms.ts`); what is stored and for how long is the Pri
 | A map or update that should not be public | Reject it |
 | A map that must go (copied without permission, illegal) | Delete it. Rejecting leaves it, and its history, with the owner |
 | Repeated harassment, hate or cheating | Suspend the account (days, with a reason); permanent for repeat offenders |
-| Ban evasion with new guest names | IP ban, at most 365 days (IPs are shared by schools and mobile networks, so keep it short) |
+| Ban evasion with new guest names | IP ban, at most 365 days (IPs are shared by schools and mobile networks, so keep it short). An IPv6 ban covers the whole /64 of the address, which one connection gets to itself |
 | Illegal content | Remove it at once (delete the map or clip), suspend the account, then see below |
 
 ## Statements of reasons (DSA Art. 17)

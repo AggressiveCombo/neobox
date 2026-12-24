@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{error, info, warn};
 use crate::backend::{MapAction, MapCommandBody, RecordBody};
-use neobox_store::{ReportChat, ReportedMap, ReportedPlayer, RoomMap, XpGrant, MAX_REPORT_CHAT};
+use neobox_store::{limit_key, ReportChat, ReportedMap, ReportedPlayer, RoomMap, XpGrant, MAX_REPORT_CHAT};
 
 /// Longest map code accepted from clients (characters).
 pub const MAX_MAP_CODE: usize = 2 * 1024 * 1024;
@@ -695,7 +695,7 @@ pub fn spawn(
 
 /// Keys a ban matches: the player's address, and their account if signed in.
 fn conn_keys(ip: &IpAddr, account: Option<&AccountRef>) -> Vec<String> {
-    let mut keys = vec![format!("ip:{ip}")];
+    let mut keys = vec![format!("ip:{}", limit_key(*ip))];
     if let Some(a) = account {
         keys.push(format!("acct:{}", a.id));
     }
@@ -1021,7 +1021,11 @@ impl Room {
 
     /// Records a report on `player` by `voter`. Reports from different addresses by different accounts or guests
     /// within 10 minutes mute the player.
-    fn count_report(&mut self, player: u32, voter: Voter) {
+    fn count_report(&mut self, player: u32, mut voter: Voter) {
+        // one connection's many addresses are one reporter
+        if let Ok(ip) = voter.ip.parse() {
+            voter.ip = limit_key(ip).to_string();
+        }
         if self.player(player).is_none() {
             return;
         }
@@ -1029,7 +1033,7 @@ impl Room {
         self.report_votes.retain(|v| now.duration_since(v.at) <= REPORT_WINDOW);
         self.report_votes.push(ReportVote { at: now, player, voter });
         // only reporters at an address that holds a seat count, so outsiders cannot mute anyone
-        let seated = |v: &Voter| v.ip.parse::<IpAddr>().is_ok_and(|ip| self.players.iter().any(|p| p.ip.to_canonical() == ip.to_canonical()));
+        let seated = |v: &Voter| v.ip.parse::<IpAddr>().is_ok_and(|ip| self.players.iter().any(|p| limit_key(p.ip) == ip));
         let voters: Vec<&Voter> = self.report_votes.iter().filter(|v| v.player == player && seated(&v.voter)).map(|v| &v.voter).collect();
         if distinct_reporters(&voters) < REPORTS_TO_MUTE || self.player(player).is_some_and(|p| p.muted) {
             return;
@@ -1433,7 +1437,7 @@ impl Room {
     /// False, spending nothing, when one of them is empty.
     fn take_chat_token(&mut self, id: u32) -> bool {
         let Some(p) = self.player(id) else { return false };
-        let mut keys = vec![ChatKey::Player(id), ChatKey::Address(p.ip)];
+        let mut keys = vec![ChatKey::Player(id), ChatKey::Address(limit_key(p.ip))];
         keys.extend(p.account.as_ref().map(|a| ChatKey::Account(a.id)));
         spend_chat(&mut self.chat_buckets, &keys, Instant::now())
     }
@@ -2212,7 +2216,7 @@ impl Room {
         g.play_counted = true;
         // every address in the match spends its hour, so none of them counts again from another room
         let plays = &self.hub.plays;
-        let counted = self.players.iter().filter(|p| p.in_match).fold(false, |counted, p| plays.allow((map_id, p.ip)) | counted);
+        let counted = self.players.iter().filter(|p| p.in_match).fold(false, |counted, p| plays.allow((map_id, limit_key(p.ip))) | counted);
         if !counted {
             return;
         }

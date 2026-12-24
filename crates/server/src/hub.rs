@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use neobox_store::Store;
+use neobox_store::{limit_key, Store};
 use crate::backend::{Backend, Remote};
 use tokio::sync::{mpsc, Semaphore, SemaphorePermit};
 
@@ -301,7 +301,7 @@ impl Evict {
     pub fn matches(&self, ip: IpAddr, account: Option<i64>) -> bool {
         match *self {
             Evict::Account(id) => account == Some(id),
-            Evict::Ip(banned) => ip.to_canonical() == banned.to_canonical(),
+            Evict::Ip(banned) => limit_key(ip) == limit_key(banned),
         }
     }
 }

@@ -14,7 +14,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use neobox_net::level_of;
 use neobox_store::{
-    Account, Error, FeedbackKind, FriendState, MapDetail, MapSummary, MapVersion, MatchStats, NewFeedback, NewReport, Notification,
+    limit_key, Account, Error, FeedbackKind, FriendState, MapDetail, MapSummary, MapVersion, MatchStats, NewFeedback, NewReport, Notification,
     Profile, ProfileMap, Record,
     ReportCategory, ReportKind, ReportedMap, Reporter, Sort, Status, Store, Update, Visibility, MAX_CODE_BYTES, SESSION_TTL,
 };
@@ -219,6 +219,7 @@ async fn password_check<T: Send + 'static>(
     name: &str,
     f: impl FnOnce(&Store) -> neobox_store::Result<T> + Send + 'static,
 ) -> Result<T, Fail> {
+    let ip = limit_key(ip);
     // names are at most 15 characters: cutting keeps the key small without merging real ones
     let key = (ip, name.chars().take(16).collect::<String>().to_ascii_lowercase());
     if !hub.account_login.allow(ip) {
@@ -349,6 +350,7 @@ async fn register(
 ) -> Result<Response, Fail> {
     let ip = client_ip(&hub, &headers, peer);
     refuse_banned(&hub, ip).await?;
+    let ip = limit_key(ip);
     // every try counts here: a taken name is only found after its password is hashed
     if !hub.account_login.allow(ip) {
         return Err(too_many_attempts());
@@ -759,7 +761,7 @@ async fn library_upload(
     Json(b): Json<UploadBody>,
 ) -> Result<Response, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    if !(hub.uploads.allow(me) && UPLOADS_BY_IP.allow(client_ip(&hub, &headers, peer))) {
+    if !(hub.uploads.allow(me) && UPLOADS_BY_IP.allow(limit_key(client_ip(&hub, &headers, peer)))) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many uploads, try again later"));
     }
     let visibility = parse_visibility(&b.visibility)?;
@@ -803,7 +805,7 @@ async fn library_update(
     Json(b): Json<PatchBody>,
 ) -> Result<Json<MapJson>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    if b.code.is_some() && !(SAVES.allow(me) && SAVES_BY_IP.allow(client_ip(&hub, &headers, peer))) {
+    if b.code.is_some() && !(SAVES.allow(me) && SAVES_BY_IP.allow(limit_key(client_ip(&hub, &headers, peer)))) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many saves, try again later"));
     }
     let visibility = b.visibility.as_deref().map(parse_visibility).transpose()?;
@@ -955,7 +957,7 @@ async fn player(
     headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Result<Json<PlayerJson>, Fail> {
-    if !PLAYER_LOOKUPS.allow(client_ip(&hub, &headers, peer)) {
+    if !PLAYER_LOOKUPS.allow(limit_key(client_ip(&hub, &headers, peer))) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many lookups, try again later"));
     }
     let found = db(&hub, move |s| {
@@ -1000,7 +1002,7 @@ async fn report(
     Json(b): Json<ReportBody>,
 ) -> Result<StatusCode, Fail> {
     let ip = client_ip(&hub, &headers, peer);
-    if !hub.reports.allow(ip) {
+    if !hub.reports.allow(limit_key(ip)) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many reports, try again later"));
     }
     let raw_reason = match &b {
@@ -1091,7 +1093,7 @@ async fn submit_feedback(
     Json(b): Json<FeedbackBody>,
 ) -> Result<StatusCode, Fail> {
     let ip = client_ip(&hub, &headers, peer);
-    if !hub.feedback.allow(ip) {
+    if !hub.feedback.allow(limit_key(ip)) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many submissions, please try again shortly"));
     }
     let (author_account, author_name) = match signed_in(&hub, &headers).await {
@@ -1141,7 +1143,7 @@ async fn hitbox_maps(
     Query(query): Query<HitboxQuery>,
 ) -> Result<Json<hitbox::HitboxPage>, Fail> {
     let ip = client_ip(&hub, &headers, peer);
-    if !HITBOX_LOOKUPS.allow(ip) {
+    if !HITBOX_LOOKUPS.allow(limit_key(ip)) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many searches, try again in a moment"));
     }
     match hitbox::fetch_maps(&hub.cfg.hitbox_url, &query).await {

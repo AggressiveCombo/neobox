@@ -40,7 +40,7 @@ pub use reports::{
 };
 pub use stats::{MatchStats, Profile, ProfileMap};
 pub use retention::Purged;
-pub use sanctions::{IpBanEntry, Sanction, Sanctions, SuspensionEntry};
+pub use sanctions::{limit_key, IpBanEntry, Sanction, Sanctions, SuspensionEntry};
 
 use rusqlite::{Connection, ErrorCode};
 use std::path::Path;

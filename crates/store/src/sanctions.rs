@@ -4,7 +4,7 @@
 
 use crate::{DAY, Error, Result, Store, now};
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 /// `until` stored for a permanent sanction.
 const PERMANENT: i64 = i64::MAX;
@@ -100,6 +100,32 @@ fn canonical_ip(ip: &str) -> Option<String> {
     ip.trim().parse::<IpAddr>().ok().map(|a| a.to_canonical().to_string())
 }
 
+/// What limits and bans count an address as: IPv4 as it is, IPv6 cut to its /64,
+/// which one connection gets whole and can take any address of.
+pub fn limit_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(a) => IpAddr::V6(Ipv6Addr::from_bits(a.to_bits() & (!0 << 64))),
+        v4 => v4,
+    }
+}
+
+fn ban_key(ip: &str) -> Option<IpAddr> {
+    ip.trim().parse().ok().map(limit_key)
+}
+
+/// The ids and terms of the bans in force at `t` that cover `key`, the longest first.
+fn bans_on(db: &Connection, key: IpAddr, t: i64) -> Result<Vec<(i64, Sanction)>> {
+    let mut stmt = db.prepare("SELECT until, reason, id, ip FROM ip_bans WHERE until > ?1 ORDER BY until DESC")?;
+    let mut rows = stmt.query([t])?;
+    let mut found = Vec::new();
+    while let Some(r) = rows.next()? {
+        if ban_key(&r.get::<_, String>(3)?) == Some(key) {
+            found.push((r.get(2)?, sanction_row(r)?));
+        }
+    }
+    Ok(found)
+}
+
 fn sanction_row(r: &Row<'_>) -> rusqlite::Result<Sanction> {
     Ok(Sanction { until: to_option(r.get(0)?), reason: r.get(1)? })
 }
@@ -169,25 +195,22 @@ impl Store {
         Ok(())
     }
 
-    /// End every ban in force for the IP address now.
+    /// End every ban in force on the IP address now (see [`limit_key`]).
     pub fn lift_ip_ban(&self, ip: &str) -> Result<()> {
-        let ip = canonical_ip(ip).ok_or(Error::NotFound)?;
+        let key = ban_key(ip).ok_or(Error::NotFound)?;
         let t = now();
-        let n = self.db().execute("UPDATE ip_bans SET until = ?1 WHERE ip = ?2 AND until > ?1", params![t, ip])?;
-        if n == 0 { Err(Error::NotFound) } else { Ok(()) }
+        let db = self.db();
+        let bans = bans_on(&db, key, t)?;
+        for (id, _) in &bans {
+            db.execute("UPDATE ip_bans SET until = ?1 WHERE id = ?2", params![t, id])?;
+        }
+        if bans.is_empty() { Err(Error::NotFound) } else { Ok(()) }
     }
 
-    /// The ban in force for the IP address, if any.
+    /// The ban in force on the IP address (see [`limit_key`]), if any.
     pub fn ip_ban(&self, ip: &str) -> Result<Option<Sanction>> {
-        let Some(ip) = canonical_ip(ip) else { return Ok(None) };
-        Ok(self
-            .db()
-            .query_row(
-                "SELECT until, reason FROM ip_bans WHERE ip = ?1 AND until > ?2 ORDER BY until DESC LIMIT 1",
-                params![ip, now()],
-                sanction_row,
-            )
-            .optional()?)
+        let Some(key) = ban_key(ip) else { return Ok(None) };
+        Ok(bans_on(&self.db(), key, now())?.into_iter().next().map(|(_, ban)| ban))
     }
 
     /// Every suspension and IP ban in force, newest first. Admin page only.
@@ -298,8 +321,10 @@ mod tests {
         let ban = s.ip_ban("2001:db8::1").unwrap().unwrap();
         assert_eq!(ban.reason, "abuse");
         assert!(s.ip_ban("10.0.0.1").unwrap().is_none());
+        assert!(s.ip_ban("2001:db8::ffff:2").unwrap().is_some(), "the rest of its /64 is the same connection");
+        assert!(s.ip_ban("2001:db8:0:1::1").unwrap().is_none(), "the next /64 is not");
         assert_eq!(s.sanctions().unwrap().ip_bans[0].ip, "2001:db8::1");
-        s.lift_ip_ban("2001:db8::1").unwrap();
+        s.lift_ip_ban("2001:db8::2").unwrap();
         assert!(s.ip_ban("2001:db8::1").unwrap().is_none());
         assert_eq!(s.lift_ip_ban("2001:db8::1"), Err(Error::NotFound));
         assert!(matches!(s.ban_ip("not an ip", 1, "x"), Err(Error::Invalid(_))));

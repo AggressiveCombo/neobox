@@ -11,7 +11,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use neobox_store::{Error, FeedbackKind, FeedbackStatus, MapDetail, MapSummary, ReportStatus, Verdict, ADMIN_SESSION_TTL};
+use neobox_store::{limit_key, Error, FeedbackKind, FeedbackStatus, MapDetail, MapSummary, ReportStatus, Verdict, ADMIN_SESSION_TTL};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -160,7 +160,7 @@ async fn login(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<Socke
     if hub.cfg.admin_password.is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, "admin interface disabled: set NEOBOX_ADMIN_PASSWORD").into_response();
     }
-    if !hub.admin_login.allow(ip) {
+    if !hub.admin_login.allow(limit_key(ip)) {
         warn!(%ip, "admin login rate limited");
         return (StatusCode::TOO_MANY_REQUESTS, "too many attempts, wait a minute").into_response();
     }
