@@ -8,7 +8,8 @@ const REST = 0.5;
 /** Axes seen at rest, keyed `<pad index>:<axis>`. */
 const armed = new Set<string>();
 
-window.addEventListener("gamepadconnected", (e) => {
+// no window: the colour check (qa/cvd.mjs) imports the renderer's palettes outside a browser
+globalThis.window?.addEventListener("gamepadconnected", (e) => {
   const prefix = `${e.gamepad.index}:`;
   for (const key of armed) if (key.startsWith(prefix)) armed.delete(key);
 });
