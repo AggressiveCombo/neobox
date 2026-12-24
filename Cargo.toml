@@ -21,6 +21,13 @@ opt-level = 3
 panic = "abort"
 strip = true
 
+# Tests: `cargo test --profile quick --workspace`. The release code without link-time optimisation, which would run again for
+# every test binary.
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+
 [profile.dev]
 opt-level = 1
 

@@ -13,19 +13,17 @@ env:
 
 jobs:
   rust:
-    name: Rust tests and WASM build
+    name: Rust tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: quick
       - name: Test
-        run: cargo test --release --workspace
-      - name: Build WASM game module
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo build --profile wasm --target wasm32-unknown-unknown -p neobox-wasm
+        run: cargo test --profile quick --workspace
 
   client:
     name: Client and server bundle
@@ -34,7 +32,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        id: rust
+      - id: image
+        run: echo "os=$ImageOS" >> "$GITHUB_OUTPUT"
+      # The server and the game module an earlier run built from the same sources: most commits change neither.
+      - uses: actions/cache@v4
+        id: built
+        with:
+          path: built
+          key: built-${{ steps.image.outputs.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('crates/**', 'maps/**', 'Cargo.toml', 'Cargo.lock', 'deploy/build.sh') }}
       - uses: Swatinem/rust-cache@v2
+        if: steps.built.outputs.cache-hit != 'true'
       - uses: oven-sh/setup-bun@v2
       - uses: actions/cache@v4
         with:
@@ -47,7 +55,7 @@ jobs:
         working-directory: client
         run: bun run typecheck
       - name: Build server bundle (WASM, client, server)
-        run: bash deploy/build.sh
+        run: BUILT=$PWD/built bash deploy/build.sh
       # After the build: some unit tests round-trip maps through client/public/neobox.wasm.
       - name: Unit tests
         working-directory: client
@@ -59,14 +67,14 @@ jobs:
           retention-days: 3
 
   e2e:
-    name: End-to-end tests (${{ matrix.shard }}/4)
+    name: End-to-end tests (${{ matrix.shard }}/6)
     needs: client
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -81,9 +89,10 @@ jobs:
       - name: Install client dependencies
         working-directory: client
         run: bun install --frozen-lockfile
+      # The runner has every library Chromium needs, and the suite drives the full browser, not the headless shell.
       - name: Install Chromium
         working-directory: client
-        run: bunx playwright-core install --with-deps chromium
+        run: bunx playwright-core install --no-shell chromium
       - name: End-to-end tests
         working-directory: client
         env:
@@ -91,4 +100,4 @@ jobs:
         # An artifact does not keep the executable bit.
         run: |
           chmod +x ../dist-server/neobox-server ../dist-server/geoip-update.sh
-          bun run e2e --shard ${{ matrix.shard }}/4
+          bun run e2e --jobs 3 --shard ${{ matrix.shard }}/6

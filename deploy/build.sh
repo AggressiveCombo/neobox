@@ -4,25 +4,43 @@
 #   client/                the web client (static files, incl. neobox.wasm)
 #   maps/                  built-in maps
 # Requirements: Rust (rustup) with the wasm32-unknown-unknown target, Bun.
+# BUILT=<directory> (optional, CI): takes neobox-server and neobox.wasm from there instead of building them, or leaves them
+# there when it has none. The caller keeps one directory per version of the sources.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-rustup target add wasm32-unknown-unknown >/dev/null
-
-echo "== game module (WASM)"
-cargo build --profile wasm --target wasm32-unknown-unknown -p neobox-wasm
 mkdir -p client/public
-cp target/wasm32-unknown-unknown/wasm/neobox_wasm.wasm client/public/neobox.wasm
+server_build=
+if [ -n "${BUILT:-}" ] && [ -f "$BUILT/neobox-server" ] && [ -f "$BUILT/neobox.wasm" ]; then
+  echo "== game module and server: from $BUILT"
+  server=$BUILT/neobox-server
+  cp "$BUILT/neobox.wasm" client/public/neobox.wasm
+else
+  rustup target add wasm32-unknown-unknown >/dev/null
+  echo "== server, beside the others"
+  cargo build --release -p neobox-server &
+  server_build=$!
+  server=target/release/neobox-server
+  echo "== game module (WASM)"
+  cargo build --profile wasm --target wasm32-unknown-unknown -p neobox-wasm
+  cp target/wasm32-unknown-unknown/wasm/neobox_wasm.wasm client/public/neobox.wasm
+fi
 
 echo "== web client"
 (cd client && bun install --frozen-lockfile && bun run build)
 
-echo "== server"
-cargo build --release -p neobox-server
+if [ -n "$server_build" ]; then
+  wait "$server_build"
+  if [ -n "${BUILT:-}" ]; then
+    mkdir -p "$BUILT"
+    cp "$server" client/public/neobox.wasm "$BUILT/"
+  fi
+fi
 
-rm -rf dist-server
+# Only what this script puts there: a server run from this directory keeps its data beside them.
 mkdir -p dist-server
-cp target/release/neobox-server dist-server/
+rm -rf dist-server/neobox-server dist-server/client dist-server/maps dist-server/geoip-update.sh
+cp "$server" dist-server/
 cp -r client/dist dist-server/client
 cp -r maps dist-server/maps
 cp deploy/geoip-update.sh dist-server/
