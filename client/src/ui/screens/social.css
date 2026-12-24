@@ -57,6 +57,17 @@
   margin: 0;
 }
 
+/* Phones: the field and its button each take the width, level with the rows below. */
+@media (max-width: 600px) {
+  .friend-add input {
+    max-width: none;
+  }
+
+  .friend-add button {
+    flex: 1 0 100%;
+  }
+}
+
 .friend-section h2 {
   display: flex;
   align-items: center;
@@ -186,11 +197,6 @@
   width: 100%;
   max-width: 44rem;
   margin-inline: auto;
-}
-
-.friend-accept {
-  background: var(--accent);
-  color: var(--accent-ink);
 }
 
 .friend-remove {
