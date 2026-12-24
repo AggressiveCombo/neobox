@@ -140,15 +140,21 @@ pub fn load_maps(start: &MatchStart) -> Result<Vec<State>, MatchError> {
     start.maps.iter().map(|c| MapData::from_code(c).map(|m| State::from_map(&m)).map_err(MatchError::Map)).collect()
 }
 
-/// FNV-1a over the compact binary encoding of a state.
+/// FNV-1a over the compact binary encoding of a state, taken as the encoding is made. Replays store it.
 pub fn checksum(state: &State) -> u64 {
-    let bytes = postcard::to_allocvec(state).unwrap_or_default();
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in bytes {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
+    const EMPTY: u64 = 0xcbf29ce484222325;
+    struct Fnv(u64);
+    impl postcard::ser_flavors::Flavor for Fnv {
+        type Output = u64;
+        fn try_push(&mut self, b: u8) -> postcard::Result<()> {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x100000001b3);
+            Ok(())
+        }
+        fn finalize(self) -> postcard::Result<u64> {
+            Ok(self.0)
+        }
     }
-    h
+    postcard::serialize_with_flavor(state, Fnv(EMPTY)).unwrap_or(EMPTY)
 }
 
 /// Compressed binary snapshot of a state.
