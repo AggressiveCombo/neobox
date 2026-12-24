@@ -1808,7 +1808,7 @@ impl Room {
                     return self.start_match();
                 }
                 self.starting = Some(Instant::now() + START_DELAY);
-                self.system_chat("Game starting!");
+                self.system_chat("Game starting");
                 self.room_changed();
             }
             ClientMsg::AbortStart => {

@@ -733,10 +733,10 @@ async function chatTeams(s) {
   await sendChat(page, `/team ${guestName} blue`);
   await rosterGroup(page, /^Blue \(/).locator("li.room-player").filter({ hasText: guestName }).waitFor({ state: "visible" });
   await sendChat(page, "/start");
-  await chatLine(page, "Game starting!").waitFor({ state: "visible" });
+  await chatLine(page, "Game starting").waitFor({ state: "visible" });
   await page.locator(".hud-leave").waitFor({ state: "visible" });
   await g.page.locator(".hud-leave").waitFor({ state: "visible" });
-  return `/mode 3; /team guest red; /lock -> "Teams are locked"; /unlock -> "Teams are unlocked"; guest /join blue; /team host spec and guest spec; /start -> "Nobody to play: everyone is spectating"; back to red/blue; /start -> "Game starting!" and the HUD on both pages`;
+  return `/mode 3; /team guest red; /lock -> "Teams are locked"; /unlock -> "Teams are unlocked"; guest /join blue; /team host spec and guest spec; /start -> "Nobody to play: everyone is spectating"; back to red/blue; /start -> "Game starting" and the HUD on both pages`;
 }
 
 // ---------------------------------------------------------------- group 5: invite links, join notices, room tabs, reports
