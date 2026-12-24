@@ -1,6 +1,8 @@
 // Scenarios for keeping maps: Save and the library link, the room editor, drafts, version history, Hitbox.io imports,
 // cleaning up the library and the editor on phones.
 
+import { deflateSync } from "node:zlib";
+
 import {
   adminPost,
   adminRoom,
@@ -9,9 +11,14 @@ import {
   createRoom,
   draftWhere,
   gotoApp,
+  ipIn,
   menuName,
   navTo,
+  PASSWORD,
+  regionServers,
   signedIn,
+  sleep,
+  startMatch,
   startServer,
   uniqueName,
   waitStable,
@@ -432,7 +439,416 @@ async function editorPhoneLayout(s) {
   return results.join(", ");
 }
 
+/** A map code as the server writes one (neobox_sim::map::encode_code). */
+const encodeCode = (json) =>
+  deflateSync(JSON.stringify(json)).toString("base64").replace(/\+/g, "%2B").replace(/\//g, "%2F").replace(/=/g, "%3D");
+
+/** A checkpoint and the finish under the spawn: falling passes both, which sets a fastest time. */
+const RACE = encodeCode({
+  b: [
+    { 1: 0, 2: 15, 3: 13, 31: 1, s: [{ p: [-3, -0.25, 3, -0.25, 3, 0.25, -3, 0.25] }] },
+    { 1: 1, 2: 15, 3: 19, 31: 2, s: [{ p: [-3, -0.25, 3, -0.25, 3, 0.25, -3, 0.25] }] },
+  ],
+  j: [],
+  s: [{ 1: 15, 2: 10 }],
+  p: [],
+  tu: [],
+  tc: [],
+  gp: [],
+  c: [],
+  set: { 3: 40, 15: 40, 16: 25 },
+});
+
+async function upload(h, base, name, visibility, code, description = "") {
+  const res = await h.context.request.post(`${base}/api/library`, { data: { name, description, visibility, code } });
+  check(res.ok(), `upload ${name}: ${res.status()} ${await res.text()}`);
+  return res.json();
+}
+
+async function approve(base, id, rev = 0) {
+  const approved = await adminPost(base, `/admin/api/maps/${id}/approve`, { rev });
+  check(approved.status === 204, `approve: ${approved.status} ${approved.text}`);
+}
+
+async function getJson(request, url) {
+  const res = await request.get(url);
+  check(res.ok(), `GET ${url}: ${res.status()}`);
+  return res.json();
+}
+
+const myMap = async (h, base, name) => (await getJson(h.context.request, `${base}/api/library/mine`)).find((m) => m.name === name);
+
+/** The same account on a second device: its own browser context, storage and address. */
+async function secondDevice(s, name) {
+  const h = await s.open("second-device");
+  const res = await h.context.request.post(`${s.base}/api/account/login`, {
+    data: { name, password: PASSWORD },
+    headers: { "X-Forwarded-For": h.ip },
+  });
+  check(res.ok(), `login: ${res.status()}`);
+  await gotoApp(h.page, s.base);
+  await menuName(h.page).waitFor();
+  return h;
+}
+
+/** Opens one of the player's own maps from the library screen. */
+async function openFromLibrary(page, name) {
+  await navTo(page, "Library");
+  await page.getByRole("tab", { name: "Mine", exact: true }).click();
+  await page.locator("ul[aria-label=maps] li").filter({ hasText: name }).locator(".map-card").click();
+  await button(page.getByRole("dialog", { name, exact: true }), "Open in editor").click();
+  return editorReady(page);
+}
+
+async function saveOverOwn(page) {
+  await page.keyboard.press("Control+s");
+  await state(page, "Saved");
+}
+
+/** "Replace it" keeps the replaced map's description and visibility, so a public map stays public with its times. */
+async function editorReplaceKeeps(s) {
+  const user = await signedIn(s, "replacer");
+  const { page } = user;
+  const floor = await upload(user, s.base, "Floor", "public", RACE, "Nice floor");
+  await approve(s.base, floor.id);
+  await createRoom(user, s.base, uniqueName("rep"), { isPublic: false });
+  await button(page, "Change map").click();
+  await button(page, "Library").click();
+  const picker = page.getByRole("dialog", { name: "Pick a map" });
+  await picker.getByRole("tab", { name: "Mine", exact: true }).click();
+  await picker.locator(".map-card").filter({ hasText: "Floor" }).click();
+  await page.locator(".room-map-name").filter({ hasText: "Floor" }).waitFor();
+  const chat = page.getByLabel("Chat message", { exact: true });
+  await chat.fill("/set recordMode true");
+  await chat.press("Enter");
+  await startMatch(user);
+  const records = () => getJson(user.context.request, `${s.base}/api/library/${floor.id}/records`);
+  for (const deadline = Date.now() + 30_000; (await records()).length === 0; await sleep(200)) {
+    check(Date.now() < deadline, "playing the race set no fastest time");
+  }
+
+  // Saved last and private: what the dialog used to put on the map it replaced.
+  await upload(user, s.base, "Sketch", "private", RACE);
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  let box = await openSoloEditor(page);
+  await drawBox(page, box, 0.3, 0.3);
+  await page.keyboard.press("Control+s");
+  const dialog = page.getByRole("dialog", { name: "Save to library", exact: true });
+  await dialog.getByRole("radio", { name: "Private", exact: true, checked: true }).waitFor();
+  await dialog.getByLabel("Map name", { exact: true }).fill("Floor");
+  await dialog.getByRole("radio", { name: "Public", exact: true, checked: true }).waitFor();
+  check((await dialog.getByLabel("Description", { exact: true }).inputValue()) === "Nice floor", "the dialog does not show Floor's description");
+  await button(dialog, "Replace it").click();
+  await toast(page, "Saved to your library");
+
+  const own = await myMap(user, s.base, "Floor");
+  check(
+    own.visibility === "public" && own.status === "approved" && own.update === "pending" && own.description === "Nice floor",
+    `Floor after replacing: ${JSON.stringify(own)}`,
+  );
+  const listed = await (await fetch(`${s.base}/api/library`)).json();
+  check(listed.some((m) => m.id === floor.id), "Floor left the public library");
+  check((await records()).length === 1, "Floor lost its fastest time");
+
+  // The other way round: a private map replaced after a public one was saved stays private. A pasted tab is no error.
+  let menu = await openMenu(page);
+  await button(menu, "New map").click();
+  box = await editorReady(page);
+  await shapes(page, 0);
+  await drawBox(page, box, 0.5, 0.4);
+  await page.keyboard.press("Control+s");
+  await dialog.getByLabel("Map name", { exact: true }).fill("Sketch");
+  await dialog.getByRole("radio", { name: "Private", exact: true, checked: true }).waitFor();
+  await dialog.getByLabel("Description", { exact: true }).fill("Two\tcolumns\n\tof text");
+  await button(dialog, "Replace it").click();
+  await toast(page, "Saved to your library");
+  const sketch = await myMap(user, s.base, "Sketch");
+  check(sketch.visibility === "private" && sketch.description === "Two columns of text", `Sketch after replacing: ${JSON.stringify(sketch)}`);
+  return "a public map replaced from a new draft stays public with its time; a private one stays private";
+}
+
+/** A map saved on another device is never overwritten unseen, and a clean draft catches up with it. */
+async function editorTwoDevices(s) {
+  const first = await signedIn(s, "twodev");
+  const second = await secondDevice(s, first.userName);
+  const a = first.page;
+  const b = second.page;
+  const aBox = await openSoloEditor(a);
+  await drawBox(a, aBox, 0.15, 0.2);
+  await a.keyboard.press("Control+s");
+  await saveNewMap(a, "Arena");
+  const { id } = await myMap(first, s.base, "Arena");
+  const code = async () => (await getJson(first.context.request, `${s.base}/api/library/${id}`)).code;
+  const bBox = await openFromLibrary(b, "Arena");
+  await drawBox(b, bBox, 0.15, 0.6);
+  await saveOverOwn(b);
+  const fromB = await code();
+
+  // A's draft is now stale and changed: Save asks, and writes nothing until told.
+  await drawBox(a, aBox, 0.4, 0.2);
+  await drawBox(a, aBox, 0.6, 0.2);
+  await a.keyboard.press("Control+s");
+  const conflict = (page) => page.getByRole("dialog", { name: "This map has a newer save", exact: true });
+  await conflict(a).waitFor();
+  check((await code()) === fromB, "the stale draft wrote over the newer save");
+  await button(conflict(a), "Cancel").click();
+  await state(a, "Unsaved changes");
+  await a.keyboard.press("Control+s");
+  await button(conflict(a), "Save over it").click();
+  await state(a, "Saved");
+  const fromA = await code();
+  check(fromA !== fromB, "Save over it did not save");
+  const versions = await getJson(first.context.request, `${s.base}/api/library/${id}/versions`);
+  check(versions.length === 2, `the save that was written over is not in Version history: ${versions.length}`);
+
+  // B's draft is stale but clean: opening the editor loads the newer save.
+  await b.reload();
+  await menuName(b).waitFor();
+  await openSoloEditor(b);
+  await toast(b, "Opened the newer save of Arena");
+  await shapes(b, 3);
+  await state(b, "Saved");
+
+  // Saved elsewhere while B was editing: B opens the newer one and keeps its own work under Recent work.
+  await drawBox(b, bBox, 0.3, 0.6);
+  await drawBox(a, aBox, 0.6, 0.6);
+  await drawBox(a, aBox, 0.75, 0.6);
+  await saveOverOwn(a);
+  await b.keyboard.press("Control+s");
+  await button(conflict(b), "Open the newer one").click();
+  await shapes(b, 5);
+  await state(b, "Saved");
+  const menu = await openMenu(b);
+  await menu.locator(".editor-recent-item").filter({ hasText: "unsaved changes" }).first().waitFor();
+  await button(menu, "Close").click();
+
+  // Map details shows the library's description and visibility, and saves only what was changed there.
+  const patched = await second.context.request.patch(`${s.base}/api/library/${id}`, { data: { visibility: "unlisted", description: "From afar" } });
+  check(patched.ok(), `patch: ${patched.status()}`);
+  await button(await openMenu(a), "Map details").click();
+  const details = a.getByRole("dialog", { name: "Map details", exact: true });
+  await details.getByRole("radio", { name: "Unlisted", exact: true, checked: true }).waitFor();
+  check((await details.getByLabel("Description", { exact: true }).inputValue()) === "From afar", "Map details shows an old description");
+  await details.getByLabel("Map name", { exact: true }).fill("Arena two");
+  await button(details, "Save details").click();
+  await toast(a, "Saved");
+  const now = await myMap(first, s.base, "Arena two");
+  check(now.visibility === "unlisted" && now.description === "From afar", `after Map details: ${JSON.stringify(now)}`);
+  await state(a, "Saved");
+  // Details moved the revision on: the next Save is no conflict.
+  await drawBox(a, aBox, 0.45, 0.6);
+  await saveOverOwn(a);
+  // The server logs no error for a refused save; the browser does.
+  for (const h of [first, second]) h.problems = h.problems.filter((p) => !/status of 409/.test(p));
+  return "conflict offers the newer save or saving over it; a clean draft catches up; details keep what was set elsewhere";
+}
+
+/** The editor drafts on this device, as the number of bodies in each, smallest first. */
+const draftSizes = (page) =>
+  page.evaluate(async () => {
+    const done = (request) =>
+      new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    const db = await done(indexedDB.open("neobox.editor.drafts"));
+    const all = await done(db.transaction("drafts").objectStore("drafts").getAll());
+    db.close();
+    return all.map((d) => d.doc.b.length).sort();
+  });
+
+/** Two tabs of the editor keep two drafts, and each comes back to its own work with its Undo. */
+async function editorTwoTabs(s) {
+  const user = await signedIn(s, "tabs");
+  const one = user.page;
+  const oneBox = await openSoloEditor(one);
+  await drawBox(one, oneBox, 0.2, 0.3);
+  await draftWhere(one, (d) => d.doc.b.length === 1, "with the first box");
+
+  const two = await user.context.newPage();
+  two.on("pageerror", (err) => user.problems.push(`second tab: page error: ${err.message}`));
+  await gotoApp(two, s.base);
+  await menuName(two).waitFor();
+  const twoBox = await openSoloEditor(two);
+  await toast(two, "This map is open in another tab.");
+  await shapes(two, 1);
+  await drawBox(one, oneBox, 0.4, 0.3);
+  await drawBox(two, twoBox, 0.4, 0.6);
+  await drawBox(two, twoBox, 0.6, 0.6);
+  for (const deadline = Date.now() + 10_000; String(await draftSizes(one)) !== "2,3"; await sleep(100)) {
+    check(Date.now() < deadline, `the tabs did not keep a draft each: ${await draftSizes(one)}`);
+  }
+
+  // The other tab wrote last; each still comes back to its own map, and Undo goes on.
+  await button(one, "Back").click();
+  await openSoloEditor(one);
+  await shapes(one, 2);
+  await button(one, "Undo").click();
+  await shapes(one, 1);
+  await button(one, "Redo").click();
+  await shapes(one, 2);
+  await button(two, "Back").click();
+  await openSoloEditor(two);
+  await shapes(two, 3);
+  await two.close();
+  return "two drafts, one per tab; each tab returns to its own with its Undo";
+}
+
+/** Undo and Redo go on after leaving the editor, to the room or the menu, and undoing to the save reads as saved. */
+async function editorKeepsUndo(s) {
+  const user = await signedIn(s, "undo");
+  const { page } = user;
+  let box = await openSoloEditor(page);
+  await drawBox(page, box, 0.2, 0.3);
+  await page.keyboard.press("Control+s");
+  await saveNewMap(page, "Kept");
+  await drawBox(page, box, 0.5, 0.3);
+  await button(page, "Back").click();
+  await menuName(page).waitFor();
+  await openSoloEditor(page);
+  await state(page, "Unsaved changes");
+  await button(page, "Undo").click();
+  await shapes(page, 1);
+  await state(page, "Saved");
+  await button(page, "Back").click();
+
+  await createRoom(user, s.base, uniqueName("und"), { isPublic: false });
+  const editRoomMap = async () => {
+    await button(page, "Change map").click();
+    await button(page, "Editor").click();
+    return editorReady(page);
+  };
+  const useInRoom = async () => {
+    await button(page, "Use in room").click();
+    await page.locator("h1.room-title").waitFor();
+  };
+  box = await editRoomMap();
+  await drawBox(page, box, 0.2, 0.2);
+  await drawBox(page, box, 0.5, 0.2);
+  const drawn = await shapeCount(page);
+  await useInRoom();
+  await editRoomMap();
+  await shapes(page, drawn);
+  await button(page, "Undo").click();
+  await shapes(page, drawn - 1);
+  await useInRoom();
+  await editRoomMap();
+  await shapes(page, drawn - 1);
+  await button(page, "Redo").click();
+  await shapes(page, drawn);
+  return "Undo and Redo work after a trip to the menu and to the room";
+}
+
+/** A Hitbox.io map that reaches the editor or Upload as a bare code keeps its author's credit and starts private. */
+async function editorHitboxCredit(s) {
+  const user = await signedIn(s, "credit", uniqueName("cr"), { clipboard: true });
+  const { page } = user;
+  const [first] = await builtinMaps(s.base);
+  const found = { id: 42, name: "Sky Fort", author: "Ana", description: "", upvotes: 3, downvotes: 0, published: "2020-01-01", code: first.code };
+  await user.context.route("**/api/hitbox/maps?*", (route) => route.fulfill({ json: { maps: [found], more: false, next_offset: null } }));
+  // The newest of the player's own maps is public: its visibility must not carry over.
+  await upload(user, s.base, "Shown", "public", RACE);
+  const credit = 'Original map "Sky Fort" by Ana on Hitbox.io';
+
+  await createRoom(user, s.base, uniqueName("crd"), { isPublic: false });
+  await button(page, "Change map").click();
+  await button(page, "Hitbox.io").click();
+  await page.getByRole("dialog", { name: "Pick a map", exact: true }).locator(".map-card").first().click();
+  await page.locator(".room-map-name").filter({ hasText: "Sky Fort" }).waitFor();
+  await button(page, "Change map").click();
+  await button(page, "Editor").click();
+  await editorReady(page);
+  await page.keyboard.press("Control+s");
+  const dialog = page.getByRole("dialog", { name: "Save to library", exact: true });
+  await dialog.getByRole("radio", { name: "Private", exact: true, checked: true }).waitFor();
+  check((await dialog.getByLabel("Description", { exact: true }).inputValue()) === credit, "the room's map lost its credit");
+  await button(dialog, "Upload").click();
+  await toast(page, "Saved to your library");
+
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  await navTo(page, "Library");
+  await page.getByRole("tab", { name: "Hitbox.io", exact: true }).click();
+  await page.locator("ul[aria-label=maps] li .map-card").first().click();
+  const detail = page.getByRole("dialog", { name: "Sky Fort", exact: true });
+  await button(detail, "Copy code").click();
+  await toast(page, "Code copied.");
+  await page.keyboard.press("Escape");
+  await detail.waitFor({ state: "detached" });
+  await page.getByRole("tab", { name: "Mine", exact: true }).click();
+  await button(page, "Upload a map").click();
+  const form = page.getByRole("dialog", { name: "Upload a map", exact: true });
+  await form.getByPlaceholder("Map name", { exact: true }).fill("Copied fort");
+  await form.getByLabel("map code", { exact: true }).fill(await page.evaluate(() => navigator.clipboard.readText()));
+  await form.getByRole("radio", { name: "Private", exact: true, checked: true }).waitFor();
+  await button(form, "Upload map").click();
+  await toast(page, "Map uploaded.");
+  const copied = await myMap(user, s.base, "Copied fort");
+  check(copied.visibility === "private" && copied.description === credit, `copied code: ${JSON.stringify(copied)}`);
+  return "a room's Hitbox.io map and a copied code keep the author's credit and start private";
+}
+
+/** A map whose update was refused goes to a room by its id, so its votes and records go on there. */
+async function libraryRefusedById(s) {
+  const user = await signedIn(s, "refused");
+  const { page } = user;
+  const [first, second] = await builtinMaps(s.base);
+  const { id } = await upload(user, s.base, "Live", "public", first.code);
+  await approve(s.base, id);
+  const patched = await user.context.request.patch(`${s.base}/api/library/${id}`, { data: { code: second.code } });
+  check(patched.ok(), `patch: ${patched.status()}`);
+  const refused = await adminPost(s.base, `/admin/api/maps/${id}/reject`, { rev: (await patched.json()).rev, reason: "Blocks the goal" });
+  check(refused.status === 204, `reject: ${refused.status} ${refused.text}`);
+  const sent = [];
+  page.on("websocket", (ws) => ws.on("framesent", (frame) => sent.push(String(frame.payload))));
+  await page.reload();
+  await menuName(page).waitFor();
+  await navTo(page, "Library");
+  await page.getByRole("tab", { name: "Mine", exact: true }).click();
+  await page.locator("ul[aria-label=maps] li").filter({ hasText: "Live" }).locator(".map-card").click();
+  await button(page.getByRole("dialog", { name: "Live", exact: true }), "Play in a new room").click();
+  await page.locator(".room-map-name").filter({ hasText: /^Live$/ }).waitFor();
+  const maps = sent.filter((m) => /"set_(library_)?map"/.test(m));
+  check(JSON.stringify(maps) === JSON.stringify([JSON.stringify({ t: "set_library_map", id })]), `sent to the room: ${maps}`);
+  return "a refused update leaves the map playing by id";
+}
+
+/** On a separate game server a kick leaves the editor open: the home server's welcome does not move the player. */
+async function editorGameServerKick(s) {
+  const host = await s.open("nyhost", { name: uniqueName("nyh"), ip: ipIn("203.0.113") });
+  const { page } = host;
+  let welcomes = 0;
+  page.on("websocket", (ws) => ws.on("framereceived", (frame) => void (String(frame.payload).includes('"t":"welcome"') && welcomes++)));
+  const code = await createRoom(host, s.base, uniqueName("nyk"), { isPublic: false });
+  await button(page, "Change map").click();
+  await button(page, "Editor").click();
+  const box = await editorReady(page);
+  await drawBox(page, box, 0.4, 0.2);
+  const count = await shapeCount(page);
+  const before = welcomes;
+  // The main server's admin lists the game node's rooms and passes commands on.
+  const room = await adminRoom(s.base, code);
+  check(room.region === "New York", `the room is not on the game server: ${room.region}`);
+  const kicked = await adminPost(s.base, `/admin/api/rooms/${code}`, { action: "kick", player: room.players[0].id, ban: false });
+  check(kicked.status < 300, `admin kick: ${kicked.status} ${kicked.text}`);
+  await toast(page, "You were kicked from the room.");
+  for (const deadline = Date.now() + 10_000; welcomes === before; await sleep(50)) check(Date.now() < deadline, "the home server did not welcome us back");
+  await button(page, "Use in room").waitFor({ state: "hidden" });
+  await sleep(500);
+  check((await page.locator("canvas.editor-canvas").count()) === 1, "the kick on a game server closed the editor");
+  check((await shapeCount(page)) === count, "the drawn box is gone");
+  return "kicked from a room on a game server, still in the editor with the work";
+}
+
 export const editorScenarios = [
+  { name: "editor replace keeps", run: editorReplaceKeeps },
+  { name: "editor two devices", run: editorTwoDevices },
+  { name: "editor two tabs", run: editorTwoTabs },
+  { name: "editor keeps undo", run: editorKeepsUndo },
+  { name: "editor hitbox credit", run: editorHitboxCredit },
+  { name: "library refused update by id", run: libraryRefusedById },
+  { name: "editor game server kick", run: editorGameServerKick, topology: regionServers },
   { name: "editor save flow", run: editorSaveFlow },
   { name: "editor room save", run: editorRoomSave },
   { name: "editor room lost", run: editorRoomLost },
