@@ -1329,13 +1329,13 @@
     },
     {
       "id": "scoreboard-respawn-ticks",
-      "text": "respawn {} ticks",
+      "text": "Back in {} ticks",
       "basis": "code",
       "source": { "file": "client/src/ui/scoreboard.ts" },
       "truth": {
         "check": "The respawn countdown is shown in ticks, converted from the tick rate.",
         "value": true,
-        "evidence": [{ "file": "client/src/ui/scoreboard.ts", "contains": "return tickHz > 0 ? `respawn" }]
+        "evidence": [{ "file": "client/src/ui/scoreboard.ts", "contains": "return tickHz > 0 ? `Back in" }]
       }
     },
     {

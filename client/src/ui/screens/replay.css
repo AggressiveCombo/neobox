@@ -312,10 +312,6 @@
   .replay-board .hud-table td {
     padding: 4px 4px;
   }
-
-  .replay-board .hud-table th {
-    white-space: normal;
-  }
 }
 
 /* Phones in portrait: the scoreboard stacks in the column under the bar, so it never sits over the dock, and the layer

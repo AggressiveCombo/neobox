@@ -3,7 +3,7 @@
 // confirmed kills and bat hits (logHits; the canvas feed draws kills too; this copy is for screen readers and QA).
 
 import { HIT_KIND_PLAYER, type Scene, type ScoreRow } from "../frame";
-import { TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR } from "../protocol";
+import { isTeamMode, TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR } from "../protocol";
 import { h } from "./dom";
 
 /** Log entries kept in the DOM; older ones drop off. */
@@ -39,33 +39,48 @@ function teamInfo(team: number): { label: string; cls: string } {
     case TEAM_FFA:
       return { label: "FFA", cls: "hud-team-ffa" };
     default:
-      return { label: "spectator", cls: "hud-team-spec" };
+      return { label: "", cls: "hud-team-spec" };
   }
 }
 
 function statusText(row: ScoreRow, tickHz: number): string {
-  if (row.alive) return "alive";
-  if (row.eliminated !== 0) return "eliminated";
-  if (row.respawn <= 0) return "dead";
-  return tickHz > 0 ? `respawn ${(row.respawn / tickHz).toFixed(1)}s` : `respawn ${Math.ceil(row.respawn)} ticks`;
+  if (row.team === TEAM_SPECTATOR) return "Watching";
+  if (row.alive) return "Alive";
+  if (row.eliminated !== 0) return "Out";
+  if (row.respawn <= 0) return "Dead";
+  return tickHz > 0 ? `Back in ${(row.respawn / tickHz).toFixed(1)}s` : `Back in ${Math.ceil(row.respawn)} ticks`;
 }
 
-function scoreRow(row: ScoreRow, name: string, self: boolean, tickHz: number): HTMLTableRowElement {
+/** Columns a mode has no use for stay in the table, hidden, so every row keeps the same cells. */
+function hiddenColumns(mode: number): { team: boolean; wins: boolean; lives: boolean } {
+  return { team: !isTeamMode(mode), wins: mode !== 2, lives: mode !== 1 };
+}
+
+/** What ranks a player within a team in this mode. */
+function standing(row: ScoreRow, mode: number): number {
+  return mode === 1 ? row.lives : mode === 2 ? row.wins : row.kills;
+}
+
+function scoreRow(row: ScoreRow, name: string, self: boolean, tickHz: number, mode: number): HTMLTableRowElement {
   const team = teamInfo(row.team);
+  const hide = hiddenColumns(mode);
   return h(
     "tr",
     { class: self ? "hud-row hud-row-self" : "hud-row", "data-id": row.id },
     h("td", { class: "hud-name" }, name),
-    h("td", { class: team.cls }, team.label),
+    h("td", { class: team.cls, hidden: hide.team }, team.label),
     h("td", { class: "hud-num" }, String(Math.round(row.kills))),
-    h("td", { class: "hud-num" }, String(Math.round(row.wins))),
-    h("td", { class: "hud-num" }, String(Math.round(row.lives))),
+    h("td", { class: "hud-num", hidden: hide.wins }, String(Math.round(row.wins))),
+    h("td", { class: "hud-num", hidden: hide.lives }, String(Math.round(row.lives))),
     h("td", null, statusText(row, tickHz)),
   );
 }
 
 export function createScoreboard(): Scoreboard {
   const tbody = h("tbody");
+  const teamHead = h("th", null, "Team");
+  const winsHead = h("th", { class: "hud-num" }, "Wins");
+  const livesHead = h("th", { class: "hud-num" }, "Lives");
   const el = h(
     "section",
     { class: "hud-scores", "aria-label": "Scoreboard" },
@@ -79,10 +94,10 @@ export function createScoreboard(): Scoreboard {
           "tr",
           null,
           h("th", null, "Player"),
-          h("th", null, "Team"),
+          teamHead,
           h("th", { class: "hud-num" }, "Kills"),
-          h("th", { class: "hud-num" }, "Wins"),
-          h("th", { class: "hud-num" }, "Lives"),
+          winsHead,
+          livesHead,
           h("th", null, "Status"),
         ),
       ),
@@ -94,13 +109,20 @@ export function createScoreboard(): Scoreboard {
   let lastKey = "";
 
   function render(scene: Scene, names: ReadonlyMap<number, string>, myId: number, tickHz: number): void {
-    const rows = [...scene.scores].sort((a, b) => teamRank(a.team) - teamRank(b.team) || a.id - b.id);
+    const mode = scene.mode;
+    const rows = [...scene.scores].sort(
+      (a, b) => teamRank(a.team) - teamRank(b.team) || standing(b, mode) - standing(a, mode) || b.kills - a.kills || a.id - b.id,
+    );
     // Rebuild only when a shown value changed: the table would otherwise be redrawn every frame.
-    const key = `${myId}|${tickHz}|${rows.map((r) => [r.id, r.team, r.kills, r.wins, r.lives, r.alive, r.respawn, r.eliminated].join(",")).join(";")}`;
+    const key = `${myId}|${tickHz}|${mode}|${rows.map((r) => [r.id, r.team, r.kills, r.wins, r.lives, r.alive, r.respawn, r.eliminated].join(",")).join(";")}`;
     if (key === lastKey) return;
     lastKey = key;
+    const hide = hiddenColumns(mode);
+    teamHead.hidden = hide.team;
+    winsHead.hidden = hide.wins;
+    livesHead.hidden = hide.lives;
     tbody.replaceChildren(
-      ...rows.map((row) => scoreRow(row, names.get(row.id) ?? `#${row.id}`, row.id === myId, tickHz)),
+      ...rows.map((row) => scoreRow(row, names.get(row.id) ?? `#${row.id}`, row.id === myId, tickHz, mode)),
     );
   }
 

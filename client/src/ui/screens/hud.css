@@ -438,11 +438,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* While the table is open the chat waits: on narrow screens the table cut its lines in half. */
+.hud-root:has(> .hud-scores:not([hidden])) :is(.hud-chat-log, .hud-typing) {
+  visibility: hidden;
+}
+
 .hud-table th,
 .hud-table td {
   padding: 7px 10px;
   text-align: left;
-  overflow-wrap: anywhere;
 }
 
 .hud-table th {
@@ -462,8 +466,10 @@
   white-space: nowrap;
 }
 
+/* Breaks a name only when nothing else gives: "anywhere" let the column shrink and split names mid-word. */
 .hud-name {
   font-weight: 500;
+  overflow-wrap: break-word;
 }
 
 .hud-row-self td {
