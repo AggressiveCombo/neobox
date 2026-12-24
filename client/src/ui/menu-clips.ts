@@ -274,13 +274,28 @@ export function mountMenuClips(
     setState("idle");
   }
 
+  /** Back online after playing the demos: the server's list is asked again (it names the demos itself when it has none). */
+  function onOnline(): void {
+    if (usingDemos) {
+      clips = [];
+      cursor = 0;
+      atEnd = false;
+      usingDemos = false;
+      upcoming = null;
+    }
+    startNext();
+  }
+
   function startNext(): void {
     // A clip is playing (the online listener fired mid-clip): it finishes first.
     if (loading || destroyed || playing) return;
-    // Offline the clip list cannot load and would only log errors; the `online` listener starts it again.
-    if (!navigator.onLine) {
-      showIdle();
-      return;
+    // Offline the clip list cannot load: the bundled demos play from the precache until the `online` listener asks again.
+    if (!navigator.onLine && !usingDemos) {
+      clips = DEMO_CLIPS.map((d) => d.summary);
+      cursor = 0;
+      atEnd = true;
+      usingDemos = true;
+      upcoming = null;
     }
     loading = true;
     loadNext().then(
@@ -361,10 +376,10 @@ export function mountMenuClips(
 
   rafId = requestAnimationFrame(tick);
   startNext();
-  window.addEventListener("online", startNext);
+  window.addEventListener("online", onOnline);
 
   return () => {
-    window.removeEventListener("online", startNext);
+    window.removeEventListener("online", onOnline);
     destroyed = true;
     net.abort();
     cancelAnimationFrame(rafId);

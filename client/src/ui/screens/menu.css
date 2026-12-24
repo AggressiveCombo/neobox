@@ -417,14 +417,15 @@ button.home-account {
   will-change: transform, opacity;
 }
 
-/* No clip can play (menu.ts: is-idle): the brand tile, the mark in the middle. */
+/* No clip can play (menu.ts: is-idle): a quiet panel with the mark in the middle. Square: the card is not. */
 .menu-square.is-idle {
-  background: var(--brand-tile);
+  background: var(--surface);
 }
 
 .menu-square .mark {
-  width: 34%;
-  height: 34%;
+  width: auto;
+  height: 28%;
+  aspect-ratio: 1;
   opacity: 0;
 }
 

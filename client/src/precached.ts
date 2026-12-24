@@ -6,6 +6,11 @@ import { pageFetch } from "./page-leave";
 
 /** fetch(url), or the precached copy when the network is unreachable. An HTTP error response is returned as is. */
 export async function fetchPrecached(url: string, init?: RequestInit): Promise<Response> {
+  // Offline the network can only fail, and the browser logs each failure.
+  if (!navigator.onLine) {
+    const cached = await globalThis.caches?.match(url, { ignoreSearch: true });
+    if (cached) return cached;
+  }
   try {
     return await pageFetch(url, init);
   } catch (err) {
