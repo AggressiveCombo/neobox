@@ -36,6 +36,9 @@ fn center_distance(aabb: &AABB, o: Vec2) -> f64 {
         + ((aabb.lower_bound.y + aabb.upper_bound.y) / 2.0 - o.y).abs()
 }
 
+/// Room for a traversal's open nodes, more than the trees of ordinary maps need, so that a walk allocates once.
+const STACK: usize = 64;
+
 /// `b2DynamicTree`.
 #[derive(Debug)]
 pub struct DynamicTree {
@@ -187,7 +190,7 @@ impl DynamicTree {
 
     /// `b2DynamicTree.prototype.Query`. `callback` returns `false` to stop early.
     pub fn query(&self, callback: &mut dyn FnMut(u32) -> bool, aabb: AABB) {
-        let mut stack = Vec::new();
+        let mut stack = Vec::with_capacity(STACK);
         self.query_with_stack(&mut stack, callback, aabb);
     }
 
@@ -272,7 +275,7 @@ impl DynamicTree {
         callback: &mut dyn FnMut(&RayCastInput, u32) -> f64,
         input: RayCastInput,
     ) {
-        let mut stack = Vec::new();
+        let mut stack = Vec::with_capacity(STACK);
         self.ray_cast_with_stack(&mut stack, callback, input);
     }
 
