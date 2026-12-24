@@ -51,6 +51,11 @@ const HOST_AWAY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 })
 const MAX_OFFERS: usize = 4;
 /// Countdown between the host's start and the match (two or more players).
 const START_DELAY: Duration = Duration::from_secs(1);
+/// Least time between two team changes a player makes during a match.
+const TEAM_GAP: Duration = Duration::from_secs(5);
+/// The same in Lives teams, where joining again brings new lives. A player who leaves such a match and comes back
+/// watches until this much time has passed.
+const LIVES_TEAM_GAP: Duration = Duration::from_secs(30);
 /// Quick-play players who change no input and say nothing this long are removed.
 const IDLE_LIMIT: Duration = Duration::from_secs(120);
 /// Minimum elapsed match duration before an unfinished match counts as a map play.
@@ -312,6 +317,8 @@ struct RPlayer {
     rate: (u64, u64),
     /// The best (map, ticks) already announced for this player; a finish counts only when it beats it.
     record_seen: Option<(i64, i64)>,
+    /// When this player last changed team themselves during a match, or left it (see [`LIVES_TEAM_GAP`]).
+    team_changed: Option<Instant>,
     /// Host-muted: chat lines and typing signals are refused.
     muted: bool,
 }
@@ -464,6 +471,8 @@ pub struct Room {
     bans: Vec<Ban>,
     /// Keys (`conn_keys`) of the players the host muted; a rejoin under one of them starts muted.
     mutes: Vec<Vec<String>>,
+    /// Keys (`conn_keys`) of the players who left the running Lives teams match, and when.
+    left: Vec<(Vec<String>, Instant)>,
     game: Option<Game>,
     /// Account grants still in flight: the match's end waits for them.
     pending_xp: usize,
@@ -678,6 +687,7 @@ pub fn spawn(
         locked: false,
         bans: Vec::new(),
         mutes: Vec::new(),
+        left: Vec::new(),
         game: None,
         pending_xp: 0,
         finishing: None,
@@ -791,6 +801,16 @@ fn map_meta_of(m: &neobox_store::RoomMap) -> MapMeta {
         up: m.up,
         down: m.down,
     }
+}
+
+/// Whole seconds, rounded up, until `gap` has passed since `at`; `None` once it has.
+fn seconds_left(at: Instant, gap: Duration) -> Option<u64> {
+    let left = gap.checked_sub(at.elapsed()).filter(|d| !d.is_zero())?;
+    Some(left.as_millis().div_ceil(1000) as u64)
+}
+
+fn seconds(n: u64) -> String {
+    if n == 1 { "1 second".into() } else { format!("{n} seconds") }
 }
 
 /// The system chat line for a new personal best.
@@ -1148,8 +1168,13 @@ impl Room {
         }
         let id = self.next_id;
         self.next_id += 1;
+        // leaving a Lives teams match and coming back must not buy new lives
+        let left = self.game.as_ref().and_then(|_| {
+            let mine = |k: &Vec<String>| k.iter().any(|k| keys.contains(k));
+            self.left.iter().rfind(|(k, at)| at.elapsed() < LIVES_TEAM_GAP && mine(k)).map(|&(_, at)| at)
+        });
         // behind a team lock a newcomer watches: the host decides who plays
-        let team = if self.locked { TEAM_SPECTATOR } else { self.default_team() };
+        let team = if self.locked || left.is_some() { TEAM_SPECTATOR } else { self.default_team() };
         // late join: a running match takes the player in at the current tick
         let in_match = match self.game.as_mut() {
             Some(g) if team != TEAM_SPECTATOR => {
@@ -1192,6 +1217,7 @@ impl Room {
             last_bytes: (0, 0),
             rate: (0, 0),
             record_seen: None,
+            team_changed: left,
             muted: self.mutes.iter().any(|m| m.iter().any(|k| keys.contains(k))),
         });
         // quick-play rooms have no host
@@ -1205,6 +1231,9 @@ impl Room {
             self.notice(id, HOST_HINT);
         } else if self.locked {
             self.notice(id, "Teams are locked, so you are watching. The host can move you into the game.");
+        } else if let Some(wait) = left.and_then(|at| seconds_left(at, LIVES_TEAM_GAP)) {
+            let text = format!("You left this match a moment ago, so you are watching. You can join a team in {}.", seconds(wait));
+            self.notice(id, &text);
         } else if in_match {
             self.late_join_notice(id, team);
         }
@@ -1356,6 +1385,12 @@ impl Room {
             self.away_host = None;
         }
         self.offers.retain(|o| o.from != id);
+        // a player who is in the match, or just stepped out of it, could come back for new lives
+        let played = p.in_match || p.team_changed.is_some_and(|at| at.elapsed() < LIVES_TEAM_GAP);
+        if played && why != "reconnected" && self.game.is_some() && self.settings.game_mode == mode::LIVES_TEAMS {
+            self.left.retain(|(_, at)| at.elapsed() < LIVES_TEAM_GAP);
+            self.left.push((conn_keys(&p.ip, p.account.as_ref()), Instant::now()));
+        }
         if p.in_match {
             if let Some(g) = self.game.as_mut() {
                 g.m.leave(id);
@@ -1658,6 +1693,13 @@ impl Room {
                 if self.locked && !host {
                     return self.error(id, "teams_locked", "Teams are locked by the host");
                 }
+                let Some(p) = self.player(id) else { return };
+                // hopping between teams mid-match is limited; the host's "move player" is not
+                let switches = running && p.team != team;
+                let gap = if self.settings.game_mode == mode::LIVES_TEAMS { LIVES_TEAM_GAP } else { TEAM_GAP };
+                if let Some(wait) = p.team_changed.filter(|_| switches).and_then(|at| seconds_left(at, gap)) {
+                    return self.error(id, "bad_team", &format!("You can change team again in {}", seconds(wait)));
+                }
                 if let Err(e) = self.move_to_team(id, team) {
                     return self.error(id, "bad_team", &e);
                 }
@@ -1671,6 +1713,9 @@ impl Room {
                 }
                 if let Err(e) = self.move_to_team(player, team) {
                     return self.error(id, "bad_team", &e);
+                }
+                if let Some(p) = self.player_mut(id).filter(|_| switches) {
+                    p.team_changed = Some(Instant::now());
                 }
             }
             ClientMsg::SetLock { locked } => {
@@ -2186,6 +2231,7 @@ impl Room {
             rotation: self.quick.is_some(),
         };
         let m = ServerMatch::with_maps(start.clone(), states);
+        self.left.clear();
         info!(room = %self.code, players = start.players.len(), map = %self.map_name, mode = self.settings.game_mode, "match start");
         let records = self.settings.record_mode && standard_physics(&self.settings);
         if self.settings.record_mode && !records && self.map_meta.is_some() {
@@ -2195,6 +2241,7 @@ impl Room {
             p.in_match = p.team != TEAM_SPECTATOR;
             p.restart_feed(start.start_tick, Instant::now());
             p.snapshot_at = None;
+            p.team_changed = None;
             p.text(&ServerMsg::MatchStart { start: start.clone(), you: p.in_match.then_some(p.id) });
         }
         let now = Instant::now();
@@ -2942,6 +2989,35 @@ mod tests {
         room.tx.closed().await;
         assert!(hub.room("TEST01").is_none());
         assert!(drain(&mut rx).1.iter().any(|kind| kind == "left"));
+    }
+
+    /// Own team changes mid-match are spaced; the host's moves are not; leaving Lives teams and coming back does not
+    /// start the player over at once.
+    #[tokio::test]
+    async fn team_changes_mid_match_are_spaced_and_rejoining_waits() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut host_rx) = conn("Host", "10.0.0.1");
+        let id = join(&room, host.clone()).await;
+        send(&room, id, &host, ClientMsg::SetMode { mode: mode::LIVES_TEAMS });
+        send(&room, id, &host, ClientMsg::SetMap { code: MapData::default().to_code(), name: None });
+        send(&room, id, &host, ClientMsg::Start);
+        let (guest, mut rx) = conn("Guest", "10.0.0.2");
+        let other = join(&room, guest.clone()).await;
+        send(&room, other, &guest, ClientMsg::SetTeam { team: TEAM_SPECTATOR });
+        send(&room, other, &guest, ClientMsg::SetTeam { team: TEAM_RED });
+        assert!(told(&room, &mut rx, "You can change team again in 30 seconds").await);
+        for team in [TEAM_RED, TEAM_BLUE, TEAM_RED] {
+            send(&room, id, &host, ClientMsg::MovePlayer { player: other, team });
+        }
+        assert!(codes(&room, &mut host_rx).await.is_empty());
+
+        let _ = room.tx.send(RoomCmd::Leave { player: other, out: guest.out.clone() });
+        let (back, mut rx) = conn("Guest", "10.0.0.2");
+        let again = join(&room, back).await;
+        assert!(told(&room, &mut rx, "so you are watching. You can join a team in 30 seconds").await);
+        let summary = room.summary.lock().unwrap().clone();
+        assert!(summary.players.iter().any(|p| p.id == again && p.team == TEAM_SPECTATOR && !p.in_match));
     }
 
     #[tokio::test]
