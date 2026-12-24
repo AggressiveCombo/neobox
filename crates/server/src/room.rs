@@ -1485,12 +1485,18 @@ impl Room {
         spend_chat(&mut self.chat_buckets, &keys, Instant::now())
     }
 
-    /// The first player whose name starts `text`, and the rest of `text`.
-    fn named_player(&self, text: &str) -> Option<(u32, String)> {
+    /// The player whose name starts `text`, and the rest of `text`. Refused, with what to tell the asker, when
+    /// nobody or more than one player has that name.
+    fn named_player(&self, text: &str) -> Result<(u32, String), String> {
+        const NOBODY: &str = "No player with that name";
         let names: Vec<&str> = self.players.iter().map(|p| p.name.as_str()).collect();
-        let (name, rest) = take_name(text, &names)?;
-        let id = self.players.iter().find(|p| p.name == name)?.id;
-        Some((id, rest))
+        let (name, rest) = take_name(text, &names).ok_or(NOBODY)?;
+        let mut found = self.players.iter().filter(|p| p.name.eq_ignore_ascii_case(&name));
+        let id = found.next().ok_or(NOBODY)?.id;
+        if found.next().is_some() {
+            return Err(format!("Several players are called {name}. Use the menu next to their name in the player list."));
+        }
+        Ok((id, rest))
     }
 
     /// `/command` chat lines. Each maps onto the client message the UI sends,
@@ -1534,12 +1540,12 @@ impl Room {
             "lock" => ClientMsg::SetLock { locked: true },
             "unlock" => ClientMsg::SetLock { locked: false },
             "kick" | "ban" => match self.named_player(rest) {
-                Some((player, _)) => ClientMsg::Kick { player, ban: word == "ban" },
-                None => return self.notice(id, "No player with that name"),
+                Ok((player, _)) => ClientMsg::Kick { player, ban: word == "ban" },
+                Err(e) => return self.notice(id, &e),
             },
             "host" => match self.named_player(rest) {
-                Some((player, _)) => ClientMsg::GiveHost { player },
-                None => return self.notice(id, "No player with that name"),
+                Ok((player, _)) => ClientMsg::GiveHost { player },
+                Err(e) => return self.notice(id, &e),
             },
             // your own team (the original's /team and /join); `/team <name> <team>` moves another player (host)
             "join" | "team" => {
@@ -1548,8 +1554,9 @@ impl Room {
                 } else if word == "join" || rest.is_empty() {
                     return self.notice(id, "Usage: /join <ffa|red|blue|spec>");
                 } else {
-                    let Some((player, tail)) = self.named_player(rest) else {
-                        return self.notice(id, "No player with that name");
+                    let (player, tail) = match self.named_player(rest) {
+                        Ok(found) => found,
+                        Err(e) => return self.notice(id, &e),
                     };
                     match team_word(&tail) {
                         Some(team) => ClientMsg::MovePlayer { player, team },
@@ -1565,8 +1572,8 @@ impl Room {
                 }
             }
             "mute" | "unmute" => match self.named_player(rest) {
-                Some((player, _)) => ClientMsg::Mute { player, muted: word == "mute" },
-                None => return self.notice(id, "No player with that name"),
+                Ok((player, _)) => ClientMsg::Mute { player, muted: word == "mute" },
+                Err(e) => return self.notice(id, &e),
             },
             "play" | "jukebox" => {
                 let Some(video) = youtube::video_id(rest) else {
@@ -1703,6 +1710,9 @@ impl Room {
                 if let Err(e) = self.move_to_team(id, team) {
                     return self.error(id, "bad_team", &e);
                 }
+                if let Some(p) = self.player_mut(id).filter(|_| switches) {
+                    p.team_changed = Some(Instant::now());
+                }
             }
             ClientMsg::MovePlayer { player, team } => {
                 if !host {
@@ -1713,9 +1723,6 @@ impl Room {
                 }
                 if let Err(e) = self.move_to_team(player, team) {
                     return self.error(id, "bad_team", &e);
-                }
-                if let Some(p) = self.player_mut(id).filter(|_| switches) {
-                    p.team_changed = Some(Instant::now());
                 }
             }
             ClientMsg::SetLock { locked } => {
@@ -3020,6 +3027,21 @@ mod tests {
         assert!(summary.players.iter().any(|p| p.id == again && p.team == TEAM_SPECTATOR && !p.in_match));
     }
 
+    /// A name two players share picks neither: the host would not know whom the command hit.
+    #[tokio::test]
+    async fn commands_refuse_a_name_several_players_have() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut rx) = conn("Ann", "10.0.0.1");
+        let id = join(&room, host.clone()).await;
+        for (name, ip) in [("Bo", "10.0.0.2"), ("bo", "10.0.0.3")] {
+            join(&room, conn(name, ip).0).await;
+        }
+        say(&room, id, &host.out, "/kick Bo");
+        assert!(told(&room, &mut rx, "Several players are called").await);
+        assert_eq!(room.summary.lock().unwrap().players.len(), 3);
+    }
+
     #[tokio::test]
     async fn eviction_frees_the_held_seat() {
         let (hub, _) = start().await;
@@ -3332,6 +3354,44 @@ mod tests {
         lobby["players"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["team"].as_u64().unwrap()
     }
 
+    /// A map answer that arrives after the host moved on changes nothing.
+    #[tokio::test]
+    async fn late_map_answers_do_not_undo_a_newer_pick() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut rx) = conn("Ann", "10.0.0.1");
+        let out = host.out.clone();
+        let id = join(&room, host).await;
+        let entry = |map_id: i64, name: &str, up: i64| RoomMap {
+            id: map_id,
+            name: name.into(),
+            author: "Bo".into(),
+            description: String::new(),
+            created: 0,
+            code: String::new(),
+            up,
+            down: 0,
+        };
+        let loaded = |pick, map_id, name| {
+            let result = Ok((entry(map_id, name, 0), State::from_map(&MapData::default())));
+            RoomCmd::LibraryMapLoaded { player: id, pick, result }
+        };
+        // nothing picked yet: an answer to pick 0 is the current one
+        let _ = room.tx.send(loaded(0, 1, "First"));
+        let paste = ClientMsg::SetMap { code: MapData::default().to_code(), name: Some("Pasted".into()) };
+        let _ = room.tx.send(RoomCmd::Msg { player: id, msg: paste, out });
+        let _ = room.tx.send(loaded(0, 2, "Stale"));
+        let _ = room.tx.send(RoomCmd::MapMetaLoaded { result: Ok(entry(1, "First", 9)) });
+        let state = lobby(&mut rx).await;
+        assert_eq!((state["map_name"].as_str(), state["map"].is_null()), (Some("Pasted"), true), "{state}");
+        let _ = room.tx.send(loaded(1, 3, "Third"));
+        let _ = room.tx.send(RoomCmd::MapMetaLoaded { result: Ok(entry(1, "First", 9)) });
+        let state = lobby(&mut rx).await;
+        assert_eq!((state["map"]["id"].as_i64(), state["map"]["up"].as_i64()), (Some(3), Some(0)), "{state}");
+        let _ = room.tx.send(RoomCmd::MapMetaLoaded { result: Ok(entry(3, "Third", 5)) });
+        assert_eq!(lobby(&mut rx).await["map"]["up"].as_i64(), Some(5));
+    }
+
     #[tokio::test]
     async fn picking_a_mode_sets_its_score_and_waits_for_the_match_to_end() {
         let (hub, _) = start().await;
@@ -3442,44 +3502,6 @@ mod tests {
         assert_eq!(join(&room, back).await, host_id);
         settle(&room).await;
         assert_eq!(host_of(&room), Some(host_id));
-    }
-
-    /// A map answer that arrives after the host moved on changes nothing.
-    #[tokio::test]
-    async fn late_map_answers_do_not_undo_a_newer_pick() {
-        let (hub, _) = start().await;
-        let room = new_room(hub);
-        let (host, mut rx) = conn("Ann", "10.0.0.1");
-        let out = host.out.clone();
-        let id = join(&room, host).await;
-        let entry = |map_id: i64, name: &str, up: i64| RoomMap {
-            id: map_id,
-            name: name.into(),
-            author: "Bo".into(),
-            description: String::new(),
-            created: 0,
-            code: String::new(),
-            up,
-            down: 0,
-        };
-        let loaded = |pick, map_id, name| {
-            let result = Ok((entry(map_id, name, 0), State::from_map(&MapData::default())));
-            RoomCmd::LibraryMapLoaded { player: id, pick, result }
-        };
-        // nothing picked yet: an answer to pick 0 is the current one
-        let _ = room.tx.send(loaded(0, 1, "First"));
-        let paste = ClientMsg::SetMap { code: MapData::default().to_code(), name: Some("Pasted".into()) };
-        let _ = room.tx.send(RoomCmd::Msg { player: id, msg: paste, out });
-        let _ = room.tx.send(loaded(0, 2, "Stale"));
-        let _ = room.tx.send(RoomCmd::MapMetaLoaded { result: Ok(entry(1, "First", 9)) });
-        let state = lobby(&mut rx).await;
-        assert_eq!((state["map_name"].as_str(), state["map"].is_null()), (Some("Pasted"), true), "{state}");
-        let _ = room.tx.send(loaded(1, 3, "Third"));
-        let _ = room.tx.send(RoomCmd::MapMetaLoaded { result: Ok(entry(1, "First", 9)) });
-        let state = lobby(&mut rx).await;
-        assert_eq!((state["map"]["id"].as_i64(), state["map"]["up"].as_i64()), (Some(3), Some(0)), "{state}");
-        let _ = room.tx.send(RoomCmd::MapMetaLoaded { result: Ok(entry(3, "Third", 5)) });
-        assert_eq!(lobby(&mut rx).await["map"]["up"].as_i64(), Some(5));
     }
 
     #[tokio::test]
