@@ -38,6 +38,23 @@
   margin-top: -16px;
 }
 
+/* A phone on its side: name and password side by side, so Sign in is on the first screen. */
+@media (max-height: 500px) and (min-width: 600px) {
+  /* With .panel: its column layout loads later. */
+  .panel.account-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 8px 16px;
+    padding-block: 16px;
+  }
+
+  .account-form > :not(.field) {
+    grid-column: 1 / -1;
+    margin-block: 0;
+  }
+}
+
 /* Quiet actions line their icons up with the panel's heading, not one padding in. */
 .account-session .quiet {
   margin-left: -16px;
