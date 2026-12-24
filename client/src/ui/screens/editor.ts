@@ -410,18 +410,13 @@ export const editorScreen: ScreenFactory = (ctx) => {
     else ctx.store.set({ screen: origin === "room" && !ctx.store.state.room ? "menu" : origin });
   }
 
-  /** Ask whether to bring back room edits that were not sent. Null when dismissed. */
-  function offerRestore(): Promise<boolean | null> {
+  /** Ask about the room's map: resolves to whether `yes` was chosen over `no`, or null when dismissed. */
+  function askAboutRoom(title: string, text: string, no: string, yes: string, yesIcon: IconName): Promise<boolean | null> {
     const { promise, resolve } = Promise.withResolvers<boolean | null>();
-    const keep = h("button", { type: "button", class: "quiet" }, icon("door-open", 18), "Use the room's map");
-    const restore = h("button", { type: "button", class: "primary", autofocus: true }, icon("undo-2", 18), "Restore my edits");
-    const modal = openModal({
-      title: "Restore your unsaved edits?",
-      body: [h("p", null, "You edited this room's map on this device and did not send it to the room.")],
-      actions: [keep, restore],
-      onclose: () => resolve(null),
-    });
-    for (const [button, answer] of [[keep, false], [restore, true]] as const) {
+    const noBtn = h("button", { type: "button", class: "quiet" }, icon("door-open", 18), no);
+    const yesBtn = h("button", { type: "button", class: "primary", autofocus: true }, icon(yesIcon, 18), yes);
+    const modal = openModal({ title, body: [h("p", null, text)], actions: [noBtn, yesBtn], onclose: () => resolve(null) });
+    for (const [button, answer] of [[noBtn, false], [yesBtn, true]] as const) {
       button.addEventListener("click", () => {
         resolve(answer);
         modal.close();
@@ -440,7 +435,13 @@ export const editorScreen: ScreenFactory = (ctx) => {
     const ours = drafts.filter((d) => d.room === room.code);
     const unsent = ours.find((d) => d.unsent);
     if (unsent) {
-      const answer = await offerRestore();
+      const answer = await askAboutRoom(
+        "Restore your unsaved edits?",
+        "You edited this room's map on this device and did not send it to the room.",
+        "Use the room's map",
+        "Restore my edits",
+        "undo-2",
+      );
       if (destroyed || !inRoom) return;
       if (answer === true) {
         doc.open({ doc: unsent.doc, name: unsent.name, link: unsent.link, origin: unsent.origin, room: room.code, dirty: unsent.dirty, unsent: true, sent: unsent.sent, draft: unsent.id });
@@ -503,14 +504,24 @@ export const editorScreen: ScreenFactory = (ctx) => {
     }
   }
 
-  /** Tell the room the editor is open, then load its map (blank when that fails). */
+  /**
+   * Tell the room the editor is open, then load its map. Nothing can be edited until it is there: a blank map in its
+   * place could be sent over it.
+   */
   async function loadRoomMap(room: RoomState): Promise<void> {
     setLoading("Loading the room's map…");
     ctx.send({ t: "editing", open: true });
-    try {
-      await openRoomMap(room);
-    } catch (err) {
-      ctx.toast(`Could not load the room map: ${errorText(err)}`, "error");
+    for (let loaded = false; !loaded && inRoom && !destroyed; ) {
+      try {
+        await openRoomMap(ctx.store.state.room ?? room);
+        loaded = true;
+      } catch (err) {
+        if (destroyed || !inRoom) break;
+        const again = await askAboutRoom("The room's map did not load", errorText(err), "Back to the room", "Try again", "refresh-cw");
+        if (again || destroyed || !inRoom) continue;
+        void exit();
+        return;
+      }
     }
     if (destroyed) return;
     // The room went away while its map loaded: this is the solo editor now.

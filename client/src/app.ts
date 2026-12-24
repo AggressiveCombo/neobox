@@ -243,10 +243,13 @@ export function start(): Store<AppState> {
   let linkSeq = 0;
   /** Set while the app itself closes and reopens the socket: that close is not a lost connection. */
   let switching = false;
-  /** Callers of ctx.roomMap() waiting for the server's `map_code`. */
-  const mapWaiters: ((map: { code: string; name: string }) => void)[] = [];
-  /** The map change ctx.changeRoomMap is waiting on: `library` is the map id for set_library_map, `code` the code for set_map. */
-  let mapChange: { library: number | null; code: string | null; settle(refusal: string | null): void } | null = null;
+  /** Callers of ctx.roomMap() waiting for the server's `map_code`; null when it will not come. */
+  const mapWaiters: ((map: { code: string; name: string } | null) => void)[] = [];
+  /**
+   * The map change ctx.changeRoomMap is waiting on: `library` is the map id for set_library_map, `code` the code for
+   * set_map. `limited` is the server's refusal for too many messages: the next `map_code` tells whether it met the map.
+   */
+  let mapChange: { library: number | null; code: string | null; limited: string | null; settle(refusal: string | null): void } | null = null;
   let reconnectTimer: number | null = null;
   let reconnectSince = 0;
   let reconnectAttempt = 0;
@@ -436,19 +439,20 @@ export function start(): Store<AppState> {
     disconnect,
     roomMap: () => {
       const { promise, resolve, reject } = Promise.withResolvers<{ code: string; name: string }>();
-      if (store.state.room === null || net.status !== "open") {
-        reject(new Error("not in a room"));
+      if (store.state.room === null || net.status !== "open" || store.state.reconnecting) {
+        reject(new Error("There is no connection to the room."));
         return promise;
       }
-      const waiter = (map: { code: string; name: string }): void => {
+      const waiter = (map: { code: string; name: string } | null): void => {
         window.clearTimeout(timer);
-        resolve(map);
+        if (map) resolve(map);
+        else reject(new Error("The server did not send the map."));
       };
+      // A large map takes a while on a slow link.
       const timer = window.setTimeout(() => {
-        const i = mapWaiters.indexOf(waiter);
-        if (i >= 0) mapWaiters.splice(i, 1);
-        reject(new Error("the server did not send the map"));
-      }, 5000);
+        mapWaiters.splice(mapWaiters.indexOf(waiter), 1);
+        waiter(null);
+      }, 20_000);
       mapWaiters.push(waiter);
       net.send({ t: "get_map" });
       return promise;
@@ -459,11 +463,12 @@ export function start(): Store<AppState> {
         reject(new Error("You are not in a room."));
         return promise;
       }
-      // Longer than for roomMap: a large map's code takes a while to upload on a slow link.
+      // A large map's code takes a while to upload on a slow link.
       const timer = window.setTimeout(() => mapChange?.settle("The server did not answer."), 20_000);
       mapChange = {
         library: msg.t === "set_library_map" ? msg.id : null,
         code: msg.t === "set_map" ? msg.code : null,
+        limited: null,
         settle: (refusal) => {
           mapChange = null;
           window.clearTimeout(timer);
@@ -1152,6 +1157,14 @@ export function start(): Store<AppState> {
           versionRefused();
           return;
         }
+        // Too much at once, soon forgiven. The refused one may be the map request alone, so it is asked again.
+        if (msg.code === "rate_limited" && (mapWaiters.length > 0 || typeof mapChange?.code === "string")) {
+          if (mapChange !== null) mapChange.limited = msg.message;
+          window.setTimeout(() => {
+            if (net.status === "open" && (mapWaiters.length > 0 || mapChange !== null)) net.send({ t: "get_map" });
+          }, 1000);
+          return;
+        }
         if (mapChange !== null) {
           mapChange.settle(msg.message);
           return;
@@ -1313,7 +1326,9 @@ export function start(): Store<AppState> {
       }
       case "map_code":
         for (const waiter of mapWaiters.splice(0)) waiter({ code: msg.code, name: msg.name });
-        if (mapChange !== null && msg.code === mapChange.code) mapChange.settle(null);
+        if (mapChange === null) return;
+        if (msg.code === mapChange.code) mapChange.settle(null);
+        else if (mapChange.limited !== null) mapChange.settle(mapChange.limited);
         return;
       case "match_start":
         startMatch(msg.start, msg.you, null);
@@ -1405,6 +1420,7 @@ export function start(): Store<AppState> {
 
   function onStatus(status: NetStatus, notice: CloseNotice | undefined, unexpected: boolean): void {
     store.set({ connection: status, connectDetail: notice?.label ?? "" });
+    if (status === "closed") for (const waiter of mapWaiters.splice(0)) waiter(null);
     if (switching) return;
     if (status === "open") {
       const name = pendingName ?? (store.state.reconnecting ? store.state.name : null);
