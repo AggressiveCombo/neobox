@@ -808,7 +808,7 @@ export function start(): Store<AppState> {
     renderer?.destroy();
     renderer = null;
     rendererP = null;
-    toast("graphics context lost", "error");
+    toast("Graphics context lost.", "error");
     if (store.state.inMatch) ensureRenderer(true);
   }
 
@@ -1028,14 +1028,14 @@ export function start(): Store<AppState> {
       hud: () => hud,
       names,
       onError: (message) => {
-        toast(`match stopped: ${message}`, "error");
+        toast(`Match stopped: ${message}`, "error");
         store.set({ inMatch: false, tickHz: 0, screen: store.state.room ? "room" : "browse" });
       },
     });
     try {
       loop.begin(match, you ?? -1, snap);
     } catch (err) {
-      toast(`match failed: ${errText(err)}`, "error");
+      toast(`Match failed: ${errText(err)}`, "error");
       return;
     }
     store.set({ inMatch: true, tickHz: match.tick_hz, screen: "match", showScores: false, replayReady: false, xp: null });
@@ -1160,7 +1160,7 @@ export function start(): Store<AppState> {
             leaveRoom();
             if (msg.code === "server_restarted") tell(RESTARTED_TEXT);
             else if (msg.code === "room_not_found") tell("That room has closed, so you cannot rejoin it.");
-            else toast(`could not rejoin the room: ${msg.message}`, "error");
+            else toast(`Could not rejoin the room: ${msg.message}`, "error");
           }
           return;
         }
@@ -1354,7 +1354,7 @@ export function start(): Store<AppState> {
         serverGone();
       } else {
         resetToMenu();
-        toast("could not reconnect to the room", "error");
+        toast("Could not reconnect to the room.", "error");
       }
       return;
     }

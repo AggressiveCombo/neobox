@@ -53,7 +53,7 @@ const RECOVER_BUDGET_MS = 30000;
 const OFFLINE_HOLD_MS = 20000;
 const BLIP_HOLD_MS = 4000;
 const GIVE_UP_BUDGET_MS = 100000;
-const GIVE_UP_TEXT = "could not reconnect to the room";
+const GIVE_UP_TEXT = "Could not reconnect to the room.";
 const HIDDEN_HOLD_MS = 60000;
 const SLOW_TIMEOUT_MS = 90000;
 // Whole-case budget (see withBudget); a hung case fails as 'timeout' instead of hanging the run.

@@ -51,7 +51,7 @@ export async function request<T>(method: string, path: string, body?: unknown, k
   try {
     res = await pageFetch(path, { method, headers, body: payload, keepalive, credentials: "same-origin" });
   } catch {
-    throw new ApiError("can't reach the server", 0);
+    throw new ApiError("Can't reach the server", 0);
   }
   const text = await res.text();
   if (!res.ok) throw new ApiError(errorMessage(text, res.status), res.status);
@@ -59,7 +59,7 @@ export async function request<T>(method: string, path: string, body?: unknown, k
   try {
     return JSON.parse(text) as T;
   } catch {
-    throw new ApiError("the server sent an unexpected answer", res.status);
+    throw new ApiError("The server sent an unexpected answer", res.status);
   }
 }
 
@@ -327,7 +327,7 @@ async function pushPrefs(ctx: AppCtx, keepalive: boolean): Promise<void> {
     await request<void>("PUT", "/api/account/prefs", prefs.value, keepalive);
     if (pushTimer === undefined) local.removeItem(PREFS_PENDING_KEY);
   } catch (err) {
-    ctx.toast(`settings not saved to your account: ${errorText(err)}`, "error");
+    ctx.toast(`Settings not saved to your account: ${errorText(err)}`, "error");
   }
 }
 
@@ -373,7 +373,7 @@ async function pullPrefs(ctx: AppCtx, accountId: number): Promise<void> {
       queuePush(ctx);
     }
   } catch (err) {
-    ctx.toast(`could not load your settings: ${errorText(err)}`, "error");
+    ctx.toast(`Could not load your settings: ${errorText(err)}`, "error");
   }
 }
 
@@ -413,7 +413,7 @@ export async function refreshAccount(ctx: AppCtx): Promise<void> {
   try {
     setAccountState(ctx, await fetchMe());
   } catch (err) {
-    if (navigator.onLine) ctx.toast(`could not check your account: ${errorText(err)}`, "error");
+    if (navigator.onLine) ctx.toast(`Could not check your account: ${errorText(err)}`, "error");
   }
 }
 
@@ -443,7 +443,7 @@ export function applyAccount(ctx: AppCtx, account: Account | null): void {
   const { connection, inMatch, name } = ctx.store.state;
   if (connection === "closed") return;
   if (inMatch) {
-    ctx.toast("this takes effect the next time you connect", "info");
+    ctx.toast("This takes effect the next time you connect.", "info");
     return;
   }
   const prevScreen = ctx.store.state.screen;
@@ -451,7 +451,7 @@ export function applyAccount(ctx: AppCtx, account: Account | null): void {
   // Account stays open through the reconnect: disconnect keeps the screen in one change, so no menu entry lands in history.
   ctx.disconnect(prevScreen === "account" ? "account" : "menu");
   if (NAME_RE.test(saved)) ctx.play(saved);
-  else ctx.toast("press Play to reconnect", "info");
+  else ctx.toast("Press Play to reconnect.", "info");
 }
 
 function readStoredName(): string {
