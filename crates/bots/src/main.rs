@@ -81,6 +81,7 @@ async fn play(
     let mut session: Option<ClientSession> = None;
     let mut session_base = 0u32;
     let mut clock: Option<TickClock> = None;
+    let mut frames_sent = 0u32;
     let mut started = false;
     let mut rng = 0x9e3779b97f4a7c15u64 ^ (index as u64 + 1) * 0x2545f4914f6cdd1d;
     let mut mask = 0u8;
@@ -113,7 +114,9 @@ async fn play(
                             ServerMsg::MatchStart { start, you } => {
                                 let hz = start.tick_hz;
                                 let s = ClientSession::new(start, you).map_err(|e| e.to_string())?;
-                                clock = Some(TickClock::new(hz, s.head() as f64, rtt / 2000.0 * hz + 2.0));
+                                let mut c = TickClock::new(hz, s.head() as f64, rtt / 2000.0 * hz + 2.0);
+                                c.continue_frames(frames_sent);
+                                clock = Some(c);
                                 fold(report, session.replace(s), session_base);
                                 session_base = session.as_ref().map_or(0, |s| s.known);
                                 last = Instant::now();
@@ -125,7 +128,9 @@ async fn play(
                                 if let Some(old) = &session {
                                     s.continue_input_seq(old.last_input_seq() + 1);
                                 }
-                                clock = Some(TickClock::new(hz, s.head() as f64, rtt / 2000.0 * hz + 2.0));
+                                let mut c = TickClock::new(hz, s.head() as f64, rtt / 2000.0 * hz + 2.0);
+                                c.continue_frames(frames_sent);
+                                clock = Some(c);
                                 fold(report, session.replace(s), session_base);
                                 session_base = tick;
                                 report.resyncs += 1;
@@ -199,7 +204,8 @@ async fn play(
                 report.max_prediction = report.max_prediction.max(s.head().saturating_sub(s.known));
                 let new_head = s.head();
                 if new_head >= last_sent_tick || s.last_input_seq() != sent_seq {
-                    let bytes = ClientFrame::Input(s.input_frame(new_head, 32, c.next_frame())).encode();
+                    frames_sent = c.next_frame();
+                    let bytes = ClientFrame::Input(s.input_frame(new_head, 32, frames_sent)).encode();
                     tx.send(Message::Binary(bytes.into())).await.map_err(|e| e.to_string())?;
                     last_sent_tick = new_head + 1;
                     sent_seq = s.last_input_seq();

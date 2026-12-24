@@ -1002,6 +1002,8 @@ pub struct TickClock {
     /// smoothed arrival margin in ticks
     pub margin: f64,
     have_margin: bool,
+    /// margins smoothed into `margin` since the last correction
+    smoothed: u32,
     spread: Spread,
     /// frame numbers issued so far
     frames: u32,
@@ -1020,12 +1022,21 @@ impl TickClock {
             target_margin: 1.5,
             margin: 0.0,
             have_margin: false,
+            smoothed: 0,
             spread: Spread::default(),
             frames: 0,
             floor: 1,
             last_frame: 0,
             stats: ClockStats::default(),
         }
+    }
+
+    /// Number frames on after `issued`, the last number of this connection's previous
+    /// session: the server still echoes margins of that session's frames, and read as
+    /// this session's they would make every newer frame look stale for minutes.
+    pub fn continue_frames(&mut self, issued: u32) {
+        self.frames = issued;
+        self.restart_feedback();
     }
 
     /// Number for the next input frame sent (from 1). The server echoes it with
@@ -1074,8 +1085,10 @@ impl TickClock {
             }
         } else {
             self.margin += (margin_ticks - self.margin) * 0.1;
-            if (margin_ticks - self.target_margin).abs() > 15.0 {
-                self.tick += self.target_margin - margin_ticks;
+            self.smoothed += 1;
+            let lasting = self.smoothed >= Self::SETTLED && (self.margin - self.target_margin).abs() > Self::MAX_SLEW;
+            if lasting || (margin_ticks - self.target_margin).abs() > 15.0 {
+                self.tick += self.target_margin - if lasting { self.margin } else { margin_ticks };
                 self.stats.corrections += 1;
                 self.restart_feedback();
                 self.margin = self.target_margin;
@@ -1083,9 +1096,17 @@ impl TickClock {
         }
     }
 
+    /// Margins after which the smoothed margin is trusted, a third of a second of them.
+    const SETTLED: u32 = 10;
+
+    /// A lasting error above this many ticks is corrected at once: slewed, the player would
+    /// play seconds of late inputs or needless delay.
+    const MAX_SLEW: f64 = 4.0;
+
     /// After the clock moves: margins from frames already sent are stale.
     fn restart_feedback(&mut self) {
         self.floor = self.frames + 1;
+        self.smoothed = 0;
     }
 
     /// Longest gap between two frames that is a hitch to track, in seconds. A
@@ -1119,7 +1140,7 @@ impl TickClock {
             return self.tick;
         }
         let err = if self.have_margin { self.target_margin - self.margin } else { 0.0 };
-        let mut rate = 1.0 + (err * 0.02).clamp(-0.06, 0.06);
+        let mut rate = 1.0 + (err * 0.03).clamp(-0.1, 0.1);
         if behind > 0.5 {
             rate = rate.max(1.0 + (behind * 0.1).clamp(0.06, 0.25));
         }
@@ -1561,6 +1582,37 @@ mod tests {
             feed(&mut c, 2.0);
         }
         assert_eq!(c.target_margin, 1.0);
+    }
+
+    /// After a snapshot the server still echoes margins of the replaced session's frames. They are
+    /// ignored, and the first margin of a new frame counts.
+    #[test]
+    fn a_new_session_ignores_margins_of_the_old_one() {
+        let mut old = TickClock::new(HZ, 0.0, 0.0);
+        let last = (0..3000).map(|_| old.next_frame()).last().unwrap();
+        let mut c = TickClock::new(HZ, 100.0, 0.0);
+        c.continue_frames(last);
+        c.on_margin(last, -9.0);
+        assert_eq!((c.stats().margins, c.tick), (0, 100.0));
+        feed(&mut c, -9.0);
+        assert_eq!(c.stats().margins, 1);
+        assert_eq!(c.tick, 100.0 + c.target_margin + 9.0);
+    }
+
+    /// Inputs that arrive 6 ticks late for a third of a second move the clock at once; one late
+    /// input does not.
+    #[test]
+    fn a_lasting_error_is_corrected_at_once() {
+        let mut c = TickClock::new(HZ, 100.0, 0.0);
+        for _ in 0..SPREAD_SAMPLES {
+            feed(&mut c, 1.0);
+        }
+        feed(&mut c, -6.0);
+        assert_eq!(c.tick, 100.0);
+        for _ in 0..12 {
+            feed(&mut c, -6.0);
+        }
+        assert!(c.tick > 104.0, "tick {}", c.tick);
     }
 
     /// A local clock step, forward or back, resyncs to the server's tick at the target lead in one update.

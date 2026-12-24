@@ -366,6 +366,35 @@ async function matchSpectateJoin(s) {
   return `mid-match joiner chooses Spectate in the lobby; the spectator bar shows ("${text}")`;
 }
 
+/**
+ * A team change in a running match arrives as a new session, over a link with 100 ms round trip: the first batches after
+ * it still carry timing readings of the old session. The new clock must take the readings of its own frames all the
+ * same: without them the game steps at the 30 Hz tick rate and lags behind.
+ */
+async function matchTeamChangeClock(s) {
+  const roomName = uniqueName("tc");
+  const host = await s.open("tc-host", { name: uniqueName("tch") });
+  const code = await createRoom(host, s.base, roomName, { isPublic: false });
+  const guest = await s.open("tc-guest", { name: uniqueName("tcg") });
+  await guest.page.routeWebSocket(/./, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => setTimeout(() => server.send(m), 50));
+    server.onMessage((m) => setTimeout(() => ws.send(m), 50));
+  });
+  await joinByInvite(guest, s.base, code, roomName);
+  await startMatch(host, [guest]);
+  const { page } = guest;
+  await sleep(6000); // frames enough that a session numbering them from 1 again stays behind for longer than this test
+  await openMenu(page);
+  await menuItem(page, "Show lobby").click();
+  await page.locator(".room-team-pick").getByText("Spectate", { exact: true }).click();
+  await page.locator(".hud-spectate-label").waitFor({ state: "visible" });
+  await sleep(2000); // within the session's warm-up (3 s), after which the counters start afresh
+  const { margins, staleMargins } = await page.evaluate(() => __qaNet.engine.stallStats());
+  check(margins > 20 && staleMargins < margins, `2 s after a team change the clock took ${margins} timing readings and dropped ${staleMargins}`);
+  return `the clock took ${margins} timing readings in 2 s after a team change, dropped ${staleMargins}`;
+}
+
 /** Mask-only copy of the qa/input.mjs HOOK: each page records the input mask the engine receives (window.__mask). */
 const MASK_HOOK = () => {
   window.__mask = { cur: 0, seen: 0, calls: 0 };
@@ -1331,6 +1360,7 @@ export const matchInvScenarios = [
   { name: "inv match gamepad", inv: ["gamepad-map"], run: matchPad },
   { name: "inv match spectate", inv: ["hud-spectate", "chat-spectate-step"], run: matchSpectate },
   { name: "inv match spectate join", inv: ["hud-spectate"], run: matchSpectateJoin },
+  { name: "inv match team change clock", inv: [], run: matchTeamChangeClock },
   { name: "inv match gamepad actions", inv: ["gamepad-push", "gamepad-bat", "gamepad-rocket", "gamepad-grab"], run: matchPadActions },
   { name: "match pedal axis", run: matchPedalAxis },
   { name: "inv match blur", inv: ["kb-blur-clear"], run: matchBlurClear },

@@ -62,6 +62,8 @@ struct App {
     sent_seq: u32,
     /// first input sequence number of the next session
     next_seq: u32,
+    /// number of the last input frame sent, over the whole connection
+    frames_sent: u32,
     /// events of the ticks reached since the last frame
     feed: Feed,
     /// round-trip estimate of the link, kept across matches
@@ -226,7 +228,9 @@ fn begin(a: &mut App, mut session: ClientSession, now_ms: f64) {
     let tick = session.head() as f64;
     // start ahead of the server by half a round trip plus a small margin
     let lead = (a.rtt.rtt().unwrap_or(0.0) / 2000.0) * hz + 2.0;
-    a.clock = Some(TickClock::new(hz, tick, lead));
+    let mut clock = TickClock::new(hz, tick, lead);
+    clock.continue_frames(a.frames_sent);
+    a.clock = Some(clock);
     a.warm_ms = Some(0.0);
     session.attach_feed();
     a.last_sent = 0;
@@ -631,7 +635,8 @@ pub extern "C" fn nb_frame(now_ms: f64, mask: u32) -> u32 {
             a.last_sent = target;
         }
         if target >= a.last_sent || newest != a.sent_seq {
-            a.out = ClientFrame::Input(s.input_frame(target, MAX_RESEND, clock.next_frame())).encode();
+            a.frames_sent = clock.next_frame();
+            a.out = ClientFrame::Input(s.input_frame(target, MAX_RESEND, a.frames_sent)).encode();
             a.last_sent = a.last_sent.max(target + 1);
             a.sent_seq = newest;
             return a.out.len() as u32;
