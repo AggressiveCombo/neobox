@@ -1,18 +1,29 @@
 // The document on screen: the library map or room it belongs to, whether it differs from what was last saved there,
 // and its draft (editor/drafts.ts), which is written shortly after every change.
 
-import { errorText, type LibraryMap } from "../account";
+import { errorText } from "../account";
 import type { EditorController } from "./controller";
-import { draftId, putClosingDraft, putDraft, type HitboxOrigin } from "./drafts";
+import { claimDraft, draftId, putClosingDraft, putDraft, type HitboxOrigin, type LibraryLink } from "./drafts";
+import type { History } from "./history";
+import { mapText } from "./io";
 import type { Obj } from "./schema";
 
 const DRAFT_MS = 400;
+
+/**
+ * The Undo history of the document the editor last closed, so leaving (to the room, say) and coming back keeps it. One
+ * document only, and History bounds its steps.
+ */
+let kept: { id: string; history: History<Obj>; saved: Obj | null } | null = null;
+
+/** The draft the editor last closed: this tab goes back to its own work, not to another tab's. */
+export const keptDraft = (): string | null => kept?.id ?? null;
 
 /** A document to open and where it belongs. */
 export interface DocumentSource {
   doc: Obj;
   name: string | null;
-  link?: LibraryMap | null;
+  link?: LibraryLink | null;
   origin?: HitboxOrigin | null;
   room?: string | null;
   /** It already differs from the library copy: a restored draft, or a map the room got unsaved. */
@@ -28,7 +39,7 @@ export interface DocumentSource {
 export class OpenDocument {
   name: string | null = null;
   /** The player's library map that Save updates, or null. */
-  link: LibraryMap | null = null;
+  link: LibraryLink | null = null;
   origin: HitboxOrigin | null = null;
   room: string | null = null;
   /** Room edits the room does not have yet. */
@@ -43,11 +54,17 @@ export class OpenDocument {
   private seen: Obj;
   private touched = false;
   private timer = 0;
+  /** The draft this tab holds, or is asking for (no `release` yet): only then is its record written. */
+  private claim: { id: string; release?: () => void } | null = null;
+  /** The editor is gone: a late write (a save that answered afterwards) holds the draft only while it writes. */
+  private closed = false;
 
   constructor(
     private readonly ctrl: EditorController,
     /** `draftError` changed. */
     private readonly onDraftState: () => void,
+    /** Another tab holds the draft that was opened: this one goes on in a copy. */
+    private readonly onCopy: () => void,
   ) {
     this.savedDoc = this.seen = ctrl.doc;
   }
@@ -60,6 +77,10 @@ export class OpenDocument {
   open(source: DocumentSource): void {
     this.flush();
     this.id = source.draft ?? draftId();
+    if (this.claim?.id !== this.id) this.release();
+    // The document closed last, back again: its Undo goes on, and undoing to what was saved reads as saved.
+    const last = kept?.id === this.id && mapText(kept.history.present) === mapText(source.doc) ? kept : null;
+    const doc = last ? last.history.present : source.doc;
     this.name = this.savedName = source.name;
     this.link = source.link ?? null;
     this.origin = source.origin ?? null;
@@ -67,10 +88,19 @@ export class OpenDocument {
     this.unsent = source.unsent ?? false;
     this.sentCode = source.sent ?? null;
     this.touched = source.draft !== undefined || this.unsent;
-    this.savedDoc = source.dirty ? null : source.doc;
-    this.seen = source.doc;
-    this.ctrl.load(source.doc);
+    this.savedDoc = !source.dirty ? doc : last && last.saved !== doc ? last.saved : null;
+    this.seen = doc;
+    this.ctrl.load(doc, last?.history);
     this.write();
+  }
+
+  /** The editor closes: the draft is written and given up, and its Undo history is kept for the return. */
+  close(): void {
+    this.flush();
+    this.closed = true;
+    // Closed before any map opened, the history kept from last time stays.
+    if (this.claim) kept = { id: this.id, history: this.ctrl.history, saved: this.savedDoc };
+    this.release();
   }
 
   /** Call after anything may have changed the map: an edit is kept in the draft. */
@@ -87,7 +117,7 @@ export class OpenDocument {
   }
 
   /** `doc`, titled `name`, is now in the library as `link`, or in a file when `link` is null. */
-  saved(doc: Obj, name: string | null, link: LibraryMap | null): void {
+  saved(doc: Obj, name: string | null, link: LibraryLink | null): void {
     this.savedDoc = doc;
     this.savedName = name;
     this.link = link;
@@ -95,10 +125,22 @@ export class OpenDocument {
   }
 
   /** The library entry's name, description or visibility changed; the map itself did not. */
-  described(link: LibraryMap): void {
+  described(link: LibraryLink): void {
     this.link = link;
     this.name = this.savedName = link.name;
     this.schedule();
+  }
+
+  /** The same map's library entry as it is now: Save starts from there. */
+  relink(link: LibraryLink): void {
+    this.link = link;
+    this.schedule();
+  }
+
+  /** The library no longer holds what is on screen (an update was refused): it is unsaved again. */
+  unsave(link: LibraryLink): void {
+    this.savedDoc = null;
+    this.relink(link);
   }
 
   /** The library map is gone, or is not this account's: the next Save makes a new one. */
@@ -145,11 +187,39 @@ export class OpenDocument {
     this.timer = 0;
     // A room's map as it was opened is in the room already: nothing to keep.
     if (this.room !== null && !this.touched) return;
+    // Written once the draft is this tab's.
+    if (!this.claim?.release) return this.take();
     const { id, name, link, origin, room, dirty, unsent, sentCode: sent } = this;
     put({ id, doc: this.ctrl.doc, name, link, origin, room, sent, dirty, unsent, touched: this.touched ? 1 : 0, savedAt: Date.now() }).then(
       () => this.report(null),
       (err: unknown) => this.report(errorText(err)),
     );
+    if (this.closed) this.release();
+  }
+
+  /** Asks for the draft, so two tabs never write one record; held by another, this document goes on as a copy. */
+  private take(): void {
+    if (this.claim?.id === this.id) return;
+    this.release();
+    const claim: NonNullable<OpenDocument["claim"]> = (this.claim = { id: this.id });
+    void claimDraft(claim.id).then((release) => {
+      // Another document was opened or the editor closed meanwhile.
+      if (this.claim !== claim) return release?.();
+      if (release) {
+        claim.release = release;
+      } else if (this.closed) {
+        return;
+      } else {
+        this.id = draftId();
+        this.onCopy();
+      }
+      this.write();
+    });
+  }
+
+  private release(): void {
+    this.claim?.release?.();
+    this.claim = null;
   }
 
   private report(error: string | null): void {

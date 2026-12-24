@@ -55,14 +55,6 @@ export class History<T> {
     this.future = [];
   }
 
-  /** Drop all history and start over from `next`. */
-  reset(next: T): void {
-    this.past = [];
-    this.future = [];
-    this.cur = next;
-    this.base = next;
-  }
-
   undo(): boolean {
     this.settle();
     const prev = this.past.pop();

@@ -5,19 +5,22 @@ import {
   ApiError,
   deleteMap,
   errorText,
+  getMap,
   getVersion,
   listMine,
   listVersions,
   updateMap,
   uploadMap,
+  type LibraryDetail,
   type LibraryMap,
   type MapVersion,
   type Visibility,
 } from "../../account";
 import type { AppCtx } from "../../ctx";
 import type { EditorController } from "../../editor/controller";
+import { creditLine, type LibraryLink } from "../../editor/drafts";
 import { decodeMap, downloadMap, isEmptyDoc, mapText } from "../../editor/io";
-import type { OpenDocument } from "../../editor/open-document";
+import type { DocumentSource, OpenDocument } from "../../editor/open-document";
 import type { Obj } from "../../editor/schema";
 import { h, type Child } from "../dom";
 import { icon } from "../icons";
@@ -32,6 +35,11 @@ const PUBLIC_NOTE = "Public maps show in Browse once an admin approves them.";
 /** The server no longer has the map, or it is not this account's. */
 export function mapGone(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 404 || err.status === 403);
+}
+
+/** Whether the library still holds the map a change made from `link` started from: only a review decision, if anything, moved on. */
+function sameMap(now: LibraryDetail, link: LibraryLink): boolean {
+  return now.rev === link.rev || (now.code === link.code && now.name === link.name);
 }
 
 /** "X (2)", or the next free number, within the name limit. */
@@ -51,9 +59,10 @@ function nameInput(value: string): HTMLInputElement {
   return input;
 }
 
-function visibilityField(value: Visibility, onchange: (v: Visibility) => void): HTMLElement {
+function visibilityField(value: Visibility, onchange: (v: Visibility) => void): { el: HTMLElement; set(v: Visibility): void } {
   const options = (["private", "unlisted", "public"] as const).map((v) => ({ value: v, label: VISIBILITY_LABELS[v] }));
-  return h("div", { class: "field editor-visibility" }, h("span", { class: "field-label" }, "Visibility"), seg("Visibility", options, value, onchange).el);
+  const control = seg("Visibility", options, value, onchange);
+  return { el: h("div", { class: "field editor-visibility" }, h("span", { class: "field-label" }, "Visibility"), control.el), set: control.set };
 }
 
 /** A dialog with a form and a Cancel button; `actions` sit after Cancel, the submit button among them. */
@@ -78,22 +87,30 @@ export interface LibrarySave {
   ownLink(): LibraryMap | null;
   save(): Promise<void>;
   saveCopy(): Promise<void>;
-  details(): void;
+  details(): Promise<void>;
   history(): Promise<void>;
   remove(map: LibraryMap): Promise<void>;
+  /** After a draft opens: a newer save made elsewhere replaces it when it has nothing unsaved. */
+  catchUp(): Promise<void>;
 }
 
-/** `onChange` runs when `busy` or the document's library link may have changed. */
-export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocument, onChange: () => void): LibrarySave {
+/** `onChange` runs when `busy` or the document's library link may have changed; `show` puts another map on screen. */
+export function librarySave(
+  ctx: AppCtx,
+  ctrl: EditorController,
+  doc: OpenDocument,
+  onChange: () => void,
+  show: (source: DocumentSource, toast: string) => void,
+): LibrarySave {
   let busy = false;
 
   /** Run one library request at a time; the editor shows "Saving…" meanwhile, and failures are toasted. */
-  async function run(task: () => Promise<void>): Promise<void> {
+  async function run<T>(task: () => Promise<T>): Promise<T | undefined> {
     if (busy) return;
     busy = true;
     onChange();
     try {
-      await task();
+      return await task();
     } catch (err) {
       ctx.toast(errorText(err), "error");
     } finally {
@@ -130,9 +147,13 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
       const opened = doc.id;
       const code = await encode(sent);
       try {
-        const updated = await updateMap(link.id, { name, code });
-        if (doc.id === opened) doc.saved(sent, name, updated);
-        ctx.toast(updated.update === "pending" ? `Saved. ${UPDATE_PENDING_NOTE}` : "Saved");
+        const result = await saveOver(link, name, code);
+        if ("newer" in result) {
+          if (doc.id === opened) offerNewer(result.newer);
+          return;
+        }
+        if (doc.id === opened) doc.saved(sent, name, { ...result.saved, code });
+        ctx.toast(result.saved.update === "pending" ? `Saved. ${UPDATE_PENDING_NOTE}` : "Saved");
       } catch (err) {
         if (!mapGone(err) || doc.id !== opened) throw err;
         doc.unlink();
@@ -141,6 +162,73 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
       }
     });
     if (gone) await saveNew("Save to library", doc.name ?? "");
+  }
+
+  /**
+   * Save over `link`, naming the revision it was seen at. Resolves with the library's map instead, and writes nothing,
+   * when that has had a newer save since.
+   */
+  async function saveOver(link: LibraryLink, name: string, code: string): Promise<{ saved: LibraryMap } | { newer: LibraryDetail }> {
+    try {
+      return { saved: await updateMap(link.id, { name, code, rev: link.rev }) };
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 409)) throw err;
+      const now = await getMap(link.id);
+      // It holds this very map already: an answer that got lost, or the same save from another tab.
+      if (now.name === name && now.code === code) return { saved: now };
+      // A refused update only put the approved version back: that is no newer save.
+      if (!sameMap(now, link) && now.update !== "rejected") return { newer: now };
+      return { saved: await updateMap(link.id, { name, code, rev: now.rev }) };
+    }
+  }
+
+  /** The library has a newer save than the one this map started from: the player says which one stays. */
+  function offerNewer(now: LibraryDetail): void {
+    const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
+    const open = h("button", { type: "button" }, icon("folder-open", 18), "Open the newer one");
+    const over = h("button", { type: "button", class: "primary" }, icon("save", 18), "Save over it");
+    const mine = doc.draftError === null ? "yours stays under Recent work" : "your changes are lost, as this device could not keep them";
+    const modal = openModal({
+      title: "This map has a newer save",
+      body: [
+        h("p", null, `“${now.name}” was saved from another tab or device after you opened it here.`),
+        h("p", null, `Open the newer one and ${mine}. Save over it and the newer one stays in Version history.`),
+      ],
+      actions: [cancel, open, over],
+    });
+    cancel.addEventListener("click", () => modal.close());
+    open.addEventListener("click", () => {
+      modal.close();
+      openNewer(now).catch((err: unknown) => ctx.toast(errorText(err), "error"));
+    });
+    over.addEventListener("click", () => {
+      modal.close();
+      doc.relink(now);
+      void save();
+    });
+  }
+
+  /** Put the library's newer map on screen: as a document of its own, or in place of the clean draft `draft`. */
+  async function openNewer(now: LibraryDetail, draft?: string): Promise<void> {
+    const link = doc.link;
+    const map = decodeMap(await ctx.engine(), now.code);
+    // Something else was opened, or the clean draft edited, while the engine loaded.
+    if (doc.link !== link || (draft !== undefined && doc.dirty)) return;
+    show({ doc: map, name: now.name, link: now, origin: doc.origin, draft }, `Opened the newer save of ${now.name}`);
+  }
+
+  async function catchUp(): Promise<void> {
+    const link = ownLink();
+    if (!link) return;
+    // Unreachable or gone: Save says so.
+    const now = await getMap(link.id).catch(() => null);
+    if (!now || doc.link !== link) return;
+    if (sameMap(now, link)) doc.relink(now);
+    // A draft with changes keeps the revision it started from, so Save asks first.
+    else if (doc.dirty) return;
+    else if (now.update === "rejected") doc.unsave(now);
+    else await openNewer(now, doc.id).catch((err: unknown) => ctx.toast(errorText(err), "error"));
+    onChange();
   }
 
   async function saveCopy(): Promise<void> {
@@ -184,10 +272,23 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
     });
 
     const origin = doc.origin;
+    const credit = origin ? creditLine(origin) : null;
     const name = nameInput(copy && initialName !== "" ? copyName(initialName, own) : initialName);
-    const description = descriptionInput(origin ? `Original map "${origin.name}" by ${origin.author} on Hitbox.io` : (ownLink()?.description ?? ""));
+    const newDescription = credit ?? ownLink()?.description ?? "";
     // Someone else's map starts private; otherwise the visibility of the map last saved (the list is newest first).
-    let visibility: Visibility = origin ? "private" : (own[0]?.visibility ?? "private");
+    const newVisibility: Visibility = origin ? "private" : (own[0]?.visibility ?? "private");
+    const description = descriptionInput(newDescription);
+    let visibility = newVisibility;
+    // What the player set here stays when the name changes which map the dialog is about.
+    let described = false;
+    let chosen = false;
+    description.addEventListener("input", () => {
+      described = true;
+    });
+    const visibilityRow = visibilityField(visibility, (v) => {
+      visibility = v;
+      chosen = true;
+    });
     const duplicate = h("p", { class: "field-hint", role: "status" });
     const replace = h("button", { type: "button" }, icon("save", 18), "Replace it");
     const submit = h("button", { type: "submit", class: "primary" });
@@ -200,6 +301,10 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
       duplicate.textContent = taken ? `You already have a map called “${taken.name}”.` : "";
       replace.hidden = !taken;
       submit.replaceChildren(icon("save", 18), taken ? "Keep both" : "Save");
+      // A taken name shows that map's own description and visibility, which replacing it keeps unless changed here.
+      // An imported map's credit stays, though, when that description does not give it.
+      if (!described) description.value = taken && (!credit || taken.description.includes(credit)) ? taken.description : newDescription;
+      if (!chosen) visibilityRow.set((visibility = taken?.visibility ?? newVisibility));
     };
     name.addEventListener("input", paint);
     paint();
@@ -219,23 +324,19 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
           const sent = ctrl.doc;
           const opened = doc.id;
           const code = await encode(sent);
-          const fields = { name: finalName, description: oneLine(description.value), visibility };
-          let link: LibraryMap;
+          const text = oneLine(description.value);
+          let link: LibraryLink;
           if (replacing) {
-            link = await updateMap(replacing.id, { ...fields, code });
-          } else {
-            const { id } = await uploadMap({ ...fields, code });
-            link = {
-              ...fields,
-              id,
-              author: account.name,
-              status: visibility === "public" ? "pending" : "approved",
-              votes: 0,
-              plays: 0,
-              pick: false,
-              rev: 0,
-              created: new Date().toISOString(),
+            // Only what differs from the replaced map goes: it keeps the rest, its public listing with it.
+            const changed = {
+              ...(text !== replacing.description && { description: text }),
+              ...(visibility !== replacing.visibility && { visibility }),
             };
+            link = { ...(await updateMap(replacing.id, { name: finalName, code, ...changed })), code };
+          } else {
+            // Kept beside a map of the same name, someone else's map still starts private.
+            const shown = origin && !chosen ? "private" : visibility;
+            link = { ...(await uploadMap({ name: finalName, description: text, visibility: shown, code })), code };
           }
           if (doc.id === opened) {
             doc.rename(finalName);
@@ -256,9 +357,7 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
         field("Map name", name),
         duplicate,
         field("Description", description),
-        visibilityField(visibility, (v) => {
-          visibility = v;
-        }),
+        visibilityRow.el,
         h("p", { class: "field-hint" }, PUBLIC_NOTE),
       ],
       [replace, submit],
@@ -267,12 +366,17 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
   }
 
   /** Name, description and visibility of the library map; the map itself is saved by Save. */
-  function details(): void {
+  async function details(): Promise<void> {
     const link = ownLink();
     if (!link) return;
-    const name = nameInput(doc.name ?? link.name);
-    const description = descriptionInput(link.description);
-    let visibility = link.visibility;
+    // As the library has it now: what changed on the library page or another device is shown here, not sent back.
+    const now = await run(() => getMap(link.id));
+    const base = doc.link;
+    if (!now || base?.id !== link.id) return;
+    // A title typed here and not saved yet wins over the library's.
+    const name = nameInput(doc.name !== null && doc.name !== base.name ? doc.name : now.name);
+    const description = descriptionInput(now.description);
+    let visibility = now.visibility;
     const submit = h("button", { type: "submit", class: "primary" }, icon("save", 18), "Save details");
     const modal = formDialog(
       "Map details",
@@ -281,21 +385,30 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
         field("Description", description),
         visibilityField(visibility, (v) => {
           visibility = v;
-        }),
-        h("p", { class: "field-hint" }, link.update === "pending" ? UPDATE_PENDING_NOTE : PUBLIC_NOTE),
+        }).el,
+        h("p", { class: "field-hint" }, now.update === "pending" ? UPDATE_PENDING_NOTE : PUBLIC_NOTE),
       ],
       [submit],
       () => {
         setFieldError(name, null);
-        if (name.value.trim() === "") {
+        const title = name.value.trim();
+        if (title === "") {
           setFieldError(name, "Give the map a name.");
           name.focus();
           return;
         }
+        const text = oneLine(description.value);
+        const changed = {
+          ...(title !== now.name && { name: title }),
+          ...(text !== now.description && { description: text }),
+          ...(visibility !== now.visibility && { visibility }),
+        };
         void run(async () => {
           const opened = doc.id;
-          const updated = await updateMap(link.id, { name: name.value.trim(), description: oneLine(description.value), visibility });
-          if (doc.id === opened) doc.described(updated);
+          const updated = await updateMap(link.id, { ...changed, rev: now.rev });
+          // If the library's map had moved on from the one on screen, Save still starts from the older one and asks.
+          const from = sameMap(now, base) ? { rev: updated.rev, code: now.code } : { rev: base.rev, code: base.code };
+          if (doc.id === opened) doc.described({ ...updated, ...from });
           modal.close();
           ctx.toast("Saved");
         });
@@ -366,5 +479,6 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
     details,
     history,
     remove,
+    catchUp,
   };
 }

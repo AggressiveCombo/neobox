@@ -66,7 +66,7 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
     saveLabel,
   );
   const copyBtn = textButton("copy", "Save a copy", () => { toggle(false); void saver.saveCopy(); });
-  const detailsBtn = textButton("pencil", "Map details", () => { toggle(false); saver.details(); });
+  const detailsBtn = textButton("pencil", "Map details", () => { toggle(false); void saver.details(); });
   const historyBtn = textButton("history", "Version history", () => { toggle(false); void saver.history(); });
   const linkLine = h("p", { class: "editor-status" });
   const deleteBtn = h(

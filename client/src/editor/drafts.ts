@@ -28,12 +28,18 @@ export function originOf(code: string): HitboxOrigin | null {
   return origins.get(code.trim()) ?? null;
 }
 
+/**
+ * The library map a document is linked to, as it was when the document started from it. `code` is what the library held
+ * at `rev`, which tells a newer save made elsewhere from a revision that only a review decision moved.
+ */
+export type LibraryLink = LibraryMap & { code?: string };
+
 export interface Draft {
   id: string;
   doc: Obj;
   name: string | null;
   /** The player's library map that Save updates, or null. */
-  link: LibraryMap | null;
+  link: LibraryLink | null;
   origin: HitboxOrigin | null;
   /** The code of the room whose map this is, when it was edited from a room. */
   room: string | null;
@@ -53,6 +59,25 @@ const KEEP = 10;
 
 export function draftId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Holds draft `id` for this tab until the returned release is called, so two tabs never write one record. Null when
+ * another tab holds it. Without Web Locks (an insecure context, an old browser) every tab gets it.
+ */
+export function claimDraft(id: string): Promise<(() => void) | null> {
+  const free = (): void => {};
+  if (!navigator.locks) return Promise.resolve(free);
+  const { promise, resolve } = Promise.withResolvers<(() => void) | null>();
+  navigator.locks
+    .request(`neobox.draft.${id}`, { ifAvailable: true }, (lock) => {
+      if (!lock) return resolve(null);
+      const held = Promise.withResolvers<void>();
+      resolve(held.resolve);
+      return held.promise;
+    })
+    .catch(() => resolve(free));
+  return promise;
 }
 
 /** The draft older versions kept in localStorage, as a record. Its library copy may differ, so it counts as unsaved. */

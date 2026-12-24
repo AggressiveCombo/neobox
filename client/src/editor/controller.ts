@@ -322,7 +322,8 @@ function within(a: Pt, b: Pt): (p: Pt) => boolean {
 }
 
 export class EditorController {
-  private readonly history = new History<Obj>(emptyDoc());
+  /** The open map's Undo history; `load` replaces it. */
+  history = new History<Obj>(emptyDoc());
   private view: View = { x: 0, y: 0, scale: 1 };
   /** The view `fit` made last: while it is still the view, a resize fits again. Null before the first. */
   private fitted: View | null = null;
@@ -571,10 +572,10 @@ export class EditorController {
     this.paint();
   }
 
-  /** Replace the whole map (opened file, built-in map, new map). Clears history. */
-  load(doc: Obj): void {
+  /** Replace the whole map (opened file, built-in map, new map). Undo starts empty unless `history`, ending at `doc`, is given. */
+  load(doc: Obj, history = new History(doc)): void {
     this.cancelGesture();
-    this.history.reset(doc);
+    this.history = history;
     this.selection = [];
     this.scopeId = null;
     this.hidden = new Set();

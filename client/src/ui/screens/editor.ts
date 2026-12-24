@@ -11,7 +11,7 @@ import { EditorController, lagVerdict, type Tool } from "../../editor/controller
 import { listDrafts, originOf, putDraft, type Draft, type HitboxOrigin } from "../../editor/drafts";
 import { objectLabel } from "../../editor/objects";
 import { decodeMap, downloadMap, isEmptyDoc, mapText, readMapFile } from "../../editor/io";
-import { OpenDocument, type DocumentSource } from "../../editor/open-document";
+import { keptDraft, OpenDocument, type DocumentSource } from "../../editor/open-document";
 import { createPanel } from "../../editor/panel";
 import { MAP, emptyDoc, list, type Obj } from "../../editor/schema";
 import { testPlayProblem } from "../../editor/testplay-rules";
@@ -99,8 +99,12 @@ export const editorScreen: ScreenFactory = (ctx) => {
   const viewport = h("div", { class: "editor-viewport" }, canvas, scopeBar, lagEl, emptyEl);
   const ctrl = new EditorController(canvas, () => refresh());
   ctrl.onTest = () => void playTest();
-  const doc = new OpenDocument(ctrl, () => draftStateChanged());
-  const saver = librarySave(ctx, ctrl, doc, () => refresh());
+  const doc = new OpenDocument(
+    ctrl,
+    () => draftStateChanged(),
+    () => ctx.toast("This map is open in another tab. Changes here are kept as a separate draft."),
+  );
+  const saver = librarySave(ctx, ctrl, doc, () => refresh(), (source, toast) => show(source, toast));
   const controls = canvasControls(ctrl);
   viewport.append(...controls.nodes, loadingEl);
   const observer = new ResizeObserver(() => {
@@ -339,12 +343,12 @@ export const editorScreen: ScreenFactory = (ctx) => {
   /** A library map, fetched afresh: your own may have been saved since the list was drawn. */
   const openLibraryMap = (map: LibraryMap): Promise<void> =>
     open(async () => {
-      const { code, ...link } = await getMap(map.id);
-      return { doc: decodeMap(await ctx.engine(), code), name: link.name, link };
+      const latest = await getMap(map.id);
+      return { doc: decodeMap(await ctx.engine(), latest.code), name: latest.name, link: latest };
     });
 
-  const openDraft = (draft: Draft): Promise<void> =>
-    openSource({
+  async function openDraft(draft: Draft): Promise<void> {
+    await openSource({
       doc: draft.doc,
       name: draft.name,
       link: draft.link,
@@ -353,6 +357,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
       // Opened in a room, it is a copy for that room; the record it came from stays as it is.
       draft: inRoom ? undefined : draft.id,
     });
+    await saver.catchUp();
+  }
 
   const loadFile = (file: File): Promise<void> =>
     open(async () => ({ doc: await readMapFile(file), name: file.name.replace(/\.json$/i, "").slice(0, NAME_MAX) || null }));
@@ -368,7 +374,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
         void open(async () => ({
           doc: decodeMap(await ctx.engine(), picked.code),
           name: picked.name.slice(0, NAME_MAX),
-          link: picked.map,
+          link: picked.map && { ...picked.map, code: picked.code },
           origin: picked.origin,
         }));
       },
@@ -438,16 +444,21 @@ export const editorScreen: ScreenFactory = (ctx) => {
       if (destroyed || !inRoom) return;
       if (answer === true) {
         doc.open({ doc: unsent.doc, name: unsent.name, link: unsent.link, origin: unsent.origin, room: room.code, dirty: unsent.dirty, unsent: true, sent: unsent.sent, draft: unsent.id });
+        void saver.catchUp();
         return;
       }
       // Turned down once, not offered again; it stays under Recent work.
       if (answer === false) void putDraft({ ...unsent, unsent: false }).catch(() => {});
     }
 
-    const heldDoc = async (): Promise<Obj> => (held.code ? decodeMap(await ctx.engine(), held.code) : emptyDoc());
-    const sent = ours.find((d) => d.sent === held.code && d.link)?.link?.id;
+    // The draft last worked on for this room goes on, its Undo history with it, when it still is the room's map.
+    const newest = ours[0];
+    const from = newest && held.code !== "" && (await codeOf(newest.doc)) === held.code ? newest : undefined;
+    const heldDoc = async (): Promise<Obj> => from?.doc ?? (held.code ? decodeMap(await ctx.engine(), held.code) : emptyDoc());
+    // The library map the room's copy came from, as the draft that sent it knew it.
+    const base = ours.find((d) => d.sent === held.code && d.link)?.link;
     const playing = room.map?.author === ctx.store.state.account?.name ? room.map?.id : undefined;
-    const id = sent ?? playing;
+    const id = base?.id ?? playing;
     // Without the library the map still opens, unlinked; Save then offers to replace the one of the same name.
     const entry =
       id === undefined
@@ -460,23 +471,35 @@ export const editorScreen: ScreenFactory = (ctx) => {
     if (!entry) {
       const map = await heldDoc();
       // A Hitbox.io map the host sent keeps its author's credit.
-      if (!destroyed) doc.open({ doc: map, name: held.name || null, origin: originOf(held.code), room: room.code, sent: held.code });
+      const origin = from?.origin ?? originOf(held.code);
+      if (!destroyed) doc.open({ doc: map, name: held.name || null, origin, room: room.code, sent: held.code, draft: from?.id });
       return;
     }
-    const { code, ...link } = entry;
-    if (code === held.code) {
+    if (entry.code === held.code) {
       const map = await heldDoc();
-      if (!destroyed) doc.open({ doc: map, name: link.name, link, room: room.code, sent: held.code });
-    } else if (sent === undefined) {
+      if (!destroyed) doc.open({ doc: map, name: entry.name, link: entry, room: room.code, sent: held.code, draft: from?.id });
+    } else if (!base) {
       // The room plays the approved version, or an earlier save: the latest save is the map to edit.
-      const latest = decodeMap(await ctx.engine(), code);
+      const latest = decodeMap(await ctx.engine(), entry.code);
       if (destroyed) return;
-      doc.open({ doc: latest, name: link.name, link, room: room.code, unsent: true });
+      doc.open({ doc: latest, name: entry.name, link: entry, room: room.code, unsent: true });
       ctx.toast("Opened your latest save. The room has an earlier version.");
     } else {
-      // Sent from here with changes that were not saved to the library.
+      // Sent from here with changes that were not saved to the library. They start from the revision that draft did, so
+      // Save asks when the library has had a newer save since.
       const map = await heldDoc();
-      if (!destroyed) doc.open({ doc: map, name: held.name || link.name, link, room: room.code, sent: held.code, dirty: true });
+      const link = { ...entry, rev: base.rev, code: base.code };
+      if (!destroyed) doc.open({ doc: map, name: held.name || entry.name, link, room: room.code, sent: held.code, dirty: true, draft: from?.id });
+    }
+  }
+
+  /** The map code of a draft's document, or null when it does not make one. */
+  async function codeOf(map: Obj): Promise<string | null> {
+    const engine = await ctx.engine();
+    try {
+      return engine.mapEncode(mapText(map));
+    } catch {
+      return null;
     }
   }
 
@@ -533,11 +556,17 @@ export const editorScreen: ScreenFactory = (ctx) => {
     try {
       if (queued) {
         const map = decodeMap(await ctx.engine(), queued.code);
-        if (!destroyed) show({ doc: map, name: queued.name.slice(0, NAME_MAX), link: queued.link, origin: queued.origin }, `Opened ${queued.name}`);
+        const link = queued.link && { ...queued.link, code: queued.code };
+        if (!destroyed) show({ doc: map, name: queued.name.slice(0, NAME_MAX), link, origin: queued.origin }, `Opened ${queued.name}`);
       } else {
         // A browser that keeps no drafts says so when the first one fails to save.
-        const last = (await listDrafts().catch((): Draft[] => [])).find((d) => d.room === null);
-        if (!destroyed && last) doc.open({ doc: last.doc, name: last.name, link: last.link, origin: last.origin, dirty: last.dirty, draft: last.id });
+        const drafts = (await listDrafts().catch((): Draft[] => [])).filter((d) => d.room === null);
+        // This tab goes back to its own work, though another tab has written since.
+        const last = drafts.find((d) => d.id === keptDraft()) ?? drafts[0];
+        if (!destroyed && last) {
+          doc.open({ doc: last.doc, name: last.name, link: last.link, origin: last.origin, dirty: last.dirty, draft: last.id });
+          void saver.catchUp();
+        }
       }
     } catch (err) {
       ctx.toast(errorText(err), "error");
@@ -682,7 +711,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
       closePicker?.();
       closePicker = null;
       endPlayWait();
-      doc.flush();
+      doc.close();
       window.removeEventListener("keydown", onSaveKey);
       window.removeEventListener("pagehide", flushDraft);
       document.removeEventListener("visibilitychange", flushDraft);
