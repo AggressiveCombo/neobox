@@ -1,5 +1,6 @@
 // The editor's drafts, in IndexedDB: one record for each document the player works on, so a closed tab, a kick, a server
-// restart or a map too large for localStorage cannot lose it. The newest KEEP are offered as "Recent work".
+// restart or a map too large for localStorage cannot lose it. The newest KEEP are offered as "Recent work"; a map saved
+// on this device without an account stays until the player deletes it.
 
 import type { LibraryMap } from "../account";
 import { local } from "../storage";
@@ -49,8 +50,11 @@ export interface Draft {
   dirty: boolean;
   /** Room edits the room does not have yet. */
   unsent: boolean;
-  /** 0 while the document is as it was opened: only the newest such record is kept. (IndexedDB cannot index booleans.) */
-  touched: 0 | 1;
+  /**
+   * 0 while the document is as it was opened: only the newest such record is kept. 2 once it is saved on this device:
+   * never tidied away. (IndexedDB cannot index booleans.)
+   */
+  touched: 0 | 1 | 2;
   savedAt: number;
 }
 
@@ -191,14 +195,23 @@ export async function putClosingDraft(draft: Draft): Promise<void> {
   local.removeItem(CLOSING_DRAFT_KEY);
 }
 
-/** Keep the newest KEEP records, and only one of those that are just as they were opened. */
+export async function deleteDraft(id: string): Promise<void> {
+  const tx = (await database()).transaction(STORE, "readwrite");
+  tx.objectStore(STORE).delete(id);
+  await committed(tx);
+}
+
+/** Keep the newest KEEP records besides the saved ones, and only one of those that are just as they were opened. */
 async function prune(db: IDBDatabase, latest: Draft): Promise<void> {
   const tx = db.transaction(STORE, "readwrite");
   const store = tx.objectStore(STORE);
   const keepNewest = (): void => {
+    const saved = store.index("touched").getAllKeys(2);
     const oldestFirst = store.index("savedAt").getAllKeys();
+    // Requests of one transaction answer in order: `saved` has its result by now.
     oldestFirst.onsuccess = () => {
-      for (const key of oldestFirst.result.slice(0, -KEEP)) store.delete(key);
+      const stay = new Set(saved.result);
+      for (const key of oldestFirst.result.filter((k) => !stay.has(k)).slice(0, -KEEP)) store.delete(key);
     };
   };
   if (latest.touched) {

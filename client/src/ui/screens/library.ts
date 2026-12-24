@@ -250,7 +250,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     grid.hidden = signedOut;
     gate.hidden = !signedOut;
     if (signedOut) {
-      const text = tab === "mine" ? "Sign in to see and upload your maps." : "Sign in to see your favourite maps.";
+      const text = tab === "mine" ? "Sign in to see and upload your maps. Maps you saved on this device without an account are in the Map editor, under Menu." : "Sign in to see your favourite maps.";
       gate.replaceChildren(signInPrompt(ctx, text));
     } else {
       gate.replaceChildren();

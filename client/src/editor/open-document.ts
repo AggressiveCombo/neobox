@@ -3,7 +3,7 @@
 
 import { errorText } from "../account";
 import type { EditorController } from "./controller";
-import { claimDraft, draftId, putClosingDraft, putDraft, type HitboxOrigin, type LibraryLink } from "./drafts";
+import { claimDraft, draftId, putClosingDraft, putDraft, type Draft, type HitboxOrigin, type LibraryLink } from "./drafts";
 import type { History } from "./history";
 import { mapText } from "./io";
 import type { Obj } from "./schema";
@@ -33,7 +33,7 @@ export interface DocumentSource {
   /** The map code the room was last sent from this draft. */
   sent?: string | null;
   /** The draft record it was restored from, which it keeps writing. */
-  draft?: string;
+  draft?: Pick<Draft, "id" | "touched">;
 }
 
 export class OpenDocument {
@@ -44,6 +44,8 @@ export class OpenDocument {
   room: string | null = null;
   /** Room edits the room does not have yet. */
   unsent = false;
+  /** Saved on this device: its draft stays until the player deletes it, and has every change. */
+  onDevice = false;
   private sentCode: string | null = null;
   /** Why the last draft write failed, or null. */
   draftError: string | null = null;
@@ -54,6 +56,8 @@ export class OpenDocument {
   private seen: Obj;
   private touched = false;
   private timer = 0;
+  /** Settles when the last draft write has, its outcome in `draftError`. */
+  private written: Promise<void> = Promise.resolve();
   /** The draft this tab holds, or is asking for (no `release` yet). */
   private claim: { id: string; release?: () => void } | null = null;
   /** The record this document was restored from: the one another tab may be writing. */
@@ -75,10 +79,15 @@ export class OpenDocument {
     return this.ctrl.doc !== this.savedDoc || this.name !== this.savedName;
   }
 
+  /** It has changes that only a save keeps for good. */
+  get unsaved(): boolean {
+    return this.dirty && !(this.onDevice && this.draftError === null);
+  }
+
   /** Show `source` in place of the current document, whose pending draft is written first. */
   open(source: DocumentSource): void {
     this.flush();
-    this.restored = source.draft ?? null;
+    this.restored = source.draft?.id ?? null;
     this.id = this.restored ?? draftId();
     if (this.claim?.id !== this.id) this.release();
     // The document closed last, back again: its Undo goes on, and undoing to what was saved reads as saved.
@@ -89,6 +98,7 @@ export class OpenDocument {
     this.origin = source.origin ?? null;
     this.room = source.room ?? null;
     this.unsent = source.unsent ?? false;
+    this.onDevice = source.draft?.touched === 2;
     this.sentCode = source.sent ?? null;
     this.touched = source.draft !== undefined || this.unsent;
     this.savedDoc = !source.dirty ? doc : last && last.saved !== doc ? last.saved : null;
@@ -124,7 +134,29 @@ export class OpenDocument {
     this.savedDoc = doc;
     this.savedName = name;
     this.link = link;
+    if (link) this.onDevice = false;
     this.schedule();
+  }
+
+  /**
+   * Save the map on this device, titled `name`, as a map of its own: no library map is updated from it. Resolves to
+   * whether the browser stored it.
+   */
+  async keep(name: string): Promise<boolean> {
+    this.rename(name);
+    this.link = null;
+    this.onDevice = this.touched = true;
+    this.write();
+    await this.written;
+    this.onDevice = this.draftError === null;
+    return this.onDevice;
+  }
+
+  /** The player deleted the map from this device: what is on screen is unsaved work again. */
+  unkeep(): void {
+    this.onDevice = false;
+    this.savedDoc = null;
+    this.write();
   }
 
   /** The library entry's name, description or visibility changed; the map itself did not. */
@@ -196,7 +228,8 @@ export class OpenDocument {
       if (this.id === this.restored) return;
     }
     const { id, name, link, origin, room, dirty, unsent, sentCode: sent } = this;
-    put({ id, doc: this.ctrl.doc, name, link, origin, room, sent, dirty, unsent, touched: this.touched ? 1 : 0, savedAt: Date.now() }).then(
+    const touched = this.onDevice ? 2 : this.touched ? 1 : 0;
+    this.written = put({ id, doc: this.ctrl.doc, name, link, origin, room, sent, dirty, unsent, touched, savedAt: Date.now() }).then(
       () => this.report(null),
       (err: unknown) => this.report(errorText(err)),
     );

@@ -76,7 +76,7 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
       class: "danger",
       onclick: () => {
         const link = saver.ownLink();
-        if (link) void remove(link);
+        if (link) void remove(() => saver.remove(link));
       },
     },
     icon("trash-2", 18),
@@ -151,12 +151,17 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
 
   function paint(): void {
     const link = saver.ownLink();
-    saveLabel.textContent = link ? "Save" : "Save to library";
+    const signedIn = ctx.store.state.account !== null;
+    saveLabel.textContent = link ? "Save" : signedIn ? "Save to library" : doc.onDevice ? "Save" : "Save on this device";
     saveBtn.disabled = saver.busy;
     copyBtn.disabled = saver.busy;
     copyBtn.hidden = detailsBtn.hidden = historyBtn.hidden = deleteRow.hidden = link === null;
     const text = link === null
-      ? "Not in your library yet."
+      ? doc.onDevice
+        ? "Saved on this device."
+        : signedIn
+          ? "Not in your library yet."
+          : "Not saved yet."
       : `“${link.name}” · ${mapState(link)}${link.update === "pending" ? `. ${UPDATE_PENDING_NOTE}` : ""}`;
     if (linkLine.textContent !== text) linkLine.textContent = text;
   }
@@ -209,7 +214,8 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
       recentList.replaceChildren(h("p", { class: "editor-status error" }, `This browser does not keep drafts: ${errorText(err)}`));
       return;
     }
-    const others = drafts.filter((d) => d.id !== doc.id && !isEmptyDoc(d.doc));
+    // The maps saved on this device are under My maps.
+    const others = drafts.filter((d) => d.id !== doc.id && d.touched !== 2 && !isEmptyDoc(d.doc));
     if (others.length === 0) {
       recentList.replaceChildren(h("p", { class: "editor-status" }, "Maps you work on are kept on this device and listed here."));
       return;
@@ -247,28 +253,52 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
         open,
         h(
           "button",
-          { type: "button", class: "danger editor-map-del", "aria-label": `Delete ${m.name}`, title: "Delete map", onclick: () => void remove(m) },
+          { type: "button", class: "danger editor-map-del", "aria-label": `Delete ${m.name}`, title: "Delete map", onclick: () => void remove(() => saver.remove(m)) },
           icon("trash-2", 16),
         ),
       );
     });
   }
 
+  /** A map saved on this device, with its delete button. */
+  function deviceRow(d: Draft): HTMLElement {
+    const name = d.name ?? "Untitled map";
+    return h(
+      "div",
+      { class: "editor-map-row" },
+      h(
+        "button",
+        // Open already, the one on screen is newer than this list.
+        { type: "button", class: "editor-item list-row", onclick: () => (d.id === doc.id ? toggle(false) : actions.openDraft(d)) },
+        icon("map", 18),
+        `${name} · On this device`,
+      ),
+      h(
+        "button",
+        { type: "button", class: "danger editor-map-del", "aria-label": `Delete ${name}`, title: "Delete map", onclick: () => void remove(() => saver.removeFromDevice(d.id, name)) },
+        icon("trash-2", 16),
+      ),
+    );
+  }
+
   async function showLibrary(): Promise<void> {
+    // A browser that keeps no drafts says so under Recent work.
+    const drafts = await listDrafts().catch((): Draft[] => []);
+    const onDevice = drafts.filter((d) => (d.id === doc.id ? doc.onDevice : d.touched === 2)).map(deviceRow);
     if (!ctx.store.state.account) {
-      mineList.replaceChildren(signInPrompt(ctx, "Sign in to open your saved maps."));
+      mineList.replaceChildren(...onDevice, signInPrompt(ctx, "Sign in to open and save maps in your library."));
       favList.replaceChildren(h("p", { class: "editor-status" }, "Sign in to see your favourites."));
       return;
     }
-    mineList.replaceChildren(h("p", { class: "editor-status" }, "Loading your maps…"));
+    mineList.replaceChildren(...onDevice, h("p", { class: "editor-status" }, "Loading your maps…"));
     favList.replaceChildren(h("p", { class: "editor-status" }, "Loading favourites…"));
     const [mine, favs] = await Promise.allSettled([listMine(), listFavourites()]);
-    mineList.replaceChildren(...libraryButtons(mine, "No saved maps yet.", true));
+    mineList.replaceChildren(...onDevice, ...libraryButtons(mine, onDevice.length > 0 ? "No maps in your library yet." : "No saved maps yet.", true));
     favList.replaceChildren(...libraryButtons(favs, "No favourites yet.", false));
   }
 
-  async function remove(map: LibraryMap): Promise<void> {
-    await saver.remove(map);
+  async function remove(task: () => Promise<void>): Promise<void> {
+    await task();
     await showLibrary();
     // The button that opened the confirmation is gone with the old rows: focus stays in the menu.
     if (el.dataset.open === "true" && !el.contains(document.activeElement)) close.focus();

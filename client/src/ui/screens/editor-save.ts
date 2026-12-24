@@ -1,5 +1,5 @@
 // The editor's map and the player's library: Save (which updates the map it came from), Save a copy, Map details,
-// Version history and Delete.
+// Version history and Delete. Without an account, Save keeps the map on this device.
 
 import {
   ApiError,
@@ -18,20 +18,21 @@ import {
 } from "../../account";
 import type { AppCtx } from "../../ctx";
 import type { EditorController } from "../../editor/controller";
-import { creditLine, type LibraryLink } from "../../editor/drafts";
-import { decodeMap, downloadMap, isEmptyDoc, mapText } from "../../editor/io";
+import { creditLine, deleteDraft, listDrafts, type Draft, type LibraryLink } from "../../editor/drafts";
+import { decodeMap, mapText } from "../../editor/io";
 import type { DocumentSource, OpenDocument } from "../../editor/open-document";
 import type { Obj } from "../../editor/schema";
 import { h, type Child } from "../dom";
 import { icon } from "../icons";
 import { confirmDialog, field, openModal, seg, setFieldError, uid } from "../kit";
 import { UPDATE_PENDING_NOTE, VISIBILITY_LABELS, descriptionInput, lazyThumb, oneLine } from "../map-list";
-import { signInPrompt } from "./account";
 
 /** The server's limit on a map name. */
 const NAME_MAX = 40;
 const GONE_NOTE = "That map is not in your library any more. Save it as a new one.";
 const PUBLIC_NOTE = "Public maps show in Browse once an admin approves them.";
+const DEVICE_NOTE =
+  "The map stays in this browser, with every change you make to it, until you delete it or the browser's data is cleared. With an account your maps are on all your devices, and you can publish them.";
 
 /** The server no longer has the map, or it is not this account's. */
 export function mapGone(err: unknown): boolean {
@@ -44,7 +45,7 @@ function sameMap(now: LibraryDetail, link: LibraryLink): boolean {
 }
 
 /** "X (2)", or the next free number, within the name limit. */
-export function copyName(name: string, own: readonly LibraryMap[]): string {
+export function copyName(name: string, own: readonly { name: string }[]): string {
   const base = name.replace(/ \(\d+\)$/, "");
   const taken = new Set(own.map((m) => m.name.toLowerCase()));
   for (let n = 2; ; n++) {
@@ -91,6 +92,8 @@ export interface LibrarySave {
   details(): Promise<void>;
   history(): Promise<void>;
   remove(map: LibraryMap): Promise<void>;
+  /** Delete the map saved on this device as draft `id`; the one on screen stays there as unsaved work. */
+  removeFromDevice(id: string, name: string): Promise<void>;
   /** After a draft opens: a newer save made elsewhere replaces it when it has nothing unsaved. */
   catchUp(): Promise<void>;
 }
@@ -215,7 +218,8 @@ export function librarySave(
     const map = decodeMap(await ctx.engine(), now.code);
     // Something else was opened, or the clean draft edited, while the engine loaded.
     if (doc.link !== link || (draft !== undefined && doc.dirty)) return;
-    show({ doc: map, name: now.name, link: now, origin: doc.origin, draft }, `Opened the newer save of ${now.name}`);
+    const record = draft === undefined ? undefined : ({ id: draft, touched: 1 } as const);
+    show({ doc: map, name: now.name, link: now, origin: doc.origin, draft: record }, `Opened the newer save of ${now.name}`);
   }
 
   async function catchUp(): Promise<void> {
@@ -239,23 +243,73 @@ export function librarySave(
     await saveNew("Save a copy", doc.name ?? "", true);
   }
 
-  function guestDialog(): void {
-    const actions: HTMLButtonElement[] = [];
-    if (!isEmptyDoc(ctrl.doc)) {
-      const download = h("button", { type: "button" }, icon("download"), "Download map file");
-      download.addEventListener("click", () => {
-        downloadMap(ctrl.doc, doc.name);
-        if (!doc.link) doc.saved(ctrl.doc, doc.name, null);
-        onChange();
-        modal.close();
-      });
-      actions.push(download);
+  async function keepOnDevice(name: string): Promise<void> {
+    if (!(await doc.keep(name))) throw new Error("This browser could not keep the map. Download it from the menu instead.");
+    // Asks the browser not to clear the map when it runs short of space.
+    void navigator.storage?.persist().catch(() => {});
+    ctx.toast("Saved on this device");
+  }
+
+  /**
+   * Save without an account: the name is asked for once. As in the library, a name another map on this device has offers
+   * to replace that one or to keep both.
+   */
+  async function saveOnDevice(): Promise<void> {
+    if (doc.onDevice && doc.name !== null) {
+      const { name } = doc;
+      await run(() => keepOnDevice(name));
+      return;
     }
-    const modal = openModal({
-      title: "Save to library",
-      body: [signInPrompt(ctx, "Saving to the library needs an account. Sign in to save this map.")],
-      actions,
+    let own: { id: string; name: string }[] = [];
+    await run(async () => {
+      const drafts = await listDrafts().catch((): Draft[] => []);
+      own = drafts.filter((d) => d.touched === 2 && d.id !== doc.id).map((d) => ({ id: d.id, name: d.name ?? "" }));
     });
+    const name = nameInput(doc.name ?? "");
+    const duplicate = h("p", { class: "field-hint", role: "status" });
+    const replace = h("button", { type: "button" }, icon("save", 18), "Replace it");
+    const submit = h("button", { type: "submit", class: "primary" });
+    const namesake = (): { id: string; name: string } | undefined => {
+      const wanted = name.value.trim().toLowerCase();
+      return wanted === "" ? undefined : own.find((m) => m.name.toLowerCase() === wanted);
+    };
+    const paint = (): void => {
+      const taken = namesake();
+      duplicate.textContent = taken ? `You already have a map called “${taken.name}” on this device.` : "";
+      replace.hidden = !taken;
+      // Which map stays is the question then, and three buttons fit one row.
+      signIn.hidden = !!taken;
+      submit.replaceChildren(icon("save", 18), taken ? "Keep both" : "Save");
+    };
+
+    const keep = (replacing: { id: string } | undefined): void => {
+      setFieldError(name, null);
+      const typed = name.value.trim();
+      if (typed === "") {
+        setFieldError(name, "Give the map a name.");
+        name.focus();
+        return;
+      }
+      void run(async () => {
+        await keepOnDevice(!replacing && namesake() ? copyName(typed, own) : typed);
+        modal.close();
+        if (replacing) await deleteDraft(replacing.id);
+      });
+    };
+    replace.addEventListener("click", () => keep(namesake()));
+    const signIn = h("button", { type: "button" }, icon("log-in", 18), "Sign in");
+    signIn.addEventListener("click", () => {
+      modal.close();
+      ctx.store.set({ screen: "account" });
+    });
+    name.addEventListener("input", paint);
+    paint();
+    const modal = formDialog(
+      "Save on this device",
+      [field("Map name", name), duplicate, h("p", { class: "field-hint" }, DEVICE_NOTE)],
+      [signIn, replace, submit],
+      () => keep(undefined),
+    );
   }
 
   /**
@@ -263,9 +317,8 @@ export function librarySave(
    * keep both (the new one numbered), so saving does not quietly pile up maps of the same name.
    */
   async function saveNew(title: string, initialName: string, copy = false): Promise<void> {
-    const account = ctx.store.state.account;
-    if (!account) {
-      guestDialog();
+    if (!ctx.store.state.account) {
+      await saveOnDevice();
       return;
     }
     let own: LibraryMap[] = [];
@@ -485,6 +538,20 @@ export function librarySave(
     });
   }
 
+  async function removeFromDevice(id: string, name: string): Promise<void> {
+    const ok = await confirmDialog({
+      title: `Delete "${name}"?`,
+      message: "This removes the map from this device and cannot be undone.",
+      action: "Delete map",
+    });
+    if (!ok) return;
+    await run(async () => {
+      if (doc.id === id) doc.unkeep();
+      else await deleteDraft(id);
+      ctx.toast("Map deleted.");
+    });
+  }
+
   return {
     get busy() {
       return busy;
@@ -495,6 +562,7 @@ export function librarySave(
     details,
     history,
     remove,
+    removeFromDevice,
     catchUp,
   };
 }

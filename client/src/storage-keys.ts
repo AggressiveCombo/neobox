@@ -46,7 +46,7 @@ export const STORAGE_KEYS: readonly StorageKey[] = [
   { key: DRAFT_KEY, scope: "local", purpose: "a map draft saved by an older version, until the editor moves it to IndexedDB" },
   { key: DRAFT_META_KEY, scope: "local", purpose: "the title and library map of that older draft" },
   { key: CLOSING_DRAFT_KEY, scope: "local", purpose: "your last change in the map editor, if the page closed right after it" },
-  { key: DRAFTS_DB, scope: "indexedDB", purpose: "your last 10 pieces of work in the map editor, including unsaved changes" },
+  { key: DRAFTS_DB, scope: "indexedDB", purpose: "the maps you saved on this device without an account, and your last 10 other pieces of work in the map editor, including unsaved changes" },
   { key: TRAINING_SEEN_KEY, scope: "local", purpose: "whether you have dismissed the Training badge" },
   { key: YOUTUBE_ALLOWED_KEY, scope: "local", purpose: "whether you allowed YouTube's player to load for jukebox videos and room thumbnails" },
   { key: SEAT_STORAGE_KEY, scope: "session", purpose: "the room seat you hold, so a reload can rejoin the match" },

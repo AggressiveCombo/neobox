@@ -11,7 +11,7 @@ export interface LegalSection {
 
 /** The controller: the operator, a private individual. */
 export const OPERATOR_NAME = "aggressivecombo";
-export const PRIVACY_UPDATED = "2026-12-22";
+export const PRIVACY_UPDATED = "2026-12-24";
 // The operator's mailbox: GDPR contact and the Digital Services Act single point of contact.
 export const PRIVACY_CONTACT = "neobox@aggressivecombo.com";
 

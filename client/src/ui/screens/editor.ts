@@ -251,8 +251,9 @@ export const editorScreen: ScreenFactory = (ctx) => {
   function stateText(): string {
     if (saver.busy) return "Saving…";
     if (doc.draftError !== null && doc.dirty) return "Not kept on this device";
-    if (!saver.ownLink()) return "Not in your library";
-    return doc.dirty ? "Unsaved changes" : "Saved";
+    if (saver.ownLink()) return doc.dirty ? "Unsaved changes" : "Saved";
+    if (doc.onDevice) return "Saved on this device";
+    return ctx.store.state.account ? "Not in your library" : "Not saved yet";
   }
 
   function draftStateChanged(): void {
@@ -279,7 +280,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
     setText(hintEl, ctrl.message || ctrl.hint);
     if (document.activeElement !== nameInput && nameInput.value !== (doc.name ?? "")) nameInput.value = doc.name ?? "";
     setText(stateEl, stateText());
-    setAttr(stateEl, "data-dirty", String(doc.dirty));
+    setAttr(stateEl, "data-dirty", String(doc.unsaved));
     const selection = ctrl.sel.length > 0 || scope !== null;
     const sideName = selection ? "Selection" : "Map settings";
     setText(sideToggleLabel, selection ? "Selection" : "Settings");
@@ -310,7 +311,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
 
   /** Ask before putting away a map with unsaved changes; it stays under Recent work. */
   async function mayReplace(title = "Replace the current map?", action = "Replace map"): Promise<boolean> {
-    if (!doc.dirty || isEmptyDoc(ctrl.doc)) return true;
+    if (!doc.unsaved || isEmptyDoc(ctrl.doc)) return true;
     const message = doc.draftError === null ? "Your unsaved changes stay under Recent work on this device." : "Your unsaved changes are lost.";
     return confirmDialog({ title, message, action });
   }
@@ -355,7 +356,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
       origin: draft.origin,
       dirty: draft.dirty,
       // Opened in a room, it is a copy for that room; the record it came from stays as it is.
-      draft: inRoom ? undefined : draft.id,
+      draft: inRoom ? undefined : draft,
     });
     await saver.catchUp();
   }
@@ -445,7 +446,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
       );
       if (destroyed || !inRoom) return;
       if (answer === true) {
-        doc.open({ doc: unsent.doc, name: unsent.name, link: unsent.link, origin: unsent.origin, room: room.code, dirty: unsent.dirty, unsent: true, sent: unsent.sent, draft: unsent.id });
+        doc.open({ doc: unsent.doc, name: unsent.name, link: unsent.link, origin: unsent.origin, room: room.code, dirty: unsent.dirty, unsent: true, sent: unsent.sent, draft: unsent });
         void saver.catchUp();
         return;
       }
@@ -474,12 +475,12 @@ export const editorScreen: ScreenFactory = (ctx) => {
       const map = await heldDoc();
       // A Hitbox.io map the host sent keeps its author's credit.
       const origin = from?.origin ?? originOf(held.code);
-      if (!destroyed) doc.open({ doc: map, name: held.name || null, origin, room: room.code, sent: held.code, draft: from?.id });
+      if (!destroyed) doc.open({ doc: map, name: held.name || null, origin, room: room.code, sent: held.code, draft: from });
       return;
     }
     if (entry.code === held.code) {
       const map = await heldDoc();
-      if (!destroyed) doc.open({ doc: map, name: entry.name, link: entry, room: room.code, sent: held.code, draft: from?.id });
+      if (!destroyed) doc.open({ doc: map, name: entry.name, link: entry, room: room.code, sent: held.code, draft: from });
     } else if (!base) {
       // The room plays the approved version, or an earlier save: the latest save is the map to edit.
       const latest = decodeMap(await ctx.engine(), entry.code);
@@ -491,7 +492,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
       // Save asks when the library has had a newer save since.
       const map = await heldDoc();
       const link = { ...entry, rev: base.rev, code: base.code };
-      if (!destroyed) doc.open({ doc: map, name: held.name || entry.name, link, room: room.code, sent: held.code, dirty: true, draft: from?.id });
+      if (!destroyed) doc.open({ doc: map, name: held.name || entry.name, link, room: room.code, sent: held.code, dirty: true, draft: from });
     }
   }
 
@@ -576,7 +577,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
         // This tab goes back to its own work, though another tab has written since.
         const last = drafts.find((d) => d.id === keptDraft()) ?? drafts[0];
         if (!destroyed && last) {
-          doc.open({ doc: last.doc, name: last.name, link: last.link, origin: last.origin, dirty: last.dirty, draft: last.id });
+          doc.open({ doc: last.doc, name: last.name, link: last.link, origin: last.origin, dirty: last.dirty, draft: last });
           void saver.catchUp();
         }
       }
