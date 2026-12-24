@@ -12,10 +12,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 use crate::backend::{MapAction, MapCommandBody, RecordBody};
 use neobox_store::{ReportChat, ReportedMap, ReportedPlayer, RoomMap, XpGrant, MAX_REPORT_CHAT};
 
@@ -121,6 +121,8 @@ pub enum RoomCmd {
     RecordSaved { name: String, ticks: i64, result: Result<bool, String> },
     /// Free the held seats of an evicted account or address (its open sockets leave by themselves).
     Evict(Evict),
+    #[cfg(test)]
+    Panic,
 }
 
 /// An award waiting for the store's answer.
@@ -793,6 +795,20 @@ fn personal_best_line(name: &str, ticks: i64) -> String {
     format!("{name} set a personal best: {:.2}s", ticks as f64 / RECORD_TICKS_PER_SECOND)
 }
 
+/// A room that ends, by closing or by a panic in its task, leaves the list of rooms.
+impl Drop for Room {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            error!(room = %self.code, "the room task panicked: room closed");
+            for p in &self.players {
+                p.send(Out::Text(json(&ServerMsg::Left)));
+            }
+        }
+        self.hub.rooms.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.code);
+        self.hub.beat.notify_one();
+    }
+}
+
 impl Room {
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<RoomCmd>) {
         info!(room = %self.code, name = %self.name, "room created");
@@ -839,8 +855,6 @@ impl Room {
         for p in &self.players {
             p.send(Out::Text(json(&ServerMsg::Left)));
         }
-        self.hub.rooms.lock().unwrap().remove(&self.code);
-        self.hub.beat.notify_one();
         info!(room = %self.code, "room closed");
     }
 
@@ -911,6 +925,8 @@ impl Room {
                 }
             }
             RoomCmd::LibraryMapLoaded { player, result } => self.library_map_loaded(player, result),
+            #[cfg(test)]
+            RoomCmd::Panic => panic!("the test asked for it"),
             RoomCmd::Evict(who) => {
                 let held: Vec<u32> = self
                     .players
@@ -2891,6 +2907,19 @@ mod tests {
         let summary = room.summary.lock().unwrap().clone();
         let seats: Vec<(u32, bool)> = summary.players.iter().map(|p| (p.id, p.host)).collect();
         assert_eq!(seats, [(new, true)], "one seat, which is now the host");
+    }
+
+    #[tokio::test]
+    async fn a_room_that_panics_leaves_the_list_and_lets_its_players_go() {
+        let (hub, _) = start().await;
+        let room = new_room(hub.clone());
+        hub.rooms.lock().unwrap().insert("TEST01".into(), room.clone());
+        let (info, mut rx) = conn("Ann", "10.0.0.1");
+        join(&room, info).await;
+        let _ = room.tx.send(RoomCmd::Panic);
+        room.tx.closed().await;
+        assert!(hub.room("TEST01").is_none());
+        assert!(drain(&mut rx).1.iter().any(|kind| kind == "left"));
     }
 
     #[tokio::test]
