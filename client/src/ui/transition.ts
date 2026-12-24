@@ -23,7 +23,9 @@ export interface HeldScreen {
 /** Take down how `el` stands in `host`. Null when screens change without motion. */
 export function holdScreen(host: HTMLElement, el: HTMLElement): HeldScreen | null {
   if (reducedMotion()) return null;
-  const { left, top } = host.getBoundingClientRect();
+  // Not clientWidth and clientHeight, which are whole px: a window at 125% or 150% has a fraction of one.
+  const { left, top, width, height } = host.getBoundingClientRect();
+  const track = host.offsetWidth - host.clientWidth;
   const root = getComputedStyle(document.documentElement);
   const scrolled: HeldScreen["scrolled"] = [];
   for (const node of el.querySelectorAll("*")) {
@@ -31,7 +33,7 @@ export function holdScreen(host: HTMLElement, el: HTMLElement): HeldScreen | nul
   }
   return {
     el,
-    box: { left, top, width: host.clientWidth, height: host.clientHeight, scroll: host.scrollTop },
+    box: { left, top, width: width - track, height, scroll: host.scrollTop },
     vars: ROOT_VARS.map((name) => [name, root.getPropertyValue(name)]),
     scrolled,
   };

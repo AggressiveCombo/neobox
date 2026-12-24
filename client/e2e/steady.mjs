@@ -64,7 +64,7 @@ const watchLeaving = (page) =>
         for (const [el, was] of boxes) {
           const { x, y, width, height } = el.getBoundingClientRect();
           const by = [x, y, width, height].map((v, i) => Math.round((v - was[i]) * 10) / 10);
-          if (by.every((d) => Math.abs(d) <= 1)) continue;
+          if (by.every((d) => Math.abs(d) <= 0.2)) continue;
           watch.moved.push(`${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]} by ${by.join(", ")}`);
           boxes.delete(el);
         }
@@ -79,6 +79,8 @@ async function leavingStandsStill(s) {
   const h = await s.open("leaving", { viewport: DESKTOP });
   const { page } = h;
   await gotoApp(page, s.base);
+  // A real window at 125% is a fraction of a CSS px larger than a whole number; the browser under test only takes whole ones.
+  await page.addStyleTag({ content: "#ui { right: 0.4px; bottom: 0.4px; }" });
   await menuName(page).waitFor();
   const leave = async (label, act) => {
     await watchLeaving(page);
