@@ -30,6 +30,7 @@ import { signInPrompt } from "./account";
 
 /** The server's limit on a map name. */
 const NAME_MAX = 40;
+const GONE_NOTE = "That map is not in your library any more. Save it as a new one.";
 const PUBLIC_NOTE = "Public maps show in Browse once an admin approves them.";
 
 /** The server no longer has the map, or it is not this account's. */
@@ -158,7 +159,7 @@ export function librarySave(
         if (!mapGone(err) || doc.id !== opened) throw err;
         doc.unlink();
         gone = true;
-        ctx.toast("That map is not in your library any more. Save it as a new one.", "error");
+        ctx.toast(GONE_NOTE, "error");
       }
     });
     if (gone) await saveNew("Save to library", doc.name ?? "");
@@ -374,7 +375,13 @@ export function librarySave(
     try {
       now = await getMap(link.id);
     } catch (err) {
-      ctx.toast(errorText(err), "error");
+      if (mapGone(err) && doc.link?.id === link.id) {
+        doc.unlink();
+        onChange();
+        ctx.toast(GONE_NOTE, "error");
+      } else {
+        ctx.toast(errorText(err), "error");
+      }
       return;
     }
     const base = doc.link;

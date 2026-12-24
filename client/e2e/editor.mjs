@@ -786,7 +786,30 @@ async function editorHitboxCredit(s) {
   await toast(page, "Map uploaded.");
   const copied = await myMap(user, s.base, "Copied fort");
   check(copied.visibility === "private" && copied.description === credit, `copied code: ${JSON.stringify(copied)}`);
-  return "a room's Hitbox.io map and a copied code keep the author's credit and start private";
+
+  // A visitor who has not been on a server screen yet gets a room from the Hitbox.io tab all the same.
+  const guest = await s.open("guest");
+  await guest.context.route("**/api/hitbox/maps?*", (route) => route.fulfill({ json: { maps: [found], more: false, next_offset: null } }));
+  await gotoApp(guest.page, s.base);
+  await menuName(guest.page).waitFor();
+  await navTo(guest.page, "Library");
+  await guest.page.getByRole("tab", { name: "Hitbox.io", exact: true }).click();
+  await guest.page.locator("ul[aria-label=maps] li .map-card").first().click();
+  await button(guest.page.getByRole("dialog", { name: "Sky Fort", exact: true }), "Play in a new room").click();
+  await guest.page.locator(".room-map-name").filter({ hasText: "Sky Fort" }).waitFor();
+
+  // A map deleted elsewhere: Map details unlinks it instead of opening over nothing.
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  await openFromLibrary(page, "Copied fort");
+  const gone = await user.context.request.delete(`${s.base}/api/library/${copied.id}`);
+  check(gone.ok(), `delete: ${gone.status()}`);
+  await button(await openMenu(page), "Map details").click();
+  await toast(page, "That map is not in your library any more.");
+  await state(page, "Not in your library");
+  // The 404 is logged by the browser.
+  user.problems = user.problems.filter((p) => !/status of 404/.test(p));
+  return "a room's Hitbox.io map and a copied code keep the author's credit and start private; a guest gets a room from the tab";
 }
 
 /** A map whose update was refused goes to a room by its id, so its votes and records go on there. */
