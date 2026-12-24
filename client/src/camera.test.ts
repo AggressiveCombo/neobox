@@ -27,6 +27,12 @@ test("a spectator after a menu clip follows the first living player, not the cli
   expect(centre(scene)).toEqual([40, 30]);
 });
 
+test("joined while out: the view starts on the first living player, not on the own missing body", () => {
+  resetCamera(true);
+  expect(centre(frame(100, 1, [player(2, 60, 30)], [row(1, false), row(2, true)]))).toEqual([60, 30]);
+  expect(watchedId()).toBe(2);
+});
+
 test("dead with a claimed spawn: the view holds the death point, then jumps to the spawn and the new body", () => {
   resetCamera(true);
   const other = player(2, 60, 30);

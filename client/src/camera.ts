@@ -293,8 +293,10 @@ function updateWatch(scene: Scene): void {
     watchId = scene.localId;
     return;
   }
-  // Your own body whenever it is there; a spectator starts on the first living player.
-  if (scene.localId >= 0 && (watchId < 0 || scene.players.some((p) => p.id === scene.localId))) watchId = scene.localId;
+  // Your own body whenever it is there, or your spot while it is about to be. Joined or reloaded while out, and as a
+  // spectator, the view starts on the first living player: there is nothing of yours to watch.
+  const own = scene.localId;
+  if (own >= 0 && (scene.players.some((p) => p.id === own) || (watchId < 0 && dueBack(scene, own)))) watchId = own;
   if (watchId < 0) watchId = scene.scores.find((r) => r.alive)?.id ?? -1;
   if (scene.players.some((p) => p.id === watchId)) {
     goneSince = -1;
@@ -307,6 +309,12 @@ function updateWatch(scene: Scene): void {
     watchId = first.id;
     goneSince = -1;
   }
+}
+
+/** Alive, or dead with a respawn coming. */
+function dueBack(scene: Scene, id: number): boolean {
+  const row = scene.scores.find((r) => r.id === id);
+  return row !== undefined && (row.alive || (row.eliminated === 0 && row.respawn > 0));
 }
 
 /** The record the camera and HUD follow this frame, when it is in the game. */
