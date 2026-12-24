@@ -16,7 +16,7 @@ import { emptyDoc, type Obj } from "../../editor/schema";
 import { TEST_PLAY_DEFAULT_MODE, startTestPlay, type TestPlay } from "../../editor/testplay";
 import { engineLoader } from "../../engine-loader";
 import { GAME_MODES, type RoomState } from "../../protocol";
-import type { Screen } from "../../state";
+import type { AppState, Screen } from "../../state";
 import { h, setText } from "../dom";
 import { engineStatus, type EngineStatus } from "../engine-status";
 import { icon, type IconName } from "../icons";
@@ -60,6 +60,9 @@ const TOOL_GROUPS: { tool: Tool; label: string; key: string; icon: IconName }[][
 
 /** The server cuts longer map names. */
 const NAME_MAX = 40;
+
+/** The viewer is the host of the room they are in: their map becomes the room's, anyone else's is suggested to the host. */
+const roomHost = (state: AppState): boolean => state.room?.players.find((p) => p.id === state.myId)?.host === true;
 
 export const editorScreen: ScreenFactory = (ctx) => {
   const root = h("main", { class: "screen editor" });
@@ -155,11 +158,12 @@ export const editorScreen: ScreenFactory = (ctx) => {
   redoBtn.setAttribute("aria-label", "Redo");
   const saveBtn = iconButton("save", "Save (Ctrl+S)", () => void saver.save());
   saveBtn.setAttribute("aria-label", "Save");
+  const useRoomLabel = h("span", { class: "editor-label" });
   const useRoomBtn = h(
     "button",
-    { type: "button", class: "primary", "aria-label": "Use in room", onclick: () => void useInRoom() },
+    { type: "button", class: "primary", onclick: () => void useInRoom() },
     icon("door-open"),
-    h("span", { class: "editor-label" }, "Use in room"),
+    useRoomLabel,
   );
   // Test play is the screen's one primary action; in room mode "Use in room" takes that role.
   const testBtn = h(
@@ -273,6 +277,9 @@ export const editorScreen: ScreenFactory = (ctx) => {
 
   function paintRoomMode(): void {
     useRoomBtn.hidden = !inRoom;
+    const label = roomHost(ctx.store.state) ? "Use in room" : "Suggest to host";
+    setText(useRoomLabel, label);
+    useRoomBtn.setAttribute("aria-label", label);
     testBtn.classList.toggle("primary", !inRoom);
   }
 
@@ -484,6 +491,12 @@ export const editorScreen: ScreenFactory = (ctx) => {
     setLoading("Sending the map to the room…");
     try {
       const link = saver.ownLink();
+      if (!roomHost(ctx.store.state)) {
+        // Their own map, as it is now: the host sees who suggests it and loads it with one press.
+        ctx.send({ t: "suggest_code", code: (await ctx.engine()).mapEncode(mapText(ctrl.doc)), name: doc.name });
+        if (!destroyed) ctx.store.set({ screen: "room", editorForRoom: false });
+        return;
+      }
       // Nothing unsaved and no update waiting: the room plays the library map itself, so its votes and records go on.
       if (link && !doc.dirty && link.update !== "pending") {
         await ctx.changeRoomMap({ t: "set_library_map", id: link.id });
@@ -611,9 +624,13 @@ export const editorScreen: ScreenFactory = (ctx) => {
   paintRoomMode();
   refresh();
   const room = ctx.store.state.room;
-  if (inRoom && room) {
+  if (inRoom && room && roomHost(ctx.store.state)) {
     queuedMap = null;
     void loadRoomMap(room);
+  } else if (inRoom) {
+    // Not the host: a map of their own to suggest, the last one worked on here.
+    ctx.send({ t: "editing", open: true });
+    void openSolo(null);
   } else {
     const queued = queuedMap;
     queuedMap = null;
@@ -637,6 +654,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
       } else if (inRoom && prev.reconnecting && !state.reconnecting) {
         ctx.send({ t: "editing", open: true });
       }
+      if (inRoom && roomHost(state) !== roomHost(prev)) paintRoomMode();
       if (changed) refresh();
     },
     destroy() {
