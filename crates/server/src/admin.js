@@ -1577,12 +1577,14 @@ $("#repmore").onclick = () => loadReports(false);
 // ---- accounts ----
 const ACCOUNT_PAGE = 25;
 let accounts = [];
+let suspended = new Set();
 async function loadAccounts() {
   const q = $("#accq").value;
   try {
-    const found = await getJson("/admin/api/accounts?q=" + encodeURIComponent(q));
+    const [found, { suspensions }] = await Promise.all([getJson("/admin/api/accounts?q=" + encodeURIComponent(q)), getJson("/admin/api/sanctions")]);
     if (q !== $("#accq").value) return;
     accounts = found;
+    suspended = new Set(suspensions.map((x) => x.account_id));
     say($("#accmsg"), "");
     setText($("#accsub"), found.length >= ACCOUNT_PAGE ? `The newest ${ACCOUNT_PAGE} matches. Search to find others.` : `${plural(found.length, "account")}.`);
     renderAccounts();
@@ -1608,7 +1610,7 @@ function renderAccounts() {
   syncRows(tb, accounts.map((a) => ({
     key: "acc:" + a.id,
     cells: [
-      c(`<span class="name">${esc(a.name)}</span>`, "full nowrap"),
+      c(`<span class="name">${esc(a.name)}</span>${suspended.has(a.id) ? ` ${chipHtml("Suspended", "bad")}` : ""}`, "full nowrap"),
       c(roleHtml(a.role)),
       c(a.xp, "num"),
       c(timeHtml(a.created), "nowrap"),
@@ -1685,7 +1687,10 @@ async function suspendAccount(tr) {
       return send(`/admin/api/accounts/${a.id}/suspend`, { reason: v.reason, reported: v.reported, ...(days ? { days } : {}) });
     },
   });
-  if (done) say(rowMsg(tr), days ? `Suspended for ${plural(days, "day")}.` : "Suspended for good.");
+  if (!done) return;
+  suspended.add(a.id);
+  renderAccounts();
+  say(rowMsg(tr), days ? `Suspended for ${plural(days, "day")}.` : "Suspended for good.");
 }
 async function deleteAccount(tr) {
   const a = tr.item;
