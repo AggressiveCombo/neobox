@@ -188,3 +188,25 @@ export function icon(name: IconName, size = 20): SVGSVGElement {
   svg.innerHTML = ICONS[name];
   return svg;
 }
+
+const paths = new Map<IconName, Path2D>();
+
+/** The icon as a path in its 24 by 24 box, for drawing on a canvas. Reads paths, lines and circles only. */
+export function iconPath(name: IconName): Path2D {
+  let path = paths.get(name);
+  if (path) return path;
+  path = new Path2D();
+  for (const el of icon(name).children) {
+    const n = (key: string): number => Number(el.getAttribute(key));
+    if (el.localName === "path") path.addPath(new Path2D(el.getAttribute("d")!));
+    else if (el.localName === "line") {
+      path.moveTo(n("x1"), n("y1"));
+      path.lineTo(n("x2"), n("y2"));
+    } else if (el.localName === "circle") {
+      path.moveTo(n("cx") + n("r"), n("cy"));
+      path.arc(n("cx"), n("cy"), n("r"), 0, Math.PI * 2);
+    }
+  }
+  paths.set(name, path);
+  return path;
+}

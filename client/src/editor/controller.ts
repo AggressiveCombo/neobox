@@ -89,7 +89,8 @@ import {
 import { type Handle, type MarkerKind, type Preview, type Scene, type View, clampScale, drawMap, fitView, mapBounds, screenAt, worldAt } from "./view";
 import { BODY, MAP, MOTION_DYNAMIC, MOTION_STATIC, SETTINGS, SETTINGS_DEFAULTS, SHAPE, SHAPE_DEFAULTS, SPAWN, TURRET, type Obj, asObj, emptyDoc, list, num, withField } from "./schema";
 
-export type Tool = "select" | "rect" | "circle" | "poly" | "joint" | "fill" | MarkerKind;
+/** Grapple points have no effect in the game, so there is no tool for them; maps that have them keep them. */
+export type Tool = "select" | "rect" | "circle" | "poly" | "joint" | "fill" | Exclude<MarkerKind, "grapple">;
 
 /** Keys that switch tools (no modifier). */
 const TOOL_KEYS: Record<string, Tool> = {
@@ -100,7 +101,6 @@ const TOOL_KEYS: Record<string, Tool> = {
   j: "joint",
   t: "spawn",
   i: "turret",
-  g: "grapple",
   y: "cap",
   u: "fill",
 };
@@ -122,6 +122,12 @@ const MIN_SIDE = 0.1;
 const KEY_PX = 40;
 /** Joints made by the joint tool are pivots; the inspector changes the kind. */
 const JOINT_PIVOT = 1;
+/** Density of a drawn body, as the original's editor writes it (a map without the key means 1). */
+const DRAWN_DENSITY = 3;
+/** Canvas px the edit buttons cover along the bottom: a selection there counts as out of sight. */
+const EDIT_BAR_PX = 64;
+/** Resize cursors by the handle's direction from its shape, in eighths of a turn from the right, halved. */
+const RESIZE_CURSORS = ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"] as const;
 const DOUBLE_MS = 350;
 const DOUBLE_PX = 12;
 /** Repeats of a nudge, or colour changes while a picker is open, within this long join one undo step. */
@@ -196,7 +202,9 @@ type Gesture =
   | { kind: "shapeMarquee"; a: Pt; b: Pt; keep: number[]; centres: Pt[] }
   | { kind: "rect"; origin: Pt; anchor: Pt; p: Pt; startPx: Pt; moved: boolean }
   | { kind: "circle"; origin: Pt; anchor: Pt; p: Pt; startPx: Pt; moved: boolean }
-  | { kind: "pan"; p0: Pt; v0: View; click: Pt | null; moved: boolean };
+  | { kind: "pan"; p0: Pt; v0: View; click: Pt | null; moved: boolean }
+  /** A finger with a tool that places on a press: it places on release, so a pinch leaves nothing behind. */
+  | { kind: "tap"; moved: false };
 
 function dist(a: Pt, b: Pt): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -316,7 +324,8 @@ function within(a: Pt, b: Pt): (p: Pt) => boolean {
 export class EditorController {
   private readonly history = new History<Obj>(emptyDoc());
   private view: View = { x: 0, y: 0, scale: 1 };
-  private fitted = false;
+  /** The view `fit` made last: while it is still the view, a resize fits again. Null before the first. */
+  private fitted: View | null = null;
   private selection: Ref[] = [];
   private activeTool: Tool = "select";
   private gesture: Gesture | null = null;
@@ -486,31 +495,38 @@ export class EditorController {
         if (this.corner) return "Delete removes the corner. Drag it to move it. Esc deselects it.";
         if (this.scope) {
           return this.scope.shapes.length
-            ? "Drag to move (Alt+drag copies). Double-click an edge to add a corner. [ ] cycles. Esc leaves the body."
-            : "Click a shape, or drag to box-select. [ ] cycles shapes. Esc leaves the body.";
+            ? "Drag to move (Alt+drag copies). Double-click an edge to add a corner. [ and ] pick another shape. Esc goes back."
+            : "Click a shape, or drag a box around several. Esc goes back.";
         }
         if (this.selection.length === 1 && this.selection[0]!.kind === "joint") return "Drag an end to move it. Delete removes the joint.";
+        if (this.selection.length === 1 && this.selection[0]!.kind === "body") {
+          return "Drag or arrow keys to move. Double-click to edit its shapes. Alt+drag or Ctrl+D copies. Delete removes.";
+        }
         return this.selection.length
           ? "Drag or arrow keys to move (Shift: 10 units). Alt+drag or Ctrl+D copies. Delete removes."
-          : "Tap or drag to select. [ ] cycles entities. Arrow keys pan the view.";
+          : "Click or drag to select. Scroll to zoom. Right-drag or arrow keys move the view.";
       case "rect":
-        if (this.pending) return "Tap the opposite corner, or press Enter for the view centre. Esc cancels.";
-        return "Drag a box, or tap two corners. Hold Alt to leave the grid. Enter places a box at the view centre.";
+        if (this.pending) return "Click the opposite corner, or press Enter for the view centre. Esc cancels.";
+        return "Drag a box, or click two corners. Hold Alt to leave the grid. Enter places one at the view centre.";
       case "circle":
-        if (this.pending) return "Tap the edge, or press Enter for the view centre. Esc cancels.";
-        return "Drag a box to fit a circle in it, or tap centre then edge. Enter places a circle at the view centre.";
+        if (this.pending) return "Click where the edge goes, or press Enter for the view centre. Esc cancels.";
+        return "Drag a box to fit a circle in it, or click its centre then its edge.";
       case "poly":
         return this.poly.length
-          ? "Tap points in order. Tap the first point or press Shift+Enter to close. Ctrl+Z removes the last point."
-          : "Tap to place the first point. Enter places it at the view centre.";
+          ? "Click points in order. Click the first point or press Shift+Enter to close. Ctrl+Z removes the last point."
+          : "Click to place the first point of the shape.";
       case "joint":
         return this.jointFrom
-          ? "Tap the second anchor. Empty space is the ground. Enter joins at the view centre."
-          : "Tap the first anchor. Empty space is the ground. Enter anchors at the view centre.";
+          ? "Now click the second body. Empty space is the ground."
+          : "Click the first body to join. Empty space is the ground.";
       case "fill":
         return "Click a shape to give it the fill and outline. Enter paints the shape at the view centre.";
-      default:
-        return "Tap to place. Enter places at the view centre.";
+      case "spawn":
+        return "Click where players appear. Test play needs at least one spawn.";
+      case "turret":
+        return "Click to place a turret. It shoots players inside its range.";
+      case "cap":
+        return "Click to place a capture zone.";
     }
   }
 
@@ -570,7 +586,7 @@ export class EditorController {
     this.jointFrom = null;
     this.pending = null;
     this.note = "";
-    this.fitted = false;
+    this.fitted = null;
     this.fit();
     this.notify();
     this.paint();
@@ -899,14 +915,26 @@ export class EditorController {
   fit(): void {
     const { w, h } = this.size();
     if (w === 0 || h === 0) return;
-    this.view = fitView(this.doc, w);
-    this.fitted = true;
+    this.view = this.fitted = fitView(this.doc, w);
   }
 
   /** Called when the canvas box changes size. */
   resize(): void {
-    if (!this.fitted) this.fit();
+    if (this.view === this.fitted || !this.fitted) this.fit();
+    this.reveal();
     this.paint();
+  }
+
+  /** The inspector sheet or a turned phone can push the selection off the canvas or under the edit buttons: pan to it. */
+  private reveal(): void {
+    const { w, h } = this.size();
+    const box = w > 0 && this.selection.length > 0 ? this.selectedBox() : null;
+    if (!box) return;
+    const a = screenAt(this.view, w, h, { x: box.minX, y: box.minY });
+    const b = screenAt(this.view, w, h, { x: box.maxX, y: box.maxY });
+    if (a.x >= 0 && b.x <= w && a.y >= 0 && b.y <= h - EDIT_BAR_PX) return;
+    const c = centreOf(box);
+    this.view = { ...this.view, x: c.x, y: c.y + EDIT_BAR_PX / 2 / this.view.scale };
   }
 
   /** Drop every listener. */
@@ -971,6 +999,18 @@ export class EditorController {
         this.gesture = { kind: this.activeTool, origin: raw, anchor, p: s, startPx: p, moved: false };
         break;
       }
+      default:
+        if (touch) this.gesture = { kind: "tap", moved: false };
+        else this.press(raw, s, tol);
+    }
+    this.showCursor(e);
+    this.showReadout();
+    this.paint();
+  }
+
+  /** A press with a tool that places at once: a polygon point, a joint end, paint or a marker. */
+  private press(raw: Pt, s: Pt, tol: number): void {
+    switch (this.activeTool) {
       case "poly": {
         const first = this.poly[0];
         const onFirst = first !== undefined && (dist(raw, first) <= tol || (s.x === first.x && s.y === first.y));
@@ -991,11 +1031,69 @@ export class EditorController {
       case "fill":
         this.fillDown(raw, tol);
         break;
-      default:
+      case "spawn":
+      case "turret":
+      case "cap":
         this.placeMarker(this.activeTool, s);
     }
-    this.showReadout();
-    this.paint();
+  }
+
+  /** The pointer's shape says what a press there does. Fingers have none. */
+  private showCursor(e: PointerEvent): void {
+    if (e.pointerType === "touch") return;
+    const cursor = this.cursorAt(this.pos(e));
+    if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
+  }
+
+  private cursorAt(p: Pt): string {
+    const g = this.gesture;
+    switch (g?.kind) {
+      case "pan":
+      case "rotate":
+        return "grabbing";
+      case "move":
+      case "shapeMove":
+        return g.copy ? "copy" : "move";
+      case "resize":
+        // Keep the cursor the drag started with.
+        return this.canvas.style.cursor;
+      case "vertex":
+      case "anchor":
+        return "move";
+      case "marquee":
+      case "shapeMarquee":
+        return "default";
+      case "rect":
+      case "circle":
+      case "tap":
+        return "crosshair";
+    }
+    if (this.spaceDown) return "grab";
+    if (this.activeTool !== "select") return this.activeTool === "fill" ? "pointer" : "crosshair";
+    const handle = this.handleAt(p, false);
+    switch (handle?.kind) {
+      case "rotate":
+        return "grab";
+      case "vertex":
+      case "anchor":
+        return "move";
+      case "box":
+      case "radius": {
+        const body = getList(this.doc, "body")[handle.bi]!;
+        const shape = asObj(list(body, BODY.shapes)[handle.si]);
+        const centre = add(toWorld(bodyXf(body), { x: num(shape, SHAPE.x, 0), y: num(shape, SHAPE.y, 0) }), parallaxOffset(this.doc, body));
+        const d = sub(handle.at, centre);
+        return RESIZE_CURSORS[((Math.round(Math.atan2(d.y, d.x) / (Math.PI / 4)) % 4) + 4) % 4]!;
+      }
+    }
+    const raw = this.worldOf(p);
+    const tol = HIT_PX / this.view.scale;
+    const scope = this.scope;
+    if (scope) {
+      const body = getList(this.doc, "body")[scope.index]!;
+      return shapeAt(body, this.inBody(body, raw), tol) === null ? "default" : "move";
+    }
+    return hitTest(this.doc, raw, tol, this.hidden) ? "move" : "default";
   }
 
   private selectPress(e: PointerEvent, p: Pt, raw: Pt, tol: number, touch: boolean): void {
@@ -1187,6 +1285,7 @@ export class EditorController {
     this.free = e.altKey && !(g && (g.kind === "move" || g.kind === "shapeMove") && g.copy);
     this.hover = this.snap(raw);
     if (!g) {
+      this.showCursor(e);
       this.showReadout();
       if (this.drawing) this.paint();
       return;
@@ -1383,7 +1482,7 @@ export class EditorController {
     const step = shift ? TURN_SHIFT_STEP : TURN_STEP;
     let own = 0;
     const only = !this.scope && this.selection.length === 1 ? this.selection[0]! : null;
-    const key = only && { body: BODY.angle, spawn: SPAWN.angle, turret: TURRET.angle, joint: null, grapple: null, cap: null }[only.kind];
+    const key = only && { body: BODY.angle, spawn: SPAWN.angle, turret: null, joint: null, grapple: null, cap: null }[only.kind];
     if (only && key) own = num(getList(g.base, only.kind)[only.i]!, key, 0);
     return Math.round((own + turn) / step) * step - own;
   }
@@ -1398,10 +1497,14 @@ export class EditorController {
     const g = this.gesture;
     this.gesture = null;
     this.guides = null;
-    if (g) {
+    if (g?.kind === "tap") {
+      const raw = this.worldOf(this.pos(e));
+      this.press(raw, this.snap(raw), TOUCH_HIT_PX / this.view.scale);
+    } else if (g) {
       this.finish(g);
       this.notify();
     }
+    this.showCursor(e);
     this.showReadout();
     this.paint();
   }
@@ -1414,7 +1517,7 @@ export class EditorController {
     this.paint();
   }
 
-  private finish(g: Gesture): void {
+  private finish(g: Exclude<Gesture, { kind: "tap" }>): void {
     switch (g.kind) {
       case "pan":
         if (g.click && !g.moved && this.activeTool === "select") this.toggleAt(g.click);
@@ -1586,9 +1689,7 @@ export class EditorController {
     }
     const box = unionBox(parts.flat().map((p) => ({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y })));
     const centre = centreOf(box);
-    const shapes = polyShapes(parts, centre, this.colour).map((s) => withStroke(s, this.strokeStyle));
-    const made = addBody(this.doc, shapes, centre);
-    this.commitWith(made.doc, [{ kind: "body", i: made.index }]);
+    this.addDrawn(polyShapes(parts, centre, this.colour).map((s) => withStroke(s, this.strokeStyle)), centre);
   }
 
   /** Add a circle at world point c: to the scoped body while editing in place, else as a new body. */
@@ -1599,8 +1700,14 @@ export class EditorController {
       this.addScoped(scope.index, [withStroke(circleShape(r, this.colour, toLocal(bodyXf(body), this.inBody(body, c))), this.strokeStyle)]);
       return;
     }
-    const made = addBody(this.doc, [withStroke(circleShape(r, this.colour), this.strokeStyle)], c);
-    this.commitWith(made.doc, [{ kind: "body", i: made.index }]);
+    this.addDrawn([withStroke(circleShape(r, this.colour), this.strokeStyle)], c);
+  }
+
+  /** A new body of drawn shapes, selected. */
+  private addDrawn(shapes: Obj[], centre: Pt): void {
+    const made = addBody(this.doc, shapes, centre);
+    const ref: Ref = { kind: "body", i: made.index };
+    this.commitWith(patchEntity(made.doc, ref, { [BODY.density]: DRAWN_DENSITY }), [ref]);
   }
 
   /** Append shapes to the body at `index` and select them. One undo step. */
@@ -1996,7 +2103,10 @@ export class EditorController {
     if (e.code === "Space") {
       // Space activates a focused button, link or summary; it pans only when focus is on the canvas or the page.
       if (t !== this.canvas && t !== document.body) return;
-      if (!e.repeat) this.spaceDown = true;
+      if (!e.repeat) {
+        this.spaceDown = true;
+        this.canvas.style.cursor = "grab";
+      }
       e.preventDefault();
       return;
     }
@@ -2246,7 +2356,7 @@ export class EditorController {
     if ((g?.kind === "move" || g?.kind === "shapeMove") && g.moved) return [];
     if (g?.kind === "rotate" && g.moved) {
       const turned = (p: Pt): Pt => rotatePt(p, g.pivot, g.angle);
-      return [{ kind: "rotate", at: turned(g.handle.at), corner: turned(g.handle.corner) }];
+      return [{ kind: "rotate", at: turned(g.handle.at), corner: turned(g.handle.corner), group: null }];
     }
     const doc = this.doc;
     const out: Handle[] = [];
@@ -2292,12 +2402,14 @@ export class EditorController {
       for (const end of ends) out.push({ kind: "anchor", at: jointPoint(doc, j, end), ji: one.i, end });
       return out;
     }
-    const turns = scope ? scope.shapes.length > 0 : this.selection.some((r) => r.kind === "body" || r.kind === "spawn" || r.kind === "turret") || this.selection.length > 1;
+    // A lone turret turns onto itself in the game, so it has no handle.
+    const turns = scope ? scope.shapes.length > 0 : this.selection.some((r) => r.kind === "body" || r.kind === "spawn") || this.selection.length > 1;
     const box = turns ? (scope ? unionBox(shapeBoxes(doc, scope.index, scope.shapes)) : this.selectedBox()) : null;
     if (box) {
       const d = ROTATE_HANDLE_PX / this.view.scale;
       const inset = 4 / this.view.scale;
-      out.push({ kind: "rotate", corner: { x: box.maxX + inset, y: box.minY - inset }, at: { x: box.maxX + d, y: box.minY - d } });
+      const group = (scope ? scope.shapes.length : this.selection.length) > 1 ? box : null;
+      out.push({ kind: "rotate", corner: { x: box.maxX + inset, y: box.minY - inset }, at: { x: box.maxX + d, y: box.minY - d }, group });
     }
     return out;
   }
@@ -2359,6 +2471,8 @@ export class EditorController {
 
   private draw(): void {
     if (!this.fitted) this.fit();
+    // Nothing fits a canvas with no size yet.
+    if (!this.fitted) return;
     const scope = this.scope;
     const scene: Scene = {
       sel: this.selection,

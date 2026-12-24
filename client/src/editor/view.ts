@@ -1,8 +1,10 @@
 // Map editor drawing: the map's background, grid, bodies, joints, markers, selection, handles and the gesture in
-// progress. The canvas is sized to its CSS box times the device pixel ratio (capped at 2) and drawn in CSS pixels.
+// progress. The canvas is sized to its CSS box times the device pixel ratio (capped at 2, at 3 while it is small) and
+// drawn in CSS pixels.
 import { aspectFor } from "../map-aspect";
 import { prefs } from "../prefs";
 import { PALETTES } from "../render/geometry";
+import { type IconName, iconPath } from "../ui/icons";
 
 import { type Box, type Pt } from "./geom";
 import {
@@ -10,6 +12,7 @@ import {
   type JointEnd,
   type Ref,
   type Kind,
+  PLAYER_HALF,
   TURRET_RADIUS,
   anyParallax,
   bodyBounds,
@@ -53,7 +56,8 @@ export type Handle =
   | { kind: "vertex"; at: Pt; bi: number; si: number; k: number; active: boolean }
   | { kind: "box"; at: Pt; bi: number; si: number; k: number }
   | { kind: "radius"; at: Pt; bi: number; si: number }
-  | { kind: "rotate"; at: Pt; corner: Pt }
+  /** `group` is the box of several selected things, drawn so the handle has something to hang from. */
+  | { kind: "rotate"; at: Pt; corner: Pt; group: Box | null }
   | { kind: "anchor"; at: Pt; ji: number; end: JointEnd };
 
 /** How a gesture moves bodies as a whole: shifted or turned about a point. Anything else redraws them. */
@@ -110,7 +114,9 @@ const INK_HALO = "rgba(0, 0, 0, 0.65)";
 const ACCENT = "#0095ff";
 const ACCENT_FILL = "rgba(0, 149, 255, 0.14)";
 const GUIDE = "#ff4fa3";
-const FRAME = "rgba(0, 149, 255, 0.8)";
+// Light on a dark edge, not the accent: the accent marks what is selected.
+const FRAME = "rgba(255, 255, 255, 0.75)";
+const FRAME_HALO = "rgba(0, 0, 0, 0.35)";
 /** The arena's bottom edge: players fall out of the map below it (the HUD's danger red, readable on the dark canvas). */
 const OUT = "rgba(255, 122, 110, 0.9)";
 const JOINT_COLOUR = ["#e8a33b", "#5ab38b", "#4fa3d1"] as const;
@@ -122,6 +128,11 @@ const STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
 const TAU = Math.PI * 2;
 /** The snap grid is drawn once its lines are at least this many pixels apart. */
 const SNAP_GRID_PX = 8;
+/** Canvases up to this many CSS px (a phone's) are drawn at a 3x screen's own density; larger ones stop at 2x, where
+ *  their layers already hold as many pixels. */
+const SHARP_AREA = 400_000;
+/** Radius of the rotate handle's disc. */
+const ROTATE_R = 11;
 
 /** Set the dashed line pattern, or none. */
 function dash(c: CanvasRenderingContext2D, pattern: readonly number[] = []): void {
@@ -347,7 +358,7 @@ export function drawMap(canvas: HTMLCanvasElement, doc: Obj, view: View, scene: 
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
   if (w === 0 || h === 0) return;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, w * h <= SHARP_AREA ? 3 : 2);
   const pw = Math.round(w * dpr);
   const ph = Math.round(h * dpr);
   if (canvas.width !== pw || canvas.height !== ph) {
@@ -473,7 +484,7 @@ export function drawMap(canvas: HTMLCanvasElement, doc: Obj, view: View, scene: 
     for (const o of getList(doc, kind)) drawMarker(c, kind, o, S, view.scale);
   }
   c.globalAlpha = 1;
-  drawSelection(c, doc, boxed, S, w, h);
+  drawSelection(c, doc, boxed, S, view.scale, w, h);
   const scoped = scope ? bodies[scope.bi] : undefined;
   if (scope && scoped) drawScope(c, doc, scoped, scope.shapes, view.scale, S);
   drawPreview(c, scene.preview, S);
@@ -566,13 +577,15 @@ function drawFrame(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt): voi
   const x = Math.round(a.x) + 0.5;
   const y = Math.round(a.y) + 0.5;
   c.save();
-  c.lineWidth = 1;
-  c.strokeStyle = FRAME;
   dash(c, [6, 4]);
-  c.strokeRect(x, y, Math.round(b.x - a.x), Math.round(b.y - a.y));
+  for (const [colour, line] of [[FRAME_HALO, 3], [FRAME, 1]] as const) {
+    c.lineWidth = line;
+    c.strokeStyle = colour;
+    c.strokeRect(x, y, Math.round(b.x - a.x), Math.round(b.y - a.y));
+  }
   dash(c);
   c.font = "11px system-ui, sans-serif";
-  label(c, `Screen ${width} × ${height.toFixed(1)}`, Math.max(x, 0) + 6, Math.max(y, 0) + 15);
+  label(c, `Player view ${width} × ${height.toFixed(1)}`, x + 6, y + 15);
   c.restore();
 }
 
@@ -758,6 +771,23 @@ function fillMarker(c: CanvasRenderingContext2D, colour: string): void {
   c.stroke();
 }
 
+/** The icon set's glyph `size` px across and `line` px thick, centred on `p` in the current stroke colour. */
+function glyph(c: CanvasRenderingContext2D, name: IconName, p: Pt, size: number, line: number): void {
+  const k = size / 24;
+  c.save();
+  c.translate(p.x - size / 2, p.y - size / 2);
+  c.scale(k, k);
+  c.lineWidth = line / k;
+  c.lineCap = "square";
+  c.lineJoin = "miter";
+  c.stroke(iconPath(name));
+  c.restore();
+}
+
+/** Half the side of the spawn square on screen: the player's own size, but never too small to see or press. */
+const spawnHalf = (scale: number): number => Math.max(7, PLAYER_HALF * scale);
+const turretRadius = (scale: number): number => Math.max(7, TURRET_RADIUS * scale);
+
 function drawMarker(c: CanvasRenderingContext2D, kind: MarkerKind, o: Obj, S: (p: Pt) => Pt, scale: number): void {
   const x = num(o, MARKER.x, 0);
   const y = num(o, MARKER.y, 0);
@@ -765,39 +795,38 @@ function drawMarker(c: CanvasRenderingContext2D, kind: MarkerKind, o: Obj, S: (p
   c.beginPath();
   switch (kind) {
     case "spawn": {
-      // One slice per team that may use the spawn.
+      // The player as it appears: a square of their size at the start angle, one stripe per team that may use it.
       const colours: string[] = [];
       if (flag(o, SPAWN.teamFreeForAll, true)) colours.push(SPAWN_GREEN);
       if (flag(o, SPAWN.teamRed, false)) colours.push(teamColour(2, SPAWN_GREEN));
       if (flag(o, SPAWN.teamBlue, false)) colours.push(teamColour(3, SPAWN_GREEN));
       if (colours.length === 0) colours.push(TURRET_NEUTRAL);
-      const slice = TAU / colours.length;
+      const half = spawnHalf(scale);
+      const stripe = (2 * half) / colours.length;
+      c.save();
+      c.translate(p.x, p.y);
+      c.rotate(num(o, SPAWN.angle, 0));
       colours.forEach((colour, i) => {
-        c.beginPath();
-        c.moveTo(p.x, p.y);
-        c.arc(p.x, p.y, 7, -Math.PI / 2 + i * slice, -Math.PI / 2 + (i + 1) * slice);
-        c.closePath();
         c.fillStyle = colour;
-        c.fill();
+        c.fillRect(i * stripe - half, -half, stripe, 2 * half);
       });
-      c.beginPath();
-      c.arc(p.x, p.y, 7, 0, TAU);
       c.lineWidth = 1;
       c.strokeStyle = INK_HALO;
-      c.stroke();
-      // The start angle, from upright.
-      const a = num(o, SPAWN.angle, 0) - Math.PI / 2;
-      c.beginPath();
-      c.moveTo(p.x, p.y);
-      c.lineTo(p.x + 13 * Math.cos(a), p.y + 13 * Math.sin(a));
-      c.lineWidth = 3;
-      c.strokeStyle = INK_HALO;
-      c.stroke();
-      c.lineWidth = 1.5;
-      c.strokeStyle = INK;
-      c.stroke();
+      c.strokeRect(-half, -half, 2 * half, 2 * half);
+      // Which side is up.
+      for (const [colour, line] of [[INK_HALO, 3], [INK, 1.5]] as const) {
+        c.beginPath();
+        c.moveTo(0, -half);
+        c.lineTo(0, -half - 6);
+        c.lineWidth = line;
+        c.strokeStyle = colour;
+        c.stroke();
+      }
+      c.restore();
+      c.strokeStyle = BG;
+      if (half >= 9) glyph(c, "flag", p, half * 1.4, 1.5);
       const zone = num(o, SPAWN.capSequence, -2);
-      if (zone >= 0) drawZone(c, zone, p);
+      if (zone >= 0) drawZone(c, zone, { x: p.x, y: p.y - half + 3 });
       break;
     }
     case "turret": {
@@ -809,9 +838,18 @@ function drawMarker(c: CanvasRenderingContext2D, kind: MarkerKind, o: Obj, S: (p
       dash(c, [2, 6]);
       c.stroke();
       dash(c);
+      // The sim's octagon.
+      const r = turretRadius(scale);
       c.beginPath();
-      c.arc(p.x, p.y, Math.max(6, TURRET_RADIUS * scale), 0, TAU);
+      for (let g = 0; g < 8; g++) {
+        const a = (g * Math.PI) / 4 + Math.PI / 8;
+        if (g === 0) c.moveTo(p.x + r * Math.cos(a), p.y + r * Math.sin(a));
+        else c.lineTo(p.x + r * Math.cos(a), p.y + r * Math.sin(a));
+      }
+      c.closePath();
       fillMarker(c, colour);
+      c.strokeStyle = BG;
+      if (r >= 9) glyph(c, "crosshair", p, r * 1.4, 1.5);
       break;
     }
     case "grapple":
@@ -880,7 +918,7 @@ function drawBodyBoxes(c: CanvasRenderingContext2D, doc: Obj, refs: readonly Ref
   dash(c);
 }
 
-function drawSelection(c: CanvasRenderingContext2D, doc: Obj, sel: readonly Ref[], S: (p: Pt) => Pt, w: number, h: number): void {
+function drawSelection(c: CanvasRenderingContext2D, doc: Obj, sel: readonly Ref[], S: (p: Pt) => Pt, scale: number, w: number, h: number): void {
   drawBodyBoxes(c, doc, sel.filter((r) => r.kind === "body"), S, w, h);
   c.strokeStyle = ACCENT;
   c.lineWidth = 1.5;
@@ -893,10 +931,13 @@ function drawSelection(c: CanvasRenderingContext2D, doc: Obj, sel: readonly Ref[
     }
     const at = ref.kind === "joint" ? jointAnchors(doc, o) : [{ x: num(o, MARKER.x, 0), y: num(o, MARKER.y, 0) }];
     if (ref.kind === "joint" && isSlider(o)) at.push(jointPoint(doc, o, "axis"));
+    // A ring clear of the marker at any zoom.
+    const marker = ref.kind === "spawn" ? spawnHalf(scale) * Math.SQRT2 + 5 : ref.kind === "turret" ? turretRadius(scale) + 5 : 14;
+    const radius = ref.kind === "joint" ? 8 : Math.max(14, marker);
     for (const p of at) {
       const q = S(p);
       c.beginPath();
-      c.arc(q.x, q.y, ref.kind === "joint" ? 8 : 14, 0, TAU);
+      c.arc(q.x, q.y, radius, 0, TAU);
       c.stroke();
     }
   }
@@ -944,8 +985,11 @@ function square(c: CanvasRenderingContext2D, p: Pt): void {
 }
 
 function drawHandles(c: CanvasRenderingContext2D, handles: readonly Handle[], S: (p: Pt) => Pt): void {
+  // Handles start on a whole device pixel, so their edges and glyph stay sharp.
+  const dpr = c.getTransform().a;
   for (const h of handles) {
-    const p = S(h.at);
+    const q = S(h.at);
+    const p = { x: Math.round(q.x * dpr) / dpr, y: Math.round(q.y * dpr) / dpr };
     c.fillStyle = ACCENT;
     c.strokeStyle = BG;
     c.lineWidth = 1;
@@ -976,25 +1020,25 @@ function drawHandles(c: CanvasRenderingContext2D, handles: readonly Handle[], S:
       case "rotate": {
         const corner = S(h.corner);
         c.strokeStyle = ACCENT;
+        if (h.group) {
+          const a = S({ x: h.group.minX, y: h.group.minY });
+          const b = S({ x: h.group.maxX, y: h.group.maxY });
+          c.setLineDash([2, 4]);
+          // Four px out, where the handle's stem starts.
+          c.strokeRect(a.x - 4, a.y - 4, b.x - a.x + 8, b.y - a.y + 8);
+          c.setLineDash([]);
+        }
         c.beginPath();
         c.moveTo(corner.x, corner.y);
         c.lineTo(p.x, p.y);
         c.stroke();
         c.beginPath();
-        c.arc(p.x, p.y, 9, 0, TAU);
+        c.arc(p.x, p.y, ROTATE_R, 0, TAU);
         c.fillStyle = INK;
         c.fill();
         c.lineWidth = 1.5;
         c.stroke();
-        // A turning arrow.
-        c.beginPath();
-        c.arc(p.x, p.y, 4.5, -Math.PI * 0.35, Math.PI * 1.35);
-        c.stroke();
-        c.beginPath();
-        c.moveTo(p.x + 0.5, p.y - 7);
-        c.lineTo(p.x + 3, p.y - 4);
-        c.lineTo(p.x, p.y - 2);
-        c.stroke();
+        glyph(c, "rotate-cw", p, 16, 1.6);
         break;
       }
       case "anchor":
