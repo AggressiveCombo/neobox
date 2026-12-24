@@ -99,7 +99,7 @@ function recordsTable(rows: MapRecord[]): HTMLElement {
           h("td", { class: "num" }, String(r.rank)),
           h("td", null, r.name),
           h("td", { class: "num" }, (r.ticks / TICKS_PER_SECOND).toFixed(2) + " s"),
-          h("td", null, new Date(r.date * 1000).toLocaleDateString()),
+          h("td", { class: "num" }, new Date(r.date * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })),
         ),
       ),
     ),
