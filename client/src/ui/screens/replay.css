@@ -227,6 +227,13 @@
     order: 3;
     flex: 1 0 100%;
   }
+
+  /* the rest of the first row, so "Follow" and a name fit */
+  .replay-view .offline-top select {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
 }
 
 /* Playing view. offline.css insets the layer by 8px; the bar's Close and follow select and the dock sit
@@ -360,12 +367,14 @@
     width: auto;
   }
 
+  /* Wholly right of the centre line, so the arena moves beside it (app.ts gameView) rather than under it. */
   .replay-head > .replay-board {
     top: calc(100% + 4px);
-    left: 0;
+    left: auto;
     right: 0;
     transform: none;
-    width: auto;
+    width: max-content;
+    max-width: 48vw;
   }
 
   /* One header row (Close, title, follow) leaves the band between the header and the dock to the scoreboard. */
@@ -433,8 +442,7 @@
     line-height: 1.25;
   }
 
-  .replay-sep,
-  .replay-tick {
+  .replay-sep {
     display: none;
   }
 

@@ -72,7 +72,6 @@ export const replayScreen: ScreenFactory = (ctx) => {
   let playBtn: HTMLButtonElement | null = null;
   let seekEl: HTMLInputElement | null = null;
   let timeNowEl: HTMLElement | null = null;
-  let timeTickEl: HTMLElement | null = null;
   let board: Scoreboard | null = null;
   let speedSeg: { set(v: string): void } | null = null;
   // Step and jump buttons by direction; they are disabled where a move would leave the replay (syncSteps).
@@ -147,11 +146,12 @@ export const replayScreen: ScreenFactory = (ctx) => {
     releaseTop = null;
   }
 
-  /** The readout: the position against the total (fixed when the replay opens, see showPlaying), and the tick. */
+  /** The readout: the position against the total (fixed when the replay opens, see showPlaying). */
   function renderTime(): void {
-    if (!info || !timeNowEl || !timeTickEl) return;
+    if (!info || !timeNowEl) return;
     timeNowEl.textContent = clock((shownTick - info.first) / info.hz);
-    timeTickEl.textContent = `  ·  tick ${shownTick}`;
+    // the frame shown, for QA timing seeks; a player reads the time
+    timeNowEl.dataset.tick = String(shownTick);
   }
 
   function seek(t: number): void {
@@ -419,14 +419,12 @@ export const replayScreen: ScreenFactory = (ctx) => {
       },
     });
     timeNowEl = h("span", { class: "replay-now" });
-    timeTickEl = h("span", { class: "replay-tick" });
     const timeEl = h(
       "span",
       { class: "replay-time num" },
       timeNowEl,
       h("span", { class: "replay-sep" }, " / "),
       h("span", { class: "replay-total" }, clock((loaded.end - loaded.first) / loaded.hz)),
-      timeTickEl,
     );
     renderTime();
 
@@ -439,7 +437,7 @@ export const replayScreen: ScreenFactory = (ctx) => {
         },
       },
       h("option", { value: "-1" }, "Free view"),
-      ...loaded.players.map(([id]) => h("option", { value: String(id) }, names.get(id) ?? `Player ${id}`)),
+      ...loaded.players.map(([id]) => h("option", { value: String(id) }, `Follow ${names.get(id) ?? `player ${id}`}`)),
     );
     followSel.value = String(follow);
 

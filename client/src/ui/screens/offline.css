@@ -226,7 +226,8 @@
 .offline-dock select {
   min-height: 26px;
   padding: 0 9px;
-  background: rgb(10 10 10 / 0.82);
+  /* not `background`: that dropped the select's chevron (style.css), and it stopped reading as a list */
+  background-color: rgb(10 10 10 / 0.82);
   color: var(--hud-ink);
   border: 0;
   border-radius: 0;
@@ -268,8 +269,11 @@
 
 .offline-top select,
 .offline-dock select {
+  /* the choice's width, not the form fields' 100% or the longest option's, so the chevron sits by it */
+  width: auto;
+  field-sizing: content;
   max-width: 50%;
-  padding-right: 10px;
+  padding-right: 32px;
 }
 
 .offline-title {

@@ -858,7 +858,7 @@ async function replayRuns(s, base, { cpu, file, thread = false }) {
   const seekMs = [];
   for (let i = 0; i < ACTION_N; i++) {
     const target = Math.floor(rnd() * maxTick);
-    seekMs.push(await timedSpan(page, () => seek.fill(String(target)), { css: ".replay-tick", text: `tick ${target}$` }, thread ? cdp : null));
+    seekMs.push(await timedSpan(page, () => seek.fill(String(target)), { css: `.replay-now[data-tick="${target}"]` }, thread ? cdp : null));
   }
   return { openReplay: open, seekReplay: seekMs };
 }

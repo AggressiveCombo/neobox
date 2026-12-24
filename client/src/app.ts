@@ -817,9 +817,10 @@ export function start(): Store<AppState> {
 
   /**
    * The game view: the largest rect of the arena's aspect that nothing covers. Bars and panels across the window's centre
-   * line (.playfield-clear: the top bar, the lesson, the replay scoreboard and dock) bound it above and below. In landscape
-   * the touch controls, which sit at the arena's two ends, bound it left and right at any Control size; in portrait they
-   * lie along the bottom, and an arena that would slide under them moves up.
+   * line (.playfield-clear: the top bar, the lesson, the replay scoreboard and dock) bound it above and below; one wholly
+   * right of it (the replay scoreboard on a short landscape phone) bounds it on that side. In landscape the touch controls,
+   * which sit at the arena's two ends, bound it left and right at any Control size; in portrait they lie along the bottom,
+   * and an arena that would slide under them moves up.
    */
   function gameView(): ViewRect {
     if (backdrop) return menuBox();
@@ -832,6 +833,7 @@ export function start(): Store<AppState> {
     let bottom = winH;
     for (const el of document.querySelectorAll<HTMLElement>(".playfield-clear")) {
       const r = el.getBoundingClientRect();
+      if (r.height !== 0 && r.left > winW / 2) right = Math.min(right, r.left);
       if (r.height === 0 || r.left > winW / 2 || r.right < winW / 2) continue;
       if (r.top + r.height / 2 < winH / 2) top = Math.max(top, r.bottom);
       else bottom = Math.min(bottom, r.top);
