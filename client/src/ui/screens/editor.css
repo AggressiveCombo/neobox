@@ -76,6 +76,8 @@
   max-width: 420px;
   font-size: var(--step-body);
   font-weight: 500;
+  /* A long name is cut with an ellipsis while the field is not being edited. */
+  text-overflow: ellipsis;
 }
 
 .editor-state {
@@ -428,6 +430,15 @@
   color: var(--accent-ink);
 }
 
+/* The page's hover tone is the theme's surface, dark in the dark theme: on these fixed light chips it hid the glyph, and
+   a finger leaves a button hovered. */
+.editor-float button.icon:hover:not(:disabled, [aria-pressed="true"]),
+.editor-float button.editor-zoom-level:hover:not(:disabled),
+.editor-drawing button:not(.primary):hover:not(:disabled),
+.editor-scope button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--hud-ink) 80%, var(--hud-solid));
+}
+
 /* A disabled control keeps the surface of an enabled one and dims what is on it: a faded chip on the dark canvas read
    as a broken grey block. */
 .editor-float button:disabled,
@@ -553,7 +564,8 @@
 
 .editor-side {
   flex: none;
-  width: 320px;
+  /* In rem, so the tabs and object names keep their room at larger text sizes. */
+  width: min(20rem, 38vw);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -825,6 +837,11 @@
     visibility: visible;
     transform: none;
     transition: transform 260ms var(--ease), visibility 0s;
+  }
+
+  /* A sheet's two tabs fit beside its close button at any text size. */
+  .editor-side-head .tab > .icon {
+    display: none;
   }
 
   .editor-tool.editor-side-toggle {
@@ -1172,10 +1189,6 @@
 
   .editor-side {
     width: min(300px, 46%);
-  }
-
-  .editor-side-head .tab > .icon {
-    display: none;
   }
 
   .editor-menu {

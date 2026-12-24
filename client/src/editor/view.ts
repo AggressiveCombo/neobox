@@ -117,8 +117,10 @@ const GUIDE = "#ff4fa3";
 // Light on a dark edge, not the accent: the accent marks what is selected.
 const FRAME = "rgba(255, 255, 255, 0.75)";
 const FRAME_HALO = "rgba(0, 0, 0, 0.35)";
+/** Words on the canvas, at the player's text size. */
+const canvasFont = (weight = ""): string => `${weight}${12 * prefs.value.textScale}px system-ui, sans-serif`;
 /** The highest a caption's baseline goes: the shape count and the pointer readout are above it. */
-const CAPTION_TOP = 56;
+const captionTop = (): number => 40 + 20 * prefs.value.textScale;
 /** The arena's bottom edge: players fall out of the map below it (the HUD's danger red, readable on the dark canvas). */
 const OUT = "rgba(255, 122, 110, 0.9)";
 const JOINT_COLOUR = ["#e8a33b", "#5ab38b", "#4fa3d1"] as const;
@@ -615,11 +617,12 @@ function drawCaptions(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt, h
   const corner = S({ x: cx - width / 2, y: cy - height / 2 });
   // Zoomed or panned past the frame's left edge, the words stay at the canvas's.
   const x = Math.max(Math.round(corner.x), 0) + 6;
+  const top = captionTop();
   const put = (text: string, y: number, colour?: string): void => {
-    if (y >= CAPTION_TOP && y <= h - 3) label(c, text, x, y, colour);
+    if (y >= top && y <= h - 3) label(c, text, x, y, colour);
   };
   c.save();
-  c.font = "11px system-ui, sans-serif";
+  c.font = canvasFont();
   put(`Player view ${width} × ${height.toFixed(1)}`, Math.round(corner.y) + 15);
   const out = outLineY(doc, S);
   if (out !== null) put("Players fall out below this line", out - 5, OUT);
@@ -774,7 +777,7 @@ function teamColour(team: number, other: string): string {
 
 /** A sequence letter just above a marker. */
 function drawZone(c: CanvasRenderingContext2D, zone: number, p: Pt): void {
-  c.font = "600 11px system-ui, sans-serif";
+  c.font = canvasFont("600 ");
   c.textAlign = "center";
   label(c, zoneLetter(zone), p.x, p.y - 11);
   c.textAlign = "start";
@@ -911,7 +914,7 @@ function drawOpenLength(c: CanvasRenderingContext2D, body: Obj, shape: Obj, S: (
   c.save();
   c.translate(q.x, q.y);
   c.rotate(num(body, BODY.angle, 0));
-  c.font = "11px system-ui, sans-serif";
+  c.font = canvasFont();
   label(c, `(${(last.x - prev.x).toFixed(2)}, ${(last.y - prev.y).toFixed(2)})`, 8, -8);
   c.restore();
 }
