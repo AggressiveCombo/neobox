@@ -3,12 +3,45 @@
 //! the reporter's identity and the room's recent chat). Admins review them.
 
 use crate::{Error, Result, Store, now};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 
 /// Longest reason, in characters.
 pub const MAX_REASON_CHARS: usize = 500;
 /// Chat lines kept as evidence with a report.
 pub const MAX_REPORT_CHAT: usize = 30;
+/// What stands for the name of a deleted account.
+const DELETED: &str = "Deleted player";
+
+/// Take an account's name out of the reports it filed, before it is deleted:
+/// the chat lines it wrote and a room called after it. It may have filed them
+/// under an earlier name.
+pub(crate) fn forget_reporter(db: &Connection, account: i64) -> Result<()> {
+    let filed = db
+        .prepare(
+            "SELECT r.id, r.reporter_name, a.name, r.room_name, r.chat FROM reports r \
+             JOIN accounts a ON a.id = r.reporter_account WHERE r.reporter_account = ?1",
+        )?
+        .query_map([account], |r| {
+            let text = |i: usize| r.get::<_, String>(i);
+            Ok((r.get::<_, i64>(0)?, [text(1)?, text(2)?], text(3)?, text(4)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, names, room_name, chat) in filed {
+        let mut chat: Vec<ReportChat> = serde_json::from_str(&chat).map_err(|e| Error::Internal(e.to_string()))?;
+        for line in chat.iter_mut().filter(|line| names.contains(&line.name)) {
+            DELETED.clone_into(&mut line.name);
+        }
+        // the name a room gets when its opener gives it none
+        let room_name = if names.iter().any(|n| room_name == format!("{n}'s game")) {
+            format!("{DELETED}'s game")
+        } else {
+            room_name
+        };
+        let chat = serde_json::to_string(&chat).map_err(|e| Error::Internal(e.to_string()))?;
+        db.execute("UPDATE reports SET room_name = ?1, chat = ?2 WHERE id = ?3", params![room_name, chat, id])?;
+    }
+    Ok(())
+}
 
 const COLUMNS: &str = "id, kind, status, reason, reporter_account, reporter_name, reporter_ip, room_code, room_name, \
      player_id, player_name, player_account, player_ip, map_id, map_name, map_author, chat, created, resolved, category";

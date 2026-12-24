@@ -192,12 +192,14 @@ impl Store {
 
     /// Delete the account and its clips. Cascades remove its sessions, friendships, votes,
     /// favourites, preferences, maps, suspensions and notifications. Feedback it wrote and
-    /// reports it filed keep their text, but lose the name, IP and account link.
+    /// reports it filed keep their text, but lose the name, IP and account link; its name in
+    /// those reports' chat lines and room name is replaced.
     fn remove_account(&self, id: i64) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute("DELETE FROM clips WHERE account_id = ?1", [id])?;
         tx.execute("UPDATE feedback SET author_account = NULL, author_name = '', author_ip = '' WHERE author_account = ?1", [id])?;
+        crate::reports::forget_reporter(&tx, id)?;
         tx.execute(
             "UPDATE reports SET reporter_account = NULL, reporter_name = '', reporter_ip = '' WHERE reporter_account = ?1",
             [id],
@@ -492,7 +494,7 @@ mod tests {
     #[test]
     fn delete_account_keeps_text_but_drops_identity_from_feedback_and_reports() {
         use crate::feedback::{FeedbackKind, NewFeedback};
-        use crate::reports::{NewReport, ReportCategory, ReportKind, ReportedPlayer, Reporter};
+        use crate::reports::{NewReport, ReportCategory, ReportChat, ReportKind, ReportedPlayer, Reporter};
         let s = store();
         let a = s.register("Ivy", PASSWORD).unwrap();
         s.create_feedback(&NewFeedback {
@@ -517,8 +519,25 @@ mod tests {
             chat: Vec::new(),
         })
         .unwrap();
+        let line = |name: &str| ReportChat { name: name.into(), text: "stop".into(), at: 1 };
+        s.create_report(&NewReport {
+            kind: ReportKind::Player,
+            category: ReportCategory::Harassment,
+            reason: "again".into(),
+            reporter: Reporter { account: Some(a.id), name: "Ivy".into(), ip: "203.0.113.5".into() },
+            room_code: "ABCD".into(),
+            room_name: "Ivy's game".into(),
+            player: Some(ReportedPlayer { id: 3, name: "loud".into(), account: None, ip: String::new() }),
+            map: None,
+            chat: vec![line("Ivy"), line("loud")],
+        })
+        .unwrap();
 
         s.delete_account(a.id, PASSWORD).unwrap();
+
+        let newest = s.reports(None, 0, 1).unwrap().remove(0);
+        assert_eq!(newest.room_name, "Deleted player's game");
+        assert_eq!(newest.chat, [line("Deleted player"), line("loud")]);
 
         let feedback = s.list_feedback(None, None, None, 10).unwrap();
         assert_eq!(feedback.len(), 1);
@@ -527,11 +546,8 @@ mod tests {
         assert_eq!(feedback[0].author_name, "");
         assert_eq!(feedback[0].author_ip, "");
         let reports = s.reports(None, 0, 10).unwrap();
-        assert_eq!(reports.len(), 1);
-        assert_eq!(reports[0].reason, "keeps shouting");
-        assert_eq!(reports[0].reporter.account, None);
-        assert_eq!(reports[0].reporter.name, "");
-        assert_eq!(reports[0].reporter.ip, "");
+        assert_eq!(reports.len(), 2);
+        assert!(reports.iter().all(|r| r.reporter.account.is_none() && r.reporter.name.is_empty() && r.reporter.ip.is_empty()));
     }
 
     #[test]
