@@ -10,7 +10,7 @@ repository.workspace = true
 neobox-box2d = { path = "../box2d" }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 serde = { version = "1", features = ["derive", "rc"] }
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 libm = "0.2"
 
 [dev-dependencies]
