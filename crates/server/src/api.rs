@@ -34,6 +34,8 @@ const PAGE_SIZE: usize = 24;
 static PLAYER_LOOKUPS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(120, Duration::from_secs(60)));
 /// Hitbox.io map searches per address per minute.
 static HITBOX_LOOKUPS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(60, Duration::from_secs(60)));
+/// Invite code checks per address per minute: private rooms open to whoever knows their code.
+static ROOM_LOOKUPS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(60, Duration::from_secs(60)));
 /// Wrong passwords per address and name per minute; `Hub::account_login` caps the address alone.
 static PASSWORD_GUESSES: LazyLock<Limiter<(IpAddr, String)>> = LazyLock::new(|| Limiter::new(5, Duration::from_secs(60)));
 /// New accounts per address per day: every account can vote and upload.
@@ -50,6 +52,7 @@ static HASHING: Semaphore = Semaphore::const_new(2);
 pub fn prune_limiters() {
     PLAYER_LOOKUPS.prune();
     HITBOX_LOOKUPS.prune();
+    ROOM_LOOKUPS.prune();
     PASSWORD_GUESSES.prune();
     REGISTRATIONS.prune();
     UPLOADS_BY_IP.prune();
@@ -61,6 +64,7 @@ pub fn router() -> Router<Arc<Hub>> {
     Router::new()
         .route("/api/stats", get(stats))
         .route("/api/rotation", get(rotation))
+        .route("/api/rooms/{code}", get(room_exists))
         .route("/api/ticket", get(ticket))
         .route("/api/account/me", get(me))
         .route("/api/account/register", post(register))
@@ -951,6 +955,22 @@ fn pref_color(prefs: &str) -> Option<u32> {
     let v: serde_json::Value = serde_json::from_str(prefs).ok()?;
     let c = v.get("color")?.as_u64()?;
     u32::try_from(c).ok().filter(|c| *c <= 0xff_ffff)
+}
+
+/// Whether an invite code names a live room, so a dead link says so before asking a guest for a name.
+async fn room_exists(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(code): Path<String>,
+) -> Result<StatusCode, Fail> {
+    if !ROOM_LOOKUPS.allow(client_ip(&hub, &headers, peer)) {
+        return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many lookups, try again later"));
+    }
+    match crate::share::find_room(&hub, &code) {
+        Some(_) => Ok(StatusCode::NO_CONTENT),
+        None => Err(Fail::new(StatusCode::NOT_FOUND, "Room not found")),
+    }
 }
 
 /// A player's public profile by name (ignoring case). Guests have none.

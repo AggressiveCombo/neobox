@@ -47,6 +47,15 @@ export async function fetchStats(signal?: AbortSignal): Promise<ServerStats> {
   return (await res.json()) as ServerStats;
 }
 
+/** GET /api/rooms/{code}: false only when the server says no room has it; an unanswered lookup leaves the join to answer. */
+export async function roomExists(code: string): Promise<boolean> {
+  try {
+    return (await pageFetch(`/api/rooms/${code}`)).status !== 404;
+  } catch {
+    return true;
+  }
+}
+
 /** A quick-play mode of the server's rotation, with the maps it plays in order. */
 export interface QuickMode {
   /** `qp_1`, `qp_2`, ... */

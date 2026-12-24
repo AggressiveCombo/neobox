@@ -1,7 +1,7 @@
 // Application shell: owns the services, the connection state machine and screen
 // mounting. Screens render from the store; this file reacts to server messages.
 
-import { fetchBuiltinMaps, fetchTicket, wsUrl, wsUrlFor, type BuiltinMap } from "./api";
+import { fetchBuiltinMaps, fetchTicket, roomExists, wsUrl, wsUrlFor, type BuiltinMap } from "./api";
 import { sfx } from "./audio";
 import { backdropCamera, computeCamera, fitView, findLocal, publishBackdrop, publishView, type ViewRect } from "./camera";
 import type { AppCtx, HudHandle, Present, ScreenFactory, ScreenHandle, WasmTools } from "./ctx";
@@ -520,8 +520,16 @@ export function start(): Store<AppState> {
       joinRoom(invite.code);
       return;
     }
-    const stored = readStoredName();
-    promptInvite(invite.code, nameProblem(stored) === null ? stored : guestName());
+    // A dead link says so instead of first asking for a name.
+    void roomExists(invite.code).then((exists) => {
+      if (!exists) {
+        history.replaceState(history.state, "", "/");
+        roomNotFound(invite.code);
+        return;
+      }
+      const stored = readStoredName();
+      promptInvite(invite.code, nameProblem(stored) === null ? stored : guestName());
+    });
   });
   mountJukebox(ctx);
   mountFeedbackBar(ctx);

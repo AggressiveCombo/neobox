@@ -137,7 +137,7 @@ pub(crate) fn is_code(s: &str) -> bool {
 }
 
 /// The room with `code`, on this server or on a live game node.
-fn find_room(hub: &Hub, code: &str) -> Option<RoomSummary> {
+pub(crate) fn find_room(hub: &Hub, code: &str) -> Option<RoomSummary> {
     if let Some(handle) = hub.room(code) {
         return Some(handle.summary.lock().unwrap().clone());
     }
