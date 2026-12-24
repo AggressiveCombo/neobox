@@ -40,13 +40,17 @@ const MARKER_LABELS: Record<Exclude<Kind, "body" | "joint">, { name: string; ico
   grapple: { name: "Grapple point", icon: "anchor" },
 };
 
+/** What a body is called until it is named, counted from 1 like the other kinds. */
+export function defaultBodyName(body: Obj, i: number): string {
+  return `${bodyKind(body).name} ${num(body, BODY.id, i) + 1}`;
+}
+
 /** An object's name and icon, as the list, the panel's heading and the body selects show it. A body has its own name. */
 export function objectLabel(doc: Obj, ref: Ref): { text: string; icon: IconName } {
   const item = getList(doc, ref.kind)[ref.i] ?? {};
   if (ref.kind === "body") {
-    const kind = bodyKind(item);
     const name = item[BODY.editorName];
-    return { text: typeof name === "string" && name !== "" ? name : `${kind.name} ${num(item, BODY.id, ref.i)}`, icon: kind.icon };
+    return { text: typeof name === "string" && name !== "" ? name : defaultBodyName(item, ref.i), icon: bodyKind(item).icon };
   }
   if (ref.kind === "joint") {
     const kind = JOINT_KINDS.find((k) => k.value === num(item, JOINT.kind, 0))?.label ?? "Spring";

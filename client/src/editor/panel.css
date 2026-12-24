@@ -183,20 +183,37 @@ details.panel-group[open] {
   font-weight: 600;
 }
 
-.panel-buttons,
-.panel-presets {
+.panel-buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
 }
 
+/* Equal keys, four to a row: the seven snap steps do not fit one. */
+.panel-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
 /* On the panel's --surface, plain buttons step up one tone. */
-.editor-side :is(.panel-buttons, .panel-align, .panel-presets, .panel-row, .panel-rows, .panel-group, .objects) > button:not(.primary, .danger, .object-name) {
+.editor-side :is(.panel-buttons, .panel-align, .panel-order, .panel-presets, .panel-row, .panel-rows, .panel-group, .objects) > button:not(.primary, .danger, .object-name) {
   background: var(--surface-2);
 }
 
-.editor-side :is(.panel-buttons, .panel-align, .panel-presets, .panel-row, .panel-rows, .panel-group, .objects) > button:not(.primary, .danger, .object-name):hover:not(:disabled) {
+.editor-side :is(.panel-buttons, .panel-align, .panel-order, .panel-presets, .panel-row, .panel-rows, .panel-group, .objects) > button:not(.primary, .danger, .object-name):hover:not(:disabled) {
   background: var(--surface-3);
+}
+
+.panel-order {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.panel-order > button {
+  justify-content: flex-start;
+  padding: 0 8px;
 }
 
 /* Left, centre and right over top, middle and bottom. */
@@ -207,8 +224,8 @@ details.panel-group[open] {
 }
 
 .panel-presets > button {
-  min-width: var(--control);
-  padding: 0 12px;
+  min-width: 0;
+  padding: 0;
 }
 
 .editor-side .panel-presets > button[aria-pressed="true"],

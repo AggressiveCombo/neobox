@@ -44,7 +44,7 @@ import {
   setShapeStrokeColour,
   shapeOutline,
 } from "./model";
-import { bodyKind, objectLabel } from "./objects";
+import { bodyKind, defaultBodyName, objectLabel } from "./objects";
 import {
   BODY,
   BODY_DEFAULTS,
@@ -190,7 +190,7 @@ function setBodyField(commit: Commit, refs: readonly Ref[]): (f: Field, v: Value
 function bodyContent(ctrl: EditorController, state: PanelState, commit: Commit, ref: Ref, body: Obj): HTMLElement {
   const doc = ctrl.doc;
   const kind = bodyKind(body);
-  const fallback = `${kind.name} ${num(body, BODY.id, ref.i)}`;
+  const fallback = defaultBodyName(body, ref.i);
   const name = typeof body[BODY.editorName] === "string" ? (body[BODY.editorName] as string) : "";
   const set = setBodyField(commit, [ref]);
   const nameRow = h(

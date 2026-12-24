@@ -92,9 +92,9 @@ export const BODY_POSITION: Group = {
   title: "Position",
   icon: "move-up",
   fields: [
-    { key: BODY.x, label: "X", kind: "num", step: 0.5, half: true },
+    { key: BODY.x, label: "X", kind: "num", step: 0.5, half: true, help: "X grows to the right." },
     { key: BODY.y, label: "Y", kind: "num", step: 0.5, half: true, help: "Y grows downward." },
-    { key: BODY.angle, label: "Angle (deg)", kind: "num", step: 1, deg: true },
+    { key: BODY.angle, label: "Angle (deg)", kind: "num", step: 1, deg: true, help: "Turns it clockwise." },
     { key: BODY.motion, label: "Motion", kind: "select", options: MOTION, help: "Static stays put. Kinematic keeps its start velocity. Dynamic falls and gets pushed." },
   ],
 };
@@ -116,7 +116,7 @@ export const BODY_SURFACE: Group = {
       help: "The bouncier side wins. Below 0 takes bounce away instead, so -1 stops it.",
     },
     { key: BODY.friction, label: "Friction", kind: "num", step: 0.05, min: 0, inert: isScenery, help: "Grip. 0 is ice." },
-    { key: BODY.killsPlayers, label: "Kills players", kind: "bool", inert: isScenery },
+    { key: BODY.killsPlayers, label: "Kills players", kind: "bool", inert: isScenery, help: "Touching it kills." },
     { key: BODY.grab, label: "Can be grabbed", kind: "bool", inert: neverGrabbed, help: "Players can hold on to it with grab." },
     { key: BODY.noJump, label: "No jump", kind: "bool", inert: isScenery, help: "Players cannot jump off it." },
     { key: BODY.scenery, label: "Scenery: whole body (no physics)", kind: "bool", help: "Drawn only: nothing touches it." },
@@ -138,10 +138,10 @@ export const BODY_RARE: Group[] = [
       { key: BODY.fixedRotation, label: "Fixed rotation", kind: "bool", inert: neverDynamic, help: "It moves but never turns." },
       { key: BODY.linearDamping, label: "Linear damping", kind: "num", step: 0.05, min: 0, inert: neverDynamic, help: "How fast it slows down." },
       { key: BODY.angularDamping, label: "Angular damping", kind: "num", step: 0.05, min: 0, inert: neverDynamic, help: "How fast its spin dies down." },
-      { key: BODY.velocityX, label: "Start velocity X", kind: "num", step: 0.5, inert: neverMoves, half: true },
+      { key: BODY.velocityX, label: "Start velocity X", kind: "num", step: 0.5, inert: neverMoves, half: true, help: "Units a second." },
       { key: BODY.velocityY, label: "Start velocity Y", kind: "num", step: 0.5, inert: neverMoves, half: true },
-      { key: BODY.angularVelocity, label: "Start spin (rad/s)", kind: "num", step: 0.1, inert: neverSpins },
-      { key: BODY.forceX, label: "Force X", kind: "num", step: 0.5, inert: neverDynamic, half: true },
+      { key: BODY.angularVelocity, label: "Start spin (rad/s)", kind: "num", step: 0.1, inert: neverSpins, help: "Positive turns clockwise." },
+      { key: BODY.forceX, label: "Force X", kind: "num", step: 0.5, inert: neverDynamic, half: true, help: "A constant push." },
       { key: BODY.forceY, label: "Force Y", kind: "num", step: 0.5, inert: neverDynamic, half: true },
       { key: BODY.torque, label: "Torque", kind: "num", step: 0.5, inert: neverDynamic, help: "A constant turning force." },
       {
@@ -206,10 +206,10 @@ export const BODY_RARE: Group[] = [
     rare: true,
     note: () => "Scenery touches nothing.",
     fields: [
-      { key: BODY.playerPass, label: "Players", kind: "select", options: PASS, inert: isScenery },
-      { key: BODY.projectilePass, label: "Projectiles", kind: "select", options: PASS, inert: isScenery },
+      { key: BODY.playerPass, label: "Players", kind: "select", options: PASS, inert: isScenery, help: "Whether players bump into it." },
+      { key: BODY.projectilePass, label: "Projectiles", kind: "select", options: PASS, inert: isScenery, help: "Whether shots hit it." },
       { key: BODY.group, label: "Group", kind: "select", options: COLLISION_GROUPS, inert: isScenery, help: "Which of the four collision groups it belongs to." },
-      { key: BODY.collideA, label: "Collides with group A", kind: "bool", inert: isScenery },
+      { key: BODY.collideA, label: "Collides with group A", kind: "bool", inert: isScenery, help: "Two bodies touch only when each collides with the other's group." },
       { key: BODY.collideB, label: "Collides with group B", kind: "bool", inert: isScenery },
       { key: BODY.collideC, label: "Collides with group C", kind: "bool", inert: isScenery },
       { key: BODY.collideD, label: "Collides with group D", kind: "bool", inert: isScenery },
@@ -222,10 +222,10 @@ export const BODY_RARE: Group[] = [
     note: (items) => (items.every(isScenery) ? "Scenery touches nothing." : null),
     fields: [
       { key: BODY.pinned, label: "Pinned", kind: "bool", inert: isScenery, help: "Held at Pin X and Y, measured from the body's centre, and free to spin around it." },
-      { key: BODY.pinX, label: "Pin X", kind: "num", step: 0.5, inert: noPin, half: true },
+      { key: BODY.pinX, label: "Pin X", kind: "num", step: 0.5, inert: noPin, half: true, help: "From the body's centre." },
       { key: BODY.pinY, label: "Pin Y", kind: "num", step: 0.5, inert: noPin, half: true },
       { key: BODY.forceZone, label: "Force zone", kind: "bool", inert: isScenery, help: "An area shots pass through. Zone X and Y push what is inside." },
-      { key: BODY.zoneX, label: "Zone X", kind: "num", step: 0.5, inert: noZone, half: true },
+      { key: BODY.zoneX, label: "Zone X", kind: "num", step: 0.5, inert: noZone, half: true, help: "The push inside the zone." },
       { key: BODY.zoneY, label: "Zone Y", kind: "num", step: 0.5, inert: noZone, half: true },
     ],
   },
@@ -265,7 +265,7 @@ export const JOINT_OPTIONS: Group = {
     // Changing the kind rewrites the ends too (model.ts setJointKind).
     { key: JOINT.kind, label: "Kind", kind: "select", options: JOINT_KINDS, help: "A spring stretches, a pivot turns around a point, a slider runs along a track." },
     { key: JOINT.collideConnected, label: "Bodies collide", kind: "bool", help: "The two joined parts can bump into each other." },
-    { key: JOINT.drawLine, label: "Show line in game", kind: "bool" },
+    { key: JOINT.drawLine, label: "Show line in game", kind: "bool", help: "Players see a line between the two ends." },
   ],
 };
 
@@ -309,7 +309,7 @@ export function motorGroup(kind: number): Group {
 /** Where anchored markers stand (a capture zone's is its centre). */
 const PLACE: Field[] = [
   { key: MARKER.x, label: "X", kind: "num", step: 0.5, half: true },
-  { key: MARKER.y, label: "Y", kind: "num", step: 0.5, half: true },
+  { key: MARKER.y, label: "Y", kind: "num", step: 0.5, half: true, help: "Y grows downward." },
 ];
 
 export const SPAWN_GROUPS: Group[] = [
@@ -319,9 +319,9 @@ export const SPAWN_GROUPS: Group[] = [
     fields: [
       ...PLACE,
       { key: SPAWN.angle, label: "Angle (deg)", kind: "num", step: 1, deg: true, help: "How the player is turned when it appears." },
-      { key: SPAWN.teamFreeForAll, label: "Used outside team modes", kind: "bool" },
-      { key: SPAWN.teamRed, label: "Used by red team", kind: "bool" },
-      { key: SPAWN.teamBlue, label: "Used by blue team", kind: "bool" },
+      { key: SPAWN.teamFreeForAll, label: "Used outside team modes", kind: "bool", help: "Players without a team can appear here." },
+      { key: SPAWN.teamRed, label: "Used by red team", kind: "bool", help: "Red players can appear here." },
+      { key: SPAWN.teamBlue, label: "Used by blue team", kind: "bool", help: "Blue players can appear here." },
       { key: SPAWN.priority, label: "Priority", kind: "num", step: 1, help: "Higher spawns fill first; equal ones are picked at random." },
       {
         key: SPAWN.capSequence,
@@ -341,8 +341,8 @@ export const TURRET_GROUPS: Group[] = [
     fields: [
       ...PLACE,
       { key: TURRET.team, label: "Team", kind: "select", options: TURRET_TEAMS, help: "A team turret spares its team; free for all shoots everyone." },
-      { key: TURRET.health, label: "Health", kind: "num", step: 1, min: 1, half: true },
-      { key: TURRET.maxHealth, label: "Max health", kind: "num", step: 1, min: 1, half: true },
+      { key: TURRET.health, label: "Health", kind: "num", step: 1, min: 1, half: true, help: "Shots wear it down; at 0 it is gone." },
+      { key: TURRET.maxHealth, label: "Max health", kind: "num", step: 1, min: 1, half: true, help: "The health bar is measured against this." },
       { key: TURRET.range, label: "Range", kind: "num", step: 0.5, min: 0, help: "It shoots what it can see this close." },
       { key: TURRET.fireInterval, label: "Fire interval (ticks)", kind: "num", step: 1, min: 1, help: "Time between shots. 30 ticks are one second." },
       { key: TURRET.cooldown, label: "Start cooldown (ticks)", kind: "num", step: 1, min: 0, help: "It waits this long before its first shot." },
@@ -352,9 +352,9 @@ export const TURRET_GROUPS: Group[] = [
     title: "Bullet",
     icon: "send",
     fields: [
-      { key: TURRET.bulletVx, label: "Bullet speed", kind: "num", step: 0.5, min: 0, zeroHint: "A speed of 0 fires bullets that do not move." },
-      { key: TURRET.bulletSize, label: "Bullet size", kind: "num", step: 0.1, min: 0 },
-      { key: TURRET.bulletDamage, label: "Bullet damage", kind: "num", step: 1, min: 0 },
+      { key: TURRET.bulletVx, label: "Bullet speed", kind: "num", step: 0.5, min: 0, help: "Units a second.", zeroHint: "A speed of 0 fires bullets that do not move." },
+      { key: TURRET.bulletSize, label: "Bullet size", kind: "num", step: 0.1, min: 0, help: "How big the bullet is." },
+      { key: TURRET.bulletDamage, label: "Bullet damage", kind: "num", step: 1, min: 0, help: "Health a hit takes away." },
     ],
   },
   {
@@ -362,15 +362,15 @@ export const TURRET_GROUPS: Group[] = [
     icon: "rocket",
     rare: true,
     fields: [
-      { key: TURRET.bulletShape, label: "Bullet shape", kind: "select", options: BULLET_SHAPES },
-      { key: TURRET.bulletDensity, label: "Bullet density", kind: "num", step: 0.1, min: 0 },
-      { key: TURRET.bulletFriction, label: "Bullet friction", kind: "num", step: 0.05, min: 0 },
-      { key: TURRET.bulletRestitution, label: "Bullet bounce", kind: "num", step: 0.05 },
-      { key: TURRET.bulletLinearDamping, label: "Bullet linear damping", kind: "num", step: 0.05, min: 0 },
-      { key: TURRET.bulletLife, label: "Bullet life (ticks)", kind: "num", step: 1, min: 0 },
+      { key: TURRET.bulletShape, label: "Bullet shape", kind: "select", options: BULLET_SHAPES, help: "How it looks and what it hits with." },
+      { key: TURRET.bulletDensity, label: "Bullet density", kind: "num", step: 0.1, min: 0, help: "Heavier bullets push harder." },
+      { key: TURRET.bulletFriction, label: "Bullet friction", kind: "num", step: 0.05, min: 0, help: "Grip when it touches something." },
+      { key: TURRET.bulletRestitution, label: "Bullet bounce", kind: "num", step: 0.05, help: "How much it springs off what it touches." },
+      { key: TURRET.bulletLinearDamping, label: "Bullet linear damping", kind: "num", step: 0.05, min: 0, help: "How fast it slows down." },
+      { key: TURRET.bulletLife, label: "Bullet life (ticks)", kind: "num", step: 1, min: 0, help: "It disappears after this. 30 ticks are one second." },
       { key: TURRET.bulletTurnRate, label: "Bullet turn rate", kind: "num", step: 0.1, help: "Homing: how fast it turns towards targets. 0 flies straight." },
       { key: TURRET.bulletExplodeRadius, label: "Explosion radius", kind: "num", step: 0.5, min: 0, help: "0 does not explode." },
-      { key: TURRET.bulletBounces, label: "Bullets bounce", kind: "bool" },
+      { key: TURRET.bulletBounces, label: "Bullets bounce", kind: "bool", help: "They bounce off bodies instead of stopping at them." },
     ],
   },
 ];
@@ -381,7 +381,7 @@ export const CAP_GROUPS: Group[] = [
     icon: "target",
     fields: [
       ...PLACE,
-      { key: CAP.width, label: "Width", kind: "num", step: 0.5, min: 0 },
+      { key: CAP.width, label: "Width", kind: "num", step: 0.5, min: 0, help: "How wide the plate is, in map units." },
       {
         key: CAP.sequence,
         label: "Sequence",
@@ -400,7 +400,7 @@ export const GRAPPLE_GROUPS: Group[] = [{ title: "Grapple", icon: "anchor", fiel
 
 export const MAP_GROUPS: Group[] = [
   {
-    title: "Screen",
+    title: "View and grid",
     icon: "monitor",
     fields: [
       { key: SETTINGS.screenWidth, label: "Screen width", kind: "num", step: 1, min: 1, max: 100, help: "How many map units the game shows across." },
@@ -421,7 +421,7 @@ export const MAP_GROUPS: Group[] = [
     title: "Arena",
     icon: "frame",
     fields: [
-      { key: SETTINGS.width, label: "Arena width", kind: "num", step: 1, min: 0 },
+      { key: SETTINGS.width, label: "Arena width", kind: "num", step: 1, min: 0, help: "The width of the play area, in map units." },
       { key: SETTINGS.height, label: "Arena height", kind: "num", step: 1, min: 0, help: "Players who fall below the arena are out." },
     ],
   },
@@ -455,14 +455,14 @@ export const MAP_GROUPS: Group[] = [
 /** Shape fields shown up front; `circle` shapes have a radius. */
 export function shapeFields(circle: boolean): Field[] {
   return [
-    ...(circle ? [{ key: SHAPE.radius, label: "Radius", kind: "num" as const, step: 0.5, min: 0 }] : []),
-    { key: SHAPE.outlineWidth, label: "Outline width (0 = none)", kind: "num", step: 0.5, min: 0 },
+    ...(circle ? [{ key: SHAPE.radius, label: "Radius", kind: "num" as const, step: 0.5, min: 0, help: "Half the circle's width." }] : []),
+    { key: SHAPE.outlineWidth, label: "Outline width (0 = none)", kind: "num", step: 0.5, min: 0, help: "How thick the line around it is." },
     { key: SHAPE.noPhysics, label: "Scenery: this shape only (no physics)", kind: "bool", help: "Drawn only: nothing touches it." },
   ];
 }
 
 export const SHAPE_MORE: Field[] = [
   { key: SHAPE.x, label: "Offset X", kind: "num", step: 0.5, half: true, help: "From the body's centre." },
-  { key: SHAPE.y, label: "Offset Y", kind: "num", step: 0.5, half: true },
+  { key: SHAPE.y, label: "Offset Y", kind: "num", step: 0.5, half: true, help: "Y grows downward." },
   { key: SHAPE.zIndex, label: "Z index within body", kind: "num", step: 1, help: "Higher shapes draw in front of the body's others." },
 ];

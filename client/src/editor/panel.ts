@@ -4,6 +4,7 @@
 
 import { h } from "../ui/dom";
 import { icon, type IconName } from "../ui/icons";
+import { tabKeys } from "../ui/kit";
 import type { EditorController } from "./controller";
 import type { PanelState } from "./fields";
 import { renderInspector, SHAPE_PAGE } from "./inspector";
@@ -40,6 +41,7 @@ export function createPanel(ctrl: EditorController): Panel {
   const selectionTab = tabButton("selection", "sliders-horizontal", selectionLabel);
   const objectsTab = tabButton("objects", "layers", h("span", null, "Objects"));
   const tabs = h("div", { class: "tabs panel-tabs", role: "tablist", "aria-label": "Inspector" }, selectionTab, objectsTab);
+  tabKeys(tabs);
 
   function show(next: Tab): void {
     tab = next;

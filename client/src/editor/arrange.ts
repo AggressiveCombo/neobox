@@ -21,11 +21,12 @@ const ALIGN = [
   ["bottom", "align-end-horizontal", "Align bottom edges"],
 ] as const;
 
+/** Where, icon, the words on the button and its full name. */
 const ORDER = [
-  ["front", "bring-to-front", "Bring to front"],
-  ["forward", "arrow-up", "Bring forward"],
-  ["backward", "arrow-down", "Send backward"],
-  ["back", "send-to-back", "Send to back"],
+  ["front", "bring-to-front", "To front", "Bring to front"],
+  ["forward", "arrow-up", "Forward", "Bring forward"],
+  ["backward", "arrow-down", "Backward", "Send backward"],
+  ["back", "send-to-back", "To back", "Send to back"],
 ] as const;
 
 /** Arrange for the current selection; null when nothing in it can be moved (only joints, or no shape picked). */
@@ -60,8 +61,8 @@ export function arrangeSection(ctrl: EditorController): HTMLElement | null {
     turns
       ? row("Copy, turn and flip", [
           copy,
-          tool("rotate-ccw-square", "turn-left", "Turn left 15 degrees", () => ctrl.rotateSelection(-TURN)),
-          tool("rotate-cw-square", "turn-right", "Turn right 15 degrees", () => ctrl.rotateSelection(TURN)),
+          tool("rotate-ccw", "turn-left", "Turn left 15 degrees", () => ctrl.rotateSelection(-TURN)),
+          tool("rotate-cw", "turn-right", "Turn right 15 degrees", () => ctrl.rotateSelection(TURN)),
           tool("flip-horizontal-2", "flip-x", "Flip left to right", () => ctrl.flipSelection("horizontal")),
           tool("flip-vertical-2", "flip-y", "Flip top to bottom", () => ctrl.flipSelection("vertical")),
         ])
@@ -104,10 +105,17 @@ export function arrangeSection(ctrl: EditorController): HTMLElement | null {
     );
   }
   if (scope || bodyRefs.length > 0) {
+    // Arrows and stacked squares alone do not say which is which.
     rows.push(
       row(
         "Draw order",
-        ORDER.map(([where, name, label]) => tool(name, `order-${where}`, label, () => ctrl.orderSelection(where))),
+        ORDER.map(([where, name, short, label]) => {
+          const button = wide(name, `order-${where}`, short, () => ctrl.orderSelection(where));
+          button.setAttribute("aria-label", label);
+          button.title = label;
+          return button;
+        }),
+        "panel-order",
       ),
     );
   }
@@ -121,8 +129,10 @@ export function arrangeSection(ctrl: EditorController): HTMLElement | null {
     ];
     if (ctrl.canGroup) buttons.push(wide("group", "group", "Group", () => ctrl.groupSelection()));
     if (ctrl.canUngroup) buttons.push(wide("ungroup", "ungroup", "Ungroup", () => ctrl.ungroupSelection()));
-    if (bodyRefs.length === sel.length && bodyRefs.length > 1) buttons.push(wide("combine", "merge", "Merge bodies", () => ctrl.mergeSelected()));
+    const mergeable = bodyRefs.length === sel.length && bodyRefs.length > 1;
+    if (mergeable) buttons.push(wide("combine", "merge", "Merge bodies", () => ctrl.mergeSelected()));
     rows.push(row("Lock and group", buttons));
+    if (mergeable) rows.push(h("p", { class: "field-hint", "data-search": "merge bodies" }, "Merging keeps the settings of the body you selected first."));
   }
 
   return section("Arrange", "layers", rows);

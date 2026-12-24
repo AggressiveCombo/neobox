@@ -1803,18 +1803,18 @@ async function editorPanel(s) {
 
   // The object list: rename, search, hide, lock and reorder.
   await tab("Objects").click();
-  await inPanel("Box 0").click();
+  await inPanel("Box 1").click();
   await tab("Selection").click();
   await panel.getByLabel("Name", { exact: true }).fill("Floor");
   await panel.getByLabel("Name", { exact: true }).press("Enter");
   await draftWhere(page, (d) => d.doc.b[0].name === "Floor", "with a named body");
   await tab("Objects").click();
   await panel.getByRole("searchbox", { name: "Search objects" }).fill("flo");
-  await inPanel("Box 1").waitFor({ state: "detached" });
+  await inPanel("Box 2").waitFor({ state: "detached" });
   check((await panel.locator(".object-row").count()) === 1, "searching the objects keeps more than the match");
   await panel.getByRole("searchbox", { name: "Search objects" }).fill("");
-  await inPanel("Hide Box 1").click();
-  await inPanel("Show Box 1").click();
+  await inPanel("Hide Box 2").click();
+  await inPanel("Show Box 2").click();
   await inPanel("Lock Floor").click();
   await draftWhere(page, (d) => d.doc.b[0].lock === true, "with a locked body");
   await tap(at(0.85, 0.15));
@@ -1833,7 +1833,7 @@ async function editorPanel(s) {
   await panel.getByRole("switch", { name: "Select several" }).check();
   await tap(at(0.85, 0.15));
   await inPanel("Floor").click();
-  await inPanel("Box 1").click();
+  await inPanel("Box 2").click();
   await tab("Selection").click();
   await inPanel("Align left edges").click();
   await draftWhere(page, (d) => Math.abs(left(d.doc.b[0]) - left(d.doc.b[1])) < 0.01, "with the boxes aligned");
