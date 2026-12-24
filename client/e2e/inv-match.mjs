@@ -320,9 +320,12 @@ async function matchPad(s) {
 /** Void map: no ground, three spawns at different heights, so the players fall out one at a time. */
 const SPECTATE_MAP = '{"b":[],"j":[],"s":[{"1":15,"2":10},{"1":25,"2":40},{"1":35,"2":70}],"p":[],"tu":[],"tc":[],"gp":[],"c":[],"set":{"3":40,"15":40,"16":25}}';
 
+/** A floor with two spawns and a third far below it: one of three is out at once and two stay alive to follow. */
+const ONE_OUT_MAP = '{"b":[{"1":0,"2":20,"3":21,"s":[{"7":3754574,"p":[-14,-0.5,14,-0.5,14,0.5,-14,0.5]}]}],"j":[],"s":[{"1":14,"2":19},{"1":26,"2":19},{"1":20,"2":200}],"p":[],"tu":[],"tc":[],"gp":[],"c":[],"set":{"3":40,"15":40,"16":25}}';
+
 /**
- * hud-spectate (a) and chat-spectate-step: one life each on the void map; the first player to fall out is eliminated
- * and the spectator bar follows the living players. ArrowRight moves the followed player.
+ * hud-spectate (a) and chat-spectate-step: one life each; the player who falls out is eliminated and the spectator bar
+ * follows the living players. ArrowRight moves the followed player.
  */
 async function matchSpectate(s) {
   const host = await s.open("sp-host", { name: uniqueName("sph") });
@@ -340,7 +343,7 @@ async function matchSpectate(s) {
   for (const name of names) await host.page.locator("li.room-player").filter({ hasText: name }).waitFor();
   const { page } = host;
   await button(page, "Change map").click();
-  await page.getByLabel("Map code or JSON", { exact: true }).fill(SPECTATE_MAP);
+  await page.getByLabel("Map code or JSON", { exact: true }).fill(ONE_OUT_MAP);
   await button(page, "Use code").click();
   const chat = page.getByLabel("Chat message", { exact: true });
   await chat.fill("/mode 1");
