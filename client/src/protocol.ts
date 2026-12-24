@@ -10,6 +10,7 @@ export const TEAM_BLUE = 3;
 
 export const MAX_CHAT_LEN = 300;
 export const MAX_ROOM_NAME_LEN = 50;
+export const MAX_ROOM_PASSWORD_LEN = 64;
 export const MAX_NAME_LEN = 15;
 /** Name rule from the server: letters, digits, space, underscore; 1..15 chars. */
 export const NAME_RE = /^[A-Za-z0-9 _]{1,15}$/;
@@ -211,4 +212,9 @@ export const GAME_MODES: { id: number; name: string; team: boolean }[] = [
 
 export function isTeamMode(mode: number): boolean {
   return GAME_MODES.some((m) => m.id === mode && m.team);
+}
+
+export function roomMode(room: RoomState): number | null {
+  const v = room.settings["game_mode"];
+  return typeof v === "number" ? v : null;
 }

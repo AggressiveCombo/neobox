@@ -14,6 +14,7 @@ import { cssHex, mixRgb, playerRgb, setPlayerColors } from "../../render/geometr
 import { objectiveLabel, objectiveProgress } from "../../render/overlay";
 import type { AppState, ChatLine, Stats } from "../../state";
 import { chatDraft, chatPlaceholder, endRecall, keepDraft, recallLine, sendLine } from "../chat";
+import { commandList } from "../commands";
 import { h } from "../dom";
 import { icon, type IconName } from "../icons";
 import { openJukebox } from "../jukebox";
@@ -351,7 +352,12 @@ export const hudScreen: HudFactory = (ctx) => {
     "aria-label": "Chat message",
     value: chatDraft,
   });
-  const chatForm = h("div", { class: "hud-chat-form", hidden: true }, chatInput);
+  const commands = commandList(
+    chatInput,
+    () => ctx.store.state.room,
+    () => ctx.store.state.room?.players.find((p) => p.id === ctx.store.state.myId)?.host === true,
+  );
+  const chatForm = h("div", { class: "hud-chat-form", hidden: true }, chatInput, commands.el);
   const topLeftEl = h("div", { class: "hud-topleft" }, statsEl, board.events, chatLog, typingEl, chatForm);
 
   // Quick-play XP popup, centre screen.
@@ -933,6 +939,10 @@ export const hudScreen: HudFactory = (ctx) => {
 
   function onInputKey(e: KeyboardEvent): void {
     if (e.isComposing) return;
+    if (commands.key(e)) {
+      e.stopPropagation();
+      return;
+    }
     if (e.key === "Enter") sendChat();
     else if (e.key === "Escape") closeChat();
     else if (e.key === "ArrowUp") recallLine(chatInput, 1);

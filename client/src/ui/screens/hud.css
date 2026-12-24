@@ -596,8 +596,16 @@
 }
 
 .hud-chat-form {
+  position: relative;
   display: flex;
   width: 100%;
+}
+
+/* The chat sits at the top of the screen: its command list hangs under the box, clear of the log. */
+.hud-chat-form .commands {
+  top: calc(100% + 6px);
+  bottom: auto;
+  pointer-events: auto;
 }
 
 .hud-chat-input {

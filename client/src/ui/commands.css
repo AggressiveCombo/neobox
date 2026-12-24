@@ -1,0 +1,50 @@
+/* The command list over a chat box (commands.ts). Its parent is positioned. */
+.commands {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  max-height: min(264px, 40vh);
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  list-style: none;
+  background: var(--ground);
+  color: var(--ink);
+  box-shadow: var(--float-shadow);
+}
+
+.commands[hidden] {
+  display: none;
+}
+
+.command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.command:hover,
+.command[aria-selected="true"] {
+  background: var(--surface-2);
+}
+
+.command-label {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.command-hint {
+  color: var(--muted);
+  font-size: var(--step-small);
+}
+
+@media (pointer: coarse) {
+  .command {
+    padding-block: 11px;
+  }
+}
