@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -18,6 +19,20 @@ use tokio_tungstenite::tungstenite::Message;
 /// How long to wait for an expected server message.
 const WAIT: Duration = Duration::from_secs(5);
 const STARTUP: Duration = Duration::from_secs(30);
+
+/// A free local port no other test of this run was given. The system can hand the same one out again until the server that
+/// asked for it listens, and the two tests would then share a server.
+fn free_port() -> u16 {
+    static TAKEN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+    let mut taken = TAKEN.lock().unwrap();
+    loop {
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        if !taken.contains(&port) {
+            taken.push(port);
+            return port;
+        }
+    }
+}
 
 /// A server process with its own port and data directory, killed on drop.
 struct Server {
@@ -33,7 +48,7 @@ impl Server {
 
     /// `start`, with the admin interface enabled under `admin_password`.
     fn start_with_admin_password(admin_password: &str) -> Server {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = free_port();
         let dir = std::env::temp_dir().join(format!("neobox-test-{}-{port}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
