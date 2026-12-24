@@ -72,7 +72,7 @@ if (!Number.isInteger(shard) || !Number.isInteger(shards) || shard < 1 || shard 
 const SECS = {
   "version editor keeps unsaved work": 68,
   "version prompt and reload": 67,
-  "inv match quick xp": 48,
+  "inv match quick xp": 25,
   "wip mark desktop": 40,
   "wip mark phone": 40,
   "wip mark landscape phone": 40,

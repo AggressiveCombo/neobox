@@ -1,10 +1,11 @@
 // Inventory rows for the match HUD, its menu, chat, input, offline, phone and editor screens. Each scenario names
 // the rows it proves in `inv`; every check asserts a row's "shows" column, with role/name locators where they exist.
 
-import { allowYouTube, answerInvite, builtinMaps, button, createRoom, dismissRotateGate, joinByInvite, matchWithGuest, menuName, navTo, playFromMenu, probeChanges, roomTitle, signedIn, sleep, startMatch, uniqueName, waitForPixels, waitQuiet, waitStable } from "./lib.mjs";
-import { mkdtempSync } from "node:fs";
+import { allowYouTube, answerInvite, builtinMaps, button, createRoom, DIST_DIR, dismissRotateGate, joinByInvite, matchWithGuest, menuName, navTo, playFromMenu, probeChanges, roomTitle, signedIn, sleep, startMatch, startServer, uniqueName, waitForPixels, waitQuiet, waitStable } from "./lib.mjs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { deflateSync } from "node:zlib";
 
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -689,32 +690,45 @@ async function quickLastStanding(page) {
   await page.locator(".hud-leave").waitFor({ state: "visible", timeout: 30_000 });
 }
 
+/** Quick play with one flat map: a player who stands still there stays alive, on some of the rotation's maps one does not. */
+async function flatRotationServer() {
+  const maps = mkdtempSync(path.join(os.tmpdir(), "neobox-e2e-maps-"));
+  cpSync(path.join(DIST_DIR, "maps"), maps, { recursive: true });
+  const file = path.join(maps, "rotation", "maps2.json");
+  const { meta } = JSON.parse(readFileSync(file, "utf8"));
+  const { name, map } = JSON.parse(readFileSync(path.join(maps, "01-proving-grounds.json"), "utf8"));
+  const leveldata = encodeURIComponent(deflateSync(JSON.stringify(map)).toString("base64"));
+  writeFileSync(file, JSON.stringify({ meta, maps: [{ name, leveldata, modes: ["qp_1"] }] }));
+  const srv = await startServer({ extraEnv: { NEOBOX_MAPS: maps } });
+  const stop = async () => {
+    await srv.stop();
+    rmSync(maps, { recursive: true, force: true });
+  };
+  return { base: srv.base, nodeBase: null, output: srv.output, stop };
+}
+
 /**
  * hud-xp and xp-quick: a signed-in player who wins a Last One Standing game (two round wins) gets the quick-play XP chip.
- * A rival that joins a solo round ends it as a draw; once the next round starts both are alive, and the rival's leave
- * hands the round to the winner. Each rival stays about 12 s (round over plus intro) before it leaves.
+ * A rival that joins a solo round ends it as a draw and watches until the next round starts; in that one both are alive, so
+ * the rival's leave hands it to the winner. The rival comes twice, and leaves at the "Go" of a round it plays in.
  */
 async function matchQuickXp(s) {
   const winner = await signedIn(s, "xpwin", uniqueName("xpwin"));
   await quickLastStanding(winner.page);
-  const chip = winner.page.locator(".hud-xp");
-  // the chip shows for three seconds, so the poll runs right after each rival leaves
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const rival = await s.open(`xp-rival${attempt}`, { name: uniqueName("rival") });
-    await rival.page.goto(s.base);
-    await menuName(rival.page).waitFor();
-    await quickLastStanding(rival.page);
-    await sleep(12_000);
-    await rival.page.locator(".hud-leave").click();
-    await rival.context.close();
-    if (await chip.waitFor({ state: "visible", timeout: 15_000 }).then(() => true, () => false)) {
-      const gained = ((await winner.page.locator(".hud-xp-gain").textContent()) ?? "").trim();
-      check(gained === "+50 xp", `quick-play win shows "${gained}", not the first-place quick award +50 xp`);
-      return `signed-in quick-play win shows the XP chip "${gained}"`;
-    }
-    // the round went on: another rival makes the next one
+  const { page } = await s.open("xp-rival", { name: uniqueName("rival") });
+  for (let win = 0; win < 2; win++) {
+    await page.goto(s.base);
+    await menuName(page).waitFor();
+    await quickLastStanding(page);
+    await page.waitForFunction(
+      () => [...document.querySelectorAll(".hud-events")].some((el) => el.textContent === "Go") && document.querySelector(".hud-spectate-label")?.hidden === true,
+    );
+    await page.locator(".hud-leave").click();
   }
-  throw new Error("the signed-in quick-play winner never got the XP chip");
+  await winner.page.locator(".hud-xp").waitFor({ state: "visible", timeout: 15_000 });
+  const gained = ((await winner.page.locator(".hud-xp-gain").textContent()) ?? "").trim();
+  check(gained === "+50 xp", `quick-play win shows "${gained}", not the first-place quick award +50 xp`);
+  return `signed-in quick-play win shows the XP chip "${gained}"`;
 }
 
 /** hud-error: the server refuses sign-out; the player stays signed in and an error toast shows (hud.ts signOut). */
@@ -1422,7 +1436,7 @@ export const matchInvScenarios = [
   { name: "inv match phone chat", inv: ["hud-chat (touch Chat button)"], run: matchPhoneChat },
   { name: "inv match matching", inv: ["hud-matching"], run: matchQuickAlone },
   { name: "inv match sign-out error", inv: ["hud-error"], run: matchSignOutError },
-  { name: "inv match quick xp", inv: ["hud-xp", "xp-quick"], run: matchQuickXp },
+  { name: "inv match quick xp", inv: ["hud-xp", "xp-quick"], topology: flatRotationServer, run: matchQuickXp },
   { name: "inv match jukebox", inv: ["jukebox-url-enter", "jukebox-panel", "jukebox-toasts", "toast-host"], run: matchJukebox },
   { name: "inv match screen transition", inv: ["screen-transition", "modal-kit"], run: matchScreenTransition },
   { name: "inv match boot", inv: ["boot-splash"], run: matchBoot },
