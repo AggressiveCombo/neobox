@@ -1194,23 +1194,16 @@ async function wipMark(s, vp) {
             const box = await h.page.locator("header.home-top").getByRole("button", { name, exact: true }).boundingBox();
             if (!box || box.width < 44 || box.height < 44) bad.push(`${name} is ${box?.width}x${box?.height}, under 44px`);
           }
-        } else {
-          const { strip } = first;
-          if (!first.shown) bad.push("the line is hidden");
-          if (vp.phone && screen !== "lobby") {
-            if (first.want !== 0) bad.push(`folded into the page head, yet takes ${first.want}px`);
-            if (Math.abs(strip.top) > 0.5 || strip.left + strip.width > first.vw + 0.5) bad.push(`folded buttons at ${strip.left},${strip.top}, off the head`);
-            for (const name of ["Report a bug", "Suggest an idea"]) {
-              const box = await h.page.locator("[data-wip]").getByRole("button", { name, exact: true }).boundingBox();
-              if (!box || box.width < 44 || box.height < 44) bad.push(`${name} is ${box?.width}x${box?.height}, under 44px`);
-            }
-          } else {
-            const tall = vp.phone ? 44 : 24;
-            if (strip.height > tall || (vp.phone && strip.height < tall)) bad.push(`line ${strip.height}px tall, want ${vp.phone ? "44px for touch" : "24px or less"}`);
-            if (Math.abs(strip.top) > 0.5 || Math.abs(strip.left) > 0.5) bad.push(`strip at ${strip.left},${strip.top}, not the top-left corner`);
-            if (Math.abs(strip.width - first.vw) > 0.5) bad.push(`strip ${strip.width}px wide on a ${first.vw}px viewport`);
-            if (Math.abs(strip.height - first.want) > 0.5) bad.push(`strip ${strip.height}px tall, --wip-h is ${first.want}px`);
-            if (first.lines !== 1 || !first.fits) bad.push("strip text wraps or overflows");
+        }
+      } else {
+        const { strip } = first;
+        if (!first.shown) bad.push("the line is hidden");
+        if (vp.phone && screen !== "lobby") {
+          if (first.want !== 0) bad.push(`folded into the page head, yet takes ${first.want}px`);
+          if (Math.abs(strip.top) > 0.5 || strip.left + strip.width > first.vw + 0.5) bad.push(`folded buttons at ${strip.left},${strip.top}, off the head`);
+          for (const name of ["Report a bug", "Suggest an idea"]) {
+            const box = await h.page.locator("[data-wip]").getByRole("button", { name, exact: true }).boundingBox();
+            if (!box || box.width < 44 || box.height < 44) bad.push(`${name} is ${box?.width}x${box?.height}, under 44px`);
           }
         } else {
           const tall = vp.phone ? 44 : 24;
