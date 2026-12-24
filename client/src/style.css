@@ -982,6 +982,12 @@ input[type="range"]::-moz-range-thumb {
   background: var(--ink);
 }
 
+/* A report's reasons: more than one row holds, so they fill two even columns. */
+.report-form .seg {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 /* The chosen option is ink, drawn by one square that slides between options (kit.ts seg). */
 .seg-indicator {
   position: absolute;

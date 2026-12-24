@@ -367,7 +367,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       "form",
       {
         id: formId,
-        class: "modal-form",
+        class: "modal-form report-form",
         onsubmit: async (e: Event) => {
           e.preventDefault();
           if (sending) return;
@@ -829,7 +829,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     const eng = await ctx.engine();
     const json = eng.replayExport(room.players.map((p): [number, string] => [p.id, p.name]));
     if (json === null) {
-      ctx.toast("nothing has been recorded to save", "error");
+      ctx.toast("Nothing has been recorded to save", "error");
       return;
     }
     const blob = await gzipText(json);
@@ -1044,9 +1044,9 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   }
 
   function buildMapList(): Node[] {
-    if (mapsError !== null) return [h("p", { class: "room-status is-error" }, `could not load maps: ${mapsError}`)];
-    if (builtins === null) return [h("p", { class: "room-muted" }, "loading maps")];
-    if (builtins.length === 0) return [h("p", { class: "room-muted" }, "no built-in maps")];
+    if (mapsError !== null) return [h("p", { class: "room-status is-error" }, `Could not load the built-in maps: ${mapsError}`)];
+    if (builtins === null) return [h("p", { class: "room-muted" }, "Loading maps…")];
+    if (builtins.length === 0) return [h("p", { class: "room-muted" }, "No built-in maps")];
     return builtins.map((map) => {
       const current = map.name === lastMapName;
       return h(
