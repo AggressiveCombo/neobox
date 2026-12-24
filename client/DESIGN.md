@@ -25,6 +25,9 @@ Applies to every screen: room, browse, quick play, create room, settings, accoun
 - The screen being left stands still while the next one fades in over it.
 - Look at a change of screen frame by frame, in a browser with real scrollbars, in a window as large as players have, signed in and as a guest. A finished screenshot shows none of this (e2e "steady ...").
 
+## Names
+- Profile and Account are two things. Profile is a player: your own page, opened from the menu, and the card of any other player. Account is what you sign in with: create it, sign in to it, change its password, download its data, delete it. A link to the page says Profile.
+
 ## Icons
 - One icon, one meaning, in the whole app: a map is `map`, a fastest time is `timer`, a favourite is `star`, a round is `flag`, leaving is `arrow-left`, ending a match is `circle-stop`, a report is `octagon-alert`.
 - The same icon does not repeat for the same thing within one group: a heading, its number and its empty list do not each carry one.

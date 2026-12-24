@@ -213,7 +213,7 @@ async function accounts(s) {
   const { page } = h;
   await page.goto(s.base);
   await menuName(page).waitFor();
-  await page.getByRole("button", { name: /^(Sign in|Account, Level \d+)$/ }).first().click();
+  await page.getByRole("button", { name: /^(Sign in|Profile, Level \d+)$/ }).first().click();
   await page.locator(".account-form").getByLabel("name", { exact: true }).fill(name);
   await page.getByLabel("password", { exact: true }).fill(PASSWORD);
   await button(page, "Create account").click();
@@ -222,7 +222,7 @@ async function accounts(s) {
   await menuName(page).waitFor();
   await page.reload();
   await expectMenuName(page, name);
-  await page.getByRole("button", { name: /^(Sign in|Account, Level \d+)$/ }).first().click();
+  await page.getByRole("button", { name: /^(Sign in|Profile, Level \d+)$/ }).first().click();
   await page.getByText(name, { exact: false }).first().waitFor();
   await button(page, "Sign out").click();
   await page.locator(".account-form").getByLabel("name", { exact: true }).waitFor();

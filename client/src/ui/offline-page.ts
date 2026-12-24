@@ -15,7 +15,7 @@ const ONLINE_TITLES: Partial<Record<Screen, string>> = {
   quick: "Quick play",
   friends: "Friends",
   library: "Library",
-  account: "Account",
+  account: "Profile",
 };
 
 export function needsServer(screen: Screen): boolean {

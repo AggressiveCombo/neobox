@@ -199,7 +199,7 @@ async function runEngine(engine, base) {
     // ---- K3: a header tool is reachable by keyboard
     await page.goto(base);
     await page.getByPlaceholder("name", { exact: true }).waitFor();
-    const toTool = await tabTo(page, /^(About|Settings|Profile|Account|Sign in)$/i, { max: 60 });
+    const toTool = await tabTo(page, /^(About|Settings|Profile|Sign in)$/i, { max: 60 });
     rec("reachHeaderTool", toTool.ok, { trail: toTool.trail.slice(-6), focus: toTool.f });
     await page.screenshot({ path: `${results.evidenceDir}/k3-menu-keyboard.png` });
 

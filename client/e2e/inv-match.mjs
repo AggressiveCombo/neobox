@@ -1053,7 +1053,7 @@ async function matchEditorGuest(s) {
   await modal.getByRole("button", { name: "Sign in", exact: true }).click();
   await modal.waitFor({ state: "hidden" });
   await editorCanvas(page).waitFor({ state: "detached" });
-  return "guest Save asks for a name in one modal; Cancel closes it and Sign in goes to the account screen";
+  return "guest Save asks for a name in one modal; Cancel closes it and Sign in goes to the Profile page";
 }
 
 /**

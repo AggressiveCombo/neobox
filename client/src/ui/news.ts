@@ -22,7 +22,8 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-24",
     items: [
-      "The main menu and every page use the whole window: a larger menu with the replay on its own card, bigger maps in Quick play and Practice, and Friends, Account, Settings and the lobby side by side.",
+      "The main menu and every page use the whole window: a larger menu with the replay on its own card, bigger maps in Quick play and Practice, and Friends, Profile, Settings and the lobby side by side.",
+      "One name for your page: Profile, in the menu and everywhere else. Your password, your data and deleting your account are under Account on it.",
       "Nothing jumps any more: panels keep their size when a scrollbar appears, and the menu stands still while the next page opens.",
       "Colour picker: your own colour is a square in the grid, next to the others.",
     ],

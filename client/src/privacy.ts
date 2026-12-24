@@ -113,7 +113,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     heading: "Your rights and contact",
     paragraphs: [
-      "Under the GDPR you can ask for access to your data, correction, erasure, restriction of processing, objection to processing, and a copy of your data in a portable form. Signed-in players can download a JSON copy of the data stored about their account with the Download my data button on the Account screen (the same file is served at /api/account/export). It leaves out your sign-in sessions and the recordings of your clips (the clips themselves are listed); write to us for those. Write to us for reports about you, or if your account is suspended and you want your data or want it deleted. Requests are answered without undue delay and within one month.",
+      "Under the GDPR you can ask for access to your data, correction, erasure, restriction of processing, objection to processing, and a copy of your data in a portable form. Signed-in players can download a JSON copy of the data stored about their account with the Download my data button under Account on the Profile page (the same file is served at /api/account/export). It leaves out your sign-in sessions and the recordings of your clips (the clips themselves are listed); write to us for those. Write to us for reports about you, or if your account is suspended and you want your data or want it deleted. Requests are answered without undue delay and within one month.",
       "You can complain to a data protection authority, in particular in the EU country where you live, work, or where you think your data was misused.",
       `To use these rights or ask a question, write to ${PRIVACY_CONTACT}.`,
     ],

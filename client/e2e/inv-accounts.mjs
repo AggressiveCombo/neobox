@@ -66,7 +66,7 @@ async function waitServerPrefs(page, base, pred, what) {
     await sleep(150);
   }
 }
-const menuAccount = (page) => page.getByRole("button", { name: /^(Sign in|Account, Level \d+)$/ }).first();
+const menuAccount = (page) => page.getByRole("button", { name: /^(Sign in|Profile, Level \d+)$/ }).first();
 const accountForm = (page) => page.locator(".account-form");
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -124,15 +124,16 @@ async function accountCreateAndSignOut(s) {
   await button(page, "Create account").click();
   await page.getByText("Account created.", { exact: true }).waitFor();
   await goMenu(page, s.base);
-  await page.getByRole("button", { name: /^Account, Level 1$/ }).waitFor();
-  await page.getByRole("button", { name: /^Account, Level 1$/ }).click();
-  for (const t of ["Level 1", "Joined", "Top maps", "Security", "Sign out", "0 friends"]) {
+  await page.getByRole("button", { name: /^Profile, Level 1$/ }).waitFor();
+  await page.getByRole("button", { name: /^Profile, Level 1$/ }).click();
+  await page.getByRole("heading", { name: "Profile", exact: true }).waitFor();
+  for (const t of ["Level 1", "Joined", "Top maps", "Account", "Sign out", "0 friends"]) {
     await page.getByText(t, { exact: false }).first().waitFor();
   }
   await page.getByText("100 xp to level 2", { exact: true }).waitFor();
   await button(page, "Sign out").click();
   await page.getByText("Signed out.", { exact: true }).waitFor();
-  return `created ${name}, account page, signed out`;
+  return `created ${name}, Profile page, signed out`;
 }
 
 /** A settings save in flight at sign-out must reach the server before the session ends. The save is held in flight. */
@@ -162,7 +163,7 @@ async function signOutWithPendingSave(s) {
   await button(page, "Create account").click();
   await page.getByText("Account created.", { exact: true }).waitFor();
   await goMenu(page, s.base);
-  await page.getByRole("button", { name: /^Account, Level 1$/ }).click();
+  await page.getByRole("button", { name: /^Profile, Level 1$/ }).click();
   await page.getByText("Sign out", { exact: false }).first().waitFor();
   await putSent;
   await button(page, "Sign out").click();
@@ -202,17 +203,17 @@ async function accountSecurity(s) {
   const h = await signedIn(s, "sec");
   const { page } = h;
   await goMenu(page, s.base);
-  await page.getByRole("button", { name: /^Account, Level \d+$/ }).click();
-  const security = page.locator("summary", { hasText: "Security" });
-  await security.waitFor();
-  // Security starts open (it is a column of the signed-in page); its summary closes and reopens it
+  await page.getByRole("button", { name: /^Profile, Level \d+$/ }).click();
+  const account = page.locator("summary", { hasText: "Account" });
+  await account.waitFor();
+  // Account starts open (it is a column of the signed-in page); its summary closes and reopens it
   const changeBtn = page.getByRole("button", { name: "Change password", exact: true });
   await changeBtn.waitFor();
-  check(await changeBtn.isVisible(), "open Security panel does not show its body");
-  await security.click();
+  check(await changeBtn.isVisible(), "open Account panel does not show its body");
+  await account.click();
   await changeBtn.waitFor({ state: "hidden" });
-  check(!(await changeBtn.isVisible()), "closed Security panel shows its body");
-  await security.click();
+  check(!(await changeBtn.isVisible()), "closed Account panel shows its body");
+  await account.click();
   await changeBtn.waitFor();
   check(await changeBtn.isVisible(), "Change password is not visible after the panel opens");
 
@@ -235,7 +236,7 @@ async function accountSecurity(s) {
   await button(page, "Delete account").click();
   await page.getByText(/password is wrong|wrong password/i).waitFor();
   check(await page.getByText(h.userName, { exact: false }).first().isVisible(), "account vanished after a wrong-password delete");
-  return "security panel, wrong current password, short new password, delete with wrong name and wrong password";
+  return "account panel, wrong current password, short new password, delete with wrong name and wrong password";
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -694,9 +695,9 @@ async function settingsPrefs(s) {
 async function settingsAccountLink(s) {
   const h = await s.open("acctlink");
   await openSettings(h.page, s.base);
-  await button(h.page, "Account").click();
+  await button(h.page, "Profile").click();
   await accountForm(h.page).getByLabel("name", { exact: true }).waitFor();
-  return "settings Account button opens the sign-in form for guests";
+  return "settings Profile button opens the sign-in form for guests";
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -777,7 +778,7 @@ async function storageAndSync(s) {
 }
 
 async function page_signOut(page) {
-  await page.getByRole("button", { name: /^Account, Level \d+$/ }).click();
+  await page.getByRole("button", { name: /^Profile, Level \d+$/ }).click();
   await button(page, "Sign out").click();
 }
 

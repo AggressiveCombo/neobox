@@ -1,4 +1,4 @@
-/* Account screen: sign in or create (guest) and the profile, session and security (member). */
+/* Profile page: sign in or create an account (guest); level and stats, then the account itself (member). */
 
 /* Headings the layout does not show: the member view's sections, so the heading levels run in order. */
 .account-page .sr-only {
@@ -125,7 +125,7 @@
   color: var(--accent);
 }
 
-/* Signed in: the profile, then Security. */
+/* Signed in: level and stats, then Account. */
 .account-member {
   display: flex;
   flex-direction: column;
@@ -157,7 +157,7 @@
   height: 10px;
 }
 
-/* Security is a disclosure: closed, it is one row with a shield; open, its forms. The panel's own padding and gap would
+/* Account is a disclosure: closed, it is one row with a key; open, its forms. The panel's own padding and gap would
    frame the closed row in 24 px of empty space on every side (.panel comes later in the cascade): the summary carries it. */
 .panel.account-security {
   padding: 0;

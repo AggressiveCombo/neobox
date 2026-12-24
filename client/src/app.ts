@@ -87,7 +87,7 @@ const TITLES: Record<Screen, string> = {
   settings: "Settings",
   practice: "Practice",
   training: "Training hall",
-  account: "Account",
+  account: "Profile",
   friends: "Friends",
   library: "Library",
   editor: "Map editor",
@@ -691,7 +691,7 @@ export function start(): Store<AppState> {
   }
 
   // Sign in from an invite's prompt: the invite is joined once the account is in (applyAccount has reconnected by then).
-  // Leaving the Account screen without signing in drops it.
+  // Leaving the Profile page without signing in drops it.
   store.subscribe((state, prev) => {
     if (inviteAfterSignIn === null) return;
     if (state.account !== null && prev.account === null) {

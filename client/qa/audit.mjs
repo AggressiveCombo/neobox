@@ -904,7 +904,7 @@ async function accountCase(s) {
   const b = await s.open("syncB");
   await b.page.goto(s.base);
   await menuName(b.page).waitFor();
-  await b.page.getByRole("button", { name: /^(Sign in|Account, Level \d+)$/ }).first().click();
+  await b.page.getByRole("button", { name: /^(Sign in|Profile, Level \d+)$/ }).first().click();
   await b.page.locator(".account-form").getByLabel("name", { exact: true }).fill(a.userName);
   await b.page.getByLabel("password", { exact: true }).fill(PASSWORD);
   await button(b.page, "Sign in").click();

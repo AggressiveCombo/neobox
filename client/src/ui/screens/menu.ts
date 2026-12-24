@@ -41,7 +41,7 @@ const ABOVE: readonly Destination[] = [
   { label: "Replay", screen: "replay", icon: "film", desc: "Watch saved matches again." },
   { label: "Friends", screen: "friends", icon: "users", desc: "Your friends and friend requests." },
   { label: "Library", screen: "library", icon: "library-big", desc: "Browse maps, your own maps and your favourites." },
-  { label: "Profile", screen: "account", icon: "user", desc: "Your account and your level." },
+  { label: "Profile", screen: "account", icon: "user", desc: "Your level, your stats and your account." },
 ];
 const BELOW: readonly Destination[] = [
   { label: "Training", screen: "training", icon: "dumbbell", desc: "Learn the moves against dummies that never attack." },
@@ -199,11 +199,11 @@ export const menuScreen: ScreenFactory = (ctx) => {
   /** Guests see "Sign in"; signed-in players see the account icon and their level under one label. */
   function setAccount(acc: Account | null): void {
     if (acc) {
-      accountBtn.setAttribute("aria-label", `Account, Level ${levelOf(acc.xp)}`);
+      accountBtn.setAttribute("aria-label", `Profile, Level ${levelOf(acc.xp)}`);
       accountBtn.replaceChildren(icon("user", 20), h("span", { class: "home-level" }, `Level ${levelOf(acc.xp)}`));
     } else {
       accountBtn.removeAttribute("aria-label");
-      accountBtn.replaceChildren(icon("user", 20), h("span", null, navigator.onLine ? "Sign in" : "Account"));
+      accountBtn.replaceChildren(icon("user", 20), h("span", null, navigator.onLine ? "Sign in" : "Profile"));
     }
   }
 

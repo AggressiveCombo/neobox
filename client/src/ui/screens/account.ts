@@ -1,5 +1,5 @@
-// Account screen: signed out, one form signs in or creates an account. Signed in, the
-// profile (level and XP) leads, with Security (password, delete), friends and sign out beside it.
+// Profile page: signed out, one form signs in or creates an account. Signed in, the
+// profile (level and XP) leads, with Account (password, data, delete), friends and sign out beside it.
 // Signing in or out re-opens the live connection so the server knows the identity.
 
 import { applyAccount, changePassword, deleteAccount, errorText, login, register, returnScreen, signOutAccount } from "../../account";
@@ -58,7 +58,7 @@ function perk(name: Parameters<typeof icon>[0], text: string): HTMLElement {
   return h("li", { class: "account-perk" }, h("span", { class: "account-perk-icon" }, icon(name, 18)), h("span", null, text));
 }
 
-/** What a page shows a guest in place of its content: what signing in opens, and a button to the account screen. */
+/** What a page shows a guest in place of its content: what signing in opens, and a button to the Profile page. */
 export function signInPrompt(ctx: AppCtx, name: IconName, text: string): HTMLElement {
   return h(
     "section",
@@ -238,7 +238,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
     const security = h(
       "details",
       { class: "panel account-security", open: true },
-      h("summary", null, icon("shield", 18), h("span", null, "Security"), icon("chevron-down", 18)),
+      h("summary", null, icon("key-round", 18), h("span", null, "Account"), icon("chevron-down", 18)),
       h(
         "div",
         { class: "account-security-body" },
@@ -248,7 +248,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
           h("h3", null, "Change password"),
           field("Current password", oldPassword),
           field("New password", newPassword, PASSWORD_HINT),
-          h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, icon("key-round", 18), "Change password")),
+          h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, icon("save", 18), "Change password")),
         ),
         h(
           "form",
@@ -273,7 +273,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
       h(
         "section",
         { class: "panel account-profile" },
-        h("h2", { class: "sr-only" }, "Profile"),
+        h("h2", { class: "sr-only" }, "Level and stats"),
         profileSummary(account.name),
       ),
       security,
@@ -318,7 +318,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
   ];
   const el = page(
     "account-page",
-    pageHead({ title: "Account", back: () => store.set({ screen: returnScreen(store.state) }), actions: memberActions }),
+    pageHead({ title: "Profile", back: () => store.set({ screen: returnScreen(store.state) }), actions: memberActions }),
     body,
   );
 

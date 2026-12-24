@@ -669,7 +669,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     pageHead({
       title: "Settings",
       back,
-      actions: [h("button", { type: "button", onclick: () => store.set({ screen: "account" }) }, icon("user", 18), "Account")],
+      actions: [h("button", { type: "button", onclick: () => store.set({ screen: "account" }) }, icon("user", 18), "Profile")],
     }),
     h(
       "div",
