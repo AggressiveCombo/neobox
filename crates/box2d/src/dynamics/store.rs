@@ -4,7 +4,7 @@
 //! game code can look up any body/fixture/contact by handle without `RefCell`.
 
 use crate::arena::Arena;
-use crate::dynamics::body::Body;
+use crate::dynamics::body::{Body, BodyDef, BodyLists};
 use crate::dynamics::contact::Contact;
 use crate::dynamics::fixture::Fixture;
 use crate::dynamics::joints::Joint;
@@ -20,11 +20,24 @@ pub struct Store {
     /// polygon-polygon): destroyed contacts are reused newest-first and keep
     /// their stale manifold data, exactly like box2dweb.
     pub(crate) contact_pool: [Vec<Contact>; 3],
+    /// Lists of cleared bodies, the first body's last.
+    spare_lists: Vec<BodyLists>,
 }
 
 impl Store {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn insert_body(&mut self, def: &BodyDef) -> BodyId {
+        let lists = self.spare_lists.pop().unwrap_or_default();
+        BodyId(self.bodies.insert(Body::new(def, lists)))
+    }
+
+    /// Drops every body but keeps their lists for the next ones.
+    pub(crate) fn clear_bodies(&mut self) {
+        self.spare_lists.extend(self.bodies.iter_mut().rev().map(Body::take_lists));
+        self.bodies.clear();
     }
 
     #[inline]

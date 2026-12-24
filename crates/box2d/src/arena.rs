@@ -59,6 +59,11 @@ impl<T> Arena<T> {
             .expect("arena: empty slot")
     }
 
+    /// Every live object, lowest index first.
+    pub fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut T> {
+        self.slots.iter_mut().flatten()
+    }
+
     pub fn try_get(&self, index: u32) -> Option<&T> {
         self.slots.get(index as usize).and_then(|s| s.as_ref())
     }

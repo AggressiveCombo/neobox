@@ -7,7 +7,7 @@
 use crate::collision::aabb::{AABB, RayCastInput, RayCastOutput};
 use crate::common::math::Vec2;
 use crate::dynamics::TimeStep;
-use crate::dynamics::body::{self, Body, BodyDef, BodyType};
+use crate::dynamics::body::{self, BodyDef, BodyType};
 pub use crate::dynamics::contact::{ContactImpulse, ContactListener, NoListener};
 use crate::dynamics::contact_manager::ContactManager;
 use crate::dynamics::fixture::{self, FixtureDef};
@@ -55,7 +55,7 @@ pub struct World {
 
 /// Allocates a body in the store and appends it to the creation-order list.
 fn spawn_body(store: &mut Store, bodies: &mut Vec<BodyId>, def: &BodyDef) -> BodyId {
-    let id = BodyId(store.bodies.insert(Body::new(def)));
+    let id = store.insert_body(def);
     bodies.push(id);
     id
 }
@@ -91,7 +91,7 @@ impl World {
     /// are untouched.
     pub fn reset(&mut self) {
         self.continuous_physics = true;
-        self.store.bodies.clear();
+        self.store.clear_bodies();
         self.store.fixtures.clear();
         self.store.contacts.clear();
         // novakReset builds a new contact factory: empty pools

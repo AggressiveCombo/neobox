@@ -95,9 +95,17 @@ pub struct Body {
     pub(crate) joint_list: Vec<JointId>,
 }
 
+/// The lists of a body, which outlive it empty: a world rebuilt every tick gives them to its next bodies.
+#[derive(Debug, Default)]
+pub(crate) struct BodyLists {
+    fixtures: Vec<FixtureId>,
+    contacts: Vec<ContactId>,
+    joints: Vec<JointId>,
+}
+
 impl Body {
-    /// `b2Body` constructor (`m_world` is not stored; the world owns the body).
-    pub(crate) fn new(def: &BodyDef) -> Body {
+    /// `b2Body` constructor (`m_world` is not stored; the world owns the body). `lists` are empty.
+    pub(crate) fn new(def: &BodyDef, lists: BodyLists) -> Body {
         let mut flags = 0;
         if def.bullet {
             flags |= BULLET_FLAG;
@@ -155,9 +163,21 @@ impl Body {
             angular_damping: def.angular_damping,
             inertia_scale: def.inertia_scale,
             user_data: def.user_data,
-            fixture_list: Vec::new(),
-            contact_list: Vec::new(),
-            joint_list: Vec::new(),
+            fixture_list: lists.fixtures,
+            contact_list: lists.contacts,
+            joint_list: lists.joints,
+        }
+    }
+
+    /// Takes the body's lists, emptied.
+    pub(crate) fn take_lists(&mut self) -> BodyLists {
+        self.fixture_list.clear();
+        self.contact_list.clear();
+        self.joint_list.clear();
+        BodyLists {
+            fixtures: std::mem::take(&mut self.fixture_list),
+            contacts: std::mem::take(&mut self.contact_list),
+            joints: std::mem::take(&mut self.joint_list),
         }
     }
 
@@ -756,7 +776,7 @@ pub fn split(
     let s = store.body(id).angular_velocity;
     let r = store.body(id).sweep.c;
     let def = store.body(id).get_definition();
-    let new_body = BodyId(store.bodies.insert(Body::new(&def)));
+    let new_body = store.insert_body(&def);
 
     let mut i = store.body(id).fixture_list.len();
     while i > 0 {
