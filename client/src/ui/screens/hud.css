@@ -684,7 +684,8 @@
 }
 
 .hud-typing {
-  min-height: 1.45em;
+  /* One line of text and the padding. */
+  min-height: calc(var(--read-leading, 1.45) * 1em + 4px);
   padding: 2px 6px;
   background: var(--hud-solid);
   color: var(--hud-muted);

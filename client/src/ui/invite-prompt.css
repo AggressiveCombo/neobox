@@ -16,7 +16,7 @@
 /* The error line keeps its place when a message appears, so the dialog does not change height under the keyboard. */
 .invite-dialog .field-error:empty {
   display: block;
-  min-height: 1.5em;
+  min-height: calc(var(--read-leading, 1.45) * 1em);
 }
 
 /* The refusal repeats the rule the hint states: one of them at a time. */

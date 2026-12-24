@@ -119,8 +119,9 @@ const watchEntering = (page) =>
           if (width === 0 || height === 0) continue;
           const was = first.get(el);
           if (was === undefined) first.set(el, [x, y]);
-          else if (Math.abs(x - was[0]) > 1 || Math.abs(y - was[1]) > 1) {
-            watch.moved.push(`${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]} by ${Math.round(x - was[0])}, ${Math.round(y - was[1])}`);
+          else if (Math.abs(x - was[0]) > 0.5 || Math.abs(y - was[1]) > 0.5) {
+            // Half a pixel: at 125% that is already a different row of the screen.
+            watch.moved.push(`${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]} by ${(x - was[0]).toFixed(1)}, ${(y - was[1]).toFixed(1)}`);
             first.set(el, [x, y]);
           }
         }
