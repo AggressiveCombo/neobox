@@ -115,10 +115,10 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
       group("star", "Favourites", favList),
       group(
         "clipboard",
-        "Paste code",
+        "Open from a code",
         h("div", { class: "editor-row" }, pasteInput, h("button", { type: "button", onclick: () => openPasted() }, icon("folder-open", 18), "Open")),
       ),
-      group("clipboard", "Map code", codeBox),
+      group("clipboard", "This map's code", codeBox),
     ),
   );
   const button = h(
@@ -269,7 +269,9 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
 
   async function remove(map: LibraryMap): Promise<void> {
     await saver.remove(map);
-    void showLibrary();
+    await showLibrary();
+    // The button that opened the confirmation is gone with the old rows: focus stays in the menu.
+    if (el.dataset.open === "true" && !el.contains(document.activeElement)) close.focus();
   }
 
   return { el, button, toggle, paint };

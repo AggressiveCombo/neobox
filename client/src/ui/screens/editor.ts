@@ -9,10 +9,12 @@ import { errorText, getMap, type LibraryMap } from "../../account";
 import type { ScreenFactory } from "../../ctx";
 import { EditorController, lagVerdict, type Tool } from "../../editor/controller";
 import { listDrafts, putDraft, type Draft, type HitboxOrigin } from "../../editor/drafts";
+import { objectLabel } from "../../editor/objects";
 import { decodeMap, downloadMap, isEmptyDoc, mapText, readMapFile } from "../../editor/io";
 import { OpenDocument, type DocumentSource } from "../../editor/open-document";
 import { createPanel } from "../../editor/panel";
-import { emptyDoc, type Obj } from "../../editor/schema";
+import { MAP, emptyDoc, list, type Obj } from "../../editor/schema";
+import { testPlayProblem } from "../../editor/testplay-rules";
 import { TEST_PLAY_DEFAULT_MODE, startTestPlay, type TestPlay } from "../../editor/testplay";
 import { engineLoader } from "../../engine-loader";
 import { GAME_MODES, type RoomState } from "../../protocol";
@@ -84,7 +86,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
   const canvas = h("canvas", { class: "editor-canvas", "aria-label": "Map canvas" });
   const lagEl = h("p", { class: "editor-lag", role: "status" });
   const scopeText = h("span", {});
-  const scopeBar = h("div", { class: "editor-scope", role: "status" }, scopeText, h("button", { type: "button", onclick: () => ctrl.leaveScope() }, icon("arrow-left", 18), "Leave body"));
+  const scopeBar = h("div", { class: "editor-scope", role: "status" }, scopeText, h("button", { type: "button", onclick: () => ctrl.leaveScope() }, icon("check", 18), "Done"));
   scopeBar.hidden = true;
   const emptyEl = h(
     "p",
@@ -109,10 +111,10 @@ export const editorScreen: ScreenFactory = (ctx) => {
   const panel = createPanel(ctrl);
   const inspectorId = uid("editor-inspector");
   panel.body.id = inspectorId;
-  const sideToggleLabel = h("span", { class: "editor-label" }, "Map settings");
+  const sideToggleLabel = h("span", null, "Settings");
   const sideToggle = h(
     "button",
-    { type: "button", class: "editor-side-toggle", "aria-expanded": "false", "aria-controls": inspectorId, onclick: () => setSide(!sideShown()) },
+    { type: "button", class: "editor-tool editor-side-toggle", "aria-expanded": "false", "aria-controls": inspectorId, onclick: () => setSide(!sideShown()) },
     icon("sliders-horizontal"),
     sideToggleLabel,
   );
@@ -133,6 +135,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
             "button",
             { type: "button", class: "editor-tool", "aria-label": label, "aria-keyshortcuts": key, title: `${label} (${key})`, onclick: () => ctrl.setTool(tool) },
             icon(name),
+            h("span", null, label),
           );
           toolButtons.set(tool, btn);
           return btn;
@@ -187,7 +190,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
   const stateEl = h("p", { class: "editor-state", role: "status" });
 
   const backBtn = h("button", { type: "button", class: "quiet", "aria-label": "Back", onclick: () => void exit() }, icon("arrow-left"), h("span", { class: "editor-label" }, "Back"));
-  const topTools = h("div", { class: "editor-top-tools" }, undoBtn, redoBtn, saveBtn, useRoomBtn, modeSelect, testBtn, menu.button);
+  const topTools = h("div", { class: "editor-top-tools" }, undoBtn, redoBtn, saveBtn, useRoomBtn, h("div", { class: "editor-play" }, modeSelect, testBtn), menu.button);
   const topbar = h(
     "header",
     { class: "editor-top" },
@@ -259,15 +262,17 @@ export const editorScreen: ScreenFactory = (ctx) => {
     const showEmpty = !scope && ctrl.tool === "select" && isEmptyDoc(ctrl.doc);
     if (emptyEl.hidden === showEmpty) emptyEl.hidden = !showEmpty;
     if (scopeBar.hidden !== !scope) scopeBar.hidden = !scope;
-    setText(scopeText, scope ? `Editing shapes inside body ${scope.id}. Esc returns.` : "");
+    setText(scopeText, scope ? `Editing the shapes of ${objectLabel(ctrl.doc, { kind: "body", i: scope.index }).text}. Esc goes back.` : "");
     const shapes = ctrl.physicsShapes;
+    lagEl.hidden = shapes.all === 0;
     setText(lagEl, `${shapes.all} physics ${shapes.all === 1 ? "shape" : "shapes"}: ${lagVerdict(shapes)}`);
     setText(hintEl, ctrl.message || ctrl.hint);
     if (document.activeElement !== nameInput && nameInput.value !== (doc.name ?? "")) nameInput.value = doc.name ?? "";
     setText(stateEl, stateText());
     setAttr(stateEl, "data-dirty", String(doc.dirty));
-    const sideName = ctrl.sel.length > 0 || scope ? "Selection" : "Map settings";
-    setText(sideToggleLabel, sideName);
+    const selection = ctrl.sel.length > 0 || scope !== null;
+    const sideName = selection ? "Selection" : "Map settings";
+    setText(sideToggleLabel, selection ? "Selection" : "Settings");
     setAttr(sideToggle, "title", sideName);
     setAttr(sideToggle, "aria-label", sideName);
     controls.refresh();
@@ -537,6 +542,13 @@ export const editorScreen: ScreenFactory = (ctx) => {
   /** Test play replaces the editor layout with the game's touch layer. */
   async function playTest(): Promise<void> {
     if (testing || starting || destroyed || loading) return;
+    // Refused before the engine loads; with no spawn at all, hand over the tool that places one.
+    const problem = testPlayProblem(ctrl.doc, Number(modeSelect.value));
+    if (problem) {
+      ctx.toast(problem, "error");
+      if (list(ctrl.doc, MAP.spawns).length === 0) ctrl.setTool("spawn");
+      return;
+    }
     starting = true;
     testBtn.disabled = true;
     testBtn.setAttribute("aria-busy", "true");

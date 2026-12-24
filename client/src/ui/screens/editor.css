@@ -102,16 +102,17 @@
   min-height: 0;
 }
 
-/* Tool rail: icon tiles in groups, a hairline between groups; the active tool is filled ink. */
+/* Tool rail: labelled tiles in groups, a hairline between groups; the active tool is filled ink. */
 
 .editor-tools {
   flex: none;
-  width: calc(var(--control) + 2 * var(--margin));
+  /* In rem, so the tiles grow with the text size their labels are set in. */
+  width: calc(4.25rem + 12px);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 10px 0;
+  gap: 6px;
+  padding: 8px 0;
   overflow-y: auto;
   /* Scroll cue: the shadows at the ends show only where the rail has more tiles to scroll to. The covers are local, so they move with the tiles. */
   background:
@@ -127,9 +128,9 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   width: 100%;
-  padding-bottom: 8px;
+  padding-bottom: 6px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -141,12 +142,17 @@
 .editor-tool {
   flex: none;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: var(--control);
-  height: var(--control);
-  padding: 0;
+  gap: 2px;
+  width: 4.25rem;
+  min-height: 52px;
+  padding: 6px 0 4px;
   background: var(--surface);
+  font-size: var(--step-small);
+  font-weight: 500;
+  line-height: 1.2;
 }
 
 .editor-tool:hover:not(:disabled) {
@@ -210,8 +216,8 @@
 
 .editor-lag {
   position: absolute;
-  left: 16px;
-  bottom: 68px;
+  top: 12px;
+  left: 12px;
   max-width: calc(100% - 24px);
   margin: 0;
   padding: 6px 10px;
@@ -221,6 +227,11 @@
   font-variant-numeric: tabular-nums;
   /* A readout, not a control: the canvas under it keeps its pointer input. */
   pointer-events: none;
+}
+
+/* The scope bar and the drawing buttons take the top of the canvas. */
+.editor-viewport:has(> .editor-scope:not([hidden]), > .editor-drawing:not([hidden])) > .editor-lag {
+  display: none;
 }
 
 /* The empty map's prompt sits over the canvas; only its button takes pointer input, so the canvas under it still works.
@@ -261,6 +272,12 @@
   gap: 8px 16px;
   padding: 8px 16px;
   background: var(--ground);
+}
+
+.editor-play {
+  display: flex;
+  gap: 2px;
+  margin-inline: 4px;
 }
 
 .editor-hint {
@@ -326,6 +343,7 @@
   max-width: calc(100% - 24px);
   padding: 4px;
   background: var(--hud);
+  color: var(--hud-ink);
   box-shadow: var(--float-shadow);
 }
 
@@ -336,7 +354,11 @@
   gap: 4px;
 }
 
-.editor-cluster + .editor-cluster {
+.editor-cluster[hidden] {
+  display: none;
+}
+
+.editor-cluster:where(:not([hidden])) ~ .editor-cluster {
   padding-left: 12px;
   border-left: 1px solid var(--line);
 }
@@ -346,35 +368,9 @@
   flex-wrap: nowrap;
 }
 
-.editor-nudge {
-  position: absolute;
-  left: 16px;
-  bottom: 68px;
-  display: grid;
-  grid-template-areas: ". up ." "left down right";
-  gap: 4px;
-  pointer-events: none;
-}
-
-.editor-nudge > button {
-  pointer-events: auto;
-  box-shadow: var(--float-shadow);
-}
-
-.editor-nudge > :nth-child(1) {
-  grid-area: up;
-}
-
-.editor-nudge > :nth-child(2) {
-  grid-area: left;
-}
-
-.editor-nudge > :nth-child(3) {
-  grid-area: right;
-}
-
-.editor-nudge > :nth-child(4) {
-  grid-area: down;
+/* The short word under an edit button's icon, for fingers. */
+.editor-btn-label {
+  display: none;
 }
 
 /* Finish, undo and cancel for the shape being drawn. */
@@ -406,14 +402,12 @@
    `.icon`: the glyph inside is an svg.icon too, and the chip's size stretched it to the whole button. */
 .editor-float button.icon,
 .editor-float button.editor-zoom-level,
-.editor-nudge button.icon,
 .editor-drawing button:not(.primary) {
   background: var(--hud-ink);
   color: var(--hud-solid);
 }
 
-.editor-float button.icon,
-.editor-nudge button.icon {
+.editor-float button.icon {
   width: var(--control);
   height: var(--control);
   padding: 0;
@@ -435,7 +429,6 @@
 /* A disabled control keeps the surface of an enabled one and dims what is on it: a faded chip on the dark canvas read
    as a broken grey block. */
 .editor-float button:disabled,
-.editor-nudge button:disabled,
 .editor-drawing button:disabled {
   opacity: 1;
 }
@@ -455,12 +448,12 @@
 }
 
 /* The dark surfaces would hide the ink focus ring, so it uses the accent. */
-:is(.editor-float, .editor-nudge, .editor-drawing) :is(button, input):focus-visible {
+:is(.editor-float, .editor-drawing) :is(button, input):focus-visible {
   outline: 3px solid var(--accent-bright);
   outline-offset: 2px;
 }
 
-/* Paint: inline on wide screens, a panel behind one button on phones. */
+/* Paint: inline on wide screens, a panel behind one button on narrow ones. */
 .editor-float button.editor-paint-toggle {
   display: none;
 }
@@ -468,23 +461,15 @@
 .editor-paint {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 12px;
+  padding-right: 4px;
 }
 
 .editor-paint-item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.editor-paint-item > span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+  gap: 6px;
+  font-size: var(--step-small);
 }
 
 /* A colour input (toolbar fill colour, inspector colours): a square swatch in a square control. */
@@ -557,7 +542,7 @@
 }
 
 /* The inspector toggle heads the tool rail on phones and narrow windows only. */
-.editor-side-toggle,
+.editor-tool.editor-side-toggle,
 .editor-settings-group {
   display: none;
 }
@@ -585,11 +570,6 @@
 
   .editor-body:has(> .editor-side[data-collapsed="true"]) .editor-side-toggle {
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-height: var(--control);
-    background: var(--surface);
   }
 }
 
@@ -689,6 +669,15 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+/* On the menu's --surface, plain buttons and map rows step up one tone, or they read as text. */
+.editor-menu button:where(:not(.quiet, .primary, .danger)) {
+  background: var(--surface-2);
+}
+
+.editor-menu button:where(:not(.quiet, .primary, .danger)):hover:not(:disabled) {
+  background: var(--surface-3);
 }
 
 .editor-row input {
@@ -833,22 +822,12 @@
     transition: transform 260ms var(--ease), visibility 0s;
   }
 
-  .editor-side-toggle {
+  .editor-tool.editor-side-toggle {
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--control);
-    height: var(--control);
-    padding: 0;
-    background: var(--surface);
   }
 
   .editor-settings-group {
     display: flex;
-  }
-
-  .editor-tools .editor-label {
-    display: none;
   }
 
   /* The menu's button rows: two even columns on phones, so Load file and Download line up. */
@@ -862,8 +841,37 @@
   }
 }
 
-/* Phones, either way up: one row of edit buttons at the bottom of the canvas, the paint inputs behind one of them, and
-   zoom up the right edge. */
+/* Narrow windows: the paint inputs sit behind one button, in a panel over the edit buttons. */
+@media (max-width: 899px), (max-height: 500px) {
+  .editor-float button.editor-paint-toggle {
+    display: inline-flex;
+  }
+
+  .editor-paint {
+    position: absolute;
+    z-index: 2;
+    bottom: calc(100% + 8px);
+    left: 0;
+    display: none;
+    align-items: flex-start;
+    padding: 8px 12px 12px;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--float-shadow);
+  }
+
+  .editor-paint[data-open="true"] {
+    display: flex;
+  }
+
+  .editor-paint-item {
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+
+/* Phones, either way up: one row of edit buttons at the bottom of the canvas, the nudge arrows over it and zoom up the
+   right edge. */
 @media (max-width: 600px), (max-height: 500px) {
   .editor-float {
     inset: 0;
@@ -877,7 +885,6 @@
 
   .editor-float .editor-cluster {
     position: absolute;
-    /* Above the nudge pad, so their panels open over it. */
     z-index: 1;
     flex-wrap: nowrap;
     padding: 4px;
@@ -886,11 +893,18 @@
     pointer-events: auto;
   }
 
-  .editor-float .editor-edit {
+  .editor-float .editor-edit,
+  .editor-float .editor-nudge {
     bottom: 4px;
     left: 50%;
     width: max-content;
     transform: translateX(-50%);
+  }
+
+  /* Over the edit row, but under the paint panel that opens from it. */
+  .editor-float .editor-nudge {
+    z-index: 0;
+    bottom: calc(var(--control) + 28px);
   }
 
   .editor-float .editor-view {
@@ -910,48 +924,13 @@
     bottom: auto;
   }
 
-  .editor-float button.editor-paint-toggle {
-    display: inline-flex;
-  }
-
-  .editor-paint {
-    position: absolute;
-    z-index: 2;
-    bottom: calc(100% + 8px);
-    left: 0;
-    display: none;
-    flex-direction: column;
-    align-items: stretch;
-    padding: 12px;
-    background: var(--surface);
-    color: var(--ink);
-    box-shadow: var(--float-shadow);
-  }
-
-  .editor-paint[data-open="true"] {
-    display: flex;
-  }
-
-  .editor-paint-item > span {
-    position: static;
-    width: auto;
-    height: auto;
-    clip-path: none;
-  }
-
-  .editor-nudge {
-    left: 4px;
-    bottom: calc(var(--control) + 16px);
-  }
-
   .editor-viewport > .editor-drawing {
     top: auto;
-    bottom: calc(var(--control) + 16px);
+    bottom: calc(var(--control) + 28px);
   }
 
   .editor-lag {
     top: 8px;
-    bottom: auto;
     left: 8px;
     max-width: calc(100% - var(--control) - 32px);
   }
@@ -960,11 +939,6 @@
     top: 8px;
     left: 8px;
     right: calc(var(--control) + 24px);
-  }
-
-  /* The scope bar takes the same top corner; the readout would print over it. */
-  .editor-viewport:has(> .editor-scope:not([hidden])) > .editor-lag {
-    display: none;
   }
 
   /* The zoom column has the right edge: the pointer readout goes under the shape count. */
@@ -992,11 +966,28 @@
 
   .editor-top button,
   .editor-top input,
-  .editor-side-toggle,
-  .editor-tool,
   .editor-float button {
     min-width: var(--control);
     min-height: var(--control);
+  }
+
+  /* Fingers have no tooltip: each edit button says what it does. Seven of them fit 360px. */
+  .editor-float .editor-edit {
+    gap: 2px;
+  }
+
+  .editor-float .editor-edit > button.icon {
+    flex-direction: column;
+    gap: 2px;
+    width: 46px;
+    height: auto;
+    min-height: 52px;
+    font-size: 0.6875rem;
+    line-height: 1.1;
+  }
+
+  .editor-btn-label {
+    display: block;
   }
 }
 
@@ -1010,16 +1001,13 @@
     flex: 1 1 auto;
   }
 
+  /* Settings and the nine tools: two rows of five. */
   .editor-tools {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
     width: auto;
-    flex-direction: row;
-    align-items: center;
-    gap: 0;
-    padding: 4px 16px;
-    flex-wrap: wrap;
-    justify-content: center;
-    align-content: center;
-    row-gap: 4px;
+    padding: 4px 8px;
     overflow: hidden;
     border-right: 0;
     border-top: 1px solid var(--line);
@@ -1027,21 +1015,13 @@
   }
 
   .editor-tool-group {
-    flex: none;
-    flex-direction: row;
-    width: auto;
-    padding: 0 8px;
-    border-bottom: 0;
-    border-right: 1px solid var(--line);
+    display: contents;
   }
 
-  .editor-tool-group:first-child {
-    padding-left: 0;
-  }
-
-  .editor-tool-group:last-child {
-    padding-right: 0;
-    border-right: 0;
+  .editor-tool {
+    width: 100%;
+    /* The longest label fits a fifth of the screen at any text size. */
+    font-size: clamp(11px, 3.6vw, var(--step-small));
   }
 
   .editor-side {
@@ -1059,20 +1039,34 @@
     transform: none;
   }
 
-  /* Row 1 is the icon buttons (the tools cluster is not a box here, so they wrap with the header); the name with its
-     state and the mode select are row 2. */
+  /* Row 1: back, the name with its state, and the menu. Row 2: the actions, then the mode and Test play. */
   .editor-top {
     padding: 6px 12px;
     gap: 4px;
   }
 
-  .editor-top-tools {
+  .editor-top::after {
+    content: "";
+    order: 1;
+    width: 100%;
+  }
+
+  .editor-top-tools,
+  .editor-play {
     display: contents;
   }
 
-  .editor-title {
+  .editor-top-tools > *,
+  .editor-play > * {
     order: 2;
-    flex: 1 1 160px;
+  }
+
+  .editor-top-tools > .editor-menu-toggle {
+    order: 1;
+  }
+
+  .editor-title {
+    flex: 1 1 0;
     flex-direction: column;
     align-items: stretch;
     gap: 2px;
@@ -1084,8 +1078,14 @@
   }
 
   .editor-mode {
-    order: 2;
-    align-self: flex-start;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
+
+  /* The open sheet leaves a short canvas: the zoom column, the arrows and the readouts would cover it. */
+  .editor-body:has(> .editor-side[data-open="true"]) :is(.editor-view, .editor-nudge, .editor-lag, .editor-readout) {
+    display: none;
   }
 
   .editor-top button {
@@ -1134,13 +1134,12 @@
   }
 
   .editor-tools {
-    /* Two tiles, their gap, the padding and the border. */
-    width: calc(2 * var(--control) + 21px);
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-content: flex-start;
+    display: grid;
+    grid-template-columns: repeat(2, 4.25rem);
+    align-content: start;
     gap: 4px;
-    padding: 4px 8px;
+    width: auto;
+    padding: 4px 6px;
   }
 
   .editor-tool-group {

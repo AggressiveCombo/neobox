@@ -1,6 +1,6 @@
-// The controls over the editor's canvas: paint, edit and zoom, and for touch the nudge pad, Select more and the
-// buttons that finish or undo a shape being drawn. On phones the paint inputs sit in a panel behind one button, and
-// zoom moves to the canvas edge (editor.css).
+// The controls over the editor's canvas: paint, edit and zoom, and for touch the nudge arrows, Select more and the
+// buttons that finish or undo a shape being drawn. On narrow screens the paint inputs sit in a panel behind one button;
+// on phones zoom moves to the canvas edge (editor.css).
 
 import type { EditorController } from "../../editor/controller";
 import { colorHex, hexColor } from "../../editor/schema";
@@ -14,6 +14,13 @@ export function setAttr(el: Element, name: string, value: string): void {
 }
 export function setDisabled(el: HTMLButtonElement, off: boolean): void {
   if (el.disabled !== off) el.disabled = off;
+}
+
+/** An edit button. Fingers have no tooltip, so on touch screens it also shows a short word (editor.css). */
+function editButton(name: IconName, label: string, short: string, run: () => void, className = ""): HTMLButtonElement {
+  const button = iconButton(name, label, run, className);
+  button.append(h("span", { class: "editor-btn-label" }, short));
+  return button;
 }
 
 /** `toggle` opens and closes `panel`; a press outside, Escape or the returned function closes it. */
@@ -89,15 +96,15 @@ export function canvasControls(ctrl: EditorController): CanvasControls {
   const paintItem = (label: string, input: HTMLInputElement): HTMLElement =>
     h("label", { class: "editor-paint-item" }, h("span", null, label), input);
   const paintPanel = h("div", { class: "editor-paint" }, paintItem("Fill", fill), paintItem("Outline", stroke), paintItem("Width", width));
-  const paintToggle = iconButton("palette", "Paint", () => {}, "editor-paint-toggle");
+  const paintToggle = editButton("palette", "Paint", "Paint", () => {}, "editor-paint-toggle");
   const closePaint = popup(paintToggle, paintPanel);
 
-  const selectMore = iconButton("square-plus", "Select more", () => ctrl.setSelectMore(!ctrl.selectMore), "editor-select-more");
-  const copy = iconButton("copy", "Copy (Ctrl+C)", () => ctrl.copySelection());
-  const cut = iconButton("scissors", "Cut (Ctrl+X)", () => ctrl.cutSelection());
-  const paste = iconButton("clipboard", "Paste (Ctrl+V)", () => void ctrl.pasteSelection());
-  const merge = iconButton("combine", "Merge bodies", () => ctrl.mergeSelected());
-  const remove = iconButton("trash-2", "Delete", () => ctrl.removeSelection());
+  const selectMore = editButton("square-plus", "Select more", "More", () => ctrl.setSelectMore(!ctrl.selectMore), "editor-select-more");
+  const copy = editButton("copy", "Copy (Ctrl+C)", "Copy", () => ctrl.copySelection());
+  const cut = editButton("scissors", "Cut (Ctrl+X)", "Cut", () => ctrl.cutSelection());
+  const paste = editButton("clipboard", "Paste (Ctrl+V)", "Paste", () => void ctrl.pasteSelection());
+  const merge = editButton("combine", "Merge bodies", "Merge", () => ctrl.mergeSelected());
+  const remove = editButton("trash-2", "Delete", "Delete", () => ctrl.removeSelection());
 
   // The zoom level opens the views to jump to.
   const zoomLevel = h("button", { type: "button", class: "editor-zoom-level num", title: "Zoom" });
@@ -120,9 +127,19 @@ export function canvasControls(ctrl: EditorController): CanvasControls {
   const zoomSelection = zoomItem("target", "Selection", "selection", "Shift+2");
   zoomMenu.append(zoomItem("play", "Game view", "game", "Shift+0"), zoomItem("maximize", "Whole map", "all", "Shift+1"), zoomSelection);
 
+  const nudge = h(
+    "div",
+    { class: "editor-cluster editor-nudge", role: "group", "aria-label": "Nudge the selection", hidden: true },
+    iconButton("chevron-left", "Nudge left", () => ctrl.nudge(-1, 0)),
+    iconButton("chevron-up", "Nudge up", () => ctrl.nudge(0, -1)),
+    iconButton("chevron-down", "Nudge down", () => ctrl.nudge(0, 1)),
+    iconButton("chevron-right", "Nudge right", () => ctrl.nudge(1, 0)),
+  );
+
   const float = h(
     "div",
     { class: "editor-float" },
+    nudge,
     h("div", { class: "editor-cluster editor-edit", role: "group", "aria-label": "Edit" }, paintPanel, paintToggle, selectMore, copy, cut, paste, merge, remove),
     h(
       "div",
@@ -134,14 +151,6 @@ export function canvasControls(ctrl: EditorController): CanvasControls {
     ),
   );
 
-  const nudge = h(
-    "div",
-    { class: "editor-nudge", role: "group", "aria-label": "Nudge the selection", hidden: true },
-    iconButton("chevron-up", "Nudge up", () => ctrl.nudge(0, -1)),
-    iconButton("chevron-left", "Nudge left", () => ctrl.nudge(-1, 0)),
-    iconButton("chevron-right", "Nudge right", () => ctrl.nudge(1, 0)),
-    iconButton("chevron-down", "Nudge down", () => ctrl.nudge(0, 1)),
-  );
   const coarse = matchMedia("(pointer: coarse)");
 
   const undoPoint = h("button", { type: "button", onclick: () => ctrl.undoPoint() }, icon("undo-2", 18), "Undo point");
@@ -178,7 +187,7 @@ export function canvasControls(ctrl: EditorController): CanvasControls {
   }
 
   return {
-    nodes: [float, nudge, drawing],
+    nodes: [float, drawing],
     refresh,
     destroy() {
       closePaint();

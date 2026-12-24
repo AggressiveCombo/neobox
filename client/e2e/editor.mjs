@@ -50,7 +50,8 @@ async function shapeCount(page) {
   return Number(/^(\d+)/.exec(await page.locator(".editor-lag").textContent())[1]);
 }
 
-const shapes = (page, n) => page.locator(".editor-lag").filter({ hasText: new RegExp(`^${n} physics shape`) }).waitFor();
+// Attached, not visible: an empty map and the scope bar hide the readout.
+const shapes = (page, n) => page.locator(".editor-lag").filter({ hasText: new RegExp(`^${n} physics shape`) }).waitFor({ state: "attached" });
 
 const state = (page, text) => page.locator(".editor-state").filter({ hasText: new RegExp(`^${text}$`) }).waitFor();
 
