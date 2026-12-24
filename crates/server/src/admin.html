@@ -230,7 +230,8 @@ canvas.map-thumb:hover { outline: 2px solid var(--accent); }
 .queue li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue li time { color: var(--muted); flex: none; }
 .queue .button { margin-top: auto; align-self: flex-start; }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 8px; }
+/* At most five across, so the nine health figures never leave two on their own row. */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(11rem, 18%)), 1fr)); gap: 8px; }
 .stat { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 14px 16px; background: var(--surface); }
 a.stat { text-decoration: none; }
 a.stat:hover { background: var(--surface-2); }
