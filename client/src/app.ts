@@ -485,23 +485,13 @@ export function start(): Store<AppState> {
     },
     reserveTop: (bar) => {
       bar.classList.add("playfield-clear");
-      const update = (): void => {
-        overlay.topInset = bar.getBoundingClientRect().bottom;
-      };
-      const ro = new ResizeObserver(() => {
-        update();
-        scheduleResize();
-      });
+      const ro = new ResizeObserver(() => scheduleResize());
       ro.observe(bar);
-      window.addEventListener("resize", update);
-      update();
       const releaseBar = overlay.reserve(bar);
       return () => {
         releaseBar();
         bar.classList.remove("playfield-clear");
         ro.disconnect();
-        window.removeEventListener("resize", update);
-        overlay.topInset = 0;
       };
     },
     reserveChrome: (bar) => overlay.reserve(bar),
