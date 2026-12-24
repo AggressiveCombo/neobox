@@ -628,6 +628,8 @@ export function start(): Store<AppState> {
     syncWipLine();
     const wasBackdrop = backdrop;
     backdrop = screen === "menu";
+    // At once: a menu clip held behind a dialog draws nothing, so the game views' dark surround would stay under the menu.
+    syncSurround();
     if (backdrop !== wasBackdrop) resizeAll();
     uiRoot.replaceChildren(handle.el);
     if (from !== null) {
