@@ -42,6 +42,7 @@ pub use stats::{MatchStats, Profile, ProfileMap};
 pub use retention::Purged;
 pub use sanctions::{limit_key, IpBanEntry, Sanction, Sanctions, SuspensionEntry};
 
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -439,6 +440,10 @@ impl Store {
         // foreign keys carry the cascades (deleting an account removes its maps,
         // sessions, friendships, votes, favourites and preferences)
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
+        // Room for every `prepare_cached` statement: compiling one takes longer than most of them run. SQLite would compile
+        // most of them again for every new value (a LIMIT, an id), in case it asks for another plan, without this setting.
+        conn.set_prepared_statement_cache_capacity(64);
+        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         migrate(&mut conn)?;
         Ok(Store { conn: Mutex::new(conn) })
     }

@@ -117,7 +117,7 @@ fn ban_key(ip: &str) -> Option<IpAddr> {
 
 /// The ids and terms of the bans in force at `t` that cover `key`, the longest first.
 fn bans_on(db: &Connection, key: IpAddr, t: i64) -> Result<Vec<(i64, Sanction)>> {
-    let mut stmt = db.prepare("SELECT until, reason, reported, id, ip FROM ip_bans WHERE until > ?1 ORDER BY until DESC")?;
+    let mut stmt = db.prepare_cached("SELECT until, reason, reported, id, ip FROM ip_bans WHERE until > ?1 ORDER BY until DESC")?;
     let mut rows = stmt.query([t])?;
     let mut found = Vec::new();
     while let Some(r) = rows.next()? {
@@ -147,11 +147,10 @@ fn sanction_row(r: &Row<'_>) -> rusqlite::Result<Sanction> {
 /// The suspension in force for the account that lasts longest, if any.
 pub(crate) fn active_suspension(db: &Connection, account: i64, t: i64) -> Result<Option<Sanction>> {
     Ok(db
-        .query_row(
+        .prepare_cached(
             "SELECT until, reason, reported FROM suspensions WHERE account_id = ?1 AND until > ?2 ORDER BY until DESC LIMIT 1",
-            params![account, t],
-            sanction_row,
-        )
+        )?
+        .query_row(params![account, t], sanction_row)
         .optional()?)
 }
 

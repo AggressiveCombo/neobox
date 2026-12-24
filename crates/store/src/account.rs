@@ -322,7 +322,8 @@ impl Store {
     pub fn get_prefs(&self, id: i64) -> Result<String> {
         Ok(self
             .db()
-            .query_row("SELECT json FROM prefs WHERE account_id = ?1", [id], |r| r.get::<_, String>(0))
+            .prepare_cached("SELECT json FROM prefs WHERE account_id = ?1")?
+            .query_row([id], |r| r.get::<_, String>(0))
             .optional()?
             .unwrap_or_else(|| "{}".to_owned()))
     }

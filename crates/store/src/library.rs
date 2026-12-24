@@ -300,19 +300,21 @@ fn require_visible(db: &Connection, id: i64, viewer: i64) -> Result<i64> {
 
 /// Owner, status and visibility of a map.
 pub(crate) fn meta(db: &Connection, id: i64) -> Result<(i64, Status, Visibility)> {
-    db.query_row("SELECT owner_id, status, visibility FROM maps WHERE id = ?1", [id], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            Status::parse(&r.get::<_, String>(1)?),
-            Visibility::parse(&r.get::<_, String>(2)?),
-        ))
-    })
-    .optional()?
-    .ok_or(Error::NotFound)
+    db.prepare_cached("SELECT owner_id, status, visibility FROM maps WHERE id = ?1")?
+        .query_row([id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                Status::parse(&r.get::<_, String>(1)?),
+                Visibility::parse(&r.get::<_, String>(2)?),
+            ))
+        })
+        .optional()?
+        .ok_or(Error::NotFound)
 }
 
 fn summary(db: &Connection, id: i64) -> Result<MapSummary> {
-    db.query_row(&format!("SELECT {SUMMARY} FROM {MAP_FROM} WHERE m.id = ?1"), [id], summary_row)
+    db.prepare_cached(&format!("SELECT {SUMMARY} FROM {MAP_FROM} WHERE m.id = ?1"))?
+        .query_row([id], summary_row)
         .optional()?
         .ok_or(Error::NotFound)
 }
@@ -321,21 +323,16 @@ fn summary(db: &Connection, id: i64) -> Result<MapSummary> {
 /// for review, if there is one, rather than the public one.
 fn detail(db: &Connection, id: i64, viewer: Option<i64>, latest: bool) -> Result<MapDetail> {
     let map = summary(db, id)?;
-    let code: String = db.query_row(
-        "SELECT CASE WHEN ?2 THEN COALESCE(pending_code, code) ELSE code END FROM maps WHERE id = ?1",
-        params![id, latest],
-        |r| r.get(0),
-    )?;
+    let code: String = db
+        .prepare_cached("SELECT CASE WHEN ?2 THEN COALESCE(pending_code, code) ELSE code END FROM maps WHERE id = ?1")?
+        .query_row(params![id, latest], |r| r.get(0))?;
     let (vote, favourite) = match viewer {
         Some(v) => (
-            db.query_row("SELECT value FROM map_votes WHERE map_id = ?1 AND account_id = ?2", params![id, v], |r| {
-                r.get::<_, i64>(0)
-            })
-            .optional()?
-            .unwrap_or(0),
-            db.query_row("SELECT 1 FROM favourites WHERE map_id = ?1 AND account_id = ?2", params![id, v], |_| Ok(()))
+            db.prepare_cached("SELECT value FROM map_votes WHERE map_id = ?1 AND account_id = ?2")?
+                .query_row([id, v], |r| r.get::<_, i64>(0))
                 .optional()?
-                .is_some(),
+                .unwrap_or(0),
+            db.prepare_cached("SELECT 1 FROM favourites WHERE map_id = ?1 AND account_id = ?2")?.exists([id, v])?,
         ),
         None => (0, false),
     };
@@ -455,9 +452,11 @@ fn listing(db: &Connection, filter: &str, order: &str, search: &str, page: u32, 
     let page_size = page_size.clamp(1, MAX_PAGE_SIZE);
     let pattern = search_pattern(search)?;
     let filter = format!("{filter} AND (?1 IS NULL OR m.name LIKE ?1 ESCAPE '\\' OR a.name LIKE ?1 ESCAPE '\\')");
-    let total: i64 = db.query_row(&format!("SELECT COUNT(*) FROM {MAP_FROM} WHERE {filter}"), params![pattern], |r| r.get(0))?;
+    let total: i64 = db
+        .prepare_cached(&format!("SELECT COUNT(*) FROM {MAP_FROM} WHERE {filter}"))?
+        .query_row(params![pattern], |r| r.get(0))?;
     let offset = i64::from(page) * page_size as i64;
-    let mut stmt = db.prepare(&format!(
+    let mut stmt = db.prepare_cached(&format!(
         "SELECT {SUMMARY} FROM {MAP_FROM} WHERE {filter} ORDER BY {order} LIMIT ?2 OFFSET ?3"
     ))?;
     let maps = stmt
@@ -504,18 +503,15 @@ impl Store {
             Sort::New => (LISTED.to_owned(), "m.created DESC, m.id DESC".to_owned()),
             Sort::Top => (LISTED.to_owned(), format!("{SCORE} DESC, m.created DESC, m.id DESC")),
             Sort::Plays => (LISTED.to_owned(), "m.plays DESC, m.created DESC, m.id DESC".to_owned()),
-            Sort::Hot => {
-                // the window start is a clock value, so writing it inline is safe
-                let since = now() - ACTIVITY_WINDOW;
-                (
-                    LISTED.to_owned(),
-                    format!(
-                        "((SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.at > {since}) \
-                         + (SELECT COUNT(*) FROM map_plays p WHERE p.map_id = m.id AND p.at > {since})) \
-                         DESC, m.created DESC, m.id DESC"
-                    ),
-                )
-            }
+            // SQLite reads the clock once per query, and the text stays the same, so the statement is kept
+            Sort::Hot => (
+                LISTED.to_owned(),
+                format!(
+                    "((SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.at > unixepoch() - {ACTIVITY_WINDOW}) \
+                     + (SELECT COUNT(*) FROM map_plays p WHERE p.map_id = m.id AND p.at > unixepoch() - {ACTIVITY_WINDOW})) \
+                     DESC, m.created DESC, m.id DESC"
+                ),
+            ),
             Sort::Picks => (format!("{LISTED} AND m.pick > 0"), "m.pick DESC, m.id DESC".to_owned()),
         };
         listing(&self.db(), &filter, &order, search, page, page_size)
@@ -530,7 +526,7 @@ impl Store {
     /// Every map the owner has, all visibilities, most recently changed first.
     pub fn mine(&self, owner: i64) -> Result<Vec<MapSummary>> {
         let db = self.db();
-        let mut stmt = db.prepare(&format!(
+        let mut stmt = db.prepare_cached(&format!(
             "SELECT {SUMMARY} FROM {MAP_FROM} WHERE m.owner_id = ?1 ORDER BY m.updated DESC, m.id DESC"
         ))?;
         Ok(stmt.query_map([owner], summary_row)?.collect::<rusqlite::Result<Vec<MapSummary>>>()?)
@@ -571,25 +567,24 @@ impl Store {
         if !viewable(owner, status, visibility, viewer, false) {
             return Err(Error::NotFound);
         }
-        Ok(db.query_row(
+        let mut stmt = db.prepare_cached(
             "SELECT m.id, m.name, a.name, m.description, m.created, m.code, \
              (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = 1), \
              (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = -1) \
              FROM maps m JOIN accounts a ON a.id = m.owner_id WHERE m.id = ?1",
-            [id],
-            |r| {
-                Ok(RoomMap {
-                    id: r.get(0)?,
-                    name: r.get(1)?,
-                    author: r.get(2)?,
-                    description: r.get(3)?,
-                    created: r.get(4)?,
-                    code: r.get(5)?,
-                    up: r.get(6)?,
-                    down: r.get(7)?,
-                })
-            },
-        )?)
+        )?;
+        Ok(stmt.query_row([id], |r| {
+            Ok(RoomMap {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                author: r.get(2)?,
+                description: r.get(3)?,
+                created: r.get(4)?,
+                code: r.get(5)?,
+                up: r.get(6)?,
+                down: r.get(7)?,
+            })
+        })?)
     }
 
     /// The best-rated public maps created at or after `since` (unix seconds),
@@ -597,7 +592,7 @@ impl Store {
     /// maps with a positive score qualify. The quick-play rotation adds them.
     pub fn rotation_picks(&self, since: i64, limit: usize) -> Result<Vec<RoomMap>> {
         let db = self.db();
-        let mut stmt = db.prepare(&format!(
+        let mut stmt = db.prepare_cached(&format!(
             "SELECT m.id, m.name, a.name, m.description, m.created, m.code, \
              (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = 1), \
              (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = -1) \
@@ -857,7 +852,7 @@ impl Store {
     /// The account's favourites that it may still open, newest favourite first.
     pub fn favourites(&self, account: i64) -> Result<Vec<MapSummary>> {
         let db = self.db();
-        let mut stmt = db.prepare(&format!(
+        let mut stmt = db.prepare_cached(&format!(
             "SELECT {SUMMARY} FROM {MAP_FROM} JOIN favourites f ON f.map_id = m.id \
              WHERE f.account_id = ?1 AND (m.owner_id = ?1 OR (m.status = 'approved' AND m.visibility <> 'private')) \
              ORDER BY f.created DESC, m.id DESC"
@@ -920,7 +915,7 @@ impl Store {
     /// account id.
     pub fn top_makers(&self, since: i64, limit: usize) -> Result<Vec<(String, i64)>> {
         let db = self.db();
-        let mut stmt = db.prepare(&format!(
+        let mut stmt = db.prepare_cached(&format!(
             "SELECT a.name, COUNT(*) AS score FROM ( \
                  SELECT m.owner_id AS owner FROM map_votes v JOIN maps m ON m.id = v.map_id \
                  WHERE {LISTED} AND v.value = 1 AND v.at > ?1 \

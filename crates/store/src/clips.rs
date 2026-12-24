@@ -105,7 +105,7 @@ impl Store {
     /// `None`).
     pub fn clips(&self, before: Option<i64>, limit: usize) -> Result<Vec<ClipSummary>> {
         let db = self.db();
-        let mut stmt = db.prepare(
+        let mut stmt = db.prepare_cached(
             "SELECT id, recorder, map_name, created, length(data) FROM clips WHERE id < ?1 ORDER BY id DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![before.unwrap_or(i64::MAX), limit as i64], |r| {
@@ -124,7 +124,7 @@ impl Store {
     /// The replay JSON of a clip.
     pub fn clip_data(&self, id: i64) -> Result<Vec<u8>> {
         let data: Option<Vec<u8>> =
-            self.db().query_row("SELECT data FROM clips WHERE id = ?1", params![id], |r| r.get(0)).optional()?;
+            self.db().prepare_cached("SELECT data FROM clips WHERE id = ?1")?.query_row([id], |r| r.get(0)).optional()?;
         data.ok_or(Error::NotFound)
     }
 

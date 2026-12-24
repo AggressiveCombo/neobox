@@ -76,45 +76,40 @@ impl Store {
     pub fn profile(&self, name: &str) -> Result<Option<Profile>> {
         let db = self.db();
         let found = db
-            .query_row(
+            .prepare_cached(
                 "SELECT id, name, role, role_color, created, xp, games, wins, rounds_won, kills, deaths, play_seconds \
                  FROM accounts WHERE name_key = ?1",
-                params![name_key(name)],
-                |r| {
-                    Ok(Profile {
-                        id: r.get(0)?,
-                        name: r.get(1)?,
-                        role: role_from_columns(r.get(2)?, r.get(3)?),
-                        joined: r.get(4)?,
-                        xp: r.get::<_, i64>(5)? as u64,
-                        stats: MatchStats {
-                            games: r.get(6)?,
-                            wins: r.get(7)?,
-                            rounds_won: r.get(8)?,
-                            kills: r.get(9)?,
-                            deaths: r.get(10)?,
-                            play_seconds: r.get(11)?,
-                        },
-                        friends: 0,
-                        published: 0,
-                        maps: Vec::new(),
-                        records: 0,
-                    })
-                },
-            )
+            )?
+            .query_row([name_key(name)], |r| {
+                Ok(Profile {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    role: role_from_columns(r.get(2)?, r.get(3)?),
+                    joined: r.get(4)?,
+                    xp: r.get::<_, i64>(5)? as u64,
+                    stats: MatchStats {
+                        games: r.get(6)?,
+                        wins: r.get(7)?,
+                        rounds_won: r.get(8)?,
+                        kills: r.get(9)?,
+                        deaths: r.get(10)?,
+                        play_seconds: r.get(11)?,
+                    },
+                    friends: 0,
+                    published: 0,
+                    maps: Vec::new(),
+                    records: 0,
+                })
+            })
             .optional()?;
         let Some(mut p) = found else { return Ok(None) };
-        p.friends = db.query_row(
-            "SELECT COUNT(*) FROM friendships WHERE accepted = 1 AND (from_id = ?1 OR to_id = ?1)",
-            [p.id],
-            |r| r.get(0),
-        )?;
-        p.published = db.query_row(
-            &format!("SELECT COUNT(*) FROM maps m WHERE m.owner_id = ?1 AND {LISTED}"),
-            [p.id],
-            |r| r.get(0),
-        )?;
-        let mut stmt = db.prepare(&format!(
+        p.friends = db
+            .prepare_cached("SELECT COUNT(*) FROM friendships WHERE accepted = 1 AND (from_id = ?1 OR to_id = ?1)")?
+            .query_row([p.id], |r| r.get(0))?;
+        p.published = db
+            .prepare_cached(&format!("SELECT COUNT(*) FROM maps m WHERE m.owner_id = ?1 AND {LISTED}"))?
+            .query_row([p.id], |r| r.get(0))?;
+        let mut stmt = db.prepare_cached(&format!(
             "SELECT m.id, m.name, m.plays, {SCORE} FROM maps m WHERE m.owner_id = ?1 AND {LISTED} \
              ORDER BY {SCORE} DESC, m.plays DESC, m.id DESC LIMIT ?2"
         ))?;
@@ -124,17 +119,15 @@ impl Store {
             })?
             .collect::<rusqlite::Result<Vec<ProfileMap>>>()?;
         // the same order the map's Fastest Times list uses: time, then when it was set, then account id
-        p.records = db.query_row(
-            &format!(
+        p.records = db
+            .prepare_cached(&format!(
                 "SELECT COUNT(*) FROM records r JOIN maps m ON m.id = r.map_id \
                  WHERE r.account_id = ?1 AND {LISTED} AND NOT EXISTS (\
                  SELECT 1 FROM records o WHERE o.map_id = r.map_id \
                  AND (o.ticks < r.ticks OR (o.ticks = r.ticks AND o.at < r.at) \
                  OR (o.ticks = r.ticks AND o.at = r.at AND o.account_id < r.account_id)))"
-            ),
-            [p.id],
-            |r| r.get(0),
-        )?;
+            ))?
+            .query_row([p.id], |r| r.get(0))?;
         Ok(Some(p))
     }
 }

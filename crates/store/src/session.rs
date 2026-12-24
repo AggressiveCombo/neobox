@@ -67,12 +67,11 @@ impl Store {
         let now = now();
         let db = self.db();
         let found = db
-            .query_row(
+            .prepare_cached(
                 "SELECT a.id, a.name, s.expires FROM sessions s JOIN accounts a ON a.id = s.account_id \
                  WHERE s.token_digest = ?1 AND s.expires > ?2",
-                params![digest(token), now],
-                |r| Ok((account_row(r)?, r.get::<_, i64>(2)?)),
-            )
+            )?
+            .query_row(params![digest(token), now], |r| Ok((account_row(r)?, r.get::<_, i64>(2)?)))
             .optional()?;
         let Some((account, expires)) = found else {
             return Ok(None);

@@ -37,7 +37,7 @@ impl Store {
     /// The account's experience total (0 for an unknown account).
     pub fn account_xp(&self, account: i64) -> Result<u64> {
         let xp: Option<i64> =
-            self.db().query_row("SELECT xp FROM accounts WHERE id = ?1", params![account], |r| r.get(0)).optional()?;
+            self.db().prepare_cached("SELECT xp FROM accounts WHERE id = ?1")?.query_row([account], |r| r.get(0)).optional()?;
         Ok(xp.unwrap_or(0).max(0) as u64)
     }
 

@@ -142,7 +142,7 @@ impl Store {
     /// Friends and requests in either direction, sorted by name.
     pub fn friends(&self, account: i64) -> Result<Vec<Friend>> {
         let db = self.db();
-        let mut stmt = db.prepare(
+        let mut stmt = db.prepare_cached(
             "SELECT a.id, a.name, f.from_id = ?1, f.accepted FROM friendships f \
              JOIN accounts a ON a.id = (CASE WHEN f.from_id = ?1 THEN f.to_id ELSE f.from_id END) \
              WHERE f.from_id = ?1 OR f.to_id = ?1 ORDER BY a.name_key",

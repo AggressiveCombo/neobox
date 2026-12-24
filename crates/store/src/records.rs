@@ -68,7 +68,7 @@ impl Store {
         if !viewable(owner, status, visibility, viewer, admin) {
             return Err(Error::NotFound);
         }
-        let mut stmt = db.prepare(
+        let mut stmt = db.prepare_cached(
             "SELECT a.name, r.ticks, r.at FROM records r JOIN accounts a ON a.id = r.account_id
              WHERE r.map_id = ?1 ORDER BY r.ticks ASC, r.at ASC, r.account_id ASC LIMIT ?2",
         )?;

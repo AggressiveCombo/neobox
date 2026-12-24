@@ -66,7 +66,7 @@ impl Store {
     /// The account's newest notifications, newest first, at most 50.
     pub fn list_notifications(&self, account_id: i64) -> Result<Vec<Notification>> {
         let db = self.db();
-        let mut stmt = db.prepare(
+        let mut stmt = db.prepare_cached(
             "SELECT id, body, created, read FROM notifications WHERE account = ?1 ORDER BY id DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![account_id, LIST_LIMIT], read_row)?;
@@ -75,11 +75,10 @@ impl Store {
 
     /// How many of the account's notifications are unread, across all of them.
     pub fn unread_notification_count(&self, account_id: i64) -> Result<i64> {
-        Ok(self.db().query_row(
-            "SELECT COUNT(*) FROM notifications WHERE account = ?1 AND read = 0",
-            params![account_id],
-            |r| r.get(0),
-        )?)
+        Ok(self
+            .db()
+            .prepare_cached("SELECT COUNT(*) FROM notifications WHERE account = ?1 AND read = 0")?
+            .query_row([account_id], |r| r.get(0))?)
     }
 
     /// Mark all of the account's notifications read.
