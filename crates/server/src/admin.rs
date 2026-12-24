@@ -447,16 +447,20 @@ struct ReviewMapJson {
     rev: i64,
     /// The name others still see, while an update renames the map.
     live_name: Option<String>,
+    /// The description others still see, while an update changes it.
+    live_description: Option<String>,
 }
 
 impl ReviewMapJson {
     fn new(m: &MapSummary) -> ReviewMapJson {
         let mut map = MapJson::of(m);
         m.latest_name().clone_into(&mut map.name);
+        m.latest_description().clone_into(&mut map.description);
         map.update = m.update().map(update_name);
         map.reject_reason = (!m.reject_reason.is_empty()).then(|| m.reject_reason.clone());
         let live_name = m.pending_name.is_some().then(|| m.name.clone());
-        ReviewMapJson { map, size: m.latest_size(), rev: m.rev, live_name }
+        let live_description = m.pending_description.is_some().then(|| m.description.clone());
+        ReviewMapJson { map, size: m.latest_size(), rev: m.rev, live_name, live_description }
     }
 }
 
@@ -572,6 +576,7 @@ async fn map_inspect(
     let mut map = ReviewMapJson::new(&d.map);
     if q.live {
         d.map.name.clone_into(&mut map.map.name);
+        d.map.description.clone_into(&mut map.map.description);
     }
     let detail = InspectJson { map, code: d.code };
     Ok(Json(serde_json::json!({

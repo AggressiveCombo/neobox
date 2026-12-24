@@ -84,8 +84,8 @@ impl Store {
             "favourites": rows(&db, "SELECT map_id, created FROM favourites WHERE account_id = ?1", id)?,
             "maps": rows(
                 &db,
-                "SELECT id, name, code, pending_name, pending_code, description, visibility, status, reject_reason, plays, \
-                 created, updated FROM maps WHERE owner_id = ?1 ORDER BY id",
+                "SELECT id, name, code, pending_name, pending_code, description, pending_description, visibility, status, \
+                 reject_reason, plays, created, updated FROM maps WHERE owner_id = ?1 ORDER BY id",
                 id,
             )?,
             "map_versions": rows(

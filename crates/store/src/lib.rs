@@ -381,6 +381,9 @@ ALTER TABLE accounts DROP COLUMN drawing_blocked;
 ALTER TABLE accounts DROP COLUMN drawing_removed;
 ALTER TABLE reports DROP COLUMN player_drawing;
 UPDATE prefs SET json = json_remove(json, '$.look') WHERE json_valid(json);
+"#), Migration::Sql(r#"
+-- A new description of a public map waits for review like a new name or code.
+ALTER TABLE maps ADD COLUMN pending_description TEXT;
 "#)];
 
 /// High-level database counts for the admin insights dashboard.

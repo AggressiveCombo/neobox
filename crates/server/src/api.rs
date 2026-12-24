@@ -588,7 +588,7 @@ pub struct MapDetailJson {
 
 impl MapDetailJson {
     /// `viewer`: the signed-in viewer, if any. Their vote and star are shown; the author also sees
-    /// the newest name (the code is already theirs) and where their latest save stands.
+    /// the newest name and description (the code is already theirs) and where their latest save stands.
     pub fn of(d: MapDetail, viewer: Option<i64>) -> MapDetailJson {
         let mut map = MapJson::of(&d.map);
         if viewer.is_some() {
@@ -596,7 +596,7 @@ impl MapDetailJson {
             map.favourite = Some(d.favourite);
         }
         if viewer == Some(d.map.author.id) {
-            d.map.latest_name().clone_into(&mut map.name);
+            show_latest(&mut map, &d.map);
         }
         show_review(&mut map, &d.map, viewer);
         MapDetailJson { map, code: d.code }
@@ -619,11 +619,17 @@ fn show_review(j: &mut MapJson, m: &MapSummary, viewer: Option<i64>) {
     }
 }
 
-/// The signed-in author's maps, under the names they saved last.
+/// The name and description the author saved last, which others may not see yet.
+fn show_latest(j: &mut MapJson, m: &MapSummary) {
+    m.latest_name().clone_into(&mut j.name);
+    m.latest_description().clone_into(&mut j.description);
+}
+
+/// The signed-in author's maps, as they saved them last.
 async fn own_json(hub: &Hub, me: i64, maps: Vec<MapSummary>) -> Result<Vec<MapJson>, Fail> {
     let mut out = maps_json(hub, Some(me), &maps).await?;
     for (j, m) in out.iter_mut().zip(&maps) {
-        m.latest_name().clone_into(&mut j.name);
+        show_latest(j, m);
     }
     Ok(out)
 }
@@ -809,7 +815,7 @@ async fn library_update(
         let _permit = permit;
         let cur = s.get(id, Some(me), false)?.map;
         let name = b.name.as_deref().unwrap_or(cur.latest_name());
-        let description = b.description.as_deref().unwrap_or(&cur.description);
+        let description = b.description.as_deref().unwrap_or(cur.latest_description());
         s.update(me, id, name, b.code.as_deref(), visibility.unwrap_or(cur.visibility), description)
     })
     .await?;

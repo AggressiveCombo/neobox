@@ -11,14 +11,15 @@ Terms screen (`client/src/terms.ts`); what is stored and for how long is the Pri
 | Chat | Words are not filtered on the server. The swear filter is per player and off by default: a player who turns it on in Settings sees rude words masked on their own screen only | `client/src/profanity.ts`, `client/src/prefs.ts` |
 | Chat | The same message 3 times in 30 s is refused; 3 messages burst, then 1 per 3 s | `room.rs` |
 | Room | 3 different players (distinct IP and account) reporting the same player within 10 minutes mute that player in the room | `room.rs` |
-| Public library maps | New maps wait for approval before they are listed. A change to an approved map's name or code also waits, and the approved version stays up meanwhile | `crates/store/src/library.rs` |
+| Public library maps | New maps wait for approval before they are listed. A change to an approved map's name, code or description also waits, and the approved version stays up meanwhile | `crates/store/src/library.rs` |
 
 ## Daily routine (admin page, `/admin`)
 
 1. **Reports**, sorted with "Illegal content" first. Each report carries the room's last chat lines
    and both players' names, accounts and IP addresses.
-2. **Map approvals**: new public maps and updates to public maps. For an update, the inspector
-   switches between the new and the public version. Approve, or reject with a reason. If the owner
+2. **Map approvals**: new public maps and updates to public maps. Read the description too. For an
+   update, the inspector switches between the new and the public version. Approve, or reject with a
+   reason. If the owner
    saved again since you looked, the decision is refused: look again.
 3. **Feedback**.
 

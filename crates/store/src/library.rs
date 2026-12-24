@@ -154,8 +154,10 @@ pub struct MapSummary {
     pub pending_name: Option<String>,
     /// Bytes of a new code waiting for review.
     pub pending_size: Option<i64>,
-    /// Changes with every new name or code and every decision; an admin decides
-    /// on the revision they looked at.
+    /// A new description waiting for review.
+    pub pending_description: Option<String>,
+    /// Changes with every new name, code or description and every decision; an
+    /// admin decides on the revision they looked at.
     pub rev: i64,
 }
 
@@ -170,8 +172,13 @@ impl MapSummary {
         self.pending_size.unwrap_or(self.size)
     }
 
+    /// The description as the author last saved it.
+    pub fn latest_description(&self) -> &str {
+        self.pending_description.as_deref().unwrap_or(&self.description)
+    }
+
     pub fn update(&self) -> Option<Update> {
-        if self.pending_name.is_some() || self.pending_size.is_some() {
+        if self.pending_name.is_some() || self.pending_size.is_some() || self.pending_description.is_some() {
             Some(Update::Pending)
         } else if self.status == Status::Approved && !self.reject_reason.is_empty() {
             Some(Update::Rejected)
@@ -228,11 +235,11 @@ const SUMMARY: &str = "m.id, m.name, a.id, a.name, m.visibility, m.status, m.siz
      (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = -1), \
      (SELECT COUNT(*) FROM favourites f WHERE f.map_id = m.id), \
      m.created, m.updated, m.description, m.pick, m.reject_reason, \
-     m.pending_name, LENGTH(CAST(m.pending_code AS BLOB)), m.rev";
+     m.pending_name, LENGTH(CAST(m.pending_code AS BLOB)), m.rev, m.pending_description";
 const MAP_FROM: &str = "maps m JOIN accounts a ON a.id = m.owner_id";
 /// New public maps and updates waiting for an admin (aliased `m`).
-pub(crate) const AWAITS_REVIEW: &str =
-    "((m.status = 'pending' AND m.visibility = 'public') OR m.pending_name IS NOT NULL OR m.pending_code IS NOT NULL)";
+pub(crate) const AWAITS_REVIEW: &str = "((m.status = 'pending' AND m.visibility = 'public') OR m.pending_name IS NOT NULL \
+     OR m.pending_code IS NOT NULL OR m.pending_description IS NOT NULL)";
 pub(crate) const SCORE: &str = "(SELECT COALESCE(SUM(v.value), 0) FROM map_votes v WHERE v.map_id = m.id)";
 /// Public, approved maps: the ones anyone may list.
 pub(crate) const LISTED: &str = "m.visibility = 'public' AND m.status = 'approved'";
@@ -258,6 +265,7 @@ fn summary_row(r: &Row<'_>) -> rusqlite::Result<MapSummary> {
         pending_name: r.get(17)?,
         pending_size: r.get(18)?,
         rev: r.get(19)?,
+        pending_description: r.get(20)?,
     })
 }
 
@@ -593,11 +601,11 @@ impl Store {
     /// Change a map its owner made; `code` of `None` keeps the latest one. A map
     /// that is public and approved stays up as it is, and a new name or code
     /// waits beside it for review. Otherwise the change takes effect at once,
-    /// and a public map waits for review when its name or code changed or it
-    /// has just been made public. A description never needs review. Rejected
-    /// maps stay rejected until they go public again. A replaced code is kept
-    /// as a version, and a new public code clears the fastest times set on the
-    /// old one. Returns the map as it is now.
+    /// and a public map waits for review when its name, code or description
+    /// changed or it has just been made public. Rejected maps stay rejected
+    /// until they go public again. A replaced code is kept as a version, and a
+    /// new public code clears the fastest times set on the old one. Returns the
+    /// map as it is now.
     pub fn update(
         &self,
         owner: i64,
@@ -616,36 +624,39 @@ impl Store {
         let tx = db.transaction()?;
         let (current_owner, status, old_visibility) = meta(&tx, id)?;
         check_manage(current_owner, status, old_visibility, owner, false)?;
-        let (live_name, live_code, pending_name, pending_code, saved) = tx.query_row(
-            "SELECT name, code, pending_name, pending_code, updated FROM maps WHERE id = ?1",
+        let (live_name, live_code, live_description, pending_name, pending_code, pending_description, saved) = tx.query_row(
+            "SELECT name, code, description, pending_name, pending_code, pending_description, updated FROM maps WHERE id = ?1",
             [id],
             |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(2)?,
                     r.get::<_, Option<String>>(3)?,
-                    r.get::<_, i64>(4)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, i64>(6)?,
                 ))
             },
         )?;
         let latest_name = pending_name.as_deref().unwrap_or(&live_name);
         let latest_code = pending_code.as_deref().unwrap_or(&live_code);
+        let latest_description = pending_description.as_deref().unwrap_or(&live_description);
         let code = code.unwrap_or(latest_code);
-        let touched = name != latest_name || code != latest_code;
+        let touched = name != latest_name || code != latest_code || description != latest_description;
         if code != latest_code {
             keep_version(&tx, id, latest_code, saved)?;
         }
         let public = visibility == Visibility::Public;
         if public && old_visibility == Visibility::Public && status == Status::Approved {
             tx.execute(
-                "UPDATE maps SET pending_name = ?1, pending_code = ?2, updated = ?3, description = ?4, rev = rev + ?5, \
-                 reject_reason = CASE WHEN ?5 THEN '' ELSE reject_reason END WHERE id = ?6",
+                "UPDATE maps SET pending_name = ?1, pending_code = ?2, updated = ?3, pending_description = ?4, \
+                 rev = rev + ?5, reject_reason = CASE WHEN ?5 THEN '' ELSE reject_reason END WHERE id = ?6",
                 params![
                     (name != live_name).then_some(&name),
                     (code != live_code).then_some(code),
                     now(),
-                    description,
+                    (description != live_description).then_some(&description),
                     touched,
                     id
                 ],
@@ -664,7 +675,7 @@ impl Store {
             // the reason is kept only while the map stays rejected
             tx.execute(
                 "UPDATE maps SET name = ?1, code = ?2, size = ?3, pending_name = NULL, pending_code = NULL, \
-                 visibility = ?4, status = ?5, updated = ?6, description = ?7, rev = rev + ?8, \
+                 visibility = ?4, status = ?5, updated = ?6, description = ?7, pending_description = NULL, rev = rev + ?8, \
                  reject_reason = CASE WHEN ?5 = 'rejected' THEN reject_reason ELSE '' END WHERE id = ?9",
                 params![name, code, code.len() as i64, visibility.as_str(), status.as_str(), now(), description, touched, id],
             )?;
@@ -892,9 +903,10 @@ impl Store {
     pub fn moderate(&self, id: i64, rev: i64, verdict: Verdict) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let (owner, status, name, pending_name, pending_code, current, saved) = tx
+        let (owner, status, name, pending_name, pending_code, new_description, current, saved) = tx
             .query_row(
-                "SELECT owner_id, status, name, pending_name, pending_code, rev, updated FROM maps WHERE id = ?1",
+                "SELECT owner_id, status, name, pending_name, pending_code, pending_description IS NOT NULL, rev, updated \
+                 FROM maps WHERE id = ?1",
                 [id],
                 |r| {
                     Ok((
@@ -903,8 +915,9 @@ impl Store {
                         r.get::<_, String>(2)?,
                         r.get::<_, Option<String>>(3)?,
                         r.get::<_, Option<String>>(4)?,
-                        r.get::<_, i64>(5)?,
+                        r.get::<_, bool>(5)?,
                         r.get::<_, i64>(6)?,
+                        r.get::<_, i64>(7)?,
                     ))
                 },
             )
@@ -913,7 +926,7 @@ impl Store {
         if rev != current {
             return Err(Error::Conflict("The map changed since you looked at it. Check it again."));
         }
-        let update = pending_name.is_some() || pending_code.is_some();
+        let update = pending_name.is_some() || pending_code.is_some() || new_description;
         match verdict {
             Verdict::Approve => {
                 if pending_code.is_some() {
@@ -922,6 +935,7 @@ impl Store {
                 tx.execute(
                     "UPDATE maps SET name = COALESCE(pending_name, name), code = COALESCE(pending_code, code), \
                      size = LENGTH(CAST(COALESCE(pending_code, code) AS BLOB)), pending_name = NULL, pending_code = NULL, \
+                     description = COALESCE(pending_description, description), pending_description = NULL, \
                      status = 'approved', reject_reason = '', rev = rev + 1 WHERE id = ?1",
                     [id],
                 )?;
@@ -935,7 +949,8 @@ impl Store {
                         keep_version(&tx, id, code, saved)?;
                     }
                     tx.execute(
-                        "UPDATE maps SET pending_name = NULL, pending_code = NULL, reject_reason = ?2, rev = rev + 1 WHERE id = ?1",
+                        "UPDATE maps SET pending_name = NULL, pending_code = NULL, pending_description = NULL, \
+                         reject_reason = ?2, rev = rev + 1 WHERE id = ?1",
                         params![id, reason],
                     )?;
                     format!("The update to your map \"{name}\" was not approved. The version already public stays up.")
@@ -1391,8 +1406,8 @@ mod tests {
         assert_eq!(s.version(o, m, history[0].id).unwrap().1, edited_code());
         assert!(matches!(s.moderate(m, seen, reject("again")), Err(Error::Conflict(_))), "a second click must not take the map down");
 
-        s.update(o, m, "Map", None, Visibility::Public, "a new blurb").unwrap();
-        assert_eq!(s.get(m, Some(o), false).unwrap().map.update(), Some(Update::Rejected), "a description says nothing new");
+        s.update(o, m, "Map", None, Visibility::Public, "").unwrap();
+        assert_eq!(s.get(m, Some(o), false).unwrap().map.update(), Some(Update::Rejected), "saving it unchanged says nothing new");
         s.update(o, m, "Map", Some(edited_code().as_str()), Visibility::Public, "").unwrap();
         let mine = s.get(m, Some(o), false).unwrap().map;
         assert_eq!((mine.update(), mine.reject_reason.as_str()), (Some(Update::Pending), ""));
@@ -1417,14 +1432,25 @@ mod tests {
     }
 
     #[test]
-    fn only_a_new_name_or_code_sends_a_map_to_review() {
+    fn a_public_map_shows_a_new_description_only_once_approved() {
         let s = store();
         let o = raw_account(&s, "Owner");
         let m = live_public(&s, o, "Map");
-        let same = s.update(o, m, "Map", Some(valid_code().as_str()), Visibility::Public, "a new blurb").unwrap();
-        assert_eq!((same.status, same.update(), same.description.as_str()), (Status::Approved, None, "a new blurb"));
-        let renamed = s.update(o, m, "Renamed", None, Visibility::Public, "").unwrap();
-        assert_eq!(renamed.update(), Some(Update::Pending), "a rename is an edit too");
+        let same = s.update(o, m, "Map", Some(valid_code().as_str()), Visibility::Public, "").unwrap();
+        assert_eq!((same.status, same.update()), (Status::Approved, None));
+        let seen = same.rev;
+        let new = s.update(o, m, "Map", None, Visibility::Public, "a new blurb").unwrap();
+        assert_eq!((new.update(), new.description.as_str(), new.latest_description()), (Some(Update::Pending), "", "a new blurb"));
+        assert_eq!(s.pending().unwrap().iter().map(|p| p.id).collect::<Vec<_>>(), [m]);
+        assert!(matches!(s.moderate(m, seen, Verdict::Approve), Err(Error::Conflict(_))), "not approved unseen");
+        decide(&s, m, Verdict::Approve).unwrap();
+        let live = s.get(m, None, false).unwrap().map;
+        assert_eq!((live.description.as_str(), live.update()), ("a new blurb", None));
+
+        s.update(o, m, "Map", None, Visibility::Public, "worse").unwrap();
+        decide(&s, m, reject("Rude")).unwrap();
+        let kept = s.get(m, Some(o), false).unwrap().map;
+        assert_eq!((kept.latest_description(), kept.update()), ("a new blurb", Some(Update::Rejected)));
     }
 
     #[test]

@@ -286,9 +286,9 @@ A map in an answer is `{id, name, author, votes, upvotes, downvotes, favourites,
 created, visibility, status, description, pick, rev}`, plus `my_vote` and `favourite` for
 signed-in viewers. `rev` changes with every save and every review decision.
 
-An approved public map stays as it is while a newer name or code waits for review.
+An approved public map stays as it is while a newer name, code or description waits for review.
 Its author alone gets `update` (`"pending"`, or `"rejected"` with `reject_reason`) and sees
-their newest `name` (and `code`); everyone else, and rooms, get the approved version.
+their newest `name` and `description` (and `code`); everyone else, and rooms, get the approved version.
 
 | Endpoint | Body | Answer |
 | --- | --- | --- |
