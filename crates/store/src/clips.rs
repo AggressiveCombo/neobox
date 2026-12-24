@@ -34,13 +34,9 @@ pub fn anonymise_replay(replay: &mut Replay, recorder: &str) {
     }
 }
 
-/// Migration: clean the clips stored before uploads were anonymised. A clip
-/// that no longer parses cannot be played, so it goes.
-pub(crate) fn anonymise_stored_clips(db: &Connection) -> Result<()> {
-    let ids = db
-        .prepare("SELECT id FROM clips")?
-        .query_map([], |r| r.get::<_, i64>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+/// Run `edit` over the recording of each clip in `ids`, with the clip's
+/// recorder. A clip that no longer parses cannot be played, so it goes.
+fn rewrite_replays(db: &Connection, ids: Vec<i64>, mut edit: impl FnMut(&mut Replay, &str)) -> Result<()> {
     // one at a time: together they can be more than a small server's memory wants
     for id in ids {
         let (recorder, data) = db.query_row("SELECT recorder, data FROM clips WHERE id = ?1", [id], |r| {
@@ -48,7 +44,7 @@ pub(crate) fn anonymise_stored_clips(db: &Connection) -> Result<()> {
         })?;
         match Replay::from_json(&data) {
             Ok(mut replay) => {
-                anonymise_replay(&mut replay, &recorder);
+                edit(&mut replay, &recorder);
                 db.execute("UPDATE clips SET data = ?1 WHERE id = ?2", params![replay.to_json().into_bytes(), id])?;
             }
             Err(_) => {
@@ -57,6 +53,30 @@ pub(crate) fn anonymise_stored_clips(db: &Connection) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Migration: clean the clips stored before uploads were anonymised.
+pub(crate) fn anonymise_stored_clips(db: &Connection) -> Result<()> {
+    let ids = db
+        .prepare("SELECT id FROM clips")?
+        .query_map([], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rewrite_replays(db, ids, anonymise_replay)
+}
+
+/// Give a renamed account's clips its new name, in the list and in their
+/// recordings, which the menu shows while it plays them.
+pub(crate) fn rename_recorder(db: &Connection, account: i64, old: &str, new: &str) -> Result<()> {
+    db.execute("UPDATE clips SET recorder = ?1 WHERE account_id = ?2", params![new, account])?;
+    let ids = db
+        .prepare("SELECT id FROM clips WHERE account_id = ?1")?
+        .query_map([account], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rewrite_replays(db, ids, |replay, _| {
+        for (_, name) in replay.names.iter_mut().filter(|(_, name)| name == old) {
+            new.clone_into(name);
+        }
+    })
 }
 
 impl Store {
@@ -173,9 +193,8 @@ mod tests {
         assert!(matches!(s.remove_clip(mine, "again", false), Err(Error::NotFound)));
     }
 
-    #[test]
-    fn a_published_replay_names_only_its_recorder() {
-        let mut replay = Replay {
+    fn recording(names: &[(u32, &str)]) -> Replay {
+        Replay {
             version: neobox_net::REPLAY_VERSION,
             start: neobox_net::MatchStart {
                 seed: 1,
@@ -187,15 +206,32 @@ mod tests {
                 intro: false,
                 rotation: false,
             },
-            names: vec![(0, "Ann".into()), (4, "Me".into()), (9, "me".into())],
+            names: names.iter().map(|&(id, name)| (id, name.into())).collect(),
             first_tick: 0,
             snapshot: None,
             held: Vec::new(),
             ticks: String::new(),
             checkpoints: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn a_published_replay_names_only_its_recorder() {
+        let mut replay = recording(&[(0, "Ann"), (4, "Me"), (9, "me")]);
         anonymise_replay(&mut replay, "Me");
         assert_eq!(replay.names, [(0, "Player 1".to_owned()), (4, "Me".to_owned()), (9, "Player 3".to_owned())]);
+    }
+
+    #[test]
+    fn a_rename_reaches_the_accounts_clips() {
+        let s = store();
+        let a = raw_account(&s, "Rude");
+        let data = recording(&[(0, "Player 1"), (1, "Rude")]).to_json().into_bytes();
+        let id = s.add_clip(Some(a), "Rude", "Arena", &data).unwrap();
+        s.admin_rename_account(a, "Polite", "Offensive name", false).unwrap();
+        assert_eq!(s.clips(None, 1).unwrap()[0].recorder, "Polite");
+        let replay = Replay::from_json(&s.clip_data(id).unwrap()).unwrap();
+        assert_eq!(replay.names, [(0, "Player 1".to_owned()), (1, "Polite".to_owned())]);
     }
 
     #[test]

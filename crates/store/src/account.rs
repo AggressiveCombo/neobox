@@ -229,6 +229,7 @@ impl Store {
             )?;
         tx.execute("UPDATE accounts SET name = ?1, name_key = ?2 WHERE id = ?3", params![name, name_key(name), id])
             .map_err(|e| if is_constraint(&e) { Error::Conflict("That name is taken") } else { e.into() })?;
+        crate::clips::rename_recorder(&tx, id, &old, name)?;
         let what = format!("Your name was changed from \"{old}\" to \"{name}\". Sign in with the new name.");
         notify_decision(&tx, id, &what, reason, reported)?;
         tx.commit()?;
