@@ -19,6 +19,11 @@
   min-height: 1.5em;
 }
 
+/* The refusal repeats the rule the hint states: one of them at a time. */
+.invite-dialog input[aria-invalid="true"] ~ .field-hint {
+  display: none;
+}
+
 /* Phones: pinned to the top, so the keyboard and a message do not move the dialog. */
 @media (max-width: 600px) {
   .invite-dialog {
