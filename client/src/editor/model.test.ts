@@ -1,6 +1,6 @@
 // Run: bun test client/src/editor/model.test.ts
 import { expect, test } from "bun:test";
-import { addBody, addJoint, addMarker, bodyGeo, bodyIdAt, circleShape, clipText, copyRefs, copyShapes, getList, insertCorner, jointPoint, jointRefusal, moveRefs, moveSharedVertex, parseClip, patchEntity, pasteClipboard, pasteShapes, polyShapes, removeCorner, removeRefs, setCorner, setJointKind, setShapeStrokeColour, setShapeStrokeWidth, shapeLocal, withStroke } from "./model";
+import { addBody, addJoint, addMarker, bodyGeo, bodyIdAt, circleShape, clipText, copyRefs, copyShapes, getList, insertCorner, jointPoint, jointRefusal, mergeBodies, moveRefs, moveSharedVertex, parseClip, patchEntity, pasteClipboard, pasteShapes, polyShapes, removeCorner, removeRefs, setCorner, setJointKind, setShapeStrokeColour, setShapeStrokeWidth, shapeLocal, withStroke } from "./model";
 import { convexParts } from "./geom";
 import { BODY, GRAPPLE, JOINT, MOTION_DYNAMIC, SHAPE, emptyDoc, flatPoints, list, num } from "./schema";
 
@@ -204,6 +204,33 @@ test("only the editor's own clipboard text is read back", () => {
   expect(parseClip("hello")).toBeNull();
   expect(parseClip("neobox-clip:{\"mode\":\"entities\",\"bodies\":1}")).toBeNull();
   expect(parseClip("neobox-clip:not json")).toBeNull();
+});
+
+test("pasting a joint whose second body was deleted puts the ground first, where the game makes a joint", () => {
+  let doc = addBody(emptyDoc(), [circleShape(1, 1)], { x: 0, y: 0 }).doc;
+  doc = addBody(doc, [circleShape(1, 1)], { x: 6, y: 0 }).doc;
+  const [a, b] = [bodyIdAt(doc, 0), bodyIdAt(doc, 1)];
+  doc = addJoint(doc, { body: a, p: { x: 1, y: 0 } }, { body: b, p: { x: 0, y: 0 } }, 1).doc;
+  const clip = copyRefs(doc, [{ kind: "body", i: 0 }, { kind: "body", i: 1 }], "a")!;
+  if (clip.mode !== "entities") throw new Error("entity clip expected");
+  // Only the joint, pasted after body B is gone.
+  const left = removeRefs(doc, [{ kind: "body", i: 1 }]);
+  const pasted = pasteClipboard(left, { ...clip, bodies: [] }, 0, 0, true).doc;
+  const j = getList(pasted, "joint")[0]!;
+  expect([j[JOINT.bodyA], j[JOINT.bodyB]]).toEqual([-1, a]);
+  expect(jointPoint(pasted, j, "b")).toEqual({ x: 1, y: 0 });
+  // With both bodies gone there is nothing to hold.
+  expect(getList(pasteClipboard(removeRefs(left, [{ kind: "body", i: 0 }]), { ...clip, bodies: [] }, 0, 0, true).doc, "joint")).toEqual([]);
+});
+
+test("merging keeps the body selected first, wherever it is in the list", () => {
+  let doc = addBody(emptyDoc(), [circleShape(1, 1)], { x: 0, y: 0 }).doc;
+  doc = addBody(doc, [circleShape(2, 2)], { x: 10, y: 0 }).doc;
+  doc = patchEntity(doc, { kind: "body", i: 1 }, { [BODY.motion]: MOTION_DYNAMIC });
+  const second = bodyIdAt(doc, 1);
+  const made = mergeBodies(doc, [1, 0]);
+  const body = getList(made.doc, "body")[made.index]!;
+  expect([getList(made.doc, "body").length, body[BODY.id], body[BODY.motion], list(body, BODY.shapes).length]).toEqual([1, second, MOTION_DYNAMIC, 2]);
 });
 
 test("a ground joint pasted from another map keeps the ground end on the ground", () => {

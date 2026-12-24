@@ -70,6 +70,8 @@ export const KIND_ORDER: readonly Kind[] = ["body", "spawn", "turret", "grapple"
 
 /** Radius of a turret's body in the game, in map units. */
 export const TURRET_RADIUS = 0.7;
+/** Half the width of a player's square at the default size (crates/sim settings.rs), in map units. */
+export const PLAYER_HALF = 0.4;
 const JOINT_SPRING = 0;
 const JOINT_PIVOT = 1;
 const JOINT_SLIDER = 2;
@@ -433,6 +435,7 @@ function markerHit(kind: Kind, o: Obj, w: Pt, tol: number): boolean {
   const dy = w.y - num(o, MARKER.y, 0);
   const d = Math.hypot(dx, dy);
   if (kind === "turret") return d <= Math.max(tol, TURRET_RADIUS);
+  if (kind === "spawn") return d <= Math.max(tol, PLAYER_HALF);
   if (kind === "cap") {
     const half = num(o, CAP.width, 3) / 2 + 0.5;
     return d <= tol || (Math.abs(dx) <= half && dy <= 0 && dy >= -0.5);
@@ -471,6 +474,13 @@ export function hitTest(doc: Obj, w: Pt, tol: number, hidden: ReadonlySet<number
         return { kind, i };
       }
     }
+  }
+  // Over empty canvas, a joint is also picked by the line between its ends; bodies under it come first.
+  const joints = getList(doc, "joint");
+  for (let i = joints.length - 1; i >= 0; i--) {
+    if (jointHidden(doc, joints[i]!, hidden)) continue;
+    const [a, b] = jointAnchors(doc, joints[i]!);
+    if (distToSegment(w, a, b) <= tol) return { kind: "joint", i };
   }
   return null;
 }
@@ -1215,19 +1225,18 @@ export function setShapeStrokeColour(doc: Obj, bodyIdx: number, shapeIdx: number
 }
 
 /**
- * Merge bodies into the lowest-indexed one. Their shapes move onto it, re-expressed
- * in its frame; joints and grapples that pointed at a merged body point at the survivor.
+ * Merge bodies into the first of `bodyIdxs` (the one selected first): its settings are kept. Their shapes move onto it,
+ * re-expressed in its frame; joints and grapples that pointed at a merged body point at the survivor.
  * A joint whose ends would both be the survivor is dropped.
  */
 export function mergeBodies(doc: Obj, bodyIdxs: number[]): { doc: Obj; index: number } {
   const bodies = getList(doc, "body");
-  const idxs = [...new Set(bodyIdxs)].filter((i) => bodies[i]).sort((a, b) => a - b);
-  const surv = idxs[0];
-  if (surv === undefined || idxs.length < 2) return { doc, index: surv ?? -1 };
+  const [surv, ...others] = [...new Set(bodyIdxs)].filter((i) => bodies[i]);
+  if (surv === undefined || others.length === 0) return { doc, index: surv ?? -1 };
   const sb = bodies[surv]!;
   const sx = bodyXf(sb);
   const survId = bodyIdAt(doc, surv);
-  const absorbed = idxs.slice(1);
+  const absorbed = others.sort((a, b) => a - b);
   /** Absorbed body id to its transform. */
   const merged = new Map(absorbed.map((i) => [bodyIdAt(doc, i), bodyXf(bodies[i]!)]));
   const moved: Obj[] = [];
@@ -1285,7 +1294,7 @@ export function mergeBodies(doc: Obj, bodyIdxs: number[]): { doc: Obj; index: nu
   next = withList(next, "joint", joints);
   const grapples = getList(next, "grapple").map((g) => (merged.has(num(g, GRAPPLE.body, -1)) ? { ...g, [GRAPPLE.body]: survId } : g));
   next = withList(next, "grapple", grapples);
-  return { doc: next, index: surv };
+  return { doc: next, index: surv - absorbed.filter((i) => i < surv).length };
 }
 
 // Editor groups
@@ -1531,9 +1540,10 @@ export function pasteClipboard(doc: Obj, clip: ClipboardData, dx: number, dy: nu
     const added: Obj[] = [];
     for (const raw of clip.joints) {
       const j = structuredClone(raw);
-      if (!relinkJoint(j, idMap, next, sameMap, dx, dy)) continue;
+      // A body the joint held may be gone: the game makes no joint whose second end is the ground, or with both ends there.
+      if (!relinkJoint(j, idMap, next, sameMap, dx, dy) || bodyEnds(j).length === 0) continue;
       refs.push({ kind: "joint", i: existing.length + added.length });
-      added.push(j);
+      added.push(groundFirst(j));
     }
     next = withList(next, "joint", [...existing, ...added]);
   }
