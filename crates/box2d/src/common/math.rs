@@ -451,8 +451,8 @@ impl Mat22 {
     /// `b2Mat22.prototype.Set(angle)` (uses the rounded `SafeTrig` sin/cos).
     #[inline]
     pub fn set(&mut self, t: f64) {
-        let c = safe_cos(t);
-        let s = safe_sin(t);
+        // most bodies of a map stand at angle 0; every other bit pattern, -0 too, takes the full path
+        let (c, s) = if t.to_bits() == 0 { (1.0, 0.0) } else { (safe_cos(t), safe_sin(t)) };
         self.col1.x = c;
         self.col2.x = -s;
         self.col1.y = s;
