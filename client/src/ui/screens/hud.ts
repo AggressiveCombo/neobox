@@ -731,7 +731,7 @@ export const hudScreen: HudFactory = (ctx) => {
   function chatElement(line: ChatLine, host: boolean): HTMLElement {
     // the host loads a suggested map in the lobby, between matches: here it is only read
     if (line.map !== undefined) {
-      return h("div", { class: "hud-chat-line" }, `${line.name} suggests ${line.map.title} by ${line.map.author}`);
+      return h("div", { class: "hud-chat-line" }, line.map.offer === null ? `${line.name} suggests ${line.map.title} by ${line.map.author}` : `${line.name} suggests their map ${line.map.title}`);
     }
     if (line.suggest !== undefined) {
       const sug = line.suggest;
