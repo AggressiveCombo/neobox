@@ -187,6 +187,11 @@ function keyed(slot: HTMLElement, build: () => Node[]): (key: string) => void {
   return (key) => {
     if (key === last) return;
     last = key;
+    // The first fill has no scroll position or focus to keep, and reading them would lay the lobby out once per slot.
+    if (slot.firstChild === null) {
+      slot.append(...build());
+      return;
+    }
     const active = document.activeElement;
     const focusKey = active instanceof HTMLElement && slot.contains(active) ? (active.dataset.focusKey ?? null) : null;
     const scrolled: [HTMLElement, number][] = [];

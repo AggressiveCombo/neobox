@@ -660,13 +660,14 @@ export function start(): Store<AppState> {
     syncWipLine();
     backdrop = screen === "menu";
     uiRoot.replaceChildren(handle.el);
+    // Before coversView, so the page's styles are worked out once.
+    if (held !== null) playScreenTransition(uiRoot, held, handle.el);
     // Under a page that fades in, the menu's clip or the match's last frame stays and is covered. Any other change takes it
     // off at once: a game or the menu draws its own view, and without motion there is nothing to wait for.
     if (held !== null && viewShown && coversView(handle.el)) {
       lingering = true;
       lingerTimer = window.setTimeout(releaseView, ENTER_MS);
     } else releaseView();
-    if (held !== null) playScreenTransition(uiRoot, held, handle.el);
     if (from !== null) focusScreen(handle.el);
     // The controls of a new screen (and the transition's motion) set the band the game view fits between.
     scheduleResize();

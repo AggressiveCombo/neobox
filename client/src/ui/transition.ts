@@ -59,7 +59,8 @@ export function playScreenTransition(host: HTMLElement, held: HeldScreen, enteri
   for (const [name, value] of held.vars) copy.style.setProperty(name, value);
   copy.append(held.el);
   host.append(copy);
-  copy.scrollTop = scroll;
+  // Written only where needed: each write lays the page out.
+  if (scroll !== 0) copy.scrollTop = scroll;
   for (const [node, y, x] of held.scrolled) node.scrollTo({ top: y, left: x, behavior: "instant" });
   window.setTimeout(() => copy.remove(), LEAVE_MS);
 }
