@@ -971,7 +971,9 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       ({ code }) => {
         if (alive && code !== "" && lastMapName === name) afterEngine(() => showPreview(code));
       },
-      () => {},
+      () => {
+        previewAsked = null; // the link was down: the next room state asks again
+      },
     );
   }
 
