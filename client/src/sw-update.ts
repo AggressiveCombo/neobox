@@ -122,7 +122,6 @@ function showUpdatePrompt(): void {
   const box = document.createElement("div");
   box.id = "update-ready";
   box.setAttribute("role", "status");
-  box.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:1000;display:flex;align-items:center;gap:12px;";
   const text = document.createElement("span");
   text.textContent = NEW_VERSION_TEXT;
   const button = document.createElement("button");

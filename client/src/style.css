@@ -1447,15 +1447,13 @@ dialog.modal:focus {
   }
 }
 
-/* Shown over every screen while the connection to a room is being restored. */
-.reconnect-banner {
+/* Bars over whatever is on screen: a lost connection (app.ts) on top, a new build (sw-update.ts) at the foot. */
+.reconnect-banner,
+#update-ready {
   position: fixed;
-  /* Below the work-in-progress line, which would cover its buttons. */
-  top: calc(var(--wip-h) + 12px + env(safe-area-inset-top));
   left: 0;
   right: 0;
   margin-inline: auto;
-  z-index: 5;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1468,7 +1466,32 @@ dialog.modal:focus {
   box-shadow: var(--float-shadow);
 }
 
-.reconnect-banner button {
+.reconnect-banner {
+  /* Below the work-in-progress line, which would cover its buttons. */
+  top: calc(var(--wip-h) + 12px + env(safe-area-inset-top));
+  z-index: 5;
+}
+
+#update-ready {
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 1000;
+}
+
+/* Wide screens: to the right, clear of the menu's footer links. */
+@media (min-width: 900px) {
+  #update-ready {
+    left: auto;
+    right: 16px;
+  }
+}
+
+/* A match keeps its foot for the touch controls; the reload waits for the menu anyway. */
+body:has(.hud-root) #update-ready {
+  display: none;
+}
+
+.reconnect-banner button,
+#update-ready button {
   min-height: var(--control);
   background: var(--accent);
   color: var(--accent-ink);
