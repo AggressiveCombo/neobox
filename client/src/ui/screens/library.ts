@@ -581,7 +581,8 @@ export const libraryScreen: ScreenFactory = (ctx) => {
    * newer save waiting for review is sent as its code instead.
    */
   async function roomMapMessage(map: LibraryMap): Promise<ClientMsg> {
-    if (!map.update) return { t: "set_library_map", id: map.id };
+    // A refused update leaves no newer save waiting: by id the room collects the map's votes and records.
+    if (map.update !== "pending") return { t: "set_library_map", id: map.id };
     const latest = await getMap(map.id);
     return { t: "set_map", code: latest.code, name: latest.name };
   }
