@@ -117,6 +117,8 @@ const GUIDE = "#ff4fa3";
 // Light on a dark edge, not the accent: the accent marks what is selected.
 const FRAME = "rgba(255, 255, 255, 0.75)";
 const FRAME_HALO = "rgba(0, 0, 0, 0.35)";
+/** The highest a caption's baseline goes: the shape count and the pointer readout are above it. */
+const CAPTION_TOP = 56;
 /** The arena's bottom edge: players fall out of the map below it (the HUD's danger red, readable on the dark canvas). */
 const OUT = "rgba(255, 122, 110, 0.9)";
 const JOINT_COLOUR = ["#e8a33b", "#5ab38b", "#4fa3d1"] as const;
@@ -480,6 +482,7 @@ export function drawMap(canvas: HTMLCanvasElement, doc: Obj, view: View, scene: 
     drawJointSet(c, doc, live, hidden, S, scopeBi);
   }
   if (!moving) sprite = null;
+  drawCaptions(c, doc, S, h);
   for (const kind of MARKER_KINDS) {
     for (const o of getList(doc, kind)) drawMarker(c, kind, o, S, view.scale);
   }
@@ -583,28 +586,43 @@ function drawFrame(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt): voi
     c.strokeStyle = colour;
     c.strokeRect(x, y, Math.round(b.x - a.x), Math.round(b.y - a.y));
   }
-  dash(c);
-  c.font = "11px system-ui, sans-serif";
-  label(c, `Player view ${width} × ${height.toFixed(1)}`, x + 6, y + 15);
   c.restore();
 }
 
-/** The line below which a player is out (crates/sim player.rs post_step), unless players wrap around the arena. */
-function drawOutLine(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt, w: number): void {
+/** The y of the line below which a player is out (crates/sim player.rs post_step), or null when players wrap around
+ *  the arena. */
+function outLineY(doc: Obj, S: (p: Pt) => Pt): number | null {
   const settings = asObj(doc[MAP.settings]);
-  if (flag(settings, SETTINGS.wrap, false)) return;
-  const y = Math.round(S({ x: 0, y: num(settings, SETTINGS.height, 0) }).y) + 0.5;
-  c.save();
+  if (flag(settings, SETTINGS.wrap, false)) return null;
+  return Math.round(S({ x: 0, y: num(settings, SETTINGS.height, 0) }).y) + 0.5;
+}
+
+function drawOutLine(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt, w: number): void {
+  const y = outLineY(doc, S);
+  if (y === null) return;
   c.lineWidth = 1;
   c.strokeStyle = OUT;
   c.beginPath();
   c.moveTo(0, y);
   c.lineTo(w, y);
   c.stroke();
+}
+
+/** The frame's and the out line's words. Drawn on the canvas rather than into a layer, so they are whole or not there:
+ *  never cut at an edge of a short or zoomed canvas, and never under the readouts along its top. */
+function drawCaptions(c: CanvasRenderingContext2D, doc: Obj, S: (p: Pt) => Pt, h: number): void {
+  const { cx, cy, width, height } = frameOf(doc);
+  const corner = S({ x: cx - width / 2, y: cy - height / 2 });
+  // Zoomed or panned past the frame's left edge, the words stay at the canvas's.
+  const x = Math.max(Math.round(corner.x), 0) + 6;
+  const put = (text: string, y: number, colour?: string): void => {
+    if (y >= CAPTION_TOP && y <= h - 3) label(c, text, x, y, colour);
+  };
+  c.save();
   c.font = "11px system-ui, sans-serif";
-  // Under the screen frame's label: the layer is wider than the canvas, so its own left edge is off screen.
-  const { cx, width } = frameOf(doc);
-  label(c, "Players fall out below this line", Math.max(S({ x: cx - width / 2, y: 0 }).x, 0) + 6, y - 5, OUT);
+  put(`Player view ${width} × ${height.toFixed(1)}`, Math.round(corner.y) + 15);
+  const out = outLineY(doc, S);
+  if (out !== null) put("Players fall out below this line", out - 5, OUT);
   c.restore();
 }
 
@@ -784,8 +802,8 @@ function glyph(c: CanvasRenderingContext2D, name: IconName, p: Pt, size: number,
   c.restore();
 }
 
-/** Half the side of the spawn square on screen: the player's own size, but never too small to see or press. */
-const spawnHalf = (scale: number): number => Math.max(7, PLAYER_HALF * scale);
+/** Half the side of the spawn square on screen: the player's own size, but never too small for its flag. */
+const spawnHalf = (scale: number): number => Math.max(9, PLAYER_HALF * scale);
 const turretRadius = (scale: number): number => Math.max(7, TURRET_RADIUS * scale);
 
 function drawMarker(c: CanvasRenderingContext2D, kind: MarkerKind, o: Obj, S: (p: Pt) => Pt, scale: number): void {
@@ -824,7 +842,7 @@ function drawMarker(c: CanvasRenderingContext2D, kind: MarkerKind, o: Obj, S: (p
       }
       c.restore();
       c.strokeStyle = BG;
-      if (half >= 9) glyph(c, "flag", p, half * 1.4, 1.5);
+      glyph(c, "flag", p, half * 1.4, 1.5);
       const zone = num(o, SPAWN.capSequence, -2);
       if (zone >= 0) drawZone(c, zone, { x: p.x, y: p.y - half + 3 });
       break;

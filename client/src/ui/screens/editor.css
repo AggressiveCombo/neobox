@@ -830,14 +830,14 @@
     display: flex;
   }
 
-  /* The menu's button rows: two even columns on phones, so Load file and Download line up. */
+  /* The menu's buttons: one full-width row each, like the map rows, so no label wraps. */
   .editor-buttons {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .editor-buttons button {
-    min-width: 0;
+    justify-content: flex-start;
   }
 }
 
@@ -870,9 +870,25 @@
   }
 }
 
-/* Phones, either way up: one row of edit buttons at the bottom of the canvas, the nudge arrows over it and zoom up the
-   right edge. */
+/* A phone's open sheet takes its room from the stage and the tool rail's place, so it covers no control and the
+   selection stays visible beside or above it. */
+@media (max-width: 600px), (max-width: 899px) and (max-height: 500px) {
+  .editor-side[data-open="true"] {
+    position: static;
+  }
+
+  .editor-body:has(> .editor-side[data-open="true"]) > .editor-tools {
+    display: none;
+  }
+}
+
+/* Phones, either way up: one row of edit buttons in its own strip under the canvas, so nothing on the map hides behind
+   it, the nudge arrows over the canvas's bottom edge and zoom up the right edge. */
 @media (max-width: 600px), (max-height: 500px) {
+  .editor-canvas {
+    height: calc(100% - var(--control) - 16px);
+  }
+
   .editor-float {
     inset: 0;
     display: block;
@@ -893,18 +909,29 @@
     pointer-events: auto;
   }
 
-  .editor-float .editor-edit,
+  .editor-float .editor-edit {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    justify-content: center;
+    min-height: calc(var(--control) + 16px);
+    background: var(--hud-solid);
+  }
+
   .editor-float .editor-nudge {
-    bottom: 4px;
+    bottom: calc(var(--control) + 20px);
     left: 50%;
     width: max-content;
     transform: translateX(-50%);
   }
 
-  /* Over the edit row, but under the paint panel that opens from it. */
-  .editor-float .editor-nudge {
-    z-index: 0;
-    bottom: calc(var(--control) + 28px);
+  .editor-float .editor-paint {
+    left: 4px;
+  }
+
+  /* The paint panel opens where the arrows are. */
+  .editor-float:has(.editor-paint[data-open="true"]) > .editor-nudge {
+    visibility: hidden;
   }
 
   .editor-float .editor-view {
@@ -926,7 +953,7 @@
 
   .editor-viewport > .editor-drawing {
     top: auto;
-    bottom: calc(var(--control) + 28px);
+    bottom: calc(var(--control) + 20px);
   }
 
   .editor-lag {
@@ -1033,12 +1060,6 @@
     transition: transform 260ms var(--ease), visibility 0s linear 260ms;
   }
 
-  /* An open sheet takes its height from the stage, so the canvas and selection stay visible above it. */
-  .editor-body:has(> .editor-side[data-open="true"]) .editor-side {
-    position: static;
-    transform: none;
-  }
-
   /* Row 1: back, the name with its state, and the menu. Row 2: the actions, then the mode and Test play. */
   .editor-top {
     padding: 6px 12px;
@@ -1083,7 +1104,7 @@
     max-width: none;
   }
 
-  /* The open sheet leaves a short canvas: the zoom column, the arrows and the readouts would cover it. */
+  /* The zoom column, the arrows and the readouts would cover the short canvas above the open sheet. */
   .editor-body:has(> .editor-side[data-open="true"]) :is(.editor-view, .editor-nudge, .editor-lag, .editor-readout) {
     display: none;
   }
@@ -1158,6 +1179,12 @@
     inset: 0;
     width: auto;
     max-height: none;
+  }
+
+  /* Wide and short: the menu's buttons and map rows go two to a row. */
+  .editor-menu :is(.editor-buttons, .editor-list) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   /* The canvas is short: the empty map's prompt is its button alone, under the top edge, clear of the edit row. */

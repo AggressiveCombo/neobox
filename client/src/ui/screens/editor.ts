@@ -235,9 +235,13 @@ export const editorScreen: ScreenFactory = (ctx) => {
 
   /** Shows or hides the inspector: the sheet on phones and narrow windows, the docked panel on desktop. */
   function setSide(open: boolean): void {
+    const hadFocus = sideEl.contains(document.activeElement);
     if (desktopSide.matches) sideEl.dataset.collapsed = String(!open);
     else sideEl.dataset.open = String(open);
     sideToggle.setAttribute("aria-expanded", String(open));
+    // Focus would be lost with a closing panel, or with the tool rail a phone's sheet replaces (editor.css).
+    if (!open && hadFocus) sideToggle.focus();
+    else if (open && toolRail.offsetParent === null) panel.tabs.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
   }
 
   function stateText(): string {
