@@ -14,6 +14,21 @@ Applies to every screen: room, browse, quick play, create room, settings, accoun
 - Within a group: 8 px. Between controls in a section: 12 px. Between sections in a column: 16 px. Between major page regions: 24 px or 32 px.
 - Never use an off-scale value for gaps or padding.
 
+## Page width
+- Every page and the lobby share one column, `--page-column`: it grows with the window. No page sets a width of its own.
+- Content fills that column. A page with little to show puts its groups side by side or makes its main thing larger (the map in Quick play); it does not leave half the window empty. Only running text keeps a line length (about 70 characters).
+
+## Nothing moves by itself
+- A box that can scroll keeps its scrollbar's room at all times (`scrollbar-gutter: stable`), and takes `--thin-scrollbar` off the padding or gap beside it, so its content lines up with and without the scrollbar.
+- What a screen does not show is absent from its first frame. It is not shown and then taken away.
+- The screen being left stands still while the next one fades in over it.
+- Look at a change of screen frame by frame, in a browser with real scrollbars, in a window as large as players have. A finished screenshot shows none of this (e2e "steady ...").
+
+## Icons
+- One icon, one meaning, in the whole app: a map is `map`, a fastest time is `timer`, a round is `flag`, leaving is `arrow-left`, ending a match is `circle-stop`, a report is `octagon-alert`.
+- The same icon does not repeat for the same thing within one group: a heading, its number and its empty list do not each carry one.
+- An empty list inside a titled group is one sentence, without an icon. Only an empty page has a large one.
+
 ## Labels
 - Players see names, never wire keys. Room settings show the `name` from `src/settings.ts`; `label` is only the key sent to the server.
 - Sentence case for labels and headings.
