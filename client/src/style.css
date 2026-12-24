@@ -1497,19 +1497,24 @@ body:has(.hud-root) #update-ready {
   color: var(--accent-ink);
 }
 
+/* Without these the plain button hover paints them light, under white text. */
+.reconnect-banner button:hover:not(:disabled),
+#update-ready button:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
 .reconnect-banner button:first-of-type {
   min-width: 128px;
 }
 
-/* Leave is the way out, not the main action. */
-.reconnect-banner button:last-of-type,
-.reconnect-banner button:last-of-type:hover:not(:disabled) {
-  background: transparent;
+/* Leaving is the way out, not the way on: one blue button. */
+.reconnect-banner button:last-of-type:not(:first-of-type) {
+  background: color-mix(in srgb, var(--ground) 20%, transparent);
   color: var(--ground);
 }
 
-.reconnect-banner button:last-of-type:hover {
-  text-decoration: underline;
+.reconnect-banner button:last-of-type:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ground) 32%, transparent);
 }
 
 #boot {
