@@ -1,0 +1,65 @@
+{
+ "name": "grab-heavy",
+ "description": "the same with a heavy box",
+ "mapCode": "eJx1j70KwzAMhN%2FlZsVYih2nehXjpaUUOgWSTsbvXvwTSIcu%2BiQd3EkZd2jMYKglCFQsYYbKTNibEqC8hBCEPWGDxokDTdZ4urBi6kwlFWqG3Az5Zny3FMOEFboS2EHlf4I1jlr5aa5DTUmENzSm06dG%2Bv6EGK7y1uXjM%2FjofI39GPfnAc31RGcJ7AcXqPhSvts%2FQVw%3D",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 300,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    5,
+    128
+   ],
+   [
+    20,
+    130
+   ],
+   [
+    80,
+    128
+   ],
+   [
+    90,
+    129
+   ],
+   [
+    150,
+    1
+   ],
+   [
+    152,
+    0
+   ],
+   [
+    170,
+    2
+   ],
+   [
+    185,
+    128
+   ],
+   [
+    250,
+    132
+   ],
+   [
+    251,
+    128
+   ],
+   [
+    270,
+    0
+   ]
+  ]
+ }
+}

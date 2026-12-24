@@ -1,0 +1,53 @@
+{
+ "name": "grab-enter",
+ "description": "walk and jump into range with the key already held",
+ "mapCode": "eJx9j7EKwzAMRP%2FlZtlYShy3%2BpXgpaUUOgWSTsH%2FXiwnNBnaxXeS4N55xQ06rmBoIAhUAqGDSkeY7ZKgPKSUhCNhgo6OE7ngIx20imuaSy5kgWyBfLVAvvqBwL2tfyVbTPAS6ezMuN19CdIqd62yeCZcDFA58o%2FTkz0ncxwqIxNe0DHvOfVLsRHFcz1P7by8N703fW77bZwfC3StFftA4LjpAJVYygeRXlVj",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 300,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    1,
+    128
+   ],
+   [
+    10,
+    130
+   ],
+   [
+    28,
+    134
+   ],
+   [
+    34,
+    130
+   ],
+   [
+    90,
+    128
+   ],
+   [
+    120,
+    129
+   ],
+   [
+    160,
+    0
+   ],
+   [
+    165,
+    130
+   ]
+  ]
+ }
+}

@@ -1,0 +1,65 @@
+{
+ "name": "grab-light",
+ "description": "hold the key walking into range of a light box, drag it, reverse, release, grab again",
+ "mapCode": "eJx1j70KwzAMhN%2FlZsVYsh23ehXjpaUUOgWSTsbvXvxTSIcu%2BiQd3EkFN2gqYKglCFQswUHFEfauRCivMUbhQNigaeFIizWBTmxYBnPNlbohd0O%2BmjAsxTDhArXGEdhD5X%2BGNZ56%2BWnOQ8vJhBc05a9PCw3jDTHc5G3Ix3vyPvic%2BznujwNa2pHeEjhMrlAJtX4ASXJBtQ%3D%3D",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 300,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    5,
+    128
+   ],
+   [
+    20,
+    130
+   ],
+   [
+    80,
+    128
+   ],
+   [
+    90,
+    129
+   ],
+   [
+    150,
+    1
+   ],
+   [
+    152,
+    0
+   ],
+   [
+    170,
+    2
+   ],
+   [
+    185,
+    128
+   ],
+   [
+    250,
+    132
+   ],
+   [
+    251,
+    128
+   ],
+   [
+    270,
+    0
+   ]
+  ]
+ }
+}

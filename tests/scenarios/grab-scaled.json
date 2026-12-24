@@ -1,0 +1,64 @@
+{
+ "name": "grab-scaled",
+ "description": "big players, low gravity, a faster step",
+ "mapCode": "eJx1kL0OwjAMhN%2FlZieK3bopfpUqCwghMVVqmaq%2BO8oPUIYu%2FmKfcudkwxU2bWBYIAhMAqGDSUdYihJhPMQYhZUwwybHkVzwSgdmuMq0p52KIRdDvlRD9iNhLFPuYXLuH%2FxApfwdjs0vQ2qGlAy%2BeCUozLHvawyfx0i2E%2FoiV1eQ7RPhCZvS535%2Bj9YfYq9Znqu8vhpvlY82b%2B1yX2Fb3q4PBNbGASa672%2BHzVTA",
+ "settings": {
+  "gameMode": 6,
+  "playerSize": 1.75,
+  "gravityOffset": -8,
+  "timeScale": 45
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 300,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    5,
+    128
+   ],
+   [
+    15,
+    130
+   ],
+   [
+    70,
+    132
+   ],
+   [
+    73,
+    128
+   ],
+   [
+    100,
+    129
+   ],
+   [
+    180,
+    128
+   ],
+   [
+    190,
+    132
+   ],
+   [
+    193,
+    128
+   ],
+   [
+    220,
+    0
+   ],
+   [
+    230,
+    129
+   ]
+  ]
+ }
+}

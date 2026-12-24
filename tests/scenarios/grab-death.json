@@ -1,0 +1,37 @@
+{
+ "name": "grab-death",
+ "description": "the holder falls out while holding and respawns with the key still held",
+ "mapCode": "eJx1jrsKwzAMRf%2FlzrKRlDgO%2BhXjpaUUOgWSTsH%2FXvxoaYcuOpIuHOnEBZZOCIwJClMmTDCdCHtLIkyWGKNKIGyw5JQc%2B0Af1OoacsmFmkyaTFa%2FdJ16Iaww9hNBZpj%2B97OfqZWf5nuodzLhAUv57ZH%2Bu%2FZjNd56fDwHr533sR%2FjfjtgZ31yZoKEwQWmoZQXUhZA2Q%3D%3D",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 320,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    5,
+    128
+   ],
+   [
+    20,
+    130
+   ],
+   [
+    260,
+    0
+   ],
+   [
+    270,
+    128
+   ]
+  ]
+ }
+}

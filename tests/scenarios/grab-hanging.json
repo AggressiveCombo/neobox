@@ -1,0 +1,69 @@
+{
+ "name": "grab-hanging",
+ "description": "a ball on a rope: grab, swing with left and right, jump, release, grab again",
+ "mapCode": "eJxVjs0KwkAMhN9lzmnZpPujeZXSg0oVxIPQeip9d0m2RXvJkEz4ZhZcof0ChgaCQCUQOqh0hMmdAuVcShFOhDe0b7hQE9pEf2rSVB3WYSUH8gEY2kg4%2BZUjVHZ%2BfTyknKEG9DTDDYTn%2Fiu1JifDdd46%2Bkw%2BM%2FR%2BeU2jExveE89ucqjC0ERgqZtBLGL6RbS5VpeWzfEehPmz6a3qY7tv6zTO0MU6RcOmTTNU0rp%2BAcXXT3M%3D",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 360,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    5,
+    128
+   ],
+   [
+    40,
+    132
+   ],
+   [
+    42,
+    128
+   ],
+   [
+    60,
+    129
+   ],
+   [
+    90,
+    130
+   ],
+   [
+    120,
+    129
+   ],
+   [
+    150,
+    130
+   ],
+   [
+    180,
+    128
+   ],
+   [
+    230,
+    132
+   ],
+   [
+    232,
+    128
+   ],
+   [
+    300,
+    0
+   ],
+   [
+    320,
+    128
+   ]
+  ]
+ }
+}

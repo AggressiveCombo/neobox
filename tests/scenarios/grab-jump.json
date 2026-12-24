@@ -1,0 +1,101 @@
+{
+ "name": "grab-jump",
+ "description": "jumping while holding, the box beside and then underfoot",
+ "mapCode": "eJx1j7EKwzAMRP%2FlZtlYShwX%2FYrx0lIKnQJJJ%2BN%2FL7JdaIdO76SDO6niCs0VDA0EgUogLFBZCEd3EpS3lJJwJOzQ7DiRCz7SFw1usLTSqAdyD%2BTN84gUE5e%2B5xUq%2Fxt6XPAr%2FQijm8JaCuEJzeWTY5VxPCGezd6Hfb4mb4OPuZ%2FjcT%2Bh1U5cA4Hj5AaV2Nob0z5BUg%3D%3D",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 300,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    5,
+    128
+   ],
+   [
+    20,
+    132
+   ],
+   [
+    24,
+    128
+   ],
+   [
+    40,
+    132
+   ],
+   [
+    44,
+    128
+   ],
+   [
+    46,
+    132
+   ],
+   [
+    50,
+    128
+   ],
+   [
+    80,
+    4
+   ],
+   [
+    82,
+    2
+   ],
+   [
+    84,
+    6
+   ],
+   [
+    95,
+    2
+   ],
+   [
+    100,
+    0
+   ],
+   [
+    130,
+    128
+   ],
+   [
+    150,
+    132
+   ],
+   [
+    153,
+    128
+   ],
+   [
+    165,
+    132
+   ],
+   [
+    168,
+    128
+   ],
+   [
+    190,
+    132
+   ],
+   [
+    193,
+    128
+   ],
+   [
+    240,
+    0
+   ]
+  ]
+ }
+}

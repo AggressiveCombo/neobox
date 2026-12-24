@@ -1,0 +1,69 @@
+{
+ "name": "grab-throw",
+ "description": "pick a light ball up, jump, release at the top; again while running",
+ "mapCode": "eJxVjksKwzAMRO8ya9lY8q%2FVVYI3LaXQVSDpyvjuxbED6epJGmlGFQ%2FoUsFQRxCoOIKHiidsh5KhnHLOwpGwQhfDmYyzkS7sMIOllUaHIR%2BGnKwMS7FMuEGdDQQOUDkzxvJf0r3v%2BRnZPQvh08vrTRwvi%2BUur0Pev5PPwfecz3Z77dDaHwqOwHEyQSW29gPOST3t",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 300,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    5,
+    128
+   ],
+   [
+    20,
+    132
+   ],
+   [
+    32,
+    130
+   ],
+   [
+    40,
+    2
+   ],
+   [
+    60,
+    1
+   ],
+   [
+    90,
+    129
+   ],
+   [
+    110,
+    133
+   ],
+   [
+    118,
+    1
+   ],
+   [
+    150,
+    0
+   ],
+   [
+    180,
+    130
+   ],
+   [
+    200,
+    129
+   ],
+   [
+    206,
+    1
+   ]
+  ]
+ }
+}

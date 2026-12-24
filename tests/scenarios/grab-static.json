@@ -1,0 +1,41 @@
+{
+ "name": "grab-static",
+ "description": "walls, ledges, pass-through and no-physics shapes give nothing to hold",
+ "mapCode": "eJylkb1uwzAMhN%2FlZloQKctq%2BCqGlxRBgE5B40yG370Q6cTKUC9ZeKJ%2BvjtJC87QcQFDI0GgEgkJKolwt5UC5aGUIpwJN%2BjYcaEuhkyNVulcp3VayYBsQB5CciSH%2FD80hkQdUyNMNsk7UByYHRfDcJCxHhZ6Sa3GlR2XHNc7TgITuLfYKZocZq3lbdA2u0nfZuZTOL1MJEHn38flyKcnK2%2BDttl9svuU52Pbdb7MqPrJp7eZCD%2FQcXpy6v%2Fm4D9SzeqGm2%2BYH5t%2Bu163%2Ba29X2boUkP2kcB50wEqeV3%2FAA7PjvE%3D",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 90,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    5,
+    128
+   ],
+   [
+    30,
+    132
+   ],
+   [
+    31,
+    128
+   ],
+   [
+    60,
+    0
+   ],
+   [
+    70,
+    128
+   ]
+  ]
+ }
+}

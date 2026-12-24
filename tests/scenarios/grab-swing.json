@@ -1,0 +1,41 @@
+{
+ "name": "grab-swing",
+ "description": "a heavy pendulum catches the player; release at the top of the swing",
+ "mapCode": "eJxdjkEKwkAMRe%2Fy12lp0k5Hc5XShUoVxIUwuipzd0nSgrrJI5nM%2B1lxhk4rGNoRBCodoYdKTyj%2BkqE85pyFE%2BEJnRrO1HRtoi8amuBc50ouZBfat94crRAO0IHAA1R2fyz%2BpByhJvQ0082E%2B74rcWboer968Jq8jtDr6VEWNzbsiRxGAncBhiYCS3QmsYjyFyHSss39CsLrvfESvG3zrS3LC7raRYNJ08YRKqnWDzkzTxg%3D",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 260,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    1,
+    128
+   ],
+   [
+    62,
+    0
+   ],
+   [
+    90,
+    128
+   ],
+   [
+    140,
+    130
+   ],
+   [
+    180,
+    0
+   ]
+  ]
+ }
+}

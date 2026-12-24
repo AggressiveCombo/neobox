@@ -1,0 +1,49 @@
+{
+ "name": "grab-removed",
+ "description": "the held body disappears: lost until the key is released",
+ "mapCode": "eJylkL0KwzAMhN%2FlZsVYSmwXvYrx0lIKnQJJJ%2BN3L%2F4pTYdMXfxZOriTlHGFxgyGWoJAxRJmqMyErSkByj6EIOwIKzROHGiyxtGBFVNnKqlQM%2BRmyN5ItxTDhEvr8wIVgvNQb8%2BTrFmoPT%2BfY%2FFNk542G3%2BW9l9KIjyhMX186oKun0wMV3nt8v4avHU%2BRn%2BU232H5jriYgnsBj1UXClvk8lX1w%3D%3D",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 160,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    5,
+    128
+   ],
+   [
+    30,
+    130
+   ],
+   [
+    50,
+    128
+   ],
+   [
+    90,
+    132
+   ],
+   [
+    93,
+    128
+   ],
+   [
+    110,
+    0
+   ],
+   [
+    115,
+    128
+   ]
+  ]
+ }
+}

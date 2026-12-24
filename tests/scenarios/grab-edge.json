@@ -1,0 +1,45 @@
+{
+ "name": "grab-edge",
+ "description": "faces just inside and just outside the eight rays, straight and diagonal; a one-tick tap",
+ "mapCode": "eJy1kUEKwjAQRe%2Fy19OQmSQNzlVKNooIrgR1VXp3aabRdiG4qJv8ST68F5IRR%2BgwgqGeIFDxhACVQLjXJkO5zzkLJ8INOnScqfMu0Srn6CzLVCaqQK5ADi4YUhwTONbiG9u7QHXZDOvNhy%2FG7132zP9RhKboDybwLu5riO2R5G0Ih10NyQyp4eVnfGTaTnXo2jQrCuEKHUpjsZnE%2FmKub1Y%2FnkueLC%2FL%2BbK9nx%2FQcb5h9AROS%2FZQSdP0AnNlkgs%3D",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 80,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    10,
+    128
+   ],
+   [
+    11,
+    0
+   ],
+   [
+    20,
+    128
+   ],
+   [
+    40,
+    0
+   ],
+   [
+    50,
+    129
+   ],
+   [
+    52,
+    128
+   ]
+  ]
+ }
+}

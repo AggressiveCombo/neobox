@@ -1,0 +1,49 @@
+{
+ "name": "grab-rotating",
+ "description": "catch a rotating paddle, be swung round, release on the way up",
+ "mapCode": "eJx1jrsKwzAMRf%2FlzrKxlNhu9SvBS0spdAoknYz%2FvchxIR06Hb04VxU36FLB0EAQqATCBJWJsPVNhnLKOQtHwgpdHGdywUc60eAOllYadSGfhXz1F0KEsk8Envv6X4L4ZGqhn8LoRmEphfCCLuXrschsdksVz3awHgf7e%2FB%2B8Dnmo90eO7Tam3MgcBxMUImtfQBWp0HF",
+ "settings": {
+  "gameMode": 6
+ },
+ "players": [
+  [
+   0,
+   1
+  ]
+ ],
+ "seed": 7,
+ "ticks": 420,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    1,
+    128
+   ],
+   [
+    120,
+    0
+   ],
+   [
+    160,
+    128
+   ],
+   [
+    200,
+    129
+   ],
+   [
+    260,
+    130
+   ],
+   [
+    320,
+    128
+   ],
+   [
+    350,
+    0
+   ]
+  ]
+ }
+}

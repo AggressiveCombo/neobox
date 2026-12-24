@@ -1,0 +1,87 @@
+{
+ "name": "grab-players",
+ "description": "two players hold each other (nothing) and then one box from both sides",
+ "mapCode": "eJx1j0EKwyAQRe%2Fy12NwjMYyVwku2pIWShehSVbBuwcdC%2B0iqzd%2Bmf90xw0y7mCIJTiIs4Qe4nrCUm8ihIcYo%2BNAmCGj4UjGdoF%2BWGCUKadMtZC10Guh65hwqSl7iDvvr2W28%2FQ3FJo2FEcivCBj%2BvZwdQR1VlmAPK7vZSIMkPWzTVRkNWovdOF8oU1RV4tuVt26Nd6Vz5a34zKtkL182VsCh8ah2HI%2BAEETVns%3D",
+ "settings": {
+  "gameMode": 4
+ },
+ "players": [
+  [
+   0,
+   2
+  ],
+  [
+   1,
+   3
+  ]
+ ],
+ "seed": 7,
+ "ticks": 300,
+ "skipIntro": true,
+ "inputs": {
+  "0": [
+   [
+    5,
+    1
+   ],
+   [
+    20,
+    128
+   ],
+   [
+    40,
+    130
+   ],
+   [
+    60,
+    128
+   ],
+   [
+    80,
+    129
+   ],
+   [
+    130,
+    132
+   ],
+   [
+    133,
+    128
+   ],
+   [
+    200,
+    0
+   ]
+  ],
+  "1": [
+   [
+    5,
+    128
+   ],
+   [
+    20,
+    129
+   ],
+   [
+    28,
+    128
+   ],
+   [
+    80,
+    130
+   ],
+   [
+    130,
+    128
+   ],
+   [
+    170,
+    0
+   ],
+   [
+    180,
+    128
+   ]
+  ]
+ }
+}
