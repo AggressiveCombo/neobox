@@ -336,6 +336,7 @@ export function mountJukebox(ctx: AppCtx): void {
         for (const stop of unsubscribe) stop();
       },
     });
+    modal.dialog.classList.add("jukebox-dialog");
     function redraw(): void {
       if (hasJukebox(ctx.store.state)) dialog.render();
       else modal.close();
@@ -405,6 +406,8 @@ function jukeboxDialog(
   const send = ctx.send;
   const title = h("a", { class: "jukebox-title", target: "_blank", rel: "noopener" });
   const chip = h("span", { class: "chip", role: "status", "aria-live": "polite" });
+  /** What the chip says: a live region rebuilt on every store change would be read out again each time. */
+  let chipShown = "";
   const track = h("div", { class: "jukebox-track" }, icon("music", 18), title, chip);
   const idle = h("p", { class: "muted" }, "Nothing is playing.");
   const by = h("p", { class: "jukebox-by" });
@@ -506,7 +509,10 @@ function jukeboxDialog(
       title.textContent = song.title;
       title.href = `https://www.youtube.com/watch?v=${song.video}`;
       const [glyph, label] = allowed ? STATUS_CHIPS[status] : (["volume-x", "Off for you"] as const);
-      chip.replaceChildren(icon(glyph, 14), label);
+      if (chipShown !== `${glyph} ${label}`) {
+        chipShown = `${glyph} ${label}`;
+        chip.replaceChildren(icon(glyph, 14), label);
+      }
       chip.classList.toggle("ink", allowed && status === "playing");
     }
     const suggester = song === null ? undefined : chat.filter((line) => line.suggest?.video === song.video).pop()?.name;

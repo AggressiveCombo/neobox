@@ -28,9 +28,11 @@
   margin: 0;
 }
 
+/* A long title wraps in full; the status chip moves under it when there is no room beside. */
 .jukebox-track {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 8px;
   min-width: 0;
 }
@@ -39,12 +41,16 @@
   flex: none;
 }
 
+/* beside the title's first line */
+.jukebox-track > svg {
+  margin-top: 2px;
+}
+
 .jukebox-title {
   flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: calc(100% - 26px);
+  overflow-wrap: anywhere;
   font-weight: 500;
 }
 
@@ -142,11 +148,29 @@
   font-size: var(--step-small);
 }
 
+/* Wraps, so who suggested it is never cut off. */
 .jukebox-suggestion span {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  padding-block: 6px;
+  overflow-wrap: anywhere;
+}
+
+/* A short viewport (a phone) gives the body more room and fades its foot, so what is cut there reads as scrolled; the
+   padding keeps the fade off the last row once scrolled to the end. */
+@media (max-height: 700px) {
+  .jukebox-dialog .modal-head {
+    padding-top: 16px;
+  }
+
+  .jukebox-dialog .modal-body {
+    gap: 12px;
+    padding: 8px 24px 24px;
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+  }
+
+  .jukebox-dialog .modal-actions {
+    padding-bottom: 16px;
+  }
 }
 
 :is(.jukebox-now > *, .jukebox-note, .jukebox-consent, .jukebox-transport, .jukebox-suggestions)[hidden] {
