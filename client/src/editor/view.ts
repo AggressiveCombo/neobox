@@ -854,10 +854,13 @@ function drawMarker(c: CanvasRenderingContext2D, kind: MarkerKind, o: Obj, S: (p
       const colour = teamColour(num(o, TURRET.team, 1), TURRET_NEUTRAL);
       const range = num(o, TURRET.range, 5) * scale;
       c.arc(p.x, p.y, Math.max(0, range), 0, TAU);
-      c.lineWidth = 1;
-      c.strokeStyle = colour;
+      // A dark halo under the dots, or a light background swallows a neutral turret's range.
       dash(c, [2, 6]);
-      c.stroke();
+      for (const [stroke, line] of [[FRAME_HALO, 3], [colour, 1.5]] as const) {
+        c.lineWidth = line;
+        c.strokeStyle = stroke;
+        c.stroke();
+      }
       dash(c);
       // The sim's octagon.
       const r = turretRadius(scale);
