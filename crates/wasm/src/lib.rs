@@ -7,10 +7,10 @@
 pub mod frame;
 
 use frame::{Feed, FrameBuilder, Meta, PlayerColours};
-use neobox_net::{ClientFrame, ClientSession, Desync, InputFrame, MatchStart, Replay, ReplayPlayer, ReplayRecorder, RttTracker, ServerFrame, ServerMatch, TickClock};
+use neobox_net::{ClientFrame, ClientSession, Desync, InputFrame, MatchStart, Replay, ReplayPlayer, ReplayRecorder, RttTracker, ServerFrame, ServerMatch, TickClock, TickData};
 use neobox_sim::start::Outcome;
 use neobox_sim::{GameSettings, MapData, State};
-use neobox_sim::input::LEFT;
+use neobox_sim::input::{BAT, GRAB, LEFT, PUSH, ROCKET};
 use std::cell::RefCell;
 
 /// Match time (ms) whose rollback depths are left out: the tick clock is still settling.
@@ -29,6 +29,9 @@ const REPLAY_FEED_TICKS: u32 = 60;
 
 /// `nb_replay_frame` result when the seek needs keyframes that are not built yet (nothing changes then).
 const REPLAY_PENDING: i32 = -2;
+
+/// Keys that light the countdown outline (`HIGHLIGHT_KEYS` in render/geometry.ts).
+const FIRE_KEYS: u8 = PUSH | ROCKET | BAT | GRAB;
 
 /// Prediction stalls since the warm-up ended: frames the cap held the local head back, and the
 /// longest run of such frames in ms (from the frame gaps).
@@ -82,6 +85,8 @@ struct App {
     recorder: Option<ReplayRecorder>,
     /// replay being watched
     replay: Option<ReplayPlayer>,
+    /// its input changes, for the countdown outline
+    replay_ticks: Vec<TickData>,
     replay_feed_tick: u32,
     /// offline local game
     local: Option<LocalGame>,
@@ -617,6 +622,11 @@ pub extern "C" fn nb_frame(now_ms: f64, mask: u32) -> u32 {
         s.drain_predicted(|tick, prev, cur| a.feed.add_predicted(tick, prev, cur));
         a.feed.forget_before(s.base);
         let (prev, cur, alpha) = s.pair_at(tick_f);
+        // others' keys as last confirmed; the page draws the local player's from its own input
+        if cur.round.intro > -1.0 && s.known > 0 {
+            let others = cur.players.iter().map(|(id, _)| id).filter(|&id| s.local != Some(id));
+            a.frame.fire_held.extend(others.filter(|&id| s.local_mask_at(id, s.known - 1) & FIRE_KEYS != 0));
+        }
         let meta = Meta {
             tick: new_head,
             local: s.local.map_or(-1, |l| l as i32),
@@ -786,6 +796,10 @@ pub unsafe extern "C" fn nb_replay_load(json: u32, len: u32) -> i32 {
         });
         a.out = info.to_string().into_bytes();
         a.replay_feed_tick = player.tick();
+        a.replay_ticks = match player.replay.decode_ticks() {
+            Ok(t) => t,
+            Err(e) => return fail(a, e),
+        };
         a.replay = Some(player);
         a.out.len() as i32
     })
@@ -823,6 +837,15 @@ pub extern "C" fn nb_replay_frame(tick_f: f64, follow: i32) -> i32 {
         let alpha = if p.tick() == base + 1 { t - base as f64 } else { 1.0 };
         a.replay_feed_tick = p.tick();
         let (prev, cur) = p.states();
+        if cur.round.intro > -1.0 {
+            for (id, _) in cur.players.iter() {
+                let changed = a.replay_ticks.iter().take_while(|t| t.tick < p.tick()).flat_map(|t| &t.changes).filter(|c| c.0 == id).last();
+                let mask = changed.or_else(|| p.replay.held.iter().find(|h| h.0 == id)).map_or(0, |c| c.1);
+                if mask & FIRE_KEYS != 0 {
+                    a.frame.fire_held.push(id);
+                }
+            }
+        }
         let meta = Meta { tick: p.tick(), local: follow, tick_hz: p.replay.start.tick_hz, watching: true, ..Meta::default() };
         a.frame.build(prev, cur, alpha, p.settings(), meta, &a.feed);
         base as i32
@@ -924,6 +947,9 @@ pub extern "C" fn nb_local_frame(dt_ms: f64, mask: u32) -> i32 {
             g.prev = g.m.state.clone();
             g.m.step();
             a.feed.add(g.m.tick, &g.prev, &g.m.state);
+        }
+        if g.m.state.round.intro > -1.0 {
+            a.frame.fire_held.extend(g.dummies.iter().filter(|d| d.applied & FIRE_KEYS != 0).map(|d| d.id));
         }
         let meta = Meta { tick: g.m.tick, local: g.player as i32, tick_hz: g.m.start.tick_hz, ..Meta::default() };
         a.frame.build(&g.prev, &g.m.state, g.acc, &g.m.start.settings, meta, &a.feed);

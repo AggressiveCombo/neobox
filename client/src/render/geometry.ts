@@ -4,7 +4,7 @@
 // shrink, so steady-state frames allocate nothing here.
 
 import type { PlayerRec, Scene } from "../frame";
-import { FLAG_BAT, FLAG_FROZEN, FLAG_GHOST, FLAG_LOCAL } from "../frame";
+import { FLAG_BAT, FLAG_FIRE_HELD, FLAG_FROZEN, FLAG_GHOST, FLAG_LOCAL } from "../frame";
 import { backdropBounds, claimedSpawn, stageMap, type Bounds, type Camera, type StageMap } from "../camera";
 import { TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR } from "../protocol";
 import { prefs, type Palette } from "../prefs";
@@ -310,7 +310,8 @@ export class Geometry {
     // The launcher and egg aim are drawn over the body, as the original's are (its bar crosses the body).
     this.putLauncher(p);
     this.putEgg(p);
-    if ((p.flags & FLAG_LOCAL) !== 0 && scene.intro > -1 && (scene.localKeys & HIGHLIGHT_KEYS) !== 0) this.putHighlight(p);
+    const held = (p.flags & FLAG_FIRE_HELD) !== 0 || ((p.flags & FLAG_LOCAL) !== 0 && (scene.localKeys & HIGHLIGHT_KEYS) !== 0);
+    if (held && scene.intro > -1) this.putHighlight(p);
   }
 
   /**
@@ -361,7 +362,7 @@ export class Geometry {
     this.rectLocal(0, -LINE_WIDTH / 2, EGG_REACH * p.eggCharge, LINE_WIDTH / 2, packRgba(LINE_RGB, LINE_ALPHA));
   }
 
-  /** Countdown outline on the local body, drawn while the intro runs and a fire key is held. */
+  /** Countdown outline on a body, drawn while the intro runs and its player holds a fire key. */
   private putHighlight(p: PlayerRec): void {
     setPose(p.x, p.y, p.angle, 1, 0, 0, p.size);
     const outer = 0.5 + HIGHLIGHT_STROKE / 2;

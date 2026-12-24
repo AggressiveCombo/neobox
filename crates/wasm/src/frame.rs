@@ -172,6 +172,8 @@ pub struct FrameBuilder {
     shots: Vec<u32>,
     /// Player colours the frames are drawn with (set by `nb_set_colours`).
     colours: PlayerColours,
+    /// Players holding a fire key, for the countdown outline: the caller fills it, `build` empties it.
+    pub fire_held: Vec<u32>,
     /// Recent positions of each projectile, oldest first: `(tick, x, y)`. Its trail is drawn from them.
     trails: HashMap<u32, Vec<(u32, f64, f64)>>,
 }
@@ -1207,6 +1209,9 @@ impl FrameBuilder {
             if p.air_jump {
                 flags |= 256;
             }
+            if self.fire_held.contains(&id) {
+                flags |= 512;
+            }
             let (rocket, rocket_rot) = interp_rocket(prev.players.get(id), p, t);
             let rocket = if p.rocket_frame == -1.0 { -1.0 } else { rocket };
             let egg = egg_charge(p.egg_frame, gs.egg_delay1, gs.egg_delay2);
@@ -1227,6 +1232,7 @@ impl FrameBuilder {
                 f(interp_egg_aim(prev.players.get(id), p, t)),
             ]);
         }
+        self.fire_held.clear();
         w[5] = feed.sounds.len() as u32;
         w[6] = w.len() as u32;
         for s in &feed.sounds {

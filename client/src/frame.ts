@@ -14,6 +14,8 @@ export const FLAG_PUSHING = 32;
 export const FLAG_DASH = 64;
 export const FLAG_TELEPORT = 128;
 export const FLAG_AIR_JUMP = 256;
+/** Holding a fire key during the countdown (not set for the local player in a live match). */
+export const FLAG_FIRE_HELD = 512;
 
 /** Victim kind of a player in a bat hit (HitRec.kind; the sim's kind). */
 export const HIT_KIND_PLAYER = 1;
