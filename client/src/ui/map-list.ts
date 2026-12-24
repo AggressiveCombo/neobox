@@ -258,7 +258,7 @@ export function mapCard(
   const stats = cardStats(map.upvotes ?? Math.max(0, map.votes), map.downvotes ?? Math.max(0, -map.votes), map.plays);
   const foot = withState
     ? [stats, h("span", { class: "map-state" }, mapState(map))]
-    : [h("span", { class: "map-meta" }, `by ${map.author}`), stats];
+    : [h("span", { class: "map-meta" }, byline(map.author)), stats];
   const chip = map.pick ? h("span", { class: "chip map-pick" }, icon("award", 14), "Staff pick") : null;
   const del =
     onDelete === undefined
@@ -277,8 +277,11 @@ export function mapCard(
   return h("li", { class: del !== null ? "map-card-wrap" : undefined }, card(previewThumb(ctx, map), chip, map.name, foot, onOpen), del);
 }
 
+/** No break after "by": a long name otherwise leaves "by" alone on its line. */
+const byline = (author: string): string => `by\u00a0${author}`;
+
 /** A Hitbox.io map as a card: local WASM preview, name, author and votes. */
 export function hitboxMapCard(ctx: AppCtx, map: HitboxMap, onOpen: () => void): HTMLElement {
-  const foot = [h("span", { class: "map-meta" }, `by ${map.author}`), cardStats(map.upvotes, map.downvotes)];
+  const foot = [h("span", { class: "map-meta" }, byline(map.author)), cardStats(map.upvotes, map.downvotes)];
   return h("li", null, card(previewCodeThumb(ctx, map.code), null, map.name, foot, onOpen));
 }
