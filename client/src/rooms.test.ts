@@ -27,7 +27,7 @@ test("distance is km, or miles for GB and US viewers", () => {
   expect(formatDistance(100, "US")).toBe("62 mi");
   expect(formatDistance(100, "gb")).toBe("62 mi");
   expect(formatDistance(100, null)).toBe("100 km");
-  expect(formatDistance(null, "US")).toBe("—");
+  expect(formatDistance(null, "US")).toBe("");
 });
 
 test("friends first, then nearest, unknown last, ties keep the server's order", () => {

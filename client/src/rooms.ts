@@ -8,9 +8,9 @@ const KM_PER_MILE = 1.609344;
 
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
 
-/** Distance text for a room row: miles for GB and US viewers, km elsewhere; "—" when unknown. */
+/** Distance text for a room row: miles for GB and US viewers, km elsewhere; empty when unknown. */
 export function formatDistance(km: number | null, viewerCountry: string | null): string {
-  if (km === null) return "—";
+  if (km === null) return "";
   if (viewerCountry !== null && MILES_COUNTRIES[viewerCountry.toUpperCase()] === true) {
     return `${Math.round(km / KM_PER_MILE)} mi`;
   }

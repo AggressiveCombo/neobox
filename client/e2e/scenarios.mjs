@@ -2436,7 +2436,7 @@ async function openRoomList(h, base, roomName) {
   return row;
 }
 
-/** A room row's distance: the number and its unit ("km" or "mi"); "—" when unknown. */
+/** A room row's distance: the number and its unit ("km" or "mi"); empty when unknown. */
 async function rowDistance(row) {
   const text = ((await row.locator("span.room-distance").textContent()) ?? "").trim();
   const m = /^(\d+) (km|mi)$/.exec(text);
@@ -2470,7 +2470,7 @@ async function geoRoomList(s) {
 
   const unknown = await s.open("unknown", { name: uniqueName("unk") });
   const unkDist = await rowDistance(await openRoomList(unknown, s.base, roomName));
-  check(unkDist.text === "—", `viewer of unknown location sees "${unkDist.text}", expected "—"`);
+  check(unkDist.text === "", `viewer of unknown location sees "${unkDist.text}", expected nothing`);
   return `DE server-country flag; New York ${nyDist.text}; Frankfurt ${fraDist.text}; unknown "${unkDist.text}"`;
 }
 
