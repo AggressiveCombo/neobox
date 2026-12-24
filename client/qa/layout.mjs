@@ -14,7 +14,7 @@
 //   scroll.<screen>.<mode>  Settings, Friends, Library, About, Privacy, Account at 1280 wide. The menu is measured with
 //                       no scrollbar; then the screen is opened and the viewport is shortened until its page scrolls (a
 //                       scrollbar appears). Every region must keep its x and width. Chromium runs with classic
-//                       scrollbars (Playwright hides them by default, so their width never shows). mode `native` runs the
+//                       scrollbars (launchEngine keeps them). mode `native` runs the
 //                       engine as it is; mode `nogutter` serves the stylesheet with `scrollbar-gutter` renamed, which is
 //                       what an engine without that rule (older Safari) does. The layout must still hold. A screen that
 //                       does not scroll with the data at hand is info, not a pass.
@@ -259,7 +259,7 @@ const CASES = [
 const only = process.env.QA_CASES ? process.env.QA_CASES.split(",") : null;
 
 for (const engine of selectedEngines()) {
-  const browser = await launchEngine(engine, { scrollbars: true }); // classic scrollbars: the case is about their width
+  const browser = await launchEngine(engine);
   const results = new Results("layout", engine);
   for (const c of CASES) {
     if (only && !only.some((p) => c.id.startsWith(p))) continue;

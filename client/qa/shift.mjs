@@ -610,7 +610,7 @@ const CASES = VIEWPORTS.flatMap((vp) => {
 const only = process.env.QA_CASES ? process.env.QA_CASES.split(",") : null;
 
 for (const engine of selectedEngines()) {
-  const browser = await launchEngine(engine, { scrollbars: true }); // classic scrollbars: one that appears is a move
+  const browser = await launchEngine(engine);
   const results = new Results("shift", engine);
   for (const c of CASES) {
     if (only && !only.some((p) => c.id.startsWith(p))) continue;

@@ -160,17 +160,17 @@ export async function resolveChromium() {
 }
 
 /**
- * Headless browser with audio muted; closed at exit. `scrollbars` keeps Chromium's classic scrollbars:
- * Playwright's headless default (--hide-scrollbars) removes them, so a scrollbar never takes width.
+ * Headless browser with audio muted; closed at exit. It keeps the scrollbars desktop players have: Playwright's own default
+ * (--hide-scrollbars) removes them, and then no check can see a scrollbar take width from the page.
  */
-export async function launchBrowser({ scrollbars = false } = {}) {
+export async function launchBrowser() {
   const { chromium } = await import("playwright-core");
   const executablePath = await resolveChromium();
   const browser = await chromium.launch({
     executablePath,
     headless: true,
     args: ["--mute-audio"],
-    ...(scrollbars ? { ignoreDefaultArgs: ["--hide-scrollbars"] } : {}),
+    ignoreDefaultArgs: ["--hide-scrollbars"],
   });
   onCleanup(() => browser.close());
   return browser;
@@ -226,10 +226,10 @@ export async function muteAudio(context) {
  * Any engine ("chromium" | "firefox" | "webkit"), headless and muted; closed at exit. Every
  * context it creates (newContext, newPage) is passed through muteAudio automatically.
  */
-export async function launchEngine(name, { scrollbars = false } = {}) {
+export async function launchEngine(name) {
   const pw = await import("playwright-core");
   let browser;
-  if (name === "chromium") browser = await launchBrowser({ scrollbars });
+  if (name === "chromium") browser = await launchBrowser();
   else if (name === "firefox") {
     // media.cubeb.force_null_context: audio renders into a null device, so nothing reaches the speakers.
     const firefoxUserPrefs = { "media.volume_scale": "0.0", "media.cubeb.force_null_context": true };

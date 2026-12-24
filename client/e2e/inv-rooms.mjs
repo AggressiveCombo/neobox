@@ -487,8 +487,9 @@ async function roomAppearance(s) {
   const { h } = await openHostRoomNamed(s);
   const { page } = h;
   await button(page, "Your colour").click();
-  const dialog = page.getByRole("dialog").filter({ hasText: "Custom colour" });
+  const dialog = page.getByRole("dialog", { name: "Your colour" });
   await dialog.waitFor({ state: "visible" });
+  check((await dialog.getByLabel("Custom colour", { exact: true }).count()) === 1, "the colour dialog has no Custom colour");
   check(await dialog.getByRole("button", { name: "Save colour", exact: true }).isVisible(), "the colour dialog has no Save colour");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });

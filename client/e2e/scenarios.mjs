@@ -18,6 +18,7 @@ import {
   measureFirstChange,
   navTo,
   drumOption,
+  rollDrum,
   waitStable,
   PASSWORD,
   playFromMenu,
@@ -46,6 +47,7 @@ import { matchInvScenarios } from "./inv-match.mjs";
 import { accountsInvScenarios } from "./inv-accounts.mjs";
 import { roomsInvScenarios } from "./inv-rooms.mjs";
 import { serverInvScenarios } from "./inv-server.mjs";
+import { steadyScenarios } from "./steady.mjs";
 import { transitionScenarios } from "./transition.mjs";
 import { mapAspectScenarios } from "./mapaspect.mjs";
 import { versionScenarios } from "./version.mjs";
@@ -534,7 +536,7 @@ async function quickPlay(s) {
   // the original's cards: players online and a rotation carousel that steps through the maps
   const card = fresh.page.locator(".quick-card", { hasText: "Last One Standing" });
   await card.getByText(/\d+ playing/).waitFor();
-  const mid = card.locator(".quick-thumb-mid");
+  const mid = card.locator(".quick-map");
   const first = await mid.getAttribute("title");
   await card.getByRole("button", { name: "Next Last One Standing map" }).click();
   check((await mid.getAttribute("title")) !== first, "the carousel did not move");
@@ -2136,7 +2138,7 @@ async function drumEnds(s) {
   const first = labels[0];
   const last = labels[labels.length - 1];
   await drum.focus();
-  for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowUp");
+  for (let i = 0; i <= labels.length; i += 1) await page.keyboard.press("ArrowUp");
   await settled();
   check((await selected()) === first, `ArrowUp past the first option selected "${await selected()}", not "${first}"`);
   await page.keyboard.press("End");
@@ -2167,9 +2169,8 @@ async function drumRows(s) {
   await menuName(page).waitFor();
   const { drum, settled } = drumOf(page);
   await drum.waitFor();
-  await drum.focus();
-  for (let i = 0; i < 5; i += 1) await page.keyboard.press("ArrowDown");
-  await settled();
+  // The middle of the list: options on both sides fill the window.
+  await rollDrum(page, "Training");
   const count = () =>
     drum.evaluate((box) => {
       const r = box.getBoundingClientRect();
@@ -2788,6 +2789,7 @@ export const scenarios = [
   ...roomsInvScenarios,
   ...serverInvScenarios,
   ...transitionScenarios,
+  ...steadyScenarios,
   ...mapAspectScenarios,
   ...livenessScenarios,
   ...versionScenarios,

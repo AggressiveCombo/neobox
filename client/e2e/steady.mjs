@@ -1,0 +1,179 @@
+// Nothing on screen moves, resizes or flashes by itself. These run frame by frame and with real scrollbars, because a
+// finished screenshot shows neither: a strip that is on screen for three frames, a menu that shifts while the next page fades
+// in over it, a column that narrows when its scrollbar appears.
+
+import { button, createRoom, gotoApp, menuName, navTo, rollDrum, sleep, uniqueName } from "./lib.mjs";
+
+const check = (ok, message) => {
+  if (!ok) throw new Error(message);
+};
+
+/** A desktop window with a fractional scale, as a 2560x1440 screen at 125% has. */
+const DESKTOP = { width: 2048, height: 1030 };
+/** The boxes a scrollbar never narrows by surprise: a popup is laid out once, when it opens, around rows that do not change. */
+const POPUPS = ".room-menu, .hud-menu";
+
+/** From the first frame on, counts the frames in which the site strip can be seen. */
+const STRIP_SPY = () => {
+  window.__strip = { frames: 0, shown: 0 };
+  const frame = () => {
+    const strip = document.querySelector(".wip-mark");
+    if (strip) {
+      const style = getComputedStyle(strip);
+      window.__strip.frames++;
+      if (style.visibility !== "hidden" && Number(style.opacity) > 0.01) window.__strip.shown++;
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+};
+
+/** The main menu has its own Bug and Suggest buttons: the strip of the other pages is never seen there, not for a frame. */
+async function menuLoad(s) {
+  const details = [];
+  for (const [label, opts] of [["desktop", { viewport: DESKTOP }], ["phone", { phone: true }]]) {
+    const h = await s.open(label, opts);
+    await h.context.addInitScript(STRIP_SPY);
+    await gotoApp(h.page, s.base);
+    await menuName(h.page).waitFor();
+    await sleep(600);
+    const { frames, shown } = await h.page.evaluate(() => window.__strip);
+    check(frames > 10, `${label}: only ${frames} frames were watched`);
+    check(shown === 0, `${label}: the site strip was on screen in ${shown} of ${frames} frames of the menu's load`);
+    details.push(`${label} ${frames} frames`);
+  }
+  return `no strip in ${details.join(", ")}`;
+}
+
+/** Every visible box of the screen, then each frame the ones that left their place while the screen fades out. */
+const watchLeaving = (page) =>
+  page.evaluate(() => {
+    const root = document.querySelector("#ui > :not(.screen-out)");
+    const boxes = new Map();
+    // The drum turns by itself while the pointer lets go of it.
+    for (const el of [root, ...root.querySelectorAll("*")]) {
+      if (el.closest("svg, .drum")) continue;
+      const { x, y, width, height } = el.getBoundingClientRect();
+      if (width > 0 && height > 0 && getComputedStyle(el).visibility !== "hidden") boxes.set(el, [x, y, width, height]);
+    }
+    const watch = (window.__leaving = { frames: 0, moved: [] });
+    const frame = () => {
+      if (window.__leaving !== watch) return;
+      if (root.isConnected && root.closest(".screen-out")) {
+        watch.frames++;
+        for (const [el, was] of boxes) {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          const by = [x, y, width, height].map((v, i) => Math.round((v - was[i]) * 10) / 10);
+          if (by.every((d) => Math.abs(d) <= 1)) continue;
+          watch.moved.push(`${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]} by ${by.join(", ")}`);
+          boxes.delete(el);
+        }
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+
+/** The screen a player leaves stands still while the next one fades in over it. */
+async function leavingStandsStill(s) {
+  const h = await s.open("leaving", { viewport: DESKTOP });
+  const { page } = h;
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  const leave = async (label, act) => {
+    await watchLeaving(page);
+    await act();
+    await page.waitForFunction(() => window.__leaving.frames > 0 && !document.querySelector(".screen-out"));
+    const { moved } = await page.evaluate(() => window.__leaving);
+    check(moved.length === 0, `${label}: the old screen moved while it faded out: ${moved.slice(0, 4).join("; ")}`);
+  };
+  const pages = ["Settings", "Library", "Quick play", "Browse rooms", "Friends", "Practice", "Replay", "Map editor", "About"];
+  for (const name of pages) {
+    await rollDrum(page, name);
+    // The clip's card settles after the drum.
+    await sleep(400);
+    await leave(`menu to ${name}`, () => navTo(page, name));
+    // A page scrolled down stays where the player saw it.
+    await page.evaluate(() => document.getElementById("ui").scrollTo(0, 200));
+    await sleep(300);
+    await leave(`${name} to menu`, () => page.goBack());
+    await menuName(page).waitFor();
+  }
+  return `${pages.length} pages there and back`;
+}
+
+/** The scrollers in front whose content gets narrower when their scrollbar appears. */
+const narrowed = (page) =>
+  page.evaluate((popups) => {
+    const front = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.getElementById("ui");
+    const out = [];
+    for (const el of [front, ...front.querySelectorAll("*")]) {
+      if (el.getClientRects().length === 0 || el.closest(popups) || getComputedStyle(el).overflowY !== "auto") continue;
+      const inline = el.style.overflowY;
+      el.style.overflowY = "hidden";
+      const without = el.clientWidth;
+      el.style.overflowY = "scroll";
+      const taken = without - el.clientWidth;
+      el.style.overflowY = inline;
+      if (taken !== 0) out.push(`${el.tagName.toLowerCase()}.${el.className || el.id} by ${taken}px`);
+    }
+    return out;
+  }, POPUPS);
+
+/** A scrollbar takes room that was kept for it: no page, panel or dialog changes size when one appears. */
+async function scrollbarsTakeNoRoom(s) {
+  const h = await s.open("scrollbars", { viewport: { width: 1280, height: 720 }, name: uniqueName("bar") });
+  const { page } = h;
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  const real = await page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;width:100px;height:100px;overflow-y:scroll";
+    document.body.append(probe);
+    const width = 100 - probe.clientWidth;
+    probe.remove();
+    return width;
+  });
+  const seen = [];
+  const steady = async (label) => {
+    await sleep(350);
+    const bad = await narrowed(page);
+    check(bad.length === 0, `${label}: a scrollbar narrows ${bad.join("; ")}`);
+    seen.push(label);
+  };
+  for (const name of ["Settings", "Library", "Quick play", "Browse rooms", "Friends", "Practice", "Replay", "About", "Map editor"]) {
+    await navTo(page, name);
+    await steady(name);
+    if (name === "Settings") {
+      await button(page, "Choose colour").click();
+      await steady("colour dialog");
+      await page.keyboard.press("Escape");
+    }
+    await gotoApp(page, s.base);
+    await menuName(page).waitFor();
+  }
+  await createRoom(h, s.base, uniqueName("bars"), { isPublic: false });
+  await steady("lobby");
+  // Opening Match settings is what makes the lobby's middle column scroll.
+  const panels = () => page.evaluate(() => [...document.querySelectorAll(".room-screen section, .room-screen .panel")].map((el) => { const r = el.getBoundingClientRect(); return `${el.className} ${r.x} ${r.width}`; }));
+  const before = await panels();
+  await page.locator(".room-settings-panel").getByText("Match settings", { exact: true }).click();
+  await sleep(400);
+  const after = await panels();
+  for (const was of before) check(after.includes(was), `opening Match settings moved a panel: "${was}" is now ${after.filter((p) => p.split(" ")[0] === was.split(" ")[0]).join(" / ")}`);
+  await steady("lobby with Match settings open");
+  for (const name of ["Change map", "Change mode", "Jukebox"]) {
+    await button(page, name).click();
+    await page.locator("dialog[open]").waitFor();
+    await steady(name);
+    await page.keyboard.press("Escape");
+    await page.locator("dialog[open]").waitFor({ state: "detached" });
+  }
+  return `${real}px scrollbars; ${seen.join(", ")}`;
+}
+
+export const steadyScenarios = [
+  { name: "steady menu load", run: menuLoad },
+  { name: "steady screen changes", run: leavingStandsStill },
+  { name: "steady scrollbars", run: scrollbarsTakeNoRoom },
+];
