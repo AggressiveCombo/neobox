@@ -257,6 +257,7 @@ export function start(): Store<AppState> {
   /** Practice, training and replay change between their setup page and the game within one screen: their root's class. */
   const wipWatch = new MutationObserver(() => {
     syncWipLine();
+    syncSurround();
     scheduleResize();
   });
   let hud: HudHandle | null = null;
@@ -296,9 +297,11 @@ export function start(): Store<AppState> {
   const overlayCanvas = byId("overlay");
   const stageSurround = byId("stage-surround");
   let surroundShown: boolean | null = null;
-  /** The surround shows behind game views only: the menu clip's backdrop is drawn on the page's own ground. */
+  /** The match, or a playing view of practice, training or replay (`.playing`), is on screen. */
+  const inGame = (): boolean => mounted === "match" || current?.el.classList.contains("playing") === true;
+  /** The surround shows behind game views only, from before their first frame: the menu clip's backdrop is drawn on the page's own ground. */
   const syncSurround = (): void => {
-    const shown = viewShown && !backdrop;
+    const shown = !backdrop && (viewShown || inGame());
     if (shown === surroundShown) return;
     surroundShown = shown;
     stageSurround.style.visibility = shown ? "" : "hidden";
@@ -568,7 +571,7 @@ export function start(): Store<AppState> {
   let padBackHeld = true;
   function pollPadBack(): void {
     requestAnimationFrame(pollPadBack);
-    if (mounted === "match" || current?.el.classList.contains("playing") === true) {
+    if (inGame()) {
       // A bat still held when the game ends is not a press.
       padBackHeld = true;
       return;
@@ -595,10 +598,10 @@ export function start(): Store<AppState> {
     target.focus({ preventScroll: true });
   }
 
-  /** No work-in-progress line (style.css, data-wip-off) where it would cost the game room: the map editor, the match and
-   *  the playing views of practice, training and replay (`.playing`). The main menu has its own. */
+  /** No work-in-progress line (style.css, data-wip-off) where it would cost the game room: the map editor and in the game.
+   *  The main menu has its own. */
   function syncWipLine(): void {
-    const off = mounted === "menu" || mounted === "match" || mounted === "editor" || current?.el.classList.contains("playing") === true;
+    const off = mounted === "menu" || mounted === "editor" || inGame();
     document.documentElement.toggleAttribute("data-wip-off", off);
   }
 
