@@ -1262,7 +1262,11 @@ export function start(): Store<AppState> {
         return;
       case "chat":
         if (msg.from !== null && msg.from !== store.state.myId) sfx.chatPop();
-        store.set({ chat: appendChat(store.state.chat, { from: msg.from, name: msg.name, text: msg.text }) });
+        store.set({
+          chat: appendChat(store.state.chat, { from: msg.from, name: msg.name, text: msg.text }),
+          // the line is sent: its player stopped typing
+          ...(msg.from !== null && msg.from in store.state.typing && { typing: { ...store.state.typing, [msg.from]: -Infinity } }),
+        });
         return;
       case "suggest":
         if (msg.from !== store.state.myId) sfx.chatPop();

@@ -195,7 +195,9 @@ async function matchChat(s) {
   await gp.keyboard.type("typing now");
   await hp.locator(".hud-typing").filter({ hasText: guestName }).waitFor({ state: "visible" });
   check(((await hp.locator(".hud-typing").textContent()) ?? "").includes("typing"), "typing line lacks the word typing");
-  await input(gp).press("Escape");
+  await gp.keyboard.press("Enter");
+  await hp.locator(".hud-chat-line").filter({ hasText: "typing now" }).waitFor();
+  check(await hp.locator(".hud-typing").isHidden(), "the typing line stays after the line is sent");
   return "chat open, send, recall, close, length cap and typing line checked";
 }
 
