@@ -10,8 +10,8 @@ import { icon } from "./icons";
 const MAX_TOASTS = 4;
 const TOAST_MS = 3500;
 const LEAVE_MS = 160;
-/** Bottom bars and controls a toast must sit above: editor hint row and tools, replay dock, Practice's Start footer, the match's touch controls. The room's dock has its own rule (room.css): it can appear after the toast. */
-const CLEAR_SELECTOR = ".editor-foot, .editor-float, .replay-dock, .practice-actions, .hud-stick, .hud-actions";
+/** Bottom bars and controls a toast must sit above: the editor's hint row, floating button groups and the portrait phone's tool bar, the replay dock, Practice's Start footer, the match's touch controls. The room's dock has its own rule (room.css): it can appear after the toast. */
+const CLEAR_SELECTOR = ".editor-foot, .editor-float .editor-cluster, .editor-drawing, .editor-tools, .replay-dock, .practice-actions, .hud-stick, .hud-actions";
 
 const timers = new WeakMap<HTMLElement, number>();
 
@@ -71,22 +71,14 @@ function dismiss(host: HTMLElement, el: HTMLElement): void {
 /** Publishes the bottom clearance while toasts show, re-measuring only when toasts change or the window resizes. */
 let resizeBound = false;
 
-function updateClearance(doc: Document): void {
-  const host = doc.querySelector<HTMLElement>(".toasts");
-  if (host && host.childElementCount > 0) {
-    doc.documentElement.style.setProperty("--toast-clear", `${clearance(doc)}px`);
-  } else {
-    doc.documentElement.style.removeProperty("--toast-clear");
-  }
-}
-
 function sync(host: HTMLElement): void {
-  const doc = host.ownerDocument;
   if (!resizeBound) {
     resizeBound = true;
-    window.addEventListener("resize", () => updateClearance(doc));
+    window.addEventListener("resize", () => sync(host));
   }
-  updateClearance(doc);
+  const doc = host.ownerDocument;
+  if (host.childElementCount > 0) doc.documentElement.style.setProperty("--toast-clear", `${clearance(doc)}px`);
+  else doc.documentElement.style.removeProperty("--toast-clear");
 }
 
 /** Height from the bottom of the viewport to the top of the highest bottom-anchored bar or control. */
@@ -95,7 +87,8 @@ function clearance(doc: Document): number {
   let px = 0;
   for (const el of doc.querySelectorAll<HTMLElement>(CLEAR_SELECTOR)) {
     const r = el.getBoundingClientRect();
-    if (r.height === 0 || r.bottom < bottom || getComputedStyle(el).visibility === "hidden") continue;
+    // A side rail ends at the bottom too, but clearing it would lift the toast to the top of the screen.
+    if (r.height === 0 || r.height > window.innerHeight / 2 || r.bottom < bottom || getComputedStyle(el).visibility === "hidden") continue;
     px = Math.max(px, Math.ceil(window.innerHeight - r.top));
   }
   return px;
