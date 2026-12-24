@@ -115,6 +115,8 @@
   /* The work-in-progress line's height (.wip-mark below), and the room it takes: every full-window layer starts below it. */
   --wip-line: 24px;
   --wip-h: var(--wip-line);
+  /* The page head's height: its least, until kit.ts (headSize) has measured the shown one. */
+  --page-head-h: calc(56px + env(safe-area-inset-top));
 }
 
 :root[data-theme="dark"] {
@@ -305,8 +307,8 @@ button,
   display: flex;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  /* Focus scrolling keeps a control clear of the sticky page head (its measured height, kit.ts headSize; min 56px plus the safe-area inset). */
-  scroll-padding-top: var(--page-head-h, calc(56px + env(safe-area-inset-top)));
+  /* Focus scrolling keeps a control clear of the sticky page head. */
+  scroll-padding-top: var(--page-head-h);
   pointer-events: none;
 }
 

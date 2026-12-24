@@ -477,7 +477,7 @@
   .settings-nav {
     flex-direction: column;
     position: sticky;
-    top: calc(var(--page-head-h, 72px) + 20px);
+    top: calc(var(--page-head-h) + 20px);
     gap: 8px;
   }
 

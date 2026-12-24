@@ -52,7 +52,7 @@ phoneQuery.addEventListener("change", () => document.querySelectorAll<HTMLElemen
 
 /**
  * The shown page head's height as `--page-head-h` on the root: large text or a wrapped title makes the sticky head taller
- * than its 72px minimum, and focus scrolling (#ui scroll-padding) and parts pinned under it (Settings' section list) follow.
+ * than its 56px minimum, and focus scrolling (#ui scroll-padding) and parts pinned under it (Settings' section list) follow.
  * A head leaving the page reports size 0: it is dropped from the observer.
  */
 const headSize = new ResizeObserver((entries) => {

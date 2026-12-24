@@ -20,6 +20,8 @@ import { rotateGate, touchControls } from "./hud";
 import "./practice.css";
 
 const TICK_HZ = 30;
+/** Maps in maps/ (build.ts bundles them): the cards shown while they load. */
+const BUILTIN_COUNT = 4;
 
 interface Preset {
   id: string;
@@ -199,7 +201,19 @@ export const practiceScreen: ScreenFactory = (ctx) => {
   function renderMaps(): void {
     if (!setup) return;
     const items: Node[] = [];
-    if (maps === null && !mapsError) items.push(h("p", { class: "offline-status", role: "status" }, "Loading maps…"));
+    // Blank cards hold the places, so nothing under the list moves when the maps arrive.
+    if (maps === null && !mapsError) {
+      for (let i = 0; i < BUILTIN_COUNT; i += 1) {
+        items.push(
+          h(
+            "div",
+            { class: "practice-blank" },
+            h("span", { class: "map-thumb" }, h("canvas", { "aria-hidden": "true" })),
+            i === 0 ? h("span", { class: "practice-map-name", role: "status" }, "Loading maps…") : h("span", { class: "practice-map-name" }, "\u00a0"),
+          ),
+        );
+      }
+    }
     if (mapsError) {
       items.push(
         h(
