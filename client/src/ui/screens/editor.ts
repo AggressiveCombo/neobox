@@ -266,10 +266,12 @@ export const editorScreen: ScreenFactory = (ctx) => {
     const showEmpty = !scope && ctrl.tool === "select" && isEmptyDoc(ctrl.doc);
     if (emptyEl.hidden === showEmpty) emptyEl.hidden = !showEmpty;
     if (scopeBar.hidden !== !scope) scopeBar.hidden = !scope;
-    setText(scopeText, scope ? `Editing the shapes of ${objectLabel(ctrl.doc, { kind: "body", i: scope.index }).text}. Esc goes back.` : "");
+    setText(scopeText, scope ? `Editing the shapes of ${objectLabel(ctrl.doc, { kind: "body", i: scope.index }).text}.` : "");
     const shapes = ctrl.physicsShapes;
-    lagEl.hidden = shapes.all === 0;
-    setText(lagEl, `${shapes.all} physics ${shapes.all === 1 ? "shape" : "shapes"}: ${lagVerdict(shapes)}`);
+    const verdict = lagVerdict(shapes);
+    // Only a map that may lag says so over the canvas; "no lag expected" was a permanent notice about nothing.
+    lagEl.hidden = verdict === "no lag expected";
+    setText(lagEl, `${shapes.all} physics ${shapes.all === 1 ? "shape" : "shapes"}: ${verdict}`);
     setText(hintEl, ctrl.message || ctrl.hint);
     if (document.activeElement !== nameInput && nameInput.value !== (doc.name ?? "")) nameInput.value = doc.name ?? "";
     setText(stateEl, stateText());

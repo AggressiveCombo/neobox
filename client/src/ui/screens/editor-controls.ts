@@ -156,7 +156,9 @@ export function canvasControls(ctrl: EditorController): CanvasControls {
   const undoPoint = h("button", { type: "button", onclick: () => ctrl.undoPoint() }, icon("undo-2", 18), "Undo point");
   const finish = h("button", { type: "button", class: "primary", onclick: () => ctrl.finishDrawing() }, icon("check", 18), "Finish");
   const cancel = h("button", { type: "button", onclick: () => ctrl.cancelDrawing() }, icon("x", 18), "Cancel");
-  const drawing = h("div", { class: "editor-drawing", role: "group", "aria-label": "Drawing", hidden: true }, undoPoint, finish, cancel);
+  // Box, circle and joint need one more tap and have nothing to undo or finish: they get the instruction instead.
+  const next = h("span", { class: "editor-next" });
+  const drawing = h("div", { class: "editor-drawing", role: "group", "aria-label": "Drawing", hidden: true }, next, undoPoint, finish, cancel);
 
   /** Shows the value unless the field is being edited. */
   const show = (input: HTMLInputElement, value: string): void => {
@@ -181,8 +183,12 @@ export function canvasControls(ctrl: EditorController): CanvasControls {
     setDisabled(zoomSelection, !selected);
     const shape = ctrl.drawing;
     drawing.hidden = !shape;
-    setDisabled(undoPoint, !shape?.canUndo);
-    setDisabled(finish, !shape?.canFinish);
+    if (shape) {
+      next.hidden = !shape.next;
+      undoPoint.hidden = finish.hidden = !!shape.next;
+      setText(next, shape.next ?? "");
+      setDisabled(finish, !shape.canFinish);
+    }
     nudge.hidden = !(coarse.matches && selected && !shape && ctrl.tool === "select");
   }
 

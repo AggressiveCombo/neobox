@@ -472,10 +472,12 @@ export class EditorController {
     return this.history.canRedo;
   }
 
-  /** A shape, box, circle or joint begun by taps: what the on-canvas buttons can do with it. */
-  get drawing(): { canUndo: boolean; canFinish: boolean } | null {
-    if (this.poly.length) return { canUndo: true, canFinish: this.poly.length >= 3 };
-    return this.jointFrom || this.pending ? { canUndo: true, canFinish: false } : null;
+  /** A shape begun by taps: whether it can close (a polygon), or what the second tap picks (box, circle, joint). */
+  get drawing(): { canFinish: boolean; next: null } | { canFinish: false; next: string } | null {
+    if (this.poly.length) return { canFinish: this.poly.length >= 3, next: null };
+    if (this.jointFrom) return { canFinish: false, next: "Pick the second body" };
+    if (!this.pending) return null;
+    return { canFinish: false, next: this.activeTool === "circle" ? "Pick where the edge goes" : "Pick the opposite corner" };
   }
 
   /** Taps add to the selection, as Shift+click does: for touch, which has no Shift. */

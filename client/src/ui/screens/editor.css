@@ -204,7 +204,6 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: 8px 12px;
   padding: 8px 12px;
   background: var(--hud);
@@ -212,8 +211,15 @@
   font-size: var(--step-small);
 }
 
+/* The sentence wraps beside Done: on a row of its own the button doubled the bar's height over the canvas. */
+.editor-scope span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Light chip on the dark scope bar in both themes: its ink is the fixed HUD ink, not the theme's. */
 .editor-scope button {
+  flex: none;
   background: var(--hud-ink);
   color: var(--hud-solid);
 }
@@ -399,6 +405,13 @@
   align-items: center;
   gap: 6px;
   min-height: var(--control);
+}
+
+.editor-next {
+  align-self: center;
+  padding: 0 8px;
+  color: var(--hud-ink);
+  font-size: var(--step-small);
 }
 
 /* The controls over the canvas are dark in both themes, so their buttons are fixed light chips with the fixed dark HUD
