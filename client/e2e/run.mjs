@@ -149,6 +149,12 @@ function withDeadline(promise, limitMs) {
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 
+/** Where in the scenarios an error came from (" at file.mjs:61 < file.mjs:1290"): its stack without the shared helpers. */
+function origin(err) {
+  const frames = [...(err?.stack ?? "").matchAll(/[\\/]e2e[\\/]((?!lib\.mjs|run\.mjs)[\w.-]+\.mjs:\d+)/g)].map((m) => m[1]);
+  return frames.length === 0 ? "" : ` at ${frames.join(" < ")}`;
+}
+
 /** Runs `items` through `limit` concurrent workers; each item's `run` records its own outcome and never throws. */
 async function runPool(items, limit) {
   let next = 0;
@@ -203,6 +209,7 @@ async function runTask(scenario, browser, label, outcome) {
   const t0 = Date.now();
   let world = null;
   let error = null;
+  let where = "";
   let detail = "";
   try {
     detail = (await withDeadline(
@@ -217,6 +224,7 @@ async function runTask(scenario, browser, label, outcome) {
     )) ?? "";
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
+    where = origin(err);
   }
   const problems = s.problems();
   if (!error && problems.length > 0) error = problems.join("; ");
@@ -224,7 +232,7 @@ async function runTask(scenario, browser, label, outcome) {
   if (error) {
     const shots = await s.screenshot();
     outcome.status = "fail";
-    outcome.line = `FAIL ${label} (${secs}s): ${error}`;
+    outcome.line = `FAIL ${label} (${secs}s)${where}: ${error}`;
     outcome.details = [
       ...shots.map((file) => `     screenshot ${path.relative(SHOTS_DIR, file)}`),
       ...(world ? [`server logs:\n${world.output()}`] : []),
