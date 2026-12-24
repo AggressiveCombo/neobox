@@ -76,7 +76,7 @@ async function saveNewMap(page, name, title = "Save to library") {
   const dialog = page.getByRole("dialog", { name: title, exact: true });
   await dialog.waitFor();
   await dialog.getByLabel("Map name", { exact: true }).fill(name);
-  await button(dialog, "Upload").click();
+  await button(dialog, "Save").click();
   await toast(page, "Saved to your library");
 }
 
@@ -130,7 +130,7 @@ async function editorSaveFlow(s) {
   await button(menu, "Save a copy").click();
   const copy = page.getByRole("dialog", { name: "Save a copy", exact: true });
   check((await copy.getByLabel("Map name", { exact: true }).inputValue()) === "Tower (2)", "the copy is not offered as Tower (2)");
-  await button(copy, "Upload").click();
+  await button(copy, "Save").click();
   await toast(page, "Saved to your library");
   await state(page, "Saved");
   check(JSON.stringify(await mine(user, s.base)) === '["Tower","Tower (2)"]', `library after a copy: ${await mine(user, s.base)}`);
@@ -355,7 +355,7 @@ async function editorImport(s) {
   const description = dialog.getByLabel("Description", { exact: true });
   check((await description.inputValue()) === 'Original map "Sky Fort" by Ana on Hitbox.io', `description: ${await description.inputValue()}`);
   await description.fill('Original map "Sky Fort" by Ana on Hitbox.io\nWider floor.');
-  await button(dialog, "Upload").click();
+  await button(dialog, "Save").click();
   await toast(page, "Saved to your library");
   const [saved] = await (await user.context.request.get(`${s.base}/api/library/mine`)).json();
   check(saved.visibility === "private" && saved.description === 'Original map "Sky Fort" by Ana on Hitbox.io Wider floor.', JSON.stringify(saved));

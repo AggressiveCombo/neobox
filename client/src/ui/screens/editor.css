@@ -414,6 +414,11 @@
   font-size: var(--step-small);
 }
 
+/* The three choices share the dialog's width: a full track with options bunched at one end read as half empty. */
+.editor-visibility .seg-option {
+  flex: 1 1 0;
+}
+
 /* The controls over the canvas are dark in both themes, so their buttons are fixed light chips with the fixed dark HUD
    ink: the theme's --ink turns light in the dark theme and the icons vanished on the light chips. `button.icon`, not
    `.icon`: the glyph inside is an svg.icon too, and the chip's size stretched it to the whole button. */

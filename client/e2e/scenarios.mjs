@@ -1729,7 +1729,7 @@ async function editor(s) {
   await button(page, "Menu").click();
   await page.getByRole("button", { name: "Save to library", exact: true }).click();
   await page.getByRole("dialog").getByLabel("Map name", { exact: true }).fill(name);
-  await page.getByRole("dialog").getByRole("button", { name: "Upload", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
   await page.getByText("Saved to your library").waitFor();
   return `drew/undo/delete, built-in, test play, share code in Practice and room (${name})`;
 }

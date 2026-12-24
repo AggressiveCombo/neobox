@@ -994,7 +994,7 @@ async function matchEditorMenu(s) {
   return "editor canvas drawn at its box with tools; Menu lists the built-in maps and Close hides it; Test play then Edit";
 }
 
-/** modal-kit and editor-save-dialog: Save to library opens a modal with Map name and Upload; Cancel closes it. editor-toasts: Upload saves and toasts. */
+/** modal-kit and editor-save-dialog: Save to library opens a modal with Map name and Save; Cancel closes it. editor-toasts: Save saves and toasts. */
 async function matchEditorSave(s) {
   const user = await signedIn(s, "edsave");
   const { page } = user;
@@ -1006,16 +1006,16 @@ async function matchEditorSave(s) {
   await modal.waitFor({ state: "visible" });
   check((await modal.count()) === 1, `${await modal.count()} modals open after Save to library`);
   check(await modal.getByLabel("Map name", { exact: true }).isVisible(), "save dialog has no Map name field");
-  check(await modal.getByRole("button", { name: "Upload", exact: true }).isVisible(), "save dialog has no Upload button");
+  check(await modal.getByRole("button", { name: "Save", exact: true }).isVisible(), "save dialog has no Save button");
   await modal.getByRole("button", { name: "Cancel", exact: true }).click();
   await modal.waitFor({ state: "hidden" });
   const name = uniqueName("edsave");
   await button(page, "Menu").click();
   await page.getByRole("button", { name: "Save to library", exact: true }).click();
   await modal.getByLabel("Map name", { exact: true }).fill(name);
-  await modal.getByRole("button", { name: "Upload", exact: true }).click();
+  await modal.getByRole("button", { name: "Save", exact: true }).click();
   await page.locator(".toast-info").filter({ hasText: "Saved to your library" }).waitFor({ state: "visible" });
-  return `Save dialog (Map name, Upload) closes on Cancel; Upload toasts "Saved to your library" (${name})`;
+  return `Save dialog (Map name, Save) closes on Cancel; Save toasts "Saved to your library" (${name})`;
 }
 
 /** editor-save-dialog (guest variant): a guest's Save to library opens the modal that asks them to sign in. */
@@ -1212,7 +1212,7 @@ async function matchEditorDraftTitle(s) {
   await page.getByRole("button", { name: "Save to library", exact: true }).click();
   const modal = page.locator("dialog.modal[open]");
   await modal.waitFor({ state: "visible" });
-  await modal.getByRole("button", { name: "Upload", exact: true }).click();
+  await modal.getByRole("button", { name: "Save", exact: true }).click();
   await page.locator(".toast-info").filter({ hasText: "Saved to your library" }).waitFor({ state: "visible" });
   check((await title.inputValue()) === name, `title is "${await title.inputValue()}" after Save to library, named "${name}"`);
   await drawEditorBox(page, await waitStable(canvas));

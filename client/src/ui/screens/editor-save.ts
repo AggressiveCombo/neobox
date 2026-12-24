@@ -53,7 +53,7 @@ function nameInput(value: string): HTMLInputElement {
 
 function visibilityField(value: Visibility, onchange: (v: Visibility) => void): HTMLElement {
   const options = (["private", "unlisted", "public"] as const).map((v) => ({ value: v, label: VISIBILITY_LABELS[v] }));
-  return h("div", { class: "field" }, h("span", { class: "field-label" }, "Visibility"), seg("Visibility", options, value, onchange).el);
+  return h("div", { class: "field editor-visibility" }, h("span", { class: "field-label" }, "Visibility"), seg("Visibility", options, value, onchange).el);
 }
 
 /** A dialog with a form and a Cancel button; `actions` sit after Cancel, the submit button among them. */
@@ -199,7 +199,7 @@ export function librarySave(ctx: AppCtx, ctrl: EditorController, doc: OpenDocume
       const taken = namesake();
       duplicate.textContent = taken ? `You already have a map called “${taken.name}”.` : "";
       replace.hidden = !taken;
-      submit.replaceChildren(icon("upload", 18), taken ? "Keep both" : "Upload");
+      submit.replaceChildren(icon("save", 18), taken ? "Keep both" : "Save");
     };
     name.addEventListener("input", paint);
     paint();
