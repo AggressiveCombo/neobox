@@ -23,9 +23,12 @@
   --hud-safe-bottom: env(safe-area-inset-bottom, 0px);
   --hud-safe-left: env(safe-area-inset-left, 0px);
   --hud-inset: 6px;
-  /* Slim top strip outside the playfield so Menu, ping, End match and Leave never obscure arena corners. */
+  /* Slim top strip outside the playfield so Menu, ping, End match and Leave never obscure arena corners. It grows with
+     the text size so its labels are not clipped. */
   --hud-top: var(--hud-safe-top);
-  --hud-row: 28px;
+  --hud-row: max(28px, 1.7rem);
+  /* Rows of the lives list the bar holds. */
+  --hud-life-rows: 1;
 }
 
 .hud-root {
@@ -83,8 +86,11 @@
   transform: scale(0.96);
 }
 
-.hud-root button:hover {
-  box-shadow: inset 0 -2px 0 var(--accent-bright);
+/* Mice only: a touch screen keeps :hover on the last button tapped, which reads as still pressed. */
+@media (hover: hover) {
+  .hud-root button:hover {
+    box-shadow: inset 0 -2px 0 var(--accent-bright);
+  }
 }
 /* style.css paints every hovered button surface-2 (0,2,1); keep chips solid on hover, except active ones. */
 .hud-root button:hover:not(:disabled):not([aria-expanded="true"]):not(.hud-on) {
@@ -127,8 +133,10 @@
   background: transparent;
 }
 
-.hud-topbar button:hover:not(:disabled):not([aria-expanded="true"]):not(.hud-on) {
-  background: rgb(255 255 255 / 0.08);
+@media (hover: hover) {
+  .hud-topbar button:hover:not(:disabled):not([aria-expanded="true"]):not(.hud-on) {
+    background: rgb(255 255 255 / 0.08);
+  }
 }
 
 /* Top-left: Menu, connection. Top-right: Chat (touch), End match, Leave. */
@@ -177,6 +185,26 @@
   white-space: nowrap;
 }
 
+/* Lives: each player gets a readable slot; a crowd wraps onto the rows the bar has, and fitLives() counts the rest. */
+.hud-lives {
+  position: relative;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 2px 6px;
+  max-height: calc(var(--hud-life-rows) * (1.6em + 2px) - 2px);
+}
+
+.hud-obj-more {
+  flex: none;
+  margin-left: 6px;
+  color: var(--hud-muted);
+}
+
+.hud-obj-round:empty,
+.hud-obj-more:empty {
+  display: none;
+}
+
 .hud-objective-rule {
   position: absolute;
   left: 0;
@@ -199,6 +227,7 @@
   color: var(--hud-muted);
   font-size: 0.75rem;
   flex: none;
+  margin-left: 10px;
 }
 
 .hud-obj-score {
@@ -214,12 +243,20 @@
   color: var(--hud-blue);
 }
 
+/* A crowd shares the rows, names cut short: see fitLives(). */
+.hud-lives.is-crowded .hud-life-item {
+  flex: 1 1 5.5em;
+  max-width: max-content;
+}
+
 .hud-life-item {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 5px;
   min-width: 0;
-  padding: 1px 6px;
+  height: 1.6em;
+  padding: 0 6px;
   background: rgb(255 255 255 / 0.06);
 }
 
@@ -239,12 +276,14 @@
 }
 
 .hud-life-name {
-  max-width: 84px;
+  min-width: 0;
+  max-width: 10em;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .hud-life-num {
+  margin-left: auto;
   font-weight: 600;
   color: var(--hud-ink);
 }
@@ -258,12 +297,11 @@
   color: var(--accent-ink);
 }
 
-/* Connection chip: fixed-width transport and ping so digit changes never shift sibling controls. */
+/* Connection chip: fixed-width ping so digit changes never shift sibling controls. */
 .hud-link {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-width: 96px;
   min-height: 22px;
   padding: 0 6px;
   background: transparent;
@@ -275,15 +313,8 @@
   pointer-events: auto;
 }
 
-.hud-link-kind {
-  min-width: 3ch;
-  color: var(--hud-muted);
-  font-size: 0.8125rem;
-}
-
 .hud-link-ping {
-  min-width: 5.5ch;
-  text-align: right;
+  min-width: 6ch;
 }
 
 .hud-link-bad {
@@ -295,9 +326,9 @@
   min-width: 0;
 }
 
+/* Red text, not a red block: ending the match is rare, and a solid chip was the loudest thing on the screen. */
 .hud-topbar .hud-end {
-  background: var(--danger);
-  color: var(--danger-ink);
+  color: var(--hud-red);
 }
 
 /* Match menu: a solid surface panel under the Menu chip. */
@@ -345,8 +376,10 @@
   text-align: left;
 }
 
-.hud-menu button:hover {
-  box-shadow: inset 3px 0 0 var(--accent);
+@media (hover: hover) {
+  .hud-menu button:hover {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
 }
 /* The chip hover above (0,5,1) would paint a menu row solid black and hide its label: rows keep their surface on hover. */
 .hud-root .hud-menu button:hover:not(:disabled):not([aria-expanded="true"]):not(.hud-on) {
@@ -373,7 +406,8 @@
   align-items: center;
   gap: 12px;
   min-height: 44px;
-  padding: 0 8px;
+  padding: 0 14px;
+  background: var(--surface-2);
   color: var(--ink);
   font-weight: 500;
 }
@@ -495,11 +529,14 @@
 }
 
 .hud-stats {
+  /* first in the column, above the typing line when it moves up (below) */
+  order: -2;
   display: grid;
   gap: 2px;
   width: 210px;
   padding: 6px 10px;
-  background: rgb(10 10 10 / 0.65);
+  /* dark enough that the labels keep 4.5:1 over a white map */
+  background: rgb(10 10 10 / 0.85);
   font-variant-numeric: tabular-nums;
 }
 
@@ -580,14 +617,27 @@
 }
 
 .hud-chat-suggest {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   color: var(--hud-mint);
 }
 
+.hud-chat-suggest > svg {
+  flex: none;
+}
+
+/* A long title wraps beside the icon; Play keeps its word on one line, below the title when there is no room. */
+.hud-chat-suggest > span {
+  flex: 1 1 9em;
+  min-width: 0;
+}
+
 .hud-root button.hud-chat-play {
-  min-height: 20px;
+  flex: none;
+  white-space: nowrap;
+  min-height: 24px;
   padding: 0 7px;
   gap: 4px;
   font-size: 0.75rem;
@@ -635,10 +685,17 @@
   pointer-events: none;
 }
 
-.hud-typing[hidden] {
-  display: block;
+/* Keeps its line while nobody types, so the chat box under it never moves (over `.hud-root [hidden]`). */
+.hud-root .hud-typing[hidden] {
+  display: block !important;
   visibility: hidden;
   background: transparent;
+}
+
+/* Once the log has faded (400ms), the typing line moves up to where the visible column ends, not below the gap. */
+.hud-chat-log.is-idle ~ .hud-typing {
+  order: -1;
+  transition: order 0s 400ms;
 }
 
 .hud-root .hud-chat-btn[aria-expanded="true"] {
@@ -1010,11 +1067,13 @@
 @media (pointer: coarse) {
   .hud-touch-layer,
   .hud-root {
-    --hud-row: 48px;
+    --hud-row: max(48px, 2.8rem);
+    --hud-life-rows: 2;
   }
 
   .hud-root button,
-  .hud-link {
+  .hud-link,
+  .hud-root button.hud-chat-play {
     min-height: 44px;
   }
 
@@ -1073,7 +1132,7 @@
 }
 
 /* Portrait phones: the arena starts about 40% down, so the chat log stays above it. Its newest lines (such as
-   "Game starting!") would otherwise sit over the top of the playfield. */
+   "Game starting") would otherwise sit over the top of the playfield. */
 @media (max-width: 600px) and (min-height: 501px) {
   .hud-chat-log {
     max-height: 16vh;
@@ -1121,11 +1180,17 @@
 }
 
 /* Portrait phones: no room between the buttons for the objective, so it has a row of its own under them. The row
-   keeps its height while empty, so the arena below never moves. */
+   keeps its height while empty, so the arena below never moves; two lines of lives fit in it. */
 @media (max-width: 600px) and (orientation: portrait) {
+  .hud-touch-layer,
+  .hud-root {
+    --hud-life-rows: 2;
+    --hud-sub: max(44px, 2.75rem);
+  }
+
   .hud-topbar {
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: var(--hud-row) 24px;
+    grid-template-rows: var(--hud-row) var(--hud-sub);
     height: auto;
   }
 
@@ -1140,13 +1205,16 @@
   .hud-objective {
     grid-area: 2 / 1 / 3 / 3;
   }
-}
 
-/* Portrait: the objective sits under the chip row, so the stats and scores drop below it. */
-@media (max-aspect-ratio: 1/1) {
+  /* The objective sits under the chip row, so the stats and scores drop below it. Portrait has height to spare and
+     little width: chat lines use it instead of wrapping word by word. */
   .hud-topleft,
   .hud-scores {
-    top: calc(var(--hud-top) + var(--hud-row) + 34px);
+    top: calc(var(--hud-top) + var(--hud-row) + var(--hud-sub) + 6px);
+  }
+
+  .hud-topleft {
+    width: min(320px, calc(100% - 2 * var(--hud-inset)));
   }
 }
 

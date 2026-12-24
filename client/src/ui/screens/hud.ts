@@ -309,11 +309,12 @@ export const hudScreen: HudFactory = (ctx) => {
 
   // Spectator: a click on the arena follows the next player. Hidden unless spectating.
   const spectateLayer = h("div", { class: "hud-spectate", hidden: true, onclick: () => spectateStep(1) });
-  // The original's spectate bar: previous / followed player / next (also Left and Right).
+  // The original's spectate bar: previous / followed player / next (also Left and Right). The arena is fitted above it
+  // (.playfield-clear), so it never covers the players it names.
   const spectateName = h("span", { class: "hud-spectate-name", "aria-live": "polite" });
   const spectateLabelEl = h(
     "div",
-    { class: "hud-spectate-label", hidden: true },
+    { class: "hud-spectate-label playfield-clear", hidden: true },
     h("button", { type: "button", class: "hud-spectate-prev", "aria-label": "Previous player", onclick: () => spectateStep(-1) }, icon("chevron-right", 22)),
     spectateName,
     h("button", { type: "button", "aria-label": "Next player", onclick: () => spectateStep(1) }, icon("chevron-right", 22)),
@@ -327,7 +328,7 @@ export const hudScreen: HudFactory = (ctx) => {
     predDepth: statRow("Prediction"),
     rollbacks: statRow("Rollbacks"),
     rollbackP95: statRow("Rollback p95"),
-    desync: statRow("Snapshot"),
+    desync: statRow("Desync"),
   };
   statsRows.fps.el.classList.add("is-fps");
   statsRows.rtt.el.classList.add("is-rtt");
@@ -337,10 +338,9 @@ export const hudScreen: HudFactory = (ctx) => {
   const statsGraph = h("canvas", { class: "hud-stats-graph", width: 190, height: 34, "aria-hidden": "true" });
   const statsGraphCtx = statsGraph.getContext("2d");
   const statsEl = h("div", { class: "hud-stats" }, ...Object.values(statsRows).map((r) => r.el), statsGraph);
-  // Connection chip: transport and ping; only its colour changes when the ping is bad.
-  const linkKind = h("span", { class: "hud-link-kind" });
+  // Connection chip: the ping, red when bad. The transport is a detail for the tooltip and the stats panel.
   const linkPing = h("span", { class: "hud-link-ping" });
-  const linkEl = h("span", { class: "hud-link", title: "Connection" }, icon("wifi", 16), linkKind, linkPing);
+  const linkEl = h("span", { class: "hud-link" }, icon("wifi", 16), linkPing);
 
   // Scoreboard and kill/hit log (shared with the replay viewer).
   const board = createScoreboard();
@@ -565,7 +565,9 @@ export const hudScreen: HudFactory = (ctx) => {
   const barLeft = h("div", { class: "hud-bar hud-bar-left" }, menuBtn, linkEl, menuPanel);
   const objectiveBody = h("div", { class: "hud-objective-body" });
   const objectiveRule = h("div", { class: "hud-objective-rule" });
-  const objectiveEl = h("div", { class: "hud-objective" }, objectiveBody, objectiveRule);
+  const roundEl = h("span", { class: "hud-obj-round" });
+  const moreEl = h("span", { class: "hud-obj-more" });
+  const objectiveEl = h("div", { class: "hud-objective" }, objectiveBody, moreEl, roundEl, objectiveRule);
   const barRight = h("div", { class: "hud-bar hud-bar-right" }, fullBtn, chatBtn, endBtn, leaveBtn);
   // Thin top bar above the playfield (.playfield-clear via reserveTop) combining Menu, ping,
   // objective/lives readout, End match and Leave in one unified strip outside the arena.
@@ -642,8 +644,25 @@ export const hudScreen: HudFactory = (ctx) => {
     drawStatsGraph();
   }
 
+  /** Whole names while they fit the rows the bar has; a crowd shares the rows, and whoever still does not fit is counted. */
+  function fitLives(): void {
+    const items = objectiveBody.classList.contains("hud-lives") ? ([...objectiveBody.children] as HTMLElement[]) : [];
+    moreEl.textContent = "";
+    objectiveBody.classList.remove("is-crowded");
+    // first squeeze the names, then count; counted twice because showing the count narrows the rows
+    for (let pass = 0; pass < 3; pass++) {
+      const left = items.filter((el) => el.offsetTop >= objectiveBody.clientHeight).length;
+      if (left === 0) return;
+      if (pass === 0) objectiveBody.classList.add("is-crowded");
+      else moreEl.textContent = `+${left}`;
+    }
+  }
+
   function renderObjective(scene: Scene): void {
     const round = scene.round > 0 ? Math.round(scene.round) : 0;
+    roundEl.textContent = round > 0 ? `R${round}` : "";
+    objectiveBody.classList.toggle("hud-lives", scene.mode === 1);
+    if (scene.mode !== 1) moreEl.textContent = "";
     const progress = objectiveProgress(scene);
     const pct = progress !== null ? Math.round(progress * 100) : -1;
     if (scene.mode === 1) {
@@ -667,8 +686,8 @@ export const hudScreen: HudFactory = (ctx) => {
         const cls = r.lives === 0 ? "hud-life-item is-out" : r.local ? "hud-life-item is-local" : "hud-life-item";
         return h("span", { class: cls }, swatch, h("span", { class: "hud-life-name" }, r.name), h("span", { class: "hud-life-num" }, String(r.lives)));
       });
-      if (round > 0) items.push(h("span", { class: "hud-obj-round" }, `R${round}`));
       objectiveBody.replaceChildren(...items);
+      fitLives();
     } else if (isTeamMode(scene.mode)) {
       const label = objectiveLabel(scene);
       const red = Math.round(scene.red);
@@ -676,7 +695,7 @@ export const hudScreen: HudFactory = (ctx) => {
       const key = `t|${scene.mode}|${round}|${pct}|${red}|${blue}|${label}`;
       if (key === lastObjectiveKey) return;
       lastObjectiveKey = key;
-      const nodes: Node[] = [
+      objectiveBody.replaceChildren(
         h("span", { class: "hud-obj-label" }, label),
         h(
           "span",
@@ -686,23 +705,19 @@ export const hudScreen: HudFactory = (ctx) => {
           " - ",
           h("span", { class: "hud-obj-blue" }, `${blue} Blue`),
         ),
-      ];
-      if (round > 0) nodes.push(h("span", { class: "hud-obj-round" }, `R${round}`));
-      objectiveBody.replaceChildren(...nodes);
+      );
     } else {
       const label = objectiveLabel(scene);
       const key = `o|${scene.mode}|${round}|${pct}|${label}`;
       if (key === lastObjectiveKey) return;
       lastObjectiveKey = key;
-      const nodes: Node[] = [h("span", { class: "hud-obj-label" }, label)];
-      if (round > 0) nodes.push(h("span", { class: "hud-obj-round" }, `R${round}`));
-      objectiveBody.replaceChildren(...nodes);
+      objectiveBody.replaceChildren(h("span", { class: "hud-obj-label" }, label));
     }
     objectiveRule.style.transform = pct >= 0 ? `scaleX(${pct / 100})` : "scaleX(0)";
   }
 
   function renderLink(s: Stats): void {
-    linkKind.textContent = s.transport === "udp" ? "UDP" : "WS";
+    linkEl.title = `Ping over ${s.transport === "udp" ? "WebRTC" : "WebSocket"}`;
     linkPing.textContent = s.rttMs < 0 ? "- ms" : `${Math.round(s.rttMs)} ms`;
     linkEl.classList.toggle("hud-link-bad", s.rttMs > BAD_PING_MS);
   }
@@ -725,7 +740,8 @@ export const hudScreen: HudFactory = (ctx) => {
       return h(
         "div",
         { class: "hud-chat-line hud-chat-suggest" },
-        h("span", null, `🎧 ${line.name} suggests ${sug.title}`),
+        icon("music", 14),
+        h("span", null, `${line.name} suggests ${sug.title}`),
         host
           ? h(
               "button",
@@ -788,13 +804,17 @@ export const hudScreen: HudFactory = (ctx) => {
     chatEls = new Map(recent.map((line) => [line, chatEls.get(line) ?? chatElement(line, host)]));
     const shown = new Set<Element>(chatEls.values());
     for (const el of Array.from(chatLog.children)) if (!shown.has(el)) el.remove();
-    let rank = chatEls.size;
-    for (const el of chatEls.values()) {
-      rank--;
-      el.style.opacity = String(Math.max(0.25, 1 - rank * 0.12));
-      if (!el.isConnected) chatLog.append(el);
-    }
+    for (const el of chatEls.values()) if (!el.isConnected) chatLog.append(el);
+    fitChat();
     if (recent.length > 0) scheduleChatFade();
+  }
+
+  /** Hides older lines the log's height would cut through: half a sentence at its top reads as a glitch. */
+  function fitChat(): void {
+    const top = chatLog.offsetTop;
+    for (const el of chatLog.children as HTMLCollectionOf<HTMLElement>) {
+      el.style.visibility = el !== chatLog.lastElementChild && el.offsetTop < top ? "hidden" : "";
+    }
   }
 
   /** Who is typing now (not us), from the server's typing signals. */
@@ -807,7 +827,9 @@ export const hudScreen: HudFactory = (ctx) => {
       if (pid === state.myId || now - at > TYPING_MS) continue;
       names.push(roomPlayers.get(pid)?.name ?? `#${pid}`);
     }
-    const text = names.length === 0 ? "" : `${names.join(", ")} ${names.length === 1 ? "is" : "are"} typing…`;
+    // Past two, names would wrap over the arena: the count is enough.
+    const who = names.length > 2 ? `${names.length} players` : names.join(" and ");
+    const text = names.length === 0 ? "" : `${who} ${names.length === 1 ? "is" : "are"} typing…`;
     if (text === typingLine) return;
     typingLine = text;
     typingEl.textContent = text;
@@ -839,6 +861,8 @@ export const hudScreen: HudFactory = (ctx) => {
       spectating = now;
       spectateLayer.hidden = !now;
       spectateLabelEl.hidden = !now;
+      // A spectator has nothing to press: the controls leave and the arena takes their room.
+      touch.el.hidden = now || !isTouchDevice();
       spectateLabel = "";
     }
     if (!now) return;
@@ -995,6 +1019,13 @@ export const hudScreen: HudFactory = (ctx) => {
   chatInput.addEventListener("input", onTypingInput);
   sync(ctx.store.state, null);
   const typingTimer = setInterval(renderTyping, TYPING_TICK_MS);
+  // The window and the log's height change which players and lines fit.
+  const refit = new ResizeObserver(() => {
+    fitLives();
+    fitChat();
+  });
+  refit.observe(el);
+  refit.observe(chatLog);
 
   return {
     el,
@@ -1023,6 +1054,7 @@ export const hudScreen: HudFactory = (ctx) => {
     destroy() {
       window.removeEventListener("keydown", onWindowKey, true);
       document.removeEventListener("fullscreenchange", syncMenu);
+      refit.disconnect();
       unsubPrefs();
       clearInterval(typingTimer);
       clearTimeout(xpTimer);
