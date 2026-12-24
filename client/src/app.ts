@@ -225,6 +225,8 @@ export function start(): Store<AppState> {
   let resumeToken: string | null = null;
   /** The room of the last join_room we sent: a refused join names the room that needs a password. */
   let joinAttempt: string | null = null;
+  /** Whether that join carried a password: refused without one, the server is asking for it, not rejecting a guess. */
+  let joinSentPassword = false;
   /**
    * Quick-play rooms this page has been in, never offered again (the original's `excludeaddresses`),
    * and the mode being matched while quick play looks for a room.
@@ -420,7 +422,7 @@ export function start(): Store<AppState> {
     present,
     holdView,
     send: (msg) => {
-      if (msg.t === "join_room") joinAttempt = msg.room;
+      if (msg.t === "join_room") noteJoin(msg.room, msg.password);
       net.send(msg);
     },
     toast,
@@ -1039,8 +1041,13 @@ export function start(): Store<AppState> {
     store.set({ inMatch: true, tickHz: match.tick_hz, screen: "match", showScores: false, replayReady: false, xp: null });
   }
 
-  function sendJoin(room: string, password: string | null): void {
+  function noteJoin(room: string, password: string | null): void {
     joinAttempt = room;
+    joinSentPassword = password !== null && password !== "";
+  }
+
+  function sendJoin(room: string, password: string | null): void {
+    noteJoin(room, password);
     net.send({ t: "join_room", room, password, resume: seat(room)?.token ?? null });
   }
 
@@ -1192,6 +1199,8 @@ export function start(): Store<AppState> {
           return;
         }
         if (msg.code === "bad_setting") store.set({ settingRefusals: store.state.settingRefusals + 1 });
+        // The password panel that just opened already says so: "Wrong password" would blame a guess nobody made.
+        if (msg.code === "wrong_password" && !joinSentPassword) return;
         toast(msg.message, "error");
         return;
       }
@@ -1201,7 +1210,7 @@ export function start(): Store<AppState> {
       case "redirect":
         // Another server hosts what we asked for: leave our room here and connect there.
         if (roomCode !== null) leaveRoom();
-        if (msg.then.t === "join_room") joinAttempt = msg.then.room;
+        if (msg.then.t === "join_room") noteJoin(msg.then.room, msg.then.password);
         connectServer(msg.url, msg.then);
         return;
       case "room": {
@@ -1660,6 +1669,7 @@ export function start(): Store<AppState> {
       "button",
       {
         type: "button",
+        class: "primary",
         onclick: () => {
           store.set({ screen: "browse" });
           m?.close();
@@ -1681,7 +1691,7 @@ export function start(): Store<AppState> {
     m = openModal({
       title: "Room not found",
       body: [h("p", null, `No open room has the code ${code.toUpperCase()}. It may have closed, or the link may have a typo.`)],
-      actions: [browse, menu],
+      actions: [menu, browse],
     });
   }
 
@@ -1692,6 +1702,7 @@ export function start(): Store<AppState> {
       "button",
       {
         type: "button",
+        class: "primary",
         onclick: () => {
           store.set({ screen: "browse" });
           m?.close();
@@ -1703,7 +1714,7 @@ export function start(): Store<AppState> {
     m = openModal({
       title: "Link not recognised",
       body: [h("p", null, "This link is not valid, so it does not open a room. Check the address, or browse the open rooms.")],
-      actions: [browse, menu],
+      actions: [menu, browse],
     });
   }
 
