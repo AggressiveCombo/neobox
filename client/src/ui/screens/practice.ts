@@ -288,7 +288,9 @@ export const practiceScreen: ScreenFactory = (ctx) => {
       ctx.wasm.mapPreview(code);
     } catch (err) {
       if (!setup) return;
-      setup.status.textContent = `Invalid map code: ${errText(err)}`;
+      const why = errText(err);
+      // The engine names what is broken in the code; only a real map over the limits has a reason a player can use.
+      setup.status.textContent = why.startsWith("invalid map") ? "That is not a valid map code." : `This map cannot be played: ${why}.`;
       setup.status.classList.add("offline-error");
       return;
     }
