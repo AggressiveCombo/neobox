@@ -511,7 +511,8 @@ async function libraryFlow(s) {
   await page.getByText("No changes to save.", { exact: true }).waitFor();
   await ownDlg.getByLabel("Description", { exact: true }).fill(`${name} edited`);
   await ownDlg.getByRole("button", { name: "Save changes", exact: true }).click();
-  await page.getByText("Map saved.", { exact: true }).waitFor();
+  // a public map's new description waits for approval like its code
+  await page.getByText("Map saved. Live version stays up until the update is approved.", { exact: true }).waitFor();
   await ownDlg.getByRole("button", { name: "Delete map", exact: true }).click();
   const confirmDlg = page.getByRole("alertdialog");
   await confirmDlg.getByRole("button", { name: "Delete map", exact: true }).click();
