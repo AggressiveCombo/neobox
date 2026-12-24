@@ -735,7 +735,8 @@ textarea {
   background: var(--ground);
 }
 
-input:hover:not(:disabled),
+/* Text-like fields only: on switches, radios and sliders the underline was a stray line, stuck there after a tap. */
+input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"])):hover:not(:disabled),
 select:hover:not(:disabled),
 textarea:hover:not(:disabled) {
   box-shadow: inset 0 -2px 0 var(--ink);
