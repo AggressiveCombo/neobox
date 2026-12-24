@@ -158,9 +158,9 @@ export function mapState(map: LibraryMap): string {
   return parts.join(" · ");
 }
 
-/** A description as the server takes it: it refuses line breaks. */
+/** A description as the server takes it: it refuses line breaks, tabs and every other control character. */
 export function oneLine(text: string): string {
-  return text.replace(/\s*[\r\n]+\s*/g, " ").trim();
+  return text.replace(/\s*\p{Cc}[\s\p{Cc}]*/gu, " ").trim();
 }
 
 /** The description field of the map dialogs, at the server's length limit. */
