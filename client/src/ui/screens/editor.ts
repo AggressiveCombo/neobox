@@ -384,8 +384,9 @@ export const editorScreen: ScreenFactory = (ctx) => {
 
   function download(): void {
     downloadMap(ctrl.doc, doc.name);
-    // For a map that is not in the player's library, the file is where it is saved.
-    if (!saver.ownLink()) {
+    // For a map that is not in the player's library, the file is where it is saved. Signed out, a library map may be
+    // theirs: marked as saved, it would pass for the library's copy once they sign in.
+    if (!doc.link || (ctx.store.state.account && !saver.ownLink())) {
       doc.saved(ctrl.doc, doc.name, doc.link);
       refresh();
     }
