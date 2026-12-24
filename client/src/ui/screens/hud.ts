@@ -382,7 +382,6 @@ export const hudScreen: HudFactory = (ctx) => {
     icon("log-out", 18),
     h("span", { class: "hud-chip-label" }, "Leave"),
   );
-  const connEl = h("div", { class: "hud-conn", role: "status", hidden: true }, "connection lost");
   // Quick play with nobody else in the game yet (the original's matchmaking notification).
   const matchingEl = h(
     "div",
@@ -587,7 +586,6 @@ export const hudScreen: HudFactory = (ctx) => {
     xpEl,
     countdownLive,
     topBar,
-    connEl,
     matchingEl,
     spectateLabelEl,
     rotate.el,
@@ -1006,9 +1004,6 @@ export const hudScreen: HudFactory = (ctx) => {
     }
     if (!same("typing") || !same("room")) renderTyping();
     if (prev !== null && !same("xp") && state.xp !== null && state.xp.quick) showXp(state.xp);
-    if (!same("connection") || !same("inMatch")) {
-      connEl.hidden = !(state.inMatch && state.connection === "closed");
-    }
     if (!same("room") || !same("myId")) {
       endBtn.hidden = endItem.hidden = state.room?.players.find((p) => p.id === state.myId)?.host !== true;
     }

@@ -717,12 +717,13 @@ export function start(): Store<AppState> {
   banner.hidden = true;
   document.body.prepend(banner);
   // An attempt in progress shows as one: the button reads "Retrying…" and is disabled until it settles. Offline, no attempt
-  // can succeed, so the button stays off and the banner says why; the online and offline events resync it.
+  // can succeed, so the button goes and the banner says why; the online and offline events resync it.
   const syncBanner = (): void => {
     banner.hidden = !store.state.reconnecting;
     const trying = store.state.connection === "connecting";
     const offline = !navigator.onLine;
-    retry.disabled = trying || offline;
+    retry.disabled = trying;
+    retry.hidden = offline;
     setText(retry, trying ? "Retrying…" : "Try again now");
     setText(bannerText, offline ? "You are offline. Reconnecting when the network returns…" : "Connection lost. Reconnecting…");
   };

@@ -1478,6 +1478,17 @@ dialog.modal:focus {
   min-width: 128px;
 }
 
+/* Leave is the way out, not the main action. */
+.reconnect-banner button:last-of-type,
+.reconnect-banner button:last-of-type:hover:not(:disabled) {
+  background: transparent;
+  color: var(--ground);
+}
+
+.reconnect-banner button:last-of-type:hover {
+  text-decoration: underline;
+}
+
 #boot {
   position: fixed;
   inset: 0;
