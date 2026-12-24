@@ -22,6 +22,13 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-24",
     items: [
+      "Map editor: guests can save maps too. Without an account, Save keeps the map on your device, as many as you like, and they open from Menu, My maps (thanks for the suggestion).",
+      "Map editor in a room: when the room's map is slow to arrive or does not load, the editor waits and offers Try again. It no longer opens empty, where one press could replace the room's map.",
+    ],
+  },
+  {
+    date: "2026-12-24",
+    items: [
       "Matches no longer turn choppy and late after you change team or your connection comes back.",
       "Rooms have a new lobby: players, the map and the chat side by side, with Red and Blue apart, and tabs on a phone. The host can change the room's name, password and player limit, and mute a player. When the host loses their connection for 15 seconds, someone else takes over until they return.",
       "Anyone can suggest a map to the host, their own unpublished maps too, from the lobby or straight from the editor.",
