@@ -876,6 +876,16 @@ button.room-menu-item.is-danger {
   background: var(--ground);
 }
 
+/* From 150% on, Chrome draws a box that starts to scroll on a layer of its own, and its text keeps its colour smoothing only
+   over a ground that scrolls with it: without this, opening Match settings or a filling chat redraws all of the text. */
+@media (min-resolution: 1.5dppx) {
+  .room-content,
+  .room-col,
+  .room-chat-log {
+    background: var(--ground) local;
+  }
+}
+
 .room-chat-line {
   margin: 0;
   overflow-wrap: anywhere;
