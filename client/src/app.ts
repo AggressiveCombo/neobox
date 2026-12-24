@@ -1098,6 +1098,8 @@ export function start(): Store<AppState> {
         const joining = store.state.pending?.kind === "room";
         const stayOn =
           joining ||
+          // A kick, close or restart of a game server leaves the editor open with its work.
+          store.state.screen === "editor" ||
           store.state.screen === "account" ||
           store.state.screen === "settings" ||
           store.state.screen === "friends" ||
