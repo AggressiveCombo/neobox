@@ -165,6 +165,11 @@
   min-height: var(--control);
 }
 
+/* The page's light track shows between the dark chips as a frame. */
+.replay-controls .seg {
+  background: none;
+}
+
 /* The chosen speed is a solid inverted chip (the ink indicator sits behind it), so its text keeps contrast at any text scale. */
 .replay-controls .seg-indicator {
   background: var(--hud-ink);

@@ -293,7 +293,9 @@ export const replayScreen: ScreenFactory = (ctx) => {
     try {
       loaded = eng.replayLoad(text);
     } catch (err) {
-      showPicker(`${name} is not a valid replay: ${errText(err)}`);
+      // the parser's own detail ("expected ident at line 1 column 2") means nothing to a player
+      const why = errText(err);
+      showPicker(`${name} cannot be opened: ${why.startsWith("not a neobox replay") ? "it is not a neobox replay" : why}.`);
       return;
     }
     if (loaded.end <= loaded.first) {
@@ -322,7 +324,8 @@ export const replayScreen: ScreenFactory = (ctx) => {
     try {
       text = await readReplayText(file);
     } catch (err) {
-      if (!destroyed) showPicker(`Could not read ${file.name}: ${errText(err)}`);
+      console.warn(err);
+      if (!destroyed) showPicker(`${file.name} could not be read. The file may be damaged.`);
       return;
     }
     await openText(file.name, text);
@@ -360,8 +363,8 @@ export const replayScreen: ScreenFactory = (ctx) => {
       },
       input,
       h("span", { class: "replay-drop-mark", "aria-hidden": "true" }, icon("upload", 28)),
-      h("strong", null, "Choose a .nbreplay file or drop it here"),
-      h("span", { class: "replay-drop-hint" }, "Replays saved from online matches, gzip or plain JSON."),
+      h("strong", null, "Choose a replay file"),
+      h("span", { class: "replay-drop-hint" }, "A .nbreplay file. You can also drop it here."),
     );
     pickerMsg = h("p", { class: message ? "offline-error" : "offline-status", role: "status" }, message);
 

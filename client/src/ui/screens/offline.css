@@ -247,9 +247,12 @@
   gap: 6px;
 }
 
-.offline-top button:hover,
-.offline-dock button:hover:not(:disabled) {
-  box-shadow: inset 0 -2px 0 var(--accent-bright);
+/* Pointers only: a tap leaves :hover on whatever slides under the finger (More opens a row there). */
+@media (hover: hover) {
+  .offline-top button:hover,
+  .offline-dock button:hover:not(:disabled) {
+    box-shadow: inset 0 -2px 0 var(--accent-bright);
+  }
 }
 
 /* style.css paints hovered buttons surface-2; the overlay's ink text needs the solid dark chip underneath. */
