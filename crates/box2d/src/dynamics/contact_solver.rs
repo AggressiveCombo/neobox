@@ -449,23 +449,25 @@ impl ContactSolver {
             };
             let psm = position_solver_manifold(cc, store);
             for p in 0..cc.point_count {
-                let u = cc.points[p];
-                let x = psm.points[p];
                 let sep = psm.separations[p];
-                let sa = store.body(cc.body_a).sweep.c;
-                let sb = store.body(cc.body_b).sweep.c;
-                let f = x.x - sa.x;
-                let d = x.y - sa.y;
-                let b = x.x - sb.x;
-                let dd = x.y - sb.y;
-
                 min_sep = min_f(min_sep, sep);
                 let v = clamp(
                     baumgarte * (sep + LINEAR_SLOP),
                     -MAX_LINEAR_CORRECTION,
                     0.0,
                 );
-                let impulse = -u.equalized_mass * v;
+                // most points of a settled contact: the bodies stay where they are
+                if v == 0.0 {
+                    continue;
+                }
+                let x = psm.points[p];
+                let sa = store.body(cc.body_a).sweep.c;
+                let sb = store.body(cc.body_b).sweep.c;
+                let f = x.x - sa.x;
+                let d = x.y - sa.y;
+                let b = x.x - sb.x;
+                let dd = x.y - sb.y;
+                let impulse = -cc.points[p].equalized_mass * v;
                 let ax = impulse * psm.normal.x;
                 let ay = impulse * psm.normal.y;
 
