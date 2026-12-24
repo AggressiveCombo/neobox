@@ -102,6 +102,55 @@ async function leavingStandsStill(s) {
   return `${pages.length} pages there and back`;
 }
 
+/** From the click on, each frame: the parts of the new page that leave the place they first had. A part may grow downwards. */
+const watchEntering = (page) =>
+  page.evaluate(() => {
+    const old = document.querySelector("#ui > :not(.screen-out)");
+    const watch = (window.__entering = { frames: 0, moved: [] });
+    const first = new Map();
+    const frame = () => {
+      if (window.__entering !== watch) return;
+      const root = document.querySelector("#ui > :not(.screen-out)");
+      if (root !== null && root !== old) {
+        watch.frames++;
+        for (const el of root.querySelectorAll("*")) {
+          if (el.closest("svg")) continue;
+          const { x, y, width, height } = el.getBoundingClientRect();
+          if (width === 0 || height === 0) continue;
+          const was = first.get(el);
+          if (was === undefined) first.set(el, [x, y]);
+          else if (Math.abs(x - was[0]) > 1 || Math.abs(y - was[1]) > 1) {
+            watch.moved.push(`${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]} by ${Math.round(x - was[0])}, ${Math.round(y - was[1])}`);
+            first.set(el, [x, y]);
+          }
+        }
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+
+/** A page opens in its final places: what loads later does not push what is already there. */
+async function pagesOpenInPlace(s) {
+  const pages = ["Settings", "Profile", "Friends", "Library", "Quick play", "Browse rooms", "Practice", "Replay", "About"];
+  for (const [label, opts] of [["desktop", { viewport: DESKTOP }], ["phone", { phone: true }]]) {
+    const { page } = await s.open(label, opts);
+    for (const name of pages) {
+      // A fresh load each time: nothing is measured or cached by the page before.
+      await gotoApp(page, s.base);
+      await menuName(page).waitFor();
+      await rollDrum(page, name);
+      await watchEntering(page);
+      await navTo(page, name);
+      await page.waitForFunction(() => window.__entering.frames > 0);
+      await sleep(700);
+      const { moved } = await page.evaluate(() => window.__entering);
+      check(moved.length === 0, `${name} on ${label}: parts moved after the page opened: ${moved.slice(0, 4).join("; ")}`);
+    }
+  }
+  return `${pages.length} pages on desktop and phone`;
+}
+
 /** The scrollers in front whose content gets narrower when their scrollbar appears. */
 const narrowed = (page) =>
   page.evaluate((popups) => {
@@ -175,5 +224,6 @@ async function scrollbarsTakeNoRoom(s) {
 export const steadyScenarios = [
   { name: "steady menu load", run: menuLoad },
   { name: "steady screen changes", run: leavingStandsStill },
+  { name: "steady page entry", run: pagesOpenInPlace },
   { name: "steady scrollbars", run: scrollbarsTakeNoRoom },
 ];
