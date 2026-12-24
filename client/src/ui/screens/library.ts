@@ -138,7 +138,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
   const status = h("p", { class: "status", role: "status", "aria-live": "polite" });
   const emptyBox = h("div", { class: "library-empty", hidden: true });
   const scope = tabBar(tab, selectTab);
-  const gate = h("div", { hidden: true });
+  const gate = h("div", { class: "library-gate", hidden: true });
 
   const searchInput = h("input", {
     type: "search",
@@ -251,7 +251,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     gate.hidden = !signedOut;
     if (signedOut) {
       const text = tab === "mine" ? "Sign in to see and upload your maps. Maps you saved on this device without an account are in the Map editor, under Menu." : "Sign in to see your favourite maps.";
-      gate.replaceChildren(signInPrompt(ctx, text));
+      gate.replaceChildren(signInPrompt(ctx, tab === "mine" ? "library-big" : "star", text));
     } else {
       gate.replaceChildren();
     }

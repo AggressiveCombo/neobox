@@ -100,6 +100,17 @@
   margin: 0;
 }
 
+/* A guest's Mine and Favourites: the sign-in prompt has the page to itself. */
+.library-gate:not([hidden]) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.library-gate:not([hidden]) ~ * {
+  display: none;
+}
+
 .library-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;

@@ -10,7 +10,7 @@ import { type Account, type AppState } from "../../state";
 import { HttpError } from "../../http-error";
 import { pageFetch } from "../../page-leave";
 import { h, type Child } from "../dom";
-import { icon } from "../icons";
+import { icon, type IconName } from "../icons";
 import { field, page, pageHead, setFieldError, toggle } from "../kit";
 import { profileSummary } from "../profile";
 import { privacyLink } from "./privacy";
@@ -58,17 +58,14 @@ function perk(name: Parameters<typeof icon>[0], text: string): HTMLElement {
   return h("li", { class: "account-perk" }, h("span", { class: "account-perk-icon" }, icon(name, 18)), h("span", null, text));
 }
 
-/** A panel that asks for a signed-in player, with a button to the account screen. */
-export function signInPrompt(ctx: AppCtx, text: string): HTMLElement {
+/** What a page shows a guest in place of its content: what signing in opens, and a button to the account screen. */
+export function signInPrompt(ctx: AppCtx, name: IconName, text: string): HTMLElement {
   return h(
     "section",
     { class: "panel sign-in-prompt" },
+    icon(name, 40),
     h("p", { class: "lead" }, text),
-    h(
-      "div",
-      { class: "actions" },
-      h("button", { type: "button", class: "primary", onclick: () => ctx.store.set({ screen: "account" }) }, icon("log-in", 18), "Sign in"),
-    ),
+    h("button", { type: "button", class: "primary", onclick: () => ctx.store.set({ screen: "account" }) }, icon("log-in", 18), "Sign in"),
   );
 }
 

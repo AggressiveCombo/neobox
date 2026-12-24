@@ -11,7 +11,6 @@ import { h } from "../dom";
 import { icon, type IconName } from "../icons";
 import { uid } from "../kit";
 import { UPDATE_PENDING_NOTE, mapState } from "../map-list";
-import { signInPrompt } from "./account";
 import type { LibrarySave } from "./editor-save";
 
 /** What the menu asks the editor to do; the library actions are `saver`'s. */
@@ -283,7 +282,11 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
     const drafts = await listDrafts().catch((): Draft[] => []);
     const onDevice = drafts.filter((d) => (d.id === doc.id ? doc.onDevice : d.touched === 2)).map(deviceRow);
     if (!ctx.store.state.account) {
-      mineList.replaceChildren(...onDevice, signInPrompt(ctx, "Sign in to open and save maps in your library."));
+      mineList.replaceChildren(
+        ...onDevice,
+        h("p", { class: "editor-status" }, "Sign in to open and save maps in your library."),
+        h("button", { type: "button", onclick: () => ctx.store.set({ screen: "account" }) }, icon("log-in", 18), "Sign in"),
+      );
       favList.replaceChildren(h("p", { class: "editor-status" }, "Sign in to see your favourites."));
       return;
     }

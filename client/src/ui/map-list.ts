@@ -211,7 +211,7 @@ export function tabBar(current: LibraryTab, onSelect: (tab: LibraryTab) => void)
     [
       ["browse", "Browse", "layout-grid"],
       ["mine", "Mine", "pencil-ruler"],
-      ["favourites", "Favourites", "heart"],
+      ["favourites", "Favourites", "star"],
       ["hitbox", "Hitbox.io", "globe"],
     ] as const,
     current,

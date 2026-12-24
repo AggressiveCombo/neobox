@@ -215,7 +215,7 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     listed = false;
     built.clear();
     if (state.account === null) {
-      body.replaceChildren(signInPrompt(ctx, "Friends need an account. Sign in to add friends and see when they are online."));
+      body.replaceChildren(signInPrompt(ctx, "users", "Friends need an account. Sign in to add friends and see when they are online."));
       return;
     }
     body.replaceChildren(h("div", { class: "friends-main" }, h("div", { class: "friends-side" }, addForm, status, asks), mates));

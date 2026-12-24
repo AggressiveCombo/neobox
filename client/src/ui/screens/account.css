@@ -216,12 +216,26 @@
   color: var(--danger);
 }
 
+/* It fills the page the content would have filled (friends, the library's own tabs). */
 .sign-in-prompt {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
   gap: 16px;
-  max-width: 640px;
+  min-height: 240px;
+  text-align: center;
+}
+
+.sign-in-prompt > .icon {
+  color: var(--muted);
+}
+
+.sign-in-prompt > p {
+  max-width: 44ch;
+  margin: 0;
+  text-wrap: balance;
 }
 
 @media (max-width: 860px) {
