@@ -260,26 +260,26 @@
   padding-right: calc(env(safe-area-inset-right, 0px) + 16px);
 }
 
-/* The file name is the page heading (h1): it keeps the bar's height on desktop and wraps cleanly on narrow screens. */
+/* The file name is the page heading (h1): one line at the bar's height. The room code leads it, so a cut end (its time)
+   still says which match it is; the whole name is its tooltip. */
 .replay-view .offline-title {
+  display: block;
   font: inherit;
   font-weight: 500;
+  line-height: 20px;
   letter-spacing: normal;
-  text-wrap: wrap;
-  height: auto;
   min-height: 26px;
   padding: 3px 10px;
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-overflow: clip;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* Touch rows and narrow screens: the bar and dock controls are at least 48px tall. */
 @media (pointer: coarse), (max-width: 600px) {
   .replay-view .offline-title {
     min-height: 48px;
-    padding: 10px 12px;
+    padding: 14px 12px;
   }
 
   .replay-view button,
@@ -403,7 +403,7 @@
     order: 0;
     flex: 1 1 auto;
     min-width: 0;
-    padding: 4px 8px;
+    padding-inline: 8px;
   }
 
   .replay-view .offline-top select {

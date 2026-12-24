@@ -290,6 +290,7 @@
   field-sizing: content;
   max-width: 50%;
   padding-right: 32px;
+  text-overflow: ellipsis;
 }
 
 .offline-title {

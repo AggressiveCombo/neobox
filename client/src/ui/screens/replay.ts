@@ -491,7 +491,7 @@ export const replayScreen: ScreenFactory = (ctx) => {
       "header",
       { class: "offline-top offline-overlay" },
       h("button", { type: "button", onclick: leave }, icon("x", 18), "Close"),
-      h("h1", { class: "offline-title" }, fileName),
+      h("h1", { class: "offline-title", title: fileName }, fileName),
       scoresBtn,
       followSel,
     );
