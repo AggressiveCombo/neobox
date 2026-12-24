@@ -6,8 +6,6 @@ import { page, pageHead } from "../kit";
 import { icon } from "../icons";
 import { openNews } from "../news";
 import { sourceUrl } from "../../version";
-import { privacyLink } from "./privacy";
-import { termsLink } from "./terms";
 import "./info.css";
 
 export const CREDIT_LINE =
@@ -136,11 +134,18 @@ export const aboutScreen: ScreenFactory = (ctx) => {
         h("p", { class: "info-lead" }, "neobox is a free game of square fighters batting each other off floating maps. It runs in the browser: no install, and guests can play."),
         h("p", null, CREDIT_LINE),
         h("p", null, "neobox is free software licensed under the GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later)."),
-        h("p", null, "Copyright (C) 2026 aggressivecombo. This program comes with no warranty. You may share and change it under the AGPL."),
+        h("p", null, "Copyright © 2026 aggressivecombo. This program comes with no warranty. You may share and change it under the AGPL."),
+        h(
+          "div",
+          { class: "info-actions" },
+          h("button", { type: "button", onclick: () => openNews() }, "News"),
+          h("button", { type: "button", onclick: () => ctx.store.set({ screen: "privacy" }) }, "Privacy"),
+          h("button", { type: "button", onclick: () => ctx.store.set({ screen: "terms" }) }, "Terms"),
+        ),
         h(
           "ul",
           { class: "info-links" },
-          h("li", null, h("a", { href: "/status" }, icon("signal", 16), "Server status")),
+          h("li", null, h("a", { href: "/status" }, "Server status")),
           h(
             "li",
             null,
@@ -153,20 +158,12 @@ export const aboutScreen: ScreenFactory = (ctx) => {
                   ctx.store.set({ screen: "doctor" });
                 },
               },
-              icon("gauge", 16),
               "Doctor: check this device",
             ),
           ),
           h("li", null, h("a", { href: sourceUrl, target: "_blank", rel: "noopener" }, "Source code", icon("external-link", 16))),
           h("li", null, h("a", { href: "/licenses/AGPL-3.0.txt", target: "_blank" }, "AGPL-3.0-or-later licence text", icon("external-link", 16))),
           h("li", null, h("a", { href: "/licenses/THIRD-PARTY-NOTICES.txt", target: "_blank" }, "Third-party software notices", icon("external-link", 16))),
-        ),
-        h(
-          "div",
-          { class: "info-actions" },
-          h("button", { type: "button", onclick: () => openNews() }, icon("newspaper", 18), "News"),
-          privacyLink(ctx.store),
-          termsLink(ctx.store),
         ),
       ),
       h(

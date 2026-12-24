@@ -363,8 +363,8 @@ export const replayScreen: ScreenFactory = (ctx) => {
       },
       input,
       h("span", { class: "replay-drop-mark", "aria-hidden": "true" }, icon("upload", 28)),
-      h("strong", null, "Choose a replay file"),
-      h("span", { class: "replay-drop-hint" }, "A .nbreplay file. You can also drop it here."),
+      h("strong", null, "Choose a replay file", h("span", { class: "replay-drop-or" }, " or drop it here")),
+      h("span", { class: "replay-drop-hint" }, "To save one, press Save replay in the room after a match. The file ends in .nbreplay."),
     );
     pickerMsg = h("p", { class: message ? "offline-error" : "offline-status", role: "status" }, message);
 
@@ -372,7 +372,7 @@ export const replayScreen: ScreenFactory = (ctx) => {
       page(
         "offline-page",
         pageHead({ title: "Replay", back: leave }),
-        h("p", { class: "lead" }, "Watch a replay saved from an online match. Nothing is sent to the server."),
+        h("p", { class: "lead" }, "Watch a saved match again. The file stays on your device."),
         drop,
         engineMsg.el,
         pickerMsg,

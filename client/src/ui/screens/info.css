@@ -41,6 +41,11 @@
 }
 
 @media (pointer: coarse) {
+  /* The 44px rows are the spacing. */
+  .info-links {
+    gap: 0;
+  }
+
   .info-links a {
     display: inline-flex;
     align-items: center;

@@ -26,7 +26,8 @@ export function legalScreen(
   const meta = h(
     "p",
     { class: "muted small" },
-    `Last updated ${updated}. Questions: `,
+    // timeZone UTC: a calendar day, so no reader's offset may move it.
+    `Last updated ${new Date(updated).toLocaleDateString(undefined, { dateStyle: "long", timeZone: "UTC" })}. Questions: `,
     h("a", { href: `mailto:${PRIVACY_CONTACT}` }, PRIVACY_CONTACT),
   );
   const article = h(

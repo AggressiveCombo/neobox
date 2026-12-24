@@ -2,12 +2,6 @@
    (play, seek, time), step and speed controls under the picture. The dock and
    top bar backgrounds come from offline.css (.offline-overlay). */
 
-.replay-page .page-inner > * {
-  width: 100%;
-  max-width: 720px;
-  margin-inline: auto;
-}
-
 /* The drop zone is a whole label around the file input: any click or drop
    opens or fills the file input. The input itself is kept focusable but hidden. */
 .replay-drop {
@@ -65,6 +59,13 @@
 .replay-drop-hint {
   color: var(--muted);
   font-size: var(--step-small);
+}
+
+/* Fingers cannot drag a file in. */
+@media (pointer: coarse) {
+  .replay-drop-or {
+    display: none;
+  }
 }
 
 /* Player dock: transport on top, step and speed below. */
