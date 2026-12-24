@@ -732,7 +732,7 @@ textarea {
 .panel input[type="url"],
 .panel select,
 .panel textarea {
-  background: var(--ground);
+  background-color: var(--ground);
 }
 
 /* Text-like fields only: on switches, radios and sliders the underline was a stray line, stuck there after a tap. */
