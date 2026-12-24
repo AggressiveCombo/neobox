@@ -121,6 +121,8 @@ async function joinClick(s, rtt) {
   const { page } = h;
   await goBrowse(page, s.base);
   await roomRow(page, roomName).waitFor();
+  // Browse has faded in: CI draws in software, and a click during that fade waits for its frames, 40 ms and more of them.
+  await page.waitForFunction(() => document.querySelector(".screen-in, .screen-out") === null);
   setRtt(h, rtt);
   const t = await clickToScreen(page, () => roomRow(page, roomName).locator("button.room-row").click(), `join at ${rtt} ms`);
   if (rtt > 0) check(t.joining, `join at ${rtt} ms: no pending joining state on the screen change`);
