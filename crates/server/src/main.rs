@@ -34,6 +34,7 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{any, get};
+use axum::serve::ListenerExt;
 use axum::{Json, Router};
 use hub::{close, Config, Hub};
 use neobox_store::Store;
@@ -221,7 +222,12 @@ async fn main() {
         .layer(middleware::from_fn_with_state(hub.clone(), origin::guard))
         .with_state(hub);
 
-    let listener = tokio::net::TcpListener::bind(&bind).await.unwrap_or_else(|e| panic!("cannot listen on {bind}: {e}"));
+    // Every message goes out at once: by default the kernel holds a small one back until the one before it is confirmed.
+    let listener = tokio::net::TcpListener::bind(&bind).await.unwrap_or_else(|e| panic!("cannot listen on {bind}: {e}")).tap_io(|socket| {
+        if let Err(e) = socket.set_nodelay(true) {
+            tracing::debug!("TCP_NODELAY: {e}");
+        }
+    });
     info!(%bind, static_dir = %static_dir.display(), "neobox server listening");
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(async move {
