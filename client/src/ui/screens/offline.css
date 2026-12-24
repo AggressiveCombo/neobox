@@ -46,6 +46,19 @@
   font-size: var(--step-small);
 }
 
+/* Phones: Try again across the top, the two offline modes side by side under it. */
+@media (max-width: 600px) {
+  .offline-state-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    justify-self: stretch;
+  }
+
+  .offline-state-actions .primary {
+    grid-column: 1 / -1;
+  }
+}
+
 .offline-status {
   min-height: 1.45em;
   color: var(--muted);

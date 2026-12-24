@@ -52,10 +52,9 @@ export function offlinePage(ctx: AppCtx, screen: Screen, reopen: () => void): Sc
     h(
       "section",
       { class: "panel offline-state" },
-      h("h2", null, icon("wifi-off", 20), `${title} unavailable offline`),
+      h("h2", null, icon("wifi-off", 20), "You are offline"),
       h("p", null, "This device has no network connection, so the server cannot be reached."),
-      h("p", null, "It opens again when you are back online."),
-      h("p", null, "Practice and Training work without one."),
+      h("p", null, `${title} opens again when you are back online. Practice and Training work without a connection.`),
       h(
         "div",
         { class: "offline-state-actions" },
