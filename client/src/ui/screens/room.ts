@@ -161,8 +161,8 @@ function chatLine(line: ChatLine, myId: number | null, text: string, host: HostA
           host ? h("button", { type: "button", class: "room-btn quiet", onclick: () => host.play(suggest.video) }, icon("play", 16), "Play on jukebox") : null,
         )
       : null,
-    map && host
-      ? h("div", { class: "room-chat-suggest" }, h("button", { type: "button", class: "room-btn quiet", onclick: () => host.useMap(map.id) }, icon("map", 16), "Use map"))
+    map && host && map.id !== null
+      ? h("div", { class: "room-chat-suggest" }, h("button", { type: "button", class: "room-btn quiet", onclick: () => host.useMap(map.id!) }, icon("map", 16), "Use map"))
       : null,
   );
 }

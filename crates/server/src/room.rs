@@ -45,6 +45,10 @@ const REPORTS_TO_MUTE: usize = 3;
 /// A page left during a match (`conn::LEAVE_CODE`) keeps the slot briefly so F5 reloads resume, without leaving a
 /// closed tab stuck on "Reconnecting" for a minute.
 const LEAVING_LIMIT: Duration = Duration::from_secs(5);
+/// A host whose connection has been gone this long hands the role to a connected player until they are back.
+const HOST_AWAY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+/// Maps of players' own a room keeps on offer to the host (each up to [`MAX_MAP_CODE`]); the oldest goes first.
+const MAX_OFFERS: usize = 4;
 /// Countdown between the host's start and the match (two or more players).
 const START_DELAY: Duration = Duration::from_secs(1);
 /// Quick-play players who change no input and say nothing this long are removed.
@@ -103,6 +107,8 @@ pub enum RoomCmd {
     JukeboxTitle { video: String, title: String },
     /// A map a player suggested was looked up (`result`: as anyone may see it).
     MapSuggested { from: u32, name: String, result: Result<RoomMap, String> },
+    /// A player's own map was read (`result`: its code, if it decodes).
+    MapOffered { from: u32, name: String, title: String, result: Result<String, String> },
     /// An award's store answer arrived.
     XpGranted { player: u32, award: PendingAward, result: Result<XpGrant, String> },
     /// A map vote or favourite change was applied; `done` is the notice on success.
@@ -396,6 +402,15 @@ impl Jukebox {
     }
 }
 
+/// A map a player proposed from the editor (`ClientMsg::SuggestCode`).
+struct Offer {
+    id: u32,
+    /// The player who proposed it: the offer goes when they do.
+    from: u32,
+    code: String,
+    title: String,
+}
+
 pub struct Room {
     hub: Arc<Hub>,
     /// The room's own command channel (for work finished off the room task).
@@ -407,6 +422,8 @@ pub struct Room {
     max_players: u8,
     players: Vec<RPlayer>,
     host: Option<u32>,
+    /// The host who handed the role over by losing the connection (see [`HOST_AWAY`]).
+    away_host: Option<u32>,
     settings: GameSettings,
     map_code: String,
     /// `map_code` decoded, so starting a match does not decode it again.
@@ -414,6 +431,9 @@ pub struct Room {
     map_name: String,
     /// The current map's library entry, when it comes from the library.
     map_meta: Option<MapMeta>,
+    /// Maps of players' own on offer to the host, oldest first.
+    offers: VecDeque<Offer>,
+    next_offer: u32,
     /// Quick-play mode (`qp_N`): no host, the rotation plays by itself.
     quick: Option<String>,
     /// Maps the quick-play rotation plays, in order.
@@ -625,11 +645,14 @@ pub fn spawn(
         max_players: max_players.clamp(1, hub.cfg.max_players),
         players: Vec::new(),
         host: None,
+        away_host: None,
         settings,
         map_code,
         map_state,
         map_name,
         map_meta: None,
+        offers: VecDeque::new(),
+        next_offer: 1,
         quick,
         rotation,
         starting: None,
@@ -788,6 +811,7 @@ impl Room {
                 }
                 _ = stats.tick() => {
                     self.expire_lost();
+                    self.hand_over();
                     self.kick_idle();
                     self.quick_start();
                     self.maybe_count_play(false);
@@ -825,6 +849,7 @@ impl Room {
                 if self.is_live_as(player, &out) {
                     match msg {
                         ClientMsg::SetMap { code, name } => self.set_map(player, code, name).await,
+                        ClientMsg::UseOffer { offer } => self.use_offer(player, offer).await,
                         msg => self.message(player, msg),
                     }
                 }
@@ -906,18 +931,37 @@ impl Room {
             RoomCmd::MapSuggested { from, name, result } => match result {
                 Ok(m) => {
                     let title = map_label(Some(&m.name));
-                    let line = json(&ServerMsg::MapSuggest { from, name, map: m.id, title, author: m.author });
-                    for p in &self.players {
-                        p.send(Out::Text(line.clone()));
-                    }
+                    self.broadcast(&ServerMsg::MapSuggest { from, name, map: Some(m.id), offer: None, title, author: m.author });
                 }
                 Err(_) => self.notice(from, "Only public maps can be suggested"),
+            },
+            RoomCmd::MapOffered { from, name, title, result } => match result {
+                // left while the map was being read
+                Ok(_) if self.player(from).is_none() => {}
+                Ok(code) => {
+                    let id = self.next_offer;
+                    self.next_offer += 1;
+                    if self.offers.len() == MAX_OFFERS {
+                        self.offers.pop_front();
+                    }
+                    self.offers.push_back(Offer { id, from, code, title: title.clone() });
+                    self.keep_chat(&name, &format!("suggests {title}"));
+                    self.broadcast(&ServerMsg::MapSuggest { from, name: name.clone(), map: None, offer: Some(id), title, author: name });
+                }
+                Err(e) => self.error(from, "bad_map", &format!("Could not read the map: {e}")),
             },
         }
     }
 
     fn player(&self, id: u32) -> Option<&RPlayer> {
         self.players.iter().find(|p| p.id == id)
+    }
+
+    fn broadcast(&self, msg: &ServerMsg) {
+        let line = json(msg);
+        for p in &self.players {
+            p.send(Out::Text(line.clone()));
+        }
     }
 
     fn player_mut(&mut self, id: u32) -> Option<&mut RPlayer> {
@@ -987,6 +1031,7 @@ impl Room {
         if muted {
             self.mutes.push(keys);
         }
+        self.room_changed();
         Some(name)
     }
 
@@ -1169,6 +1214,10 @@ impl Room {
         let (id, token) = (p.id, p.token.clone());
         info!(room = %self.code, player = id, name = %p.name, "resumed");
         self.catch_up(i);
+        if self.away_host == Some(id) {
+            self.away_host = None;
+            self.make_host(id);
+        }
         self.room_changed();
         self.publish_players();
         (id, token)
@@ -1231,6 +1280,20 @@ impl Room {
         self.room_changed();
     }
 
+    /// Gives the host role to a connected player while the host's connection has been gone for [`HOST_AWAY`]: a room
+    /// can start, change map and moderate only through its host. `resume` gives it back.
+    fn hand_over(&mut self) {
+        let Some(id) = self.host else { return };
+        let away = |p: &RPlayer| matches!(&p.link, Link::Lost { at, .. } if at.elapsed() >= HOST_AWAY);
+        if !self.player(id).is_some_and(away) {
+            return;
+        }
+        let Some(next) = self.players.iter().filter(|p| p.live().is_some()).map(|p| p.id).min() else { return };
+        self.make_host(next);
+        // a stand-in who drops too does not take the claim of the host before them
+        self.away_host.get_or_insert(id);
+    }
+
     /// Frees the slots of players who have not come back in time.
     fn expire_lost(&mut self) {
         let now = Instant::now();
@@ -1250,6 +1313,10 @@ impl Room {
         let Some(i) = self.players.iter().position(|p| p.id == id) else { return };
         let p = self.players.remove(i);
         info!(room = %self.code, player = id, name = %p.name, reason = why, "leave");
+        if self.away_host == Some(id) {
+            self.away_host = None;
+        }
+        self.offers.retain(|o| o.from != id);
         if p.in_match {
             if let Some(g) = self.game.as_mut() {
                 g.m.leave(id);
@@ -1283,6 +1350,7 @@ impl Room {
             name: self.name.clone(),
             max_players: self.max_players,
             password: self.password.is_some(),
+            public: self.public,
             players: self
                 .players
                 .iter()
@@ -1297,6 +1365,7 @@ impl Room {
                     level: p.xp.map_or(0, level_of),
                     color: p.color,
                     editing: p.editing,
+                    muted: p.muted,
                 })
                 .collect(),
             settings: self.settings.clone(),
@@ -1771,23 +1840,34 @@ impl Room {
                     return self.error(id, "bad_target", "That player is reconnecting");
                 }
                 if player != id {
+                    self.away_host = None;
                     self.make_host(player);
                 }
             }
+            ClientMsg::EditRoom { name, password, max_players, public } => {
+                if !host {
+                    return self.error(id, "not_host", "Only the host can change the room");
+                }
+                if password.as_ref().is_some_and(|p| p.chars().count() > MAX_PASSWORD_LEN) {
+                    return self.error(id, "bad_password", &format!("Passwords are at most {MAX_PASSWORD_LEN} characters"));
+                }
+                self.edit_room(&name, password, max_players, public);
+            }
+            ClientMsg::SuggestCode { code, name: title } => {
+                let title = map_label(title.as_deref());
+                let Some(name) = self.may_suggest(id, &title) else { return };
+                if code.len() > MAX_MAP_CODE {
+                    return self.error(id, "map_too_large", "Map is too large");
+                }
+                let tx = self.tx.clone();
+                tokio::spawn(async move {
+                    // decoded here, so the player hears that a map is broken, not the host who tries to load it
+                    let result = load_state(code.trim().to_string()).await.map(|(code, _)| code);
+                    let _ = tx.send(RoomCmd::MapOffered { from: id, name, title, result });
+                });
+            }
             ClientMsg::SuggestMap { id: map } => {
-                if self.quick.is_some() {
-                    return self.error(id, "no_host", "Quick play picks its own maps");
-                }
-                if self.player(id).is_some_and(|p| p.muted) {
-                    return self.error(id, "muted", "The host has muted you");
-                }
-                if !self.take_chat_token(id) {
-                    return self.error(id, "rate_limited", "You're doing that too much!");
-                }
-                if !self.repeats.allow(&id, &format!("suggest {map}"), Instant::now()) {
-                    return self.error(id, "repeat", "Don't repeat the same message.");
-                }
-                let Some(name) = self.player(id).map(|p| p.name.clone()) else { return };
+                let Some(name) = self.may_suggest(id, &map.to_string()) else { return };
                 let (hub, tx) = (self.hub.clone(), self.tx.clone());
                 tokio::spawn(async move {
                     // no viewer: only a map anyone may load, so the host can load it too
@@ -1804,8 +1884,9 @@ impl Room {
                     p.wants_snapshot = true;
                 }
             }
-            // `SetMap` is awaited by `handle` (see `set_map`); the rest never reach a room
+            // `SetMap` and `UseOffer` are awaited by `handle` (see `set_map`); the rest never reach a room
             ClientMsg::SetMap { .. }
+            | ClientMsg::UseOffer { .. }
             | ClientMsg::Hello { .. }
             | ClientMsg::ListRooms
             | ClientMsg::CreateRoom { .. }
@@ -1814,6 +1895,78 @@ impl Room {
             | ClientMsg::LeaveRoom
             | ClientMsg::RtcOffer { .. } => {}
         }
+    }
+
+    /// The player's name, when they may propose map `what` to the host now; otherwise they are told why not.
+    fn may_suggest(&mut self, id: u32, what: &str) -> Option<String> {
+        let player = self.player(id)?;
+        let (name, muted) = (player.name.clone(), player.muted);
+        if self.quick.is_some() {
+            self.error(id, "no_host", "Quick play picks its own maps");
+        } else if muted {
+            self.error(id, "muted", "The host has muted you");
+        } else if !self.take_chat_token(id) {
+            self.error(id, "rate_limited", "You're doing that too much!");
+        } else if !self.repeats.allow(&id, &format!("suggest {what}"), Instant::now()) {
+            self.error(id, "repeat", "Don't repeat the same message.");
+        } else {
+            return Some(name);
+        }
+        None
+    }
+
+    /// The host's changes to the room itself; everyone hears what changed.
+    fn edit_room(&mut self, name: &str, password: Option<String>, max_players: u8, public: bool) {
+        let name: String = clean_label(name).trim().chars().take(MAX_ROOM_NAME_LEN).collect();
+        let mut news = Vec::new();
+        if !name.is_empty() && name != self.name {
+            news.push(format!("The room is now called {name}"));
+            self.name = name;
+        }
+        if let Some(p) = password {
+            let p = Some(p).filter(|p| !p.is_empty());
+            if p != self.password {
+                news.push(match (&self.password, &p) {
+                    (_, None) => "The room no longer has a password".into(),
+                    (None, _) => "The room now has a password".into(),
+                    _ => "The room's password changed".into(),
+                });
+                self.password = p;
+            }
+        }
+        let max_players = max_players.clamp(1, self.hub.cfg.max_players).max(self.players.len() as u8);
+        if max_players != self.max_players {
+            news.push(format!("The room now holds {max_players} players"));
+            self.max_players = max_players;
+        }
+        if public != self.public {
+            news.push(if public { "The room is now public" } else { "The room is now private" }.into());
+            self.public = public;
+        }
+        if news.is_empty() {
+            return;
+        }
+        for line in news {
+            self.system_chat(&line);
+        }
+        {
+            // the room list reads this: a room made private leaves it now, not at the next second
+            let mut s = self.summary.lock().unwrap();
+            s.name = self.name.clone();
+            s.password = self.password.is_some();
+            s.max_players = self.max_players;
+            s.public = self.public;
+        }
+        self.hub.beat.notify_one();
+        self.room_changed();
+    }
+
+    /// Host: load a map a player proposed from the editor.
+    async fn use_offer(&mut self, id: u32, offer: u32) {
+        let Some((code, title)) = self.offers.iter().find(|o| o.id == offer).map(|o| (o.code.clone(), o.title.clone())) else {
+            return self.error(id, "bad_map", "That map is no longer on offer. Ask for it again.");
+        };
+        self.set_map(id, code, Some(title)).await;
     }
 
     /// The host's pasted or built map. The room waits for the decode, so a start right behind it plays this map.
@@ -2420,7 +2573,11 @@ impl Room {
                 }
             }
             AdminCmd::Say { text } => self.system_chat(&format!("[admin] {}", text.chars().take(MAX_CHAT_LEN).collect::<String>())),
-            AdminCmd::SetHost { player } => self.make_host(player),
+            AdminCmd::SetHost { player } => {
+                // the administrator's choice stands when an away host comes back
+                self.away_host = None;
+                self.make_host(player);
+            }
             AdminCmd::SetMaxPlayers { max } => {
                 self.max_players = max.clamp(1, self.hub.cfg.max_players);
                 self.room_changed();
@@ -2851,7 +3008,10 @@ mod tests {
         mute(&room, host_id, &host_out, guest_id, true);
         say(&room, guest_id, &guest_out, "/help");
         say(&room, guest_id, &guest_out, "hello");
-        settle(&room).await;
+        // the roster shows the mute
+        let state = lobby(&mut host_rx).await;
+        let muted: Vec<bool> = state["players"].as_array().unwrap().iter().map(|p| p["muted"].as_bool().unwrap()).collect();
+        assert_eq!(muted, [false, true]);
         let got = texts(&mut guest_rx);
         assert!(got.iter().any(|t| t.contains("Commands: /join")) && !got.iter().any(|t| t.contains("Host commands")), "{got:?}");
         assert!(got.iter().any(|t| t.contains("The host has muted you")), "{got:?}");
@@ -3105,6 +3265,118 @@ mod tests {
         assert!(got.iter().any(|m| m["text"].as_str().is_some_and(|t| t.starts_with("Teams are locked"))));
         assert!(!got.iter().any(|m| m["text"].as_str().is_some_and(|t| t.contains("next one"))));
         assert!(room.summary.lock().unwrap().players.iter().any(|p| p.id == third_id && p.team == TEAM_SPECTATOR && !p.in_match));
+    }
+
+    fn host_of(room: &RoomHandle) -> Option<u32> {
+        room.summary.lock().unwrap().players.iter().find(|p| p.host).map(|p| p.id)
+    }
+
+    #[tokio::test]
+    async fn an_away_host_hands_over_and_gets_the_role_back() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, _rx) = conn("Host", "10.0.0.1");
+        let host_id = join(&room, host.clone()).await;
+        let (first, _first_rx) = conn("First", "10.0.0.2");
+        let first_id = join(&room, first).await;
+        let (second, _rx2) = conn("Second", "10.0.0.3");
+        join(&room, second).await;
+        let _ = room.tx.send(RoomCmd::Lost { player: host_id, out: host.out.clone(), leaving: false });
+        settle(&room).await;
+        assert_eq!(host_of(&room), Some(host_id), "a short drop keeps the role");
+        // noticed by the once-a-second check after `HOST_AWAY`
+        tokio::time::sleep(HOST_AWAY + Duration::from_millis(1300)).await;
+        assert_eq!(host_of(&room), Some(first_id), "the longest-present connected player stands in");
+        let (back, _rx3) = conn("Host", "10.0.0.1");
+        assert_eq!(join(&room, back).await, host_id);
+        settle(&room).await;
+        assert_eq!(host_of(&room), Some(host_id));
+    }
+
+    #[tokio::test]
+    async fn the_host_changes_the_room_and_everyone_hears_what() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut host_rx) = conn("Host", "10.0.0.1");
+        let host_id = join(&room, host.clone()).await;
+        let (guest, mut guest_rx) = conn("Guest", "10.0.0.2");
+        let guest_id = join(&room, guest.clone()).await;
+        let edit = |name: &str, password: Option<&str>, max_players, public| ClientMsg::EditRoom {
+            name: name.into(),
+            password: password.map(Into::into),
+            max_players,
+            public,
+        };
+        send(&room, guest_id, &guest, edit("Mine", None, 8, true));
+        assert_eq!(codes(&room, &mut guest_rx).await, ["not_host"]);
+        send(&room, host_id, &host, edit("  New <b> ", Some("sesame"), 1, true));
+        let state = lobby(&mut host_rx).await;
+        let shown = (state["name"].as_str(), state["password"].as_bool(), state["max_players"].as_u64(), state["public"].as_bool());
+        assert_eq!(shown, (Some("New b"), Some(true), Some(2), Some(true)), "never under the players present");
+        assert!(room.summary.lock().unwrap().public);
+        let lines: Vec<String> = msgs(&mut guest_rx).iter().filter_map(|m| m["text"].as_str().map(String::from)).collect();
+        assert_eq!(lines, ["The room is now called New b", "The room now has a password", "The room now holds 2 players", "The room is now public"]);
+        let attempt = |password: Option<&str>| {
+            let (info, _rx) = conn("Late", "10.0.0.3");
+            let (reply, rx) = oneshot::channel();
+            let _ = room.tx.send(RoomCmd::Join { conn: info, password: password.map(Into::into), resume: None, reply });
+            async { rx.await.unwrap().unwrap_err().0 }
+        };
+        assert_eq!(attempt(None).await, "wrong_password");
+        assert_eq!(attempt(Some("sesame")).await, "room_full");
+        // an empty name and an absent password keep both; an empty password removes it
+        send(&room, host_id, &host, edit("", None, 4, false));
+        let state = lobby(&mut host_rx).await;
+        let shown = (state["name"].as_str(), state["password"].as_bool(), state["max_players"].as_u64(), state["public"].as_bool());
+        assert_eq!(shown, (Some("New b"), Some(true), Some(4), Some(false)));
+        send(&room, host_id, &host, edit("", Some(""), 4, false));
+        assert_eq!(lobby(&mut host_rx).await["password"].as_bool(), Some(false));
+    }
+
+    #[tokio::test]
+    async fn offered_maps_reach_the_host_and_leave_with_their_player() {
+        let map: serde_json::Value = serde_json::from_str(MAP).unwrap();
+        let code = MapData::from_json(&map["map"]).unwrap().to_code();
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut host_rx) = conn("Host", "10.0.0.1");
+        let host_id = join(&room, host.clone()).await;
+        let (one, mut one_rx) = conn("One", "10.0.0.2");
+        let one_id = join(&room, one.clone()).await;
+        let (two, _two_rx) = conn("Two", "10.0.0.3");
+        let two_id = join(&room, two.clone()).await;
+        let offer = |code: &str, name: &str| ClientMsg::SuggestCode { code: code.into(), name: Some(name.into()) };
+        // the next offer the host hears of; maps are read off the room task
+        async fn offered(rx: &mut mpsc::UnboundedReceiver<Out>) -> serde_json::Value {
+            loop {
+                if let Some(Out::Text(t)) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("an offer") {
+                    let m: serde_json::Value = serde_json::from_str(&t).unwrap();
+                    if m["t"] == "map_suggest" {
+                        return m;
+                    }
+                }
+            }
+        }
+        send(&room, one_id, &one, offer("garbage", "Broken"));
+        send(&room, one_id, &one, offer(&code, "First"));
+        let got = offered(&mut host_rx).await;
+        let shown = (got["title"].as_str(), got["author"].as_str(), got["map"].is_null(), got["offer"].as_u64());
+        assert_eq!(shown, (Some("First"), Some("One"), true, Some(1)));
+        assert_eq!(codes(&room, &mut one_rx).await, ["bad_map"], "only the sender hears that a map is broken");
+        for (id, info, name) in [(one_id, &one, "Second"), (two_id, &two, "Third"), (two_id, &two, "Fourth"), (two_id, &two, "Fifth")] {
+            send(&room, id, info, offer(&code, name));
+            assert_eq!(offered(&mut host_rx).await["title"], name);
+        }
+        // four are kept: the fifth dropped the first
+        send(&room, host_id, &host, ClientMsg::UseOffer { offer: 1 });
+        assert_eq!(codes(&room, &mut host_rx).await, ["bad_map"]);
+        send(&room, host_id, &host, ClientMsg::UseOffer { offer: 2 });
+        assert_eq!(lobby(&mut host_rx).await["map_name"], "Second");
+        let _ = room.tx.send(RoomCmd::Leave { player: one_id, out: one.out.clone() });
+        send(&room, host_id, &host, ClientMsg::UseOffer { offer: 2 });
+        assert_eq!(codes(&room, &mut host_rx).await, ["bad_map"], "an offer goes with its player");
+        send(&room, host_id, &host, ClientMsg::UseOffer { offer: 3 });
+        assert_eq!(lobby(&mut host_rx).await["map_name"], "Third");
     }
 
     #[tokio::test]

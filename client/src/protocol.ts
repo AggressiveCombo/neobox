@@ -35,6 +35,10 @@ export type ClientMsg =
   | { t: "set_map"; code: string; name: string | null }
   | { t: "set_library_map"; id: number }
   | { t: "suggest_map"; id: number }
+  | { t: "suggest_code"; code: string; name: string | null }
+  | { t: "use_offer"; offer: number }
+  /** `password`: absent keeps it, "" removes it. An empty `name` keeps the name. */
+  | { t: "edit_room"; name: string; password?: string | null; max_players: number; public: boolean }
   | { t: "set_setting"; key: string; value: string }
   | { t: "reset_settings" }
   | { t: "set_mode"; mode: number }
@@ -114,6 +118,8 @@ export interface PlayerInfo {
   color: number;
   /** In the map editor. */
   editing: boolean;
+  /** Muted in this room: their chat lines are not sent. */
+  muted: boolean;
 }
 
 /** GameSettings serialises to an object keyed by Rust field names. */
@@ -124,6 +130,8 @@ export interface RoomState {
   name: string;
   max_players: number;
   password: boolean;
+  /** Shown in the room list. */
+  public: boolean;
   players: PlayerInfo[];
   settings: GameSettings;
   map_name: string;
@@ -185,7 +193,8 @@ export type ServerMsg =
   | { t: "typing"; player: number }
   | ({ t: "xp" } & XpAward)
   | { t: "suggest"; from: number; name: string; video: string; title: string }
-  | { t: "map_suggest"; from: number; name: string; map: number; title: string; author: string }
+  /** A library map (`map`: load with `set_library_map`) or a player's own (`offer`: load with `use_offer`). */
+  | { t: "map_suggest"; from: number; name: string; map: number | null; offer: number | null; title: string; author: string }
   | { t: "jukebox"; jukebox: JukeboxState | null }
   | { t: "map_code"; code: string; name: string };
 

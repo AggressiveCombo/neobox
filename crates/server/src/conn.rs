@@ -45,6 +45,8 @@ fn cost(msg: &ClientMsg) -> f64 {
         | ClientMsg::SetMap { .. }
         | ClientMsg::SetLibraryMap { .. }
         | ClientMsg::SuggestMap { .. }
+        | ClientMsg::SuggestCode { .. }
+        | ClientMsg::UseOffer { .. }
         | ClientMsg::Start => 8.0,
         // every player's page asks for it whenever the host changes the map
         ClientMsg::GetMap => 4.0,
@@ -54,6 +56,7 @@ fn cost(msg: &ClientMsg) -> f64 {
         | ClientMsg::SetSetting { .. }
         | ClientMsg::ResetSettings
         | ClientMsg::SetMode { .. }
+        | ClientMsg::EditRoom { .. }
         | ClientMsg::AbortStart
         | ClientMsg::EndMatch
         | ClientMsg::Kick { .. }

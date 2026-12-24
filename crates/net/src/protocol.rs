@@ -137,6 +137,13 @@ pub enum ClientMsg {
     SetLibraryMap { id: i64 },
     /// Propose library map `id` to the host; everyone sees it (`map_suggest`).
     SuggestMap { id: i64 },
+    /// Propose a map of the player's own (Hitbox map code) to the host; everyone sees it (`map_suggest`).
+    SuggestCode { code: String, name: Option<String> },
+    /// Host: load the map proposed with `suggest_code` as `offer`.
+    UseOffer { offer: u32 },
+    /// Host: change the room after it was made. `password`: absent keeps it, empty removes it. An empty `name` keeps
+    /// the name; the room never gets smaller than the players in it.
+    EditRoom { name: String, password: Option<String>, max_players: u8, public: bool },
     /// Host: `/set <key> <value>`.
     SetSetting { key: String, value: String },
     /// Host: reset settings to defaults (keeps the game mode).
@@ -260,6 +267,8 @@ pub struct PlayerInfo {
     pub color: u32,
     /// In the map editor.
     pub editing: bool,
+    /// Muted in this room: their chat lines are not sent.
+    pub muted: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -268,6 +277,8 @@ pub struct RoomState {
     pub name: String,
     pub max_players: u8,
     pub password: bool,
+    /// Shown in the room list.
+    pub public: bool,
     pub players: Vec<PlayerInfo>,
     pub settings: GameSettings,
     pub map_name: String,
@@ -364,8 +375,9 @@ pub enum ServerMsg {
     Xp(XpAward),
     /// A player pasted a YouTube link: the host can play it.
     Suggest { from: u32, name: String, video: String, title: String },
-    /// `name` proposes library map `map` (`title` by `author`): the host can load it (`set_library_map`).
-    MapSuggest { from: u32, name: String, map: i64, title: String, author: String },
+    /// `name` proposes the map `title` by `author`. The host can load it: a library map by its id `map`
+    /// (`set_library_map`), a map of the player's own as `offer` (`use_offer`).
+    MapSuggest { from: u32, name: String, map: Option<i64>, offer: Option<u32>, title: String, author: String },
     Jukebox { jukebox: Option<JukeboxState> },
     /// Answer to `get_map`.
     MapCode { code: String, name: String },

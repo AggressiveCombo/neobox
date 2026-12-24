@@ -1262,7 +1262,7 @@ export function start(): Store<AppState> {
             from: msg.from,
             name: msg.name,
             text: "",
-            map: { id: msg.map, title: msg.title, author: msg.author },
+            map: { id: msg.map, offer: msg.offer, title: msg.title, author: msg.author },
           }),
         });
         return;

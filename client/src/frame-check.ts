@@ -23,7 +23,7 @@ const FIELDS: Record<string, Record<string, Kind>> = {
   typing: { player: "num" },
   xp: { placement: "num", gained: "num", level: "num" },
   suggest: { from: "num", name: "str", video: "str", title: "str" },
-  map_suggest: { from: "num", name: "str", map: "num", title: "str", author: "str" },
+  map_suggest: { from: "num", name: "str", map: "num?", offer: "num?", title: "str", author: "str" },
   jukebox: { jukebox: "obj?" },
   map_code: { code: "str", name: "str" },
 };

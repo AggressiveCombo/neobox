@@ -576,7 +576,7 @@ async fn map_suggestions_reach_the_room_for_loadable_maps_only() {
         })
         .await
         .unwrap();
-    assert_eq!(got, ("guest".into(), map, "arena".into(), "alice".into()));
+    assert_eq!(got, ("guest".into(), Some(map), "arena".into(), "alice".into()));
 }
 
 /// An approved public map stays up while its update waits, a decision on a map

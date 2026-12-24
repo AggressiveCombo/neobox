@@ -29,8 +29,8 @@ export interface ChatLine {
   text: string;
   /** A YouTube link the player pasted: the host can play it on the jukebox. */
   suggest?: { video: string; title: string };
-  /** A library map the player proposes: the host can load it. */
-  map?: { id: number; title: string; author: string };
+  /** A map the player proposes: the host can load it, a library one by `id`, their own by `offer`. */
+  map?: { id: number | null; offer: number | null; title: string; author: string };
 }
 
 /** Live numbers for the F3 stats overlay (refreshed about 4 times a second). */
