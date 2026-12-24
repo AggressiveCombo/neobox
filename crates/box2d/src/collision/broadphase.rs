@@ -27,8 +27,9 @@ struct Pair {
 /// in a pile of overlapping shapes is the whole pile.
 const FLAT_MOVERS: usize = 32;
 
-/// Fewest creations a cached run holds (see [`BroadPhase::create_proxy`]); shorter runs insert quickly anyway.
-const MIN_RUN: usize = 64;
+/// Fewest creations a cached run holds (see [`BroadPhase::create_proxy`]): copying a tree costs less than building it from
+/// the first few shapes on.
+const MIN_RUN: usize = 4;
 
 /// One non-mover proxy creation of a run: its box, fixture and the proxy id the tree gave it.
 #[derive(Clone, Copy, Debug)]
@@ -444,9 +445,10 @@ mod tests {
             (moved(100), none, 100),   // differs late: the cache keeps the repeated 100
             (moved(100), none, 150),   // past the cache: repeated whole, cached again
             (moved(100), 149, 150),
-            (moved(20), none, 0), // differs early: the cache is dropped
-            (moved(20), none, 150),
-            (moved(20), 140, 150),
+            (moved(20), none, 20), // differs early: the cache keeps the repeated 20
+            (moved(2), none, 0),   // too early to keep any
+            (moved(2), none, 150),
+            (moved(2), 140, 150),
             (base[..120].to_vec(), none, 0), // shorter
             (base[..120].to_vec(), none, 120),
             (base[..120].to_vec(), 60, 120),
