@@ -320,8 +320,8 @@ button.home-account {
   }
 }
 
-/* The narrowest phones: one button, and the form it opens also takes suggestions. */
-@media (max-width: 374px) {
+/* Under 344px the row has no room for both: one button, and the form it opens also takes suggestions. */
+@media (max-width: 343px) {
   button.quiet.home-feedback-btn + .home-feedback-btn {
     display: none;
   }
