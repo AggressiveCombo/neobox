@@ -41,7 +41,8 @@ if (!result.success) {
 for (const [file, { entryPoint }] of Object.entries(result.metafile?.outputs ?? {})) {
   if (!file.endsWith(".css") || entryPoint === "index.html") continue;
   await rm(`${out}/${basename(file)}`);
-  await rm(`${out}/${basename(file)}.map`);
+  // Bun before 1.5 writes no map for it.
+  await rm(`${out}/${basename(file)}.map`, { force: true });
 }
 
 await cp(`${root}/public`, out, { recursive: true });
