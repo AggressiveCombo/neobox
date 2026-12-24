@@ -631,14 +631,15 @@ export const settingsScreen: ScreenFactory = (ctx) => {
       return item;
     }),
   );
-  // The nav marks the section being read: the last one whose top has reached the top of the view, the first before any has.
+  // The nav marks the section being read: the last one whose top has reached the upper quarter of the view, the first before any has.
   // At the page's end the last sections cannot reach the top: there it is the one picked in the nav if it shows, else the last.
   function markCurrentSection(): void {
     if (!el.isConnected) return;
     let current: SectionId = LISTED[0].id;
     const top = (id: SectionId): number => bodies.get(id)?.getBoundingClientRect().top ?? Infinity;
-    for (const { id } of LISTED) if (top(id) <= 160) current = id;
     const scroller = el.parentElement;
+    const line = Math.max(160, (scroller?.clientHeight ?? 0) / 4);
+    for (const { id } of LISTED) if (top(id) <= line) current = id;
     if (scroller && scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1) {
       current = jumped !== null && top(jumped) >= 0 ? jumped : LISTED[LISTED.length - 1].id;
     }
