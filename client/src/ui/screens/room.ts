@@ -25,7 +25,7 @@ import { drawMapPreview } from "../../render/preview";
 import { commandList } from "../commands";
 import { openLibraryPicker } from "../library-picker";
 import type { LibraryTab } from "../map-list";
-import { avatar, field, openModal, seg, uid, type SegOption } from "../kit";
+import { avatar, field, openModal, seg, tabKeys, uid, type SegOption } from "../kit";
 import {
   acceptFriend,
   errorText,
@@ -1136,6 +1136,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     ),
   );
   const tabBar = h("nav", { class: "tabs room-tabs", role: "tablist", "aria-label": "Room sections" }, tabButtons);
+  tabKeys(tabBar);
   /** Chat lines from others since the Chat tab was last open: the tab carries a dot and says how many. */
   let unread = 0;
   function setUnread(count: number): void {
