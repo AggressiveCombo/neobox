@@ -13,10 +13,13 @@ lto = "fat"
 codegen-units = 1
 
 # Client build: `cargo build --profile wasm --target wasm32-unknown-unknown -p neobox-wasm`
+# Stripped: the names of its functions, which nothing reads, are a tenth of the module. CARGO_PROFILE_WASM_STRIP=none keeps
+# them for a profile in the browser.
 [profile.wasm]
 inherits = "release"
 opt-level = 3
 panic = "abort"
+strip = true
 
 [profile.dev]
 opt-level = 1
