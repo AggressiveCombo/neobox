@@ -77,6 +77,8 @@ const COVERED = new Set<string>([
   "game_mode",
   "objective_limit",
   "player_height",
+  // an original key without a known meaning; the sim never reads it
+  "w",
   ...SETTINGS.map((s) => s.field),
 ]);
 

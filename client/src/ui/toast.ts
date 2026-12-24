@@ -10,8 +10,8 @@ import { icon } from "./icons";
 const MAX_TOASTS = 4;
 const TOAST_MS = 3500;
 const LEAVE_MS = 160;
-/** Bottom bars and controls a toast must sit above: editor hint row and tools, room and replay docks, Practice's Start footer, the match's touch controls. */
-const CLEAR_SELECTOR = ".editor-foot, .editor-float, .room-dock, .replay-dock, .practice-actions, .hud-stick, .hud-actions";
+/** Bottom bars and controls a toast must sit above: editor hint row and tools, replay dock, Practice's Start footer, the match's touch controls. The room's dock has its own rule (room.css): it can appear after the toast. */
+const CLEAR_SELECTOR = ".editor-foot, .editor-float, .replay-dock, .practice-actions, .hud-stick, .hud-actions";
 
 const timers = new WeakMap<HTMLElement, number>();
 

@@ -1,19 +1,31 @@
 /* Room lobby. Built on the style.css tokens; no local colours, no borders except focus rings. */
 
 .room-screen {
+  /* Three columns with a readable chat need more than the pages' 1200px. */
+  --page-column: 1600px;
   width: 100%;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   /* The room sits over the game view while a match runs behind it: the opaque ground spans the whole window (the
-     game never shows at the sides of a wide screen) and keeps every panel's text at contrast. The content keeps its
-     1280 px column (below). */
+     game never shows at the sides of a wide screen) and keeps every panel's text at contrast. */
   background: var(--ground);
   /* While the reconnect banner shows, room.ts sets --reconnect-space to its bottom edge: the scroller starts below it */
   padding-top: max(env(safe-area-inset-top), var(--reconnect-space, 0px));
   /* fills #ui (the viewport): the content scrolls and the dock stays put below it */
   height: 100%;
   min-height: 0;
+}
+
+/* The room scrolls inside itself. #ui's own scrollbar track would end the tab bar and the dock short of the right edge. */
+#ui:has(> .room-screen) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+/* Toasts stay clear of the dock and its Start button. */
+body:has(#ui > .room-screen) {
+  --toast-clear: 72px;
 }
 
 .room-screen > * {
@@ -27,11 +39,10 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 16px var(--margin) 16px;
+  padding: 16px var(--margin);
   min-width: 0;
 }
 
@@ -70,6 +81,14 @@
   min-width: 0;
 }
 
+/* The host's Edit room button stands next to the name. */
+.room-title-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
 .room-title {
   margin: 0;
   font-size: var(--step-head);
@@ -77,6 +96,8 @@
   line-height: var(--read-leading, 1.15);
   color: var(--ink);
   overflow-wrap: anywhere;
+  /* Focused by script when the room opens: not a control, so no ring. */
+  outline: none;
 }
 
 .room-facts {
@@ -103,23 +124,6 @@
   color: var(--ink);
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
-}
-
-.room-notice,
-.room-starting {
-  margin: 0;
-  padding: 10px 14px;
-  background: var(--surface-2);
-  color: var(--ink);
-  font-size: var(--step-small);
-}
-
-.room-starting {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 
 .room-muted {
@@ -160,37 +164,31 @@
   gap: 6px;
 }
 
+/* Unread chat: a dot on the tab, and the count in its name. */
+.room-screen .room-tabs .tab[data-unread]::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 /* ---- columns ---- */
 
+/* Players, then the match (map, mode, settings), then the chat. */
 .room-main {
   display: grid;
   grid-template-areas: "roster match chat";
-  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 3fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 4fr);
+  gap: 16px;
   align-items: start;
 }
 
 .room-col {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
-}
-
-/* Desktop: the columns fill the window under the header and scroll only when content genuinely exceeds the height. */
-@media (min-width: 1100px) {
-  .room-main {
-    flex: 1 1 auto;
-    min-height: 0;
-    grid-template-rows: minmax(0, 1fr);
-    align-items: stretch;
-  }
-
-  .room-col {
-    overflow-y: auto;
-    scrollbar-width: thin;
-    scrollbar-gutter: stable;
-  }
 }
 
 .room-col-roster {
@@ -206,45 +204,107 @@
   min-height: 0;
 }
 
-.room-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 16px;
-  min-width: 0;
+/* The columns fill the window under the header; a column scrolls only when its own content is taller. */
+@media (min-width: 960px) and (min-height: 560px) {
+  .room-main {
+    flex: 1 1 auto;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .room-col {
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+
+  .room-col > * {
+    flex: none;
+  }
+
+  .room-col > .room-chat {
+    flex: 1 1 auto;
+  }
 }
 
-.room-panel[hidden] {
-  display: none;
+@media (min-width: 1500px) {
+  .room-main {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 4fr) minmax(0, 4fr);
+  }
+
+  /* Red and Blue side by side. A container query would do, but it makes the panel the row menu's fixed frame. */
+  .room-teams {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-.room-control,
-.room-danger {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.room-danger {
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-
-/* ---- roster ---- */
-
-.room-players-body,
-.room-roster-group {
+.room-screen .room-panel {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding: 16px;
+  min-width: 0;
+}
+
+/* A panel's first row: its title, and what can be done with it at the right. */
+.room-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: var(--control);
+}
+
+/* ---- players ---- */
+
+.room-players-body,
+.room-mode-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.room-mode-body {
+  gap: 8px;
+}
+
+.room-count {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: var(--step-small);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-team-pick .seg {
+  width: auto;
+}
+
+.room-teams {
+  display: grid;
+  gap: 16px;
+  align-items: start;
 }
 
 .room-roster-group {
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }
 
 .room-roster-group .panel-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-variant-numeric: tabular-nums;
+}
+
+.room-team-mark {
+  width: 12px;
+  height: 12px;
+  background: var(--team);
 }
 
 .room-roster-list {
@@ -256,135 +316,109 @@
   gap: 2px;
 }
 
+.room-roster-empty {
+  padding: 14px 10px;
+  background: var(--ground);
+}
+
 .room-player {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
+  min-height: 56px;
+  padding: 4px 4px 4px 10px;
+  background: var(--ground);
 }
 
 .room-player.is-me {
   background: var(--surface-2);
 }
 
+.room-player-id {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .room-player-line {
   display: flex;
-  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  overflow: hidden;
-}
-
-.room-player-line .chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
 }
 
 .room-player-name {
-  color: var(--ink);
-  font-weight: 500;
   flex: 0 1 auto;
   min-width: 0;
+  color: var(--ink);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.room-profile-link {
-  flex: 0 1 auto;
-  min-width: 0;
+button.room-profile-link {
+  display: block;
   min-height: 24px;
   padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font-weight: 500;
+  line-height: 24px;
   text-align: left;
+  position: static;
+}
+
+button.room-profile-link:hover:not(:disabled) {
+  background: transparent;
   text-decoration: underline;
-  text-decoration-color: var(--muted);
   text-underline-offset: 3px;
+}
+
+/* Everything known about the player: a middle dot between the facts, whichever of them are there. */
+.room-player-facts {
+  display: flex;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--step-small);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.room-player-facts > span {
+  flex: none;
+}
+
+.room-player-facts > span:last-child {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
 }
 
-.room-profile-link:hover:not(:disabled) {
-  text-decoration-color: var(--ink);
+.room-player-facts > span + span::before {
+  content: "·";
+  margin-inline: 5px;
 }
 
-/* Touch: the name is the whole target, so it takes a 48px row. */
-@media (pointer: coarse), (max-width: 599px) {
-  .room-profile-link {
-    min-height: 48px;
-  }
+.room-player-facts .room-friend-request {
+  color: var(--ink);
 }
 
-.room-players-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-
-.room-players-head .panel-title {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-right: auto;
-}
-
-.room-count {
-  color: var(--muted);
-  font-size: var(--step-small);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-
-.room-team-pick .seg {
-  width: auto;
-}
-
-.room-host-mark,
-.room-verified {
+.room-host-mark {
   display: inline-flex;
   flex: none;
   color: var(--muted);
-}
-
-.room-you {
-  flex: none;
-  color: var(--muted);
-  font-size: var(--step-small);
-}
-
-.room-player-stats {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  min-width: 108px;
-  color: var(--muted);
-  font-size: var(--step-small);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
 .room-ping {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  min-width: 6ch;
   gap: 6px;
-  font-variant-numeric: tabular-nums;
-}
-
-.room-ping.is-none {
   color: var(--muted);
+  font-size: var(--step-small);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .room-ping.is-good {
@@ -399,11 +433,6 @@
   color: var(--danger);
 }
 
-.room-friend-request {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
 .room-sr {
   position: absolute;
   width: 1px;
@@ -413,44 +442,43 @@
   white-space: nowrap;
 }
 
-.room-typing,
-.room-editing,
-.room-offline {
-  flex: none;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: var(--step-small);
-  font-style: italic;
-}
-
 .room-player-tools {
   position: relative;
   display: flex;
 }
 
-.room-more {
+.room-player .room-more,
+.room-player .room-appearance {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 40px;
+  width: 40px;
   min-height: 40px;
   padding: 0;
   background: transparent;
   color: var(--ink);
 }
 
-.room-more:hover:not(:disabled) {
-  background: var(--surface-2);
+.room-player button.quiet:hover:not(:disabled),
+.room-player .room-more[aria-expanded="true"] {
+  background: var(--surface-3);
 }
 
-.room-more[aria-expanded="true"] {
-  background: var(--surface-2);
+.room-team-lock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
 }
 
-/* Floating menus: the roster action menu and the map vote menu. */
+p.room-team-lock {
+  justify-content: flex-start;
+}
 
-.room-menu,
-.room-vote-menu {
+/* The roster's action menu. */
+
+.room-menu {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -459,18 +487,11 @@
   background: var(--surface);
   box-shadow: var(--float-shadow);
   box-sizing: border-box;
-}
-
-.room-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 20;
-}
-
-.room-vote-menu {
+  /* placed by room.ts placeMenu */
   position: fixed;
-  z-index: 50;
+  z-index: 20;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
 }
 
 button.room-menu-item {
@@ -487,31 +508,15 @@ button.room-menu-item {
   white-space: nowrap;
 }
 
-button.room-menu-item:hover:not(:disabled) {
+.room-menu button.room-menu-item:hover:not(:disabled) {
   background: var(--surface-2);
-}
-
-button.room-menu-item:disabled {
-  color: var(--muted);
 }
 
 button.room-menu-item.is-danger {
   color: var(--danger);
 }
 
-button.room-menu-item[aria-checked="true"] {
-  font-weight: 500;
-}
-
-/* ---- mode, map, manage ---- */
-
-.room-mode-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
+/* ---- map and mode ---- */
 
 .room-mode-name {
   display: inline-flex;
@@ -568,9 +573,22 @@ button.room-menu-item[aria-checked="true"] {
   font-size: var(--step-small);
 }
 
+.room-map-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: var(--preview-aspect, 1.6);
+  /* a tall map keeps the panels under it in reach */
+  max-height: 34vh;
+  object-fit: contain;
+  background: var(--surface-2);
+}
+
 .room-map-name {
   margin: 0;
+  font-size: var(--step-lead);
   font-weight: 500;
+  line-height: 1.2;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
@@ -578,34 +596,51 @@ button.room-menu-item[aria-checked="true"] {
 .room-map-info {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+.room-map-info:empty {
+  display: none;
+}
+
+.room-map-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.room-votes {
+  display: flex;
   gap: 4px;
 }
 
-.room-map-meta,
-.room-map-desc,
-.room-map-votes {
-  margin: 0;
-  color: var(--muted);
+.room-vote {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 10px;
+  color: var(--ink);
   font-size: var(--step-small);
-}
-
-.room-map-votes {
   font-variant-numeric: tabular-nums;
 }
 
-.room-map-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.panel button.room-vote:hover:not(:disabled) {
+  background: var(--surface-2);
 }
 
-.room-map-preview {
-  display: block;
-  width: min(100%, calc(clamp(120px, 21vh, 180px) * var(--preview-aspect, 1.6)));
-  height: auto;
-  aspect-ratio: var(--preview-aspect, 1.6);
-  margin-inline: auto;
-  background: var(--surface-2);
+.room-map-desc {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--step-small);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
 }
 
 .room-map-controls {
@@ -698,12 +733,18 @@ button.room-menu-item[aria-checked="true"] {
   margin: 0;
 }
 
+/* The whole panel head is the switch, with the same space above and below its line. */
+.room-screen .room-settings-panel {
+  padding: 0;
+}
+
 .room-all-settings summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 40px;
+  padding: 16px;
+  list-style: none;
   cursor: pointer;
   color: var(--ink);
 }
@@ -728,11 +769,20 @@ button.room-menu-item[aria-checked="true"] {
   }
 }
 
-.room-settings-body {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding-top: 12px;
+.room-all-settings summary::-webkit-details-marker {
+  display: none;
+}
+
+.room-all-settings > :not(summary) {
+  margin-inline: 16px;
+}
+
+.room-all-settings > :last-child:not(summary) {
+  margin-bottom: 16px;
+}
+
+.room-all-settings > :not(summary) + :not(summary) {
+  margin-top: 16px;
 }
 
 .room-settings-group {
@@ -760,6 +810,10 @@ button.room-menu-item[aria-checked="true"] {
   gap: 8px;
 }
 
+.room-setting input[type="number"] {
+  width: 104px;
+}
+
 .room-setting-label {
   color: var(--muted);
   font-size: var(--step-small);
@@ -773,10 +827,6 @@ button.room-menu-item[aria-checked="true"] {
 
 /* Touch: settings rows and their checkboxes take 48px targets. */
 @media (pointer: coarse), (max-width: 599px) {
-  .room-all-settings summary {
-    min-height: 48px;
-  }
-
   .room-setting {
     min-height: 48px;
     align-items: center;
@@ -796,20 +846,20 @@ button.room-menu-item[aria-checked="true"] {
 
 .room-chat-log {
   flex: 1 1 0;
-  min-height: 240px;
+  min-height: 200px;
   overflow-y: auto;
-  scrollbar-gutter: stable;
+  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px;
-  background: transparent;
+  padding: 12px;
+  background: var(--ground);
 }
 
 .room-chat-line {
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: var(--step-small);
+  line-height: 1.4;
   color: var(--ink);
 }
 
@@ -832,6 +882,8 @@ button.room-menu-item[aria-checked="true"] {
 }
 
 .room-chat-form {
+  /* the command list hangs over it */
+  position: relative;
   display: flex;
   gap: 8px;
 }
@@ -853,15 +905,15 @@ button.room-menu-item[aria-checked="true"] {
   gap: 12px;
   max-width: none;
   margin: 0;
-  padding: 12px max(var(--margin), calc((100% - var(--page-column)) / 2 + var(--margin))) calc(16px + env(safe-area-inset-bottom));
+  padding: 12px max(var(--margin), calc((100% - var(--page-column)) / 2 + var(--margin))) calc(12px + env(safe-area-inset-bottom));
   background: var(--surface);
+  box-shadow: 0 -1px 0 var(--line);
   box-sizing: border-box;
 }
 
 .room-dock-status {
   margin: 0;
-  color: var(--muted);
-  font-size: var(--step-small);
+  color: var(--ink);
 }
 
 .room-dock-actions {
@@ -875,27 +927,31 @@ button.room-menu-item[aria-checked="true"] {
   justify-content: center;
 }
 
-/* ---- phone: one section at a time ---- */
+/* ---- tablets and small windows: two columns, the chat below both ---- */
 
-@media (max-width: 1099px) {
+@media (max-width: 959px) {
   .room-main {
+    flex: 1 0 auto;
     grid-template-areas:
       "roster match"
-      "roster chat";
+      "chat chat";
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(320px, 1fr);
   }
 
-  /* stacked, the chat takes its content's height; 100% would size it to the grid row and the log would cover the form */
-  .room-chat {
-    height: auto;
-  }
-
-  /* a fixed log height: messages scroll inside it rather than growing the lobby */
-  .room-chat-log {
-    flex: none;
-    height: 240px;
+  .room-col-chat {
+    height: 100%;
   }
 }
+
+/* Short windows of any width: the chat has its own height and the whole room scrolls. */
+@media (min-width: 960px) and (max-height: 559px) {
+  .room-chat {
+    height: 360px;
+  }
+}
+
+/* ---- phone: one section at a time ---- */
 
 @media (max-width: 599px) {
   /* The room's actions share one row: each takes an equal part, its icon above its label. */
@@ -923,11 +979,9 @@ button.room-menu-item[aria-checked="true"] {
   }
 
   .room-main {
-    grid-template-areas:
-      "roster"
-      "match"
-      "chat";
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .room-screen .room-tabs {
@@ -936,83 +990,71 @@ button.room-menu-item[aria-checked="true"] {
     flex: none;
     max-width: none;
     margin: 0;
-    padding: 8px var(--margin);
+    padding: 0 var(--margin);
     background: var(--surface);
-    border-bottom: 1px solid var(--line);
-  }
-
-  .room-content .room-panel {
-    margin-inline: 0;
   }
 
   .room-screen .room-tabs .tab {
     flex: 1 0 auto;
+    min-height: 48px;
     justify-content: center;
     padding: 0 6px;
     scroll-margin: 0;
   }
 
-  .room-screen[data-tab="players"] .room-col-match,
-  .room-screen[data-tab="players"] .room-col-chat,
-  .room-screen[data-tab="players"] .room-settings-panel,
-  .room-screen[data-tab="match"] .room-players,
-  .room-screen[data-tab="match"] .room-bans-panel,
-  .room-screen[data-tab="match"] .room-col-chat,
-  .room-screen[data-tab="chat"] .room-col-roster,
-  .room-screen[data-tab="chat"] .room-col-match {
+  /* The room's name, code and actions belong to the first tab; the others are all map or all chat. */
+  .room-screen:not([data-tab="players"]) .room-header,
+  .room-screen:not([data-tab="players"]) .room-col-roster,
+  .room-screen:not([data-tab="match"]) .room-col-match,
+  .room-screen:not([data-tab="chat"]) .room-col-chat {
     display: none;
-  }
-
-  /* The Match tab: the settings share the roster's column, which comes after the mode and the map here. */
-  .room-screen[data-tab="match"] .room-main {
-    grid-template-areas:
-      "match"
-      "roster"
-      "chat";
-  }
-
-  .room-chat-log {
-    height: 50vh;
   }
 
   /* The chat tab fills the room's scroll box: the log gives up height rather than pushing the input under the dock. */
   .room-screen[data-tab="chat"] .room-main {
     flex: 1 1 auto;
     min-height: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
   }
 
   .room-screen[data-tab="chat"] .room-col-chat {
     flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .room-screen[data-tab="chat"] .room-chat {
-    flex: 1 1 auto;
     height: auto;
-    min-height: 0;
   }
 
   .room-screen[data-tab="chat"] .room-chat-log {
-    flex: 1 1 0;
-    height: auto;
     min-height: 120px;
   }
 
-  .room-more {
-    min-width: 48px;
-    min-height: 48px;
+  .room-dock-actions {
+    flex: 1 1 auto;
+    justify-content: flex-end;
   }
 }
 
-/* Touch: the roster menu button takes a 48px target. */
-@media (pointer: coarse) {
-  .room-more {
-    min-width: 48px;
+/* Touch: every small control of a row takes a 48px target. The name's own line stays as tall as its text; the target
+   reaches over the line below it, which nothing else can be tapped on. */
+@media (pointer: coarse), (max-width: 599px) {
+  .room-player {
+    min-height: 60px;
+  }
+
+  .room-player .room-more,
+  .room-player .room-appearance {
+    width: 48px;
+    min-height: 48px;
+  }
+
+  .room-player-id {
+    position: relative;
+  }
+
+  button.room-profile-link::after {
+    content: "";
+    position: absolute;
+    inset: -2px 0;
+  }
+
+  .room-vote {
     min-height: 48px;
   }
 }

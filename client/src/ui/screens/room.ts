@@ -1,4 +1,4 @@
-// Room lobby: header, notice, players and team actions, mode, map, host manage, settings and chat.
+// Room lobby: header, players and teams, map, mode, match settings, chat, and the dock with Start.
 // Room-derived sections rebuild only when the inputs they read change, so settings
 // inputs and draft text survive unrelated room updates.
 
@@ -14,12 +14,15 @@ import {
   TEAM_RED,
   TEAM_SPECTATOR,
   isTeamMode,
+  roomMode,
 } from "../../protocol";
 import type { PlayerInfo, RoomState } from "../../protocol";
 import { SETTINGS, formatValue, normalizeInput, readOnlyKeys, readOnlyLabel } from "../../settings";
+import { PALETTES, cssHex } from "../../render/geometry";
 import { chatDraft, keepDraft, recallLine, sendLine } from "../chat";
 import type { SettingDef } from "../../settings";
 import { drawMapPreview } from "../../render/preview";
+import { commandList } from "../commands";
 import { openLibraryPicker } from "../library-picker";
 import type { LibraryTab } from "../map-list";
 import { avatar, field, openModal, seg, uid, type SegOption } from "../kit";
@@ -36,22 +39,25 @@ import { prefs } from "../../prefs";
 import { openColorPicker } from "../color-picker";
 import { icon, type IconName } from "../icons";
 import { openJukebox } from "../jukebox";
+import { openRoomForm } from "../room-form";
 import { showProfile } from "../profile";
 
 interface TeamAction {
   label: string;
+  /** As the host's action on another player. */
+  move: string;
   team: number;
 }
 
 const TEAM_ACTIONS_TEAMS: readonly TeamAction[] = [
-  { label: "Red", team: TEAM_RED },
-  { label: "Blue", team: TEAM_BLUE },
-  { label: "Spectate", team: TEAM_SPECTATOR },
+  { label: "Red", move: "Move to Red", team: TEAM_RED },
+  { label: "Blue", move: "Move to Blue", team: TEAM_BLUE },
+  { label: "Spectate", move: "Move to spectators", team: TEAM_SPECTATOR },
 ];
 
 const TEAM_ACTIONS_FFA: readonly TeamAction[] = [
-  { label: "Join", team: TEAM_FFA },
-  { label: "Spectate", team: TEAM_SPECTATOR },
+  { label: "Join", move: "Move into the game", team: TEAM_FFA },
+  { label: "Spectate", move: "Move to spectators", team: TEAM_SPECTATOR },
 ];
 
 /** A player's typing signal shows in the roster for this long after the last one. */
@@ -63,11 +69,6 @@ const TYPING_TICK_MS = 500;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-function roomMode(room: RoomState): number | null {
-  const v = room.settings["game_mode"];
-  return typeof v === "number" ? v : null;
 }
 
 function modeName(mode: number | null): string {
@@ -117,6 +118,9 @@ function show(v: unknown): string {
   return v === undefined ? "" : formatValue(v);
 }
 
+/** A setting that is only read: switches in words. */
+const onOff = (v: unknown): string => (typeof v === "boolean" ? (v ? "On" : "Off") : show(v));
+
 function fact(label: string, value: string): HTMLElement {
   return h("div", { class: "room-fact" }, h("dt", null, label), h("dd", null, value));
 }
@@ -140,7 +144,7 @@ function ageText(unixSeconds: number): string {
 /** What the host can do with a suggestion in the chat log. */
 interface HostActions {
   play(video: string): void;
-  useMap(id: number): void;
+  useMap(map: NonNullable<ChatLine["map"]>): void;
 }
 
 function chatLine(line: ChatLine, myId: number | null, text: string, host: HostActions | null): HTMLElement {
@@ -152,7 +156,7 @@ function chatLine(line: ChatLine, myId: number | null, text: string, host: HostA
     "div",
     { class: mine },
     h("span", { class: "room-chat-name" }, line.name),
-    map ? ` suggests ${map.title} by ${map.author}` : `: ${display}`,
+    map ? (map.offer === null ? ` suggests ${map.title} by ${map.author}` : ` suggests their map ${map.title}`) : `: ${display}`,
     suggest
       ? h(
           "div",
@@ -161,8 +165,8 @@ function chatLine(line: ChatLine, myId: number | null, text: string, host: HostA
           host ? h("button", { type: "button", class: "room-btn quiet", onclick: () => host.play(suggest.video) }, icon("play", 16), "Play on jukebox") : null,
         )
       : null,
-    map && host && map.id !== null
-      ? h("div", { class: "room-chat-suggest" }, h("button", { type: "button", class: "room-btn quiet", onclick: () => host.useMap(map.id!) }, icon("map", 16), "Use map"))
+    map && host
+      ? h("div", { class: "room-chat-suggest" }, h("button", { type: "button", class: "room-btn quiet", onclick: () => host.useMap(map) }, icon("map", 16), "Use map"))
       : null,
   );
 }
@@ -226,6 +230,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   let closePicker: (() => void) | null = null;
   let closeMapPicker: (() => void) | null = null;
   let closeModePicker: (() => void) | null = null;
+  let closeRoomForm: (() => void) | null = null;
   /** Friend relations with the signed-in viewer, by lowercase name; the roster shows them. */
   let relations = new Map<string, FriendState>();
   let relationsSeq = 0;
@@ -246,6 +251,9 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   };
   const giveHost = (player: number): void => {
     if (isHost()) ctx.send({ t: "give_host", player });
+  };
+  const mute = (player: number, muted: boolean): void => {
+    if (isHost()) ctx.send({ t: "mute", player, muted });
   };
   const moveTo = (player: number, team: number): void => {
     if (isHost()) ctx.send({ t: "move_player", player, team });
@@ -281,8 +289,10 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     play: (video) => {
       if (isHost()) ctx.send({ t: "jukebox", action: "play", video });
     },
-    useMap: (id) => {
-      if (isHost()) ctx.send({ t: "set_library_map", id });
+    useMap: ({ id, offer }) => {
+      if (!isHost()) return;
+      if (id !== null) ctx.send({ t: "set_library_map", id });
+      else if (offer !== null) ctx.send({ t: "use_offer", offer });
     },
   };
 
@@ -313,13 +323,13 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     void run().then(() => ctx.toast(done), toastError).then(loadFriends);
   }
 
-  /** Friend chip on a roster row: a pending request to the viewer, or the friend badge. */
+  /** Friend mark on a roster row: a pending request to the viewer, or a friend. */
   function friendChip(name: string): HTMLElement | null {
     const rel = relations.get(name.toLowerCase());
     if (rel === "incoming") {
-      return h("span", { class: "chip room-friend-request", title: "sent you a friend request", "aria-label": `${name} sent you a friend request` }, icon("user-plus", 14), "Request");
+      return h("span", { class: "room-friend-request" }, "wants to be friends");
     }
-    return rel === "friend" ? h("span", { class: "chip", title: "friend" }, icon("users", 14), "Friend") : null;
+    return rel === "friend" ? h("span", null, "friend") : null;
   }
 
   /** Friend actions for a roster row's menu, shaped by the relation with the viewer. */
@@ -386,7 +396,9 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       field("Details (optional)", details),
       formError,
     );
-    modal = openModal({ title: `Report ${p.name}`, body: [form], actions: [cancel, send] });
+    // the roster may have been rebuilt under the dialog: focus then goes to the row's new button
+    const refocus = (): void => queueMicrotask(() => document.activeElement === document.body && triggerOf(p.id)?.focus());
+    modal = openModal({ title: `Report ${p.name}`, body: [form], actions: [cancel, send], onclose: refocus });
   }
 
   /** Opens the roster action menu for a player (null closes it); `focusFirst` moves focus into it. */
@@ -394,6 +406,19 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     menuFor = id;
     refreshPlayers();
     if (focusFirst) playersBody.querySelector<HTMLElement>(".room-menu-item:not(:disabled)")?.focus();
+  }
+
+  /** The open row menu floats over the columns, which would cut it off: under its button, or over it where there is more room. */
+  function placeMenu(): void {
+    const menu = playersBody.querySelector<HTMLElement>(".room-menu");
+    if (menu === null) return;
+    menu.style.top = menu.style.left = "0";
+    const origin = menu.getBoundingClientRect();
+    const by = menu.parentElement!.getBoundingClientRect();
+    const below = window.innerHeight - by.bottom;
+    const top = below >= origin.height + 12 || below >= by.top ? by.bottom + 4 : by.top - origin.height - 4;
+    menu.style.top = `${Math.max(8, Math.min(top, window.innerHeight - origin.height - 8)) - origin.top}px`;
+    menu.style.left = `${Math.max(8, by.right - origin.width) - origin.left}px`;
   }
 
   const triggerOf = (id: number): HTMLElement | null =>
@@ -425,14 +450,13 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   }
 
   /** One roster action-menu item. Choosing it closes the menu, then runs `run`; a null `run` leaves it disabled. */
-  function menuItem(label: string, run: (() => void) | null, opts: { role?: string; checked?: boolean; danger?: boolean; icon?: IconName } = {}): HTMLElement {
+  function menuItem(label: string, run: (() => void) | null, opts: { danger?: boolean; icon?: IconName } = {}): HTMLElement {
     return h(
       "button",
       {
         type: "button",
-        class: opts.danger ? "room-menu-item list-row is-danger" : "room-menu-item list-row",
-        role: opts.role ?? "menuitem",
-        "aria-checked": opts.checked === undefined ? undefined : String(opts.checked),
+        class: opts.danger ? "quiet room-menu-item list-row is-danger" : "quiet room-menu-item list-row",
+        role: "menuitem",
         disabled: run === null,
         onclick: () => {
           const id = menuFor;
@@ -447,18 +471,19 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     );
   }
 
-  /** Actions for one roster row: host controls (make host, team moves, kick, ban), friend actions, then Report. */
+  /** Actions for one roster row: host controls (make host, team moves, mute, kick, ban), friend actions, then Report. */
   function rowMenuItems(p: PlayerInfo, host: boolean, teams: boolean): HTMLElement[] {
     const items: HTMLElement[] = [];
     if (host) {
       items.push(menuItem("Make host", () => giveHost(p.id), { icon: "crown" }));
       for (const a of teams ? TEAM_ACTIONS_TEAMS : TEAM_ACTIONS_FFA) {
-        items.push(menuItem(a.label, () => moveTo(p.id, a.team), { role: "menuitemradio", checked: p.team === a.team }));
+        if (p.team !== a.team) items.push(menuItem(a.move, () => moveTo(p.id, a.team), { icon: "arrow-right" }));
       }
     }
     if (p.account) items.push(menuItem("View profile", () => showProfile(ctx, p.name), { icon: "user" }));
     if (st.account !== null && p.account) items.push(...friendMenuItems(p.name));
     if (host) {
+      items.push(menuItem(p.muted ? "Unmute" : "Mute", () => mute(p.id, !p.muted), { icon: p.muted ? "volume-2" : "volume-x" }));
       items.push(menuItem("Kick", () => kick(p.id, false), { icon: "user-x" }));
       items.push(menuItem("Ban", () => kick(p.id, true), { danger: true, icon: "ban" }));
     }
@@ -466,7 +491,10 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     return items;
   }
 
-  /** One roster row on one line: avatar, name and its marks, level and ping, and the action menu for other players. */
+  /**
+   * One roster row: avatar, the name over what there is to know about the player, ping, and the row's button: the action
+   * menu, or the colour picker on your own row.
+   */
   function playerRow(p: PlayerInfo, host: boolean, teams: boolean, typing: boolean): HTMLElement {
     const isMe = p.id === st.myId;
     const open = menuFor === p.id;
@@ -476,26 +504,34 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       avatar(p.name, p.color),
       h(
         "div",
-        { class: "room-player-line" },
-        p.account
-          ? h("button", { type: "button", class: "quiet room-player-name room-profile-link", title: "View profile", onclick: () => showProfile(ctx, p.name) }, p.name)
-          : h("span", { class: "room-player-name" }, p.name),
-        p.host ? h("span", { class: "room-host-mark", role: "img", title: "Room host", "aria-label": "Room host" }, icon("crown", 14)) : null,
-        p.account ? h("span", { class: "room-verified", role: "img", title: "Verified account", "aria-label": "Verified account" }, icon("badge-check", 14)) : null,
-        isMe ? h("span", { class: "room-you" }, "you") : null,
-        st.account !== null && p.account && !isMe ? friendChip(p.name) : null,
-        typing ? h("span", { class: "room-typing" }, h("span", { class: "room-sr" }, `${p.name} is `), "typing…") : null,
-        p.editing ? h("span", { class: "room-editing", title: "building a map" }, "editing") : null,
-        p.connected ? null : h("span", { class: "room-offline", title: "reconnecting" }, "Reconnecting"),
+        { class: "room-player-id" },
+        h(
+          "div",
+          { class: "room-player-line" },
+          p.account
+            ? h("button", { type: "button", class: "quiet room-player-name room-profile-link", title: "View profile", onclick: () => showProfile(ctx, p.name) }, p.name)
+            : h("span", { class: "room-player-name" }, p.name),
+          p.host ? h("span", { class: "room-host-mark", role: "img", title: "Room host", "aria-label": "Room host" }, icon("crown", 16)) : null,
+        ),
+        h(
+          "div",
+          { class: "room-player-facts" },
+          p.account ? h("span", { class: "room-level", title: "Account level" }, `Lv ${p.level}`) : h("span", null, "Guest"),
+          isMe ? h("span", { class: "room-you" }, "you") : null,
+          st.account !== null && p.account && !isMe ? friendChip(p.name) : null,
+          p.muted ? h("span", null, "muted") : null,
+          !p.connected
+            ? h("span", { class: "room-offline" }, "reconnecting")
+            : typing
+              ? h("span", { class: "room-typing" }, h("span", { class: "room-sr" }, `${p.name} is `), "typing…")
+              : p.editing
+                ? h("span", { class: "room-editing" }, "drawing a map")
+                : null,
+        ),
       ),
-      h(
-        "div",
-        { class: "room-player-stats" },
-        p.level > 0 ? h("span", { class: "room-level", title: "account level" }, `Lv ${p.level}`) : null,
-        h("span", { class: "room-ping", "data-ping": String(p.id) }, icon("signal", 14), h("span", { class: "room-ping-text" })),
-      ),
+      h("span", { class: "room-ping", "data-ping": String(p.id) }, icon("signal", 14), h("span", { class: "room-ping-text" })),
       isMe
-        ? null
+        ? h("button", { type: "button", class: "quiet icon room-appearance", "data-focus-key": "colour", "aria-label": "Your colour", title: "Your colour", onclick: openAppearance }, icon("palette", 18))
         : h(
             "div",
             { class: "room-player-tools", "data-player": String(p.id) },
@@ -503,7 +539,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
               "button",
               {
                 type: "button",
-                class: "room-more",
+                class: "quiet room-more",
                 "data-focus-key": `more:${p.id}`,
                 "aria-label": `Actions for ${p.name}`,
                 "aria-haspopup": "menu",
@@ -527,11 +563,12 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       JSON.stringify([
         // ping changes every broadcast: it repaints in place (paintPings) instead of rebuilding the roster
         room.players.map(({ ping_ms: _ping, ...p }) => p),
+        room.max_players,
         st.myId,
         mode,
         isHost(),
-        room.in_match,
-        room.starting,
+        room.locked,
+        prefs.value.palette,
         st.account !== null,
         st.reconnecting,
         activeTypers(),
@@ -539,6 +576,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
         menuFor,
       ]),
     );
+    placeMenu();
     paintPings(room);
   }
 
@@ -564,48 +602,57 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     const me = room.players.find((p) => p.id === st.myId);
     const teamActions = teams ? TEAM_ACTIONS_TEAMS : TEAM_ACTIONS_FFA;
     const members = (bucket: number): PlayerInfo[] => room.players.filter((p) => columnOf(p, teams) === bucket);
-    const list = (ps: PlayerInfo[]): HTMLElement =>
-      h("ul", { class: "room-roster-list" }, ps.map((p) => playerRow(p, host, teams, typers.has(p.id))));
+    const group = (title: string, ps: PlayerInfo[], colour: number | null = null): HTMLElement => {
+      const head = h("h3", { class: "panel-sub" }, `${title} (${ps.length})`);
+      if (colour !== null) {
+        head.prepend(h("span", { class: "room-team-mark", "aria-hidden": "true" }));
+        head.style.setProperty("--team", cssHex(colour));
+      }
+      return h(
+        "section",
+        { class: "room-roster-group" },
+        head,
+        ps.length === 0
+          ? h("p", { class: "room-muted room-roster-empty" }, "No one yet")
+          : h("ul", { class: "room-roster-list" }, ps.map((p) => playerRow(p, host, teams, typers.has(p.id)))),
+      );
+    };
     const nodes: Node[] = [
       h(
         "div",
-        { class: "room-players-head" },
+        { class: "room-panel-head room-players-head" },
         h("h2", { class: "panel-title" }, "Players", h("span", { class: "room-count" }, `${room.players.length}/${room.max_players}`)),
         h(
           "div",
           { class: "room-team-pick" },
           seg(
             teams ? "Your team" : "Join or spectate",
-            teamActions.map((a) => ({ value: String(a.team), label: a.label, disabled: st.reconnecting })),
+            teamActions.map((a) => ({ value: String(a.team), label: a.label, disabled: st.reconnecting || (room.locked && !host) })),
             String(me?.team ?? ""),
             (v) => ctx.send({ t: "set_team", team: Number(v) }),
           ).el,
         ),
-        h("button", { type: "button", class: "icon room-appearance", "aria-label": "Appearance", title: "Appearance", onclick: openAppearance }, icon("palette", 18)),
       ),
     ];
-    if (teams) {
-      for (const [title, bucket] of [
-        ["Red", TEAM_RED],
-        ["Blue", TEAM_BLUE],
-      ] as const) {
-        const ps = members(bucket);
-        nodes.push(
-          h(
-            "section",
-            { class: "room-roster-group" },
-            h("h3", { class: "panel-sub" }, `${title} (${ps.length})`),
-            ps.length === 0 ? h("p", { class: "room-muted" }, `No one on ${title}`) : list(ps),
-          ),
-        );
-      }
-    } else {
-      const ps = members(TEAM_FFA);
-      nodes.push(ps.length === 0 ? h("p", { class: "room-muted" }, "No players yet") : list(ps));
-    }
+    const colours = PALETTES[prefs.value.palette];
     const spectators = members(TEAM_SPECTATOR);
-    if (spectators.length > 0) {
-      nodes.push(h("section", { class: "room-roster-group" }, h("h3", { class: "panel-sub" }, `Spectating (${spectators.length})`), list(spectators)));
+    nodes.push(
+      teams
+        ? h("div", { class: "room-teams" }, group("Red", members(TEAM_RED), colours.red), group("Blue", members(TEAM_BLUE), colours.blue))
+        : group("Playing", members(TEAM_FFA)),
+    );
+    if (spectators.length > 0) nodes.push(group("Spectating", spectators));
+    if (host) {
+      nodes.push(
+        h(
+          "div",
+          { class: "room-team-lock" },
+          h("p", { class: "room-muted" }, room.locked ? "Only you can move players between teams." : "Players can change team."),
+          h("button", { type: "button", class: "room-btn", "data-focus-key": "lock", disabled: st.reconnecting, onclick: () => setLock(!room.locked) }, icon(room.locked ? "lock-open" : "lock", 16), room.locked ? "Unlock teams" : "Lock teams"),
+        ),
+      );
+    } else if (room.locked) {
+      nodes.push(h("p", { class: "room-team-lock room-muted" }, icon("lock", 16), "The host has locked the teams."));
     }
     return nodes;
   }
@@ -615,21 +662,22 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     if (room === null) return [];
     const mode = roomMode(room);
     const host = isHost();
-    const name = h("span", { class: "room-mode-name" }, icon(MODE_ICONS[mode ?? -1] ?? "swords", 18), modeName(mode));
-    const nodes: Node[] = host
-      ? [
-          h(
-            "div",
-            { class: "room-mode-row" },
-            name,
-            h(
+    const nodes: Node[] = [
+      h(
+        "div",
+        { class: "room-panel-head" },
+        h("h2", { class: "panel-title" }, "Mode"),
+        host
+          ? h(
               "button",
-              { type: "button", class: "room-btn room-btn-small", "data-focus-key": "mode", disabled: room.in_match, title: room.in_match ? "Wait for the match to end" : null, onclick: openModePicker },
+              { type: "button", class: "room-btn", "data-focus-key": "mode", disabled: room.in_match, title: room.in_match ? "Wait for the match to end" : null, onclick: openModePicker },
               "Change mode",
-            ),
-          ),
-        ]
-      : [name];
+            )
+          : null,
+      ),
+      h("p", { class: "room-mode-name" }, icon(MODE_ICONS[mode ?? -1] ?? "swords", 18), modeName(mode)),
+      h("p", { class: "room-muted" }, MODE_BLURBS[mode ?? -1] ?? ""),
+    ];
     const limit = LIMIT_NAMES[mode ?? -1];
     if (limit !== undefined) {
       const value = room.settings["objective_limit"];
@@ -640,26 +688,6 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       );
     }
     return nodes;
-  }
-
-  /** Host-only room controls: team lock and ending the running match. */
-  function buildManage(): Node[] {
-    const room = st.room;
-    if (room === null || !isHost()) return [];
-    return [
-      h(
-        "div",
-        { class: "room-control" },
-        h("button", { type: "button", class: "room-btn", "data-focus-key": "lock", disabled: st.reconnecting, onclick: () => setLock(!room.locked) }, icon(room.locked ? "lock-open" : "lock", 16), room.locked ? "Unlock teams" : "Lock teams"),
-        h("p", { class: "room-muted" }, room.locked ? "Players cannot change team." : "Players can change team."),
-      ),
-      h(
-        "div",
-        { class: "room-danger" },
-        h("button", { type: "button", class: "room-btn danger", disabled: !room.in_match, onclick: endMatch }, icon("x", 16), "End match"),
-        h("p", { class: "room-muted" }, room.in_match ? "Stops the match for everyone." : "No match is running."),
-      ),
-    ];
   }
 
   /** Host-only ban list; each banned player can be unbanned. */
@@ -701,9 +729,8 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     ctx.send({ t: "typing" });
   }
 
-  /** Opens the map editor for the host: the editor can send its map back to this room. */
+  /** Opens the map editor, which can send its map back to this room: the host's becomes the room's, anyone else's is suggested. */
   function openEditor(): void {
-    if (!isHost()) return;
     ctx.store.set({ editorForRoom: true, screen: "editor" });
     ctx.send({ t: "editing", open: true });
   }
@@ -822,87 +849,22 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     stickChatToBottom = true;
     sendLine(ctx, trimmed === "" ? " " : trimmed);
     chatInput.value = "";
+    commands.refresh();
     syncChatSend(st.reconnecting);
   };
 
   /** Enter sends; Up/Down recall earlier messages and return to the draft. */
   function chatKey(e: KeyboardEvent): void {
     if (e.isComposing) return;
-    if (e.key === "Enter") {
+    if (commands.key(e)) {
+      e.stopPropagation();
+    } else if (e.key === "Enter") {
       sendChat();
     } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
       recallLine(chatInput, e.key === "ArrowUp" ? 1 : -1);
     }
     syncChatSend(st.reconnecting);
-  }
-
-  // The original's map vote menu: Vote Up and Vote Down send the room's /upvote and /downvote commands.
-  let voteMenu: HTMLElement | null = null;
-  let voteAnchor: HTMLElement | null = null;
-
-  function closeVoteMenu(): void {
-    if (voteMenu?.contains(document.activeElement)) voteAnchor?.focus();
-    voteMenu?.remove();
-    voteMenu = null;
-    window.removeEventListener("pointerdown", onVoteOutside, true);
-    window.removeEventListener("keydown", onVoteKey);
-  }
-
-  function onVoteOutside(e: Event): void {
-    if (voteMenu !== null && !voteMenu.contains(e.target as Node)) closeVoteMenu();
-  }
-
-  function onVoteKey(e: KeyboardEvent): void {
-    if (e.key === "Escape") closeVoteMenu();
-  }
-
-  function openVoteMenu(anchor: HTMLElement): void {
-    closeVoteMenu();
-    const menu = h(
-      "div",
-      { class: "room-vote-menu", role: "menu" },
-      (
-        [
-          ["Vote Up", "/upvote", "thumbs-up"],
-          ["Vote Down", "/downvote", "thumbs-down"],
-        ] as const
-      ).map(([label, text, name]) =>
-        h(
-          "button",
-          {
-            type: "button",
-            class: "room-menu-item list-row",
-            role: "menuitem",
-            onclick: () => {
-              ctx.send({ t: "chat", text });
-              closeVoteMenu();
-            },
-          },
-          icon(name, 16),
-          label,
-        ),
-      ),
-    );
-    const rect = anchor.getBoundingClientRect();
-    menu.style.left = `${rect.left}px`;
-    menu.style.top = `${rect.bottom + 4}px`;
-    voteMenu = menu;
-    voteAnchor = anchor;
-    document.body.append(menu);
-    menu.querySelector("button")?.focus();
-    window.addEventListener("pointerdown", onVoteOutside, true);
-    window.addEventListener("keydown", onVoteKey);
-  }
-
-  /** Proposes a library map to the host; everyone sees the line in the chat. */
-  function suggestMap(): void {
-    closeLibrary?.();
-    closeLibrary = openLibraryPicker(ctx, (m) => {
-      closeLibrary = null;
-      if (m.id === null) ctx.toast("Only maps from the library can be suggested", "error");
-      else ctx.send({ t: "suggest_map", id: m.id });
-    });
   }
 
   // Map handling.
@@ -920,8 +882,10 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   }
 
   function chooseMap(code: string, name: string | null): boolean {
-    if (!isHost() || !showPreview(code)) return false;
-    ctx.send({ t: "set_map", code, name });
+    if (isHost()) {
+      if (!showPreview(code)) return false;
+      ctx.send({ t: "set_map", code, name });
+    } else ctx.send({ t: "suggest_code", code, name });
     return true;
   }
 
@@ -929,7 +893,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   function submitMapText(raw: string): boolean {
     const text = raw.trim();
     if (text === "") {
-      ctx.toast("paste a map code or map JSON first", "error");
+      ctx.toast("Paste a map code or map JSON first", "error");
       return false;
     }
     if (!text.startsWith("{")) return chooseMap(text, null);
@@ -964,13 +928,16 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       ctx,
       (m) => {
         closeLibrary = null;
-        // Your own save that still waits for approval goes as its code: by id the room would get the approved version.
-        if (m.id === null || m.map?.update === "pending") {
+        // Your own save that still waits for approval goes as its code: by id the room would get the approved version. So
+        // does a map the public does not see, when it is suggested: the host could not load it.
+        const listed = m.map?.visibility === "public" && m.map.status === "approved";
+        if (m.id === null || m.map?.update === "pending" || (!isHost() && !listed)) {
           if (chooseMap(m.code, m.name)) closeMapPicker?.();
           return;
         }
-        if (!isHost() || !showPreview(m.code)) return;
-        ctx.send({ t: "set_library_map", id: m.id });
+        if (!isHost()) ctx.send({ t: "suggest_map", id: m.id });
+        else if (showPreview(m.code)) ctx.send({ t: "set_library_map", id: m.id });
+        else return;
         closeMapPicker?.();
       },
       initialTab,
@@ -1008,11 +975,11 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     );
   }
 
-  /** Opens the built-in maps in a dialog; picking one sets the room's map and closes it. */
+  /** Opens the built-in maps and the other places a map comes from; picking one sets the room's map, or suggests it to the host. */
   function openMapPicker(): void {
     closeMapPicker?.();
     const modal = openModal({
-      title: "Choose a map",
+      title: isHost() ? "Choose a map" : "Suggest a map",
       body: [mapList, mapControls],
       onclose: () => {
         closeMapPicker = null;
@@ -1077,7 +1044,6 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   }
 
   function buildMapList(): Node[] {
-    if (!isHost()) return [];
     if (mapsError !== null) return [h("p", { class: "room-status is-error" }, `could not load maps: ${mapsError}`)];
     if (builtins === null) return [h("p", { class: "room-muted" }, "loading maps")];
     if (builtins.length === 0) return [h("p", { class: "room-muted" }, "no built-in maps")];
@@ -1100,49 +1066,48 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     });
   }
 
-  /**
-   * The library map's author, votes and age, plus Change map for the host and Suggest a map for everyone else in a
-   * hosted room. Signed-in viewers open the vote menu from the counts.
-   */
-  function buildMapInfo(room: RoomState): Node[] {
-    const m = room.map;
-    const library = m !== null && m.id > 0;
-    const change = isHost()
-      ? h(
+  /** The map panel's first row: the host changes the map, everyone else in a hosted room can suggest one. */
+  function buildMapHead(room: RoomState): Node[] {
+    const nodes: Node[] = [h("h2", { class: "panel-title" }, "Map")];
+    if (isHost()) {
+      nodes.push(
+        h(
           "button",
-          { type: "button", class: "room-btn room-btn-small", "data-focus-key": "map", disabled: room.in_match, title: room.in_match ? "Wait for the match to end" : null, onclick: openMapPicker },
+          { type: "button", class: "room-btn", "data-focus-key": "map", disabled: room.in_match, title: room.in_match ? "Wait for the match to end" : null, onclick: openMapPicker },
           icon("map", 16),
           "Change map",
-        )
-      : room.quick === null
-        ? h("button", { type: "button", class: "room-btn room-btn-small", "data-focus-key": "suggest", onclick: suggestMap }, icon("lightbulb", 16), "Suggest a map")
-        : null;
-    const actions = change !== null ? h("div", { class: "room-map-actions" }, change) : null;
-    if (m === null) return actions !== null ? [actions] : [];
-    const counts = `${m.up} up · ${m.down} down`;
-    const votes =
-      st.account !== null && library
-        ? h(
-            "button",
-            {
-              type: "button",
-              class: "room-map-votes",
-              title: "Vote on this map",
-              onclick: (e: Event) => openVoteMenu(e.currentTarget as HTMLElement),
-            },
-            counts,
-          )
-        : counts;
-    const nodes: Node[] = [h("p", { class: "room-map-meta" }, `by ${m.author} · `, votes, ` · added ${ageText(m.created)}`)];
-    if (m.description !== "") nodes.push(h("p", { class: "room-map-desc" }, m.description));
-    if (actions !== null) nodes.push(actions);
+        ),
+      );
+    } else if (room.quick === null) {
+      nodes.push(h("button", { type: "button", class: "room-btn", "data-focus-key": "suggest", onclick: openMapPicker }, icon("lightbulb", 16), "Suggest a map"));
+    }
+    return nodes;
+  }
+
+  /** Under the map's name, for a library map: its author, age, votes and description. */
+  function buildMapInfo(room: RoomState): Node[] {
+    const m = room.map;
+    if (m === null) return [];
+    const canVote = st.account !== null && m.id > 0;
+    // The original's Vote Up and Vote Down: the room's /upvote and /downvote commands.
+    const vote = (name: IconName, label: string, count: number, command: string): HTMLElement =>
+      canVote
+        ? h("button", { type: "button", class: "quiet room-vote", "data-focus-key": command, title: label, "aria-label": `${label}, ${count} so far`, onclick: () => ctx.send({ t: "chat", text: command }) }, icon(name, 16), String(count))
+        : h("span", { class: "room-vote", title: m.id > 0 ? "Sign in to vote" : null }, icon(name, 16), h("span", { class: "room-sr" }, `${label}: `), String(count));
+    const nodes: Node[] = [
+      h(
+        "div",
+        { class: "room-map-meta" },
+        h("p", { class: "room-muted" }, `by ${m.author}, ${ageText(m.created)}`),
+        h("div", { class: "room-votes" }, vote("thumbs-up", "Vote up", m.up, "/upvote"), vote("thumbs-down", "Vote down", m.down, "/downvote")),
+      ),
+    ];
+    if (m.description !== "") nodes.push(h("p", { class: "room-map-desc", title: m.description }, m.description));
     return nodes;
   }
 
   // Static DOM. Sections are built once; their contents are rebuilt by the keyed renderers.
   const header = h("header", { class: "room-header" });
-  const notice = h("p", { class: "room-notice", role: "status" });
-  const startNotice = h("div", { class: "room-starting", role: "status" });
   // A join waiting for the server's answer: the room's name and a Cancel that returns to the browser (or the menu).
   const joiningText = h("p", { class: "room-joining-text" });
   const joining = h(
@@ -1152,9 +1117,9 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     joiningText,
     h("button", { type: "button", "data-escape": "", onclick: () => ctx.cancelJoin() }, icon("x", 18), "Cancel"),
   );
-  const startButton = h("button", { type: "button", class: "room-btn primary", onclick: () => void start() }, icon("play", 16), "Start");
   const dockStatus = h("p", { class: "room-dock-status", role: "status" });
-  const dock = h("footer", { class: "room-dock", "aria-label": "Match controls" }, dockStatus, h("div", { class: "room-dock-actions" }, startButton));
+  const dockActions = h("div", { class: "room-dock-actions" });
+  const dock = h("footer", { class: "room-dock", "aria-label": "Match controls" }, dockStatus, dockActions);
 
   // Phone: one section at a time. Desktop shows every section and ignores the tab.
   const tabNames = { players: "Players", match: "Match", chat: "Chat" } as const;
@@ -1169,10 +1134,20 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     ),
   );
   const tabBar = h("nav", { class: "tabs room-tabs", role: "tablist", "aria-label": "Room sections" }, tabButtons);
+  /** Chat lines from others since the Chat tab was last open: the tab carries a dot and says how many. */
+  let unread = 0;
+  function setUnread(count: number): void {
+    unread = count;
+    const tab = tabButtons.find((b) => b.dataset.tab === "chat")!;
+    tab.toggleAttribute("data-unread", count > 0);
+    if (count > 0) tab.setAttribute("aria-label", `Chat, ${count} new`);
+    else tab.removeAttribute("aria-label");
+  }
   function selectTab(id: TabId): void {
     root.dataset.tab = id;
     for (const b of tabButtons) b.setAttribute("aria-selected", String(b.dataset.tab === id));
     if (id === "chat") {
+      setUnread(0);
       stickChatToBottom = true;
       requestAnimationFrame(scrollChatToBottom);
     }
@@ -1185,8 +1160,9 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const modeBody = h("div", { class: "room-mode-body" });
   const modeList = h("div", { class: "room-mode-list" });
   const renderMode = keyed(modeBody, buildMode);
-  const modePanel = h("section", { class: "panel room-panel room-mode-panel" }, h("h2", { class: "panel-title" }, "Mode"), modeBody);
+  const modePanel = h("section", { class: "panel room-panel room-mode-panel" }, modeBody);
 
+  const mapHead = h("div", { class: "room-panel-head" });
   const mapName = h("p", { class: "room-map-name" });
   const mapInfo = h("div", { class: "room-map-info" });
   const mapCanvas = h("canvas", {
@@ -1200,7 +1176,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const textarea = h("textarea", {
     class: "room-map-code",
     rows: 3,
-    placeholder: "paste a map code or map JSON",
+    placeholder: "Map code or map JSON",
     "aria-label": "Map code or JSON",
   });
   const fileInput = h("input", {
@@ -1238,11 +1214,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       h("label", { class: "room-file" }, icon("upload", 16), "Load file", fileInput),
     ),
   );
-  const mapPanel = h("section", { class: "panel room-panel room-map-panel" }, h("h2", { class: "panel-title" }, "Map"), mapCanvas, mapName, mapInfo);
-
-  const manageBody = h("div", { class: "room-manage-body" });
-  const renderManage = keyed(manageBody, buildManage);
-  const managePanel = h("section", { class: "panel room-panel room-manage" }, h("h2", { class: "panel-title" }, "Manage"), manageBody);
+  const mapPanel = h("section", { class: "panel room-panel room-map-panel" }, mapHead, mapCanvas, mapName, mapInfo);
 
   const bansBody = h("div", { class: "room-bans-body" });
   const renderBans = keyed(bansBody, buildBans);
@@ -1254,7 +1226,8 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const settingsPanel = h("section", { class: "panel room-panel room-settings-panel" }, settingsBody);
 
   const renderHeader = keyed(header, () => (st.room === null ? [] : buildHeader(st.room)));
-  const renderStartNotice = keyed(startNotice, () => startNoticeNodes(isHost()));
+  const renderDock = keyed(dockActions, () => (st.room === null ? [] : buildDock(st.room)));
+  const renderMapHead = keyed(mapHead, () => (st.room === null ? [] : buildMapHead(st.room)));
   const renderMapInfo = keyed(mapInfo, () => (st.room === null ? [] : buildMapInfo(st.room)));
   const renderMapList = keyed(mapList, buildMapList);
   const renderModeList = keyed(modeList, buildModeList);
@@ -1283,7 +1256,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     type: "text",
     class: "room-chat-input",
     maxlength: MAX_CHAT_LEN,
-    placeholder: "message",
+    placeholder: "Write a message",
     "aria-label": "Chat message",
     value: chatDraft,
     onkeydown: (e) => {
@@ -1294,6 +1267,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       syncChatSend(st.reconnecting);
     },
   });
+  const commands = commandList(chatInput, () => st.room, () => isHost());
   const chatSend = h("button", { type: "button", class: "icon", "aria-label": "Send", title: "Send", disabled: true, onclick: sendChat }, icon("send", 18));
   /** Send is off while the draft is empty (nothing to send) or the connection is being restored. */
   const syncChatSend = (reconnecting: boolean): void => {
@@ -1302,11 +1276,12 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const chatPanel = h(
     "section",
     { class: "panel room-panel room-chat" },
-    h("h2", { class: "panel-title" }, icon("message-square", 20), "Chat"),
+    h("div", { class: "room-panel-head" }, h("h2", { class: "panel-title" }, "Chat")),
     chatLog,
     h(
       "div",
       { class: "room-chat-form" },
+      commands.el,
       chatInput,
       chatSend,
     ),
@@ -1315,13 +1290,12 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const main = h(
     "div",
     { class: "room-main" },
-    // On phones the settings show under the Match tab (room.css), not with the players.
-    h("div", { class: "room-col room-col-roster" }, playersPanel, settingsPanel, bansPanel),
-    h("div", { class: "room-col room-col-match" }, modePanel, mapPanel, managePanel),
+    h("div", { class: "room-col room-col-roster" }, playersPanel, bansPanel),
+    h("div", { class: "room-col room-col-match" }, mapPanel, modePanel, settingsPanel),
     h("div", { class: "room-col room-col-chat" }, chatPanel),
   );
   // On phones the tab bar sits above the scroller (directly under the top bar), so the lobby header and panels scroll cleanly underneath it without ever peeking above the tabs. The dock stays fixed below the scroller.
-  const content = h("main", { class: "room-content" }, header, notice, startNotice, joining, main);
+  const content = h("main", { class: "room-content" }, header, joining, main);
   const root = h("div", { class: "room-screen", "data-tab": "players" }, tabBar, content, dock);
 
   // The reconnect banner floats over the top edge of the app. While it shows, the room's top padding starts below it (room.css), so no content scrolls under it.
@@ -1340,16 +1314,23 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       h(
         "div",
         { class: "room-heading" },
-        h("h1", { class: "room-title" }, room.name),
-        h("dl", { class: "room-facts" }, fact("Code", room.code), room.quick === null ? null : fact("Type", "Quick play")),
+        h(
+          "div",
+          { class: "room-title-line" },
+          h("h1", { class: "room-title", tabindex: "-1", "data-focus-key": "title" }, room.name),
+          isHost() ? h("button", { type: "button", class: "quiet icon", "data-focus-key": "edit", "aria-label": "Edit room", title: "Edit room", disabled: st.reconnecting, onclick: editRoom }, icon("pencil", 18)) : null,
+        ),
+        h(
+          "dl",
+          { class: "room-facts" },
+          fact("Code", room.code),
+          room.quick === null ? fact("Visibility", room.public ? "Public" : "Private") : fact("Type", "Quick play"),
+          room.password ? fact("Password", "On") : null,
+        ),
       ),
       h(
         "div",
         { class: "actions room-header-actions" },
-        // the lobby opened from the match menu: the match keeps running behind it
-        st.inMatch
-          ? h("button", { type: "button", class: "room-btn", "data-focus-key": "back", onclick: () => ctx.store.set({ screen: "match" }) }, icon("arrow-left", 16), "Back to game")
-          : null,
         h("button", { type: "button", class: "room-btn room-invite", "data-focus-key": "invite", title: "Copy invite link", disabled: st.reconnecting, onclick: () => void shareInvite() }, labelSwap([[icon("link", 16), "Invite"], [icon("check", 16), "Link copied"]])),
         st.replayReady
           ? h(
@@ -1378,6 +1359,27 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
         h("button", { type: "button", class: "room-btn quiet", "data-focus-key": "leave", disabled: st.reconnecting, onclick: leave }, icon("log-out", 16), "Leave"),
       ),
     ];
+  }
+
+  /** The host changes the room's name, password, size and visibility. */
+  function editRoom(): void {
+    const room = st.room;
+    if (room === null) return;
+    closeRoomForm?.();
+    const form = openRoomForm({
+      title: "Edit room",
+      action: "Save",
+      actionIcon: "check",
+      draft: { name: room.name, password: "", max: room.max_players, isPublic: room.public },
+      nameHint: "Players see it in the room list.",
+      hasPassword: room.password,
+      min: room.players.length,
+      onsubmit: (fields) => ctx.send({ t: "edit_room", ...fields }),
+      onclose: () => {
+        closeRoomForm = null;
+      },
+    });
+    closeRoomForm = () => form.close();
   }
 
   /** Ids of players whose typing signal is recent, sorted. Part of the roster key so the roster refreshes when it changes. */
@@ -1447,7 +1449,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
               "div",
               { class: "room-setting" },
               h("span", { class: "room-setting-label" }, readOnlyLabel(key)),
-              h("span", { class: "room-setting-value" }, show(room.settings[key])),
+              h("span", { class: "room-setting-value" }, onOff(room.settings[key])),
             ),
           ),
         ),
@@ -1477,17 +1479,29 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     ];
   }
 
-  /** The dock's status line: what the room is waiting for, if anything. */
+  /** The dock's status line: what the room is doing or waiting for, if anything. */
   function dockText(room: RoomState, host: boolean): string {
-    if (room.starting || room.in_match) return "";
+    if (room.starting) return "Match starting";
+    if (room.in_match) return "Match in progress";
     if (room.quick !== null) return "The next match starts by itself";
     if (!host) return "Waiting for host to start";
     return room.players.every((p) => p.team === TEAM_SPECTATOR) ? "Everyone is spectating" : "";
   }
 
+  /** The match controls: Start, or what can be done with the match that starts or runs. */
+  function buildDock(room: RoomState): Node[] {
+    const host = isHost();
+    const nodes: Node[] = [];
+    if (host && room.starting) nodes.push(h("button", { type: "button", class: "room-btn", "data-focus-key": "abort", onclick: abortStart }, icon("x", 16), "Abort start"));
+    if (host && room.in_match) nodes.push(h("button", { type: "button", class: "room-btn danger", "data-focus-key": "end", disabled: st.reconnecting, onclick: endMatch }, icon("x", 16), "End match"));
+    // the lobby opened from the match menu: the match keeps running behind it
+    if (st.inMatch) nodes.push(h("button", { type: "button", class: "room-btn primary", "data-focus-key": "back", onclick: () => ctx.store.set({ screen: "match" }) }, icon("arrow-left", 16), "Back to game"));
+    if (host && !room.in_match) nodes.push(h("button", { type: "button", class: "room-btn primary", "data-focus-key": "start", disabled: room.starting || st.reconnecting, onclick: start }, icon("play", 16), "Start"));
+    return nodes;
+  }
+
   function renderRoom(): void {
     const room = st.room;
-    const inNotice = room !== null && room.in_match && !st.inMatch;
     const joinCode = st.pending?.kind === "room" ? st.pending.code : null;
     joining.hidden = joinCode === null;
     setText(joiningText, joinCode === null ? "" : `Joining room ${joinCode}…`);
@@ -1495,26 +1509,22 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     header.hidden = room === null;
     main.hidden = room === null;
     dock.hidden = room === null;
-    notice.hidden = !inNotice;
-    setText(notice, inNotice ? "match in progress" : "");
-    startNotice.hidden = room === null || !room.starting;
     if (room === null) return;
 
     const host = isHost();
     const mode = roomMode(room);
     lastMapName = room.map_name;
     previewRoomMap();
-    renderHeader(JSON.stringify([room.name, room.code, room.quick === null, room.jukebox?.playing === true, st.inMatch, st.replayReady, st.reconnecting]));
-    renderStartNotice(String(host));
-    startButton.hidden = !host;
-    startButton.disabled = room.in_match || room.starting || st.reconnecting;
+    renderHeader(JSON.stringify([room.name, room.code, host, room.public, room.password, room.quick === null, room.jukebox?.playing === true, st.replayReady, st.reconnecting]));
+    // Entered from the list or an invite, the screen opened without its heading: focus was left on the page.
+    if (document.activeElement === document.body) header.querySelector<HTMLElement>(".room-title")?.focus({ preventScroll: true });
+    renderDock(JSON.stringify([host, room.starting, room.in_match, st.inMatch, st.reconnecting]));
     setText(dockStatus, dockText(room, host));
     refreshPlayers();
     renderMode(JSON.stringify([host, mode, room.settings["objective_limit"], room.in_match, st.settingRefusals]));
     mapName.textContent = room.map_name;
-    renderMapInfo(JSON.stringify([room.map, host, room.in_match, st.account !== null, room.map === null ? null : ageText(room.map.created)]));
-    managePanel.hidden = !host;
-    renderManage(JSON.stringify([host, room.locked, room.in_match, st.reconnecting]));
+    renderMapHead(JSON.stringify([host, room.in_match, room.quick === null]));
+    renderMapInfo(JSON.stringify([room.map, st.account !== null, room.map === null ? null : ageText(room.map.created)]));
     // last in its column, so a first ban moves nothing the host is using
     bansPanel.hidden = !host || room.bans.length === 0;
     renderBans(JSON.stringify([host, room.bans]));
@@ -1524,20 +1534,13 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     renderSettings(`${host}|${st.settingRefusals}|${JSON.stringify(room.settings)}`);
   }
 
-  /** The map picker's list: what it shows (the host's view, the load state, the built-ins and the current map). */
+  /** The map picker's list: what it shows (the load state, the built-ins and the current map). */
   function refreshMapList(): void {
-    renderMapList(JSON.stringify([isHost(), mapsError, builtins?.length ?? -1, lastMapName]));
+    renderMapList(JSON.stringify([mapsError, builtins?.length ?? -1, lastMapName]));
   }
 
   function refreshModeList(): void {
     renderModeList(String(st.room === null ? null : roomMode(st.room)));
-  }
-
-  function startNoticeNodes(host: boolean): Node[] {
-    return [
-      h("span", null, "Match starting"),
-      ...(host ? [h("button", { type: "button", class: "room-btn room-btn-small", "data-focus-key": "abort", onclick: abortStart }, icon("x", 16), "Abort start")] : []),
-    ];
   }
 
   function chatNode(line: ChatLine, host: boolean, filter: boolean): HTMLElement {
@@ -1547,8 +1550,8 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   }
 
   /**
-   * Keeps the chat log in step with the chat list. New lines are appended; the log rebuilds when the viewer, the
-   * host status or the profanity filter changed, or when the list no longer extends the lines already shown.
+   * Keeps the chat log in step with the chat list. New lines are appended and lines the list dropped (it holds the last
+   * 200) go; the log rebuilds when the viewer, the host status or the profanity filter changed, or on another list.
    */
   function renderChat(): void {
     const host = isHost();
@@ -1556,11 +1559,14 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     const shown = shownChat;
     const sameView = shown !== null && shown.myId === st.myId && shown.host === host && shown.filter === filter;
     if (shown !== null && sameView && shown.list === st.chat) return;
-    const extendsShown =
-      shown !== null && sameView && shown.count <= st.chat.length && (shown.count === 0 || st.chat[shown.count - 1] === shown.last);
+    /** Lines of the list that are on screen already (its oldest ones); -1: it is another list. */
+    const kept = shown === null || !sameView ? -1 : shown.last === null ? 0 : st.chat.lastIndexOf(shown.last) + 1 || -1;
     shownChat = { list: st.chat, count: st.chat.length, last: st.chat[st.chat.length - 1] ?? null, myId: st.myId, host, filter };
-    if (shown !== null && extendsShown) {
-      chatLog.append(...st.chat.slice(shown.count).map((line) => chatNode(line, host, filter)));
+    if (shown !== null && kept >= 0) {
+      for (let i = shown.count - kept; i > 0; i--) chatLog.firstElementChild?.remove();
+      const added = st.chat.slice(kept);
+      chatLog.append(...added.map((line) => chatNode(line, host, filter)));
+      if (root.dataset.tab !== "chat") setUnread(unread + added.filter((l) => l.from !== null && l.from !== st.myId).length);
     } else {
       chatLog.replaceChildren(...st.chat.map((line) => chatNode(line, host, filter)));
     }
@@ -1592,10 +1598,15 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
 
   // Typing signals expire on their own: refresh the roster when one does.
   const typingTimer = setInterval(refreshPlayers, TYPING_TICK_MS);
-  const unsubPrefs = prefs.subscribe(renderChat);
+  const unsubPrefs = prefs.subscribe(() => {
+    renderChat();
+    refreshPlayers();
+  });
   // The roster's action menu closes on an outside press or Escape.
   window.addEventListener("pointerdown", onMenuOutside, true);
   window.addEventListener("keydown", onMenuKey);
+  window.addEventListener("resize", placeMenu);
+  root.addEventListener("scroll", placeMenu, { capture: true, passive: true });
 
   return {
     el: root,
@@ -1628,9 +1639,10 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       bannerSize.disconnect();
       chatSize.disconnect();
       unsubPrefs();
-      closeVoteMenu();
       window.removeEventListener("pointerdown", onMenuOutside, true);
       window.removeEventListener("keydown", onMenuKey);
+      window.removeEventListener("resize", placeMenu);
+      closeRoomForm?.();
       closeLibrary?.();
       closeLibrary = null;
       closePicker?.();

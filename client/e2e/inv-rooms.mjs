@@ -181,7 +181,7 @@ async function createLockedRoom(h, base, roomName, password) {
   await playFromMenu(page, null);
   await button(page, "New room").click();
   await page.getByRole("heading", { name: "Create a room", exact: true }).waitFor();
-  await page.getByRole("textbox", { name: "room name", exact: true }).fill(roomName);
+  await page.getByRole("textbox", { name: "Room name", exact: true }).fill(roomName);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await button(page, "Create room").click();
   await roomTitle(page, roomName).waitFor();
@@ -205,7 +205,7 @@ async function browseEmpty(s) {
 
   await button(page, "New room").click();
   await page.getByRole("heading", { name: "Create a room", exact: true }).waitFor();
-  check(await page.getByRole("textbox", { name: "room name", exact: true }).isVisible(), "the create form has no room name field");
+  check(await page.getByRole("textbox", { name: "Room name", exact: true }).isVisible(), "the create form has no room name field");
   check(await page.getByLabel("Password", { exact: true }).isVisible(), "the create form has no Password field");
   check((await page.getByLabel("Max players", { exact: true }).inputValue()) === "32", "Max players does not default to 32");
   check(await page.getByLabel("Public", { exact: true }).isChecked(), "Public is not checked by default");
@@ -281,9 +281,9 @@ async function browseRows(s) {
 const rosterRows = (page) => page.locator("li.room-player");
 const panel = (page, cls) => page.locator(`section.room-panel.${cls}`);
 
-/** A guest's Manage section has no host controls and the Bans panel is hidden from guests. */
+/** A guest gets no host controls: no team lock, map or mode change, Start, End match or Edit room, and no Bans panel. */
 const guestHasNoManage = async (page) =>
-  (await panel(page, "room-manage").getByRole("button").count()) === 0 &&
+  (await page.getByRole("button", { name: /^(Lock teams|Unlock teams|Change map|Change mode|Start|End match|Edit room)$/ }).count()) === 0 &&
   !(await panel(page, "room-bans-panel").isVisible());
 
 /** A host with a new public room named `roomName`. Clipboard is granted where the browser has it. */
@@ -353,8 +353,8 @@ async function roomPlayers(s) {
   check(await rosterRows(page).count() === 2, "the host's roster does not list two players");
   check(await rosterRows(g.page).count() === 2, "the guest's roster does not list two players");
   check(await rosterRows(g.page).filter({ hasText: name }).getByRole("img", { name: "Room host", exact: true }).count() === 1, "the guest's view has no crown on the host");
-  check(await guestHasNoManage(g.page), "the Manage panel shows host controls to a guest");
-  return `host: Players 1/32, Join or spectate, own row you+crown; guest sees 2 rows and the host crown; Manage hidden for guest`;
+  check(await guestHasNoManage(g.page), "a guest gets host controls");
+  return `host: Players 1/32, Join or spectate, own row you+crown; guest sees 2 rows and the host crown; no host controls for the guest`;
 }
 
 /** room-mode: the Mode panel, the Game mode dialog's options, and picking one sets the mode (the team choice follows). */
@@ -408,27 +408,29 @@ async function roomMap(s) {
   return `Choose a map buttons incl. Use code/Library/Editor; bad code: alert toast, dialog stays; built-in "${firstName}" becomes the room map`;
 }
 
-/** room-manage: Lock teams toggles, a player who joins a locked room watches and is told so, End match is disabled with no match, no ban list without bans. Hidden from guests. */
+/** room-manage: Lock teams toggles, a player who joins a locked room watches, is told so and cannot pick a team, no End match without a match, no ban list without bans. */
 async function roomManage(s) {
   const { h, roomName, code } = await openHostRoomNamed(s);
   const { page } = h;
-  const manage = panel(page, "room-manage");
+  const manage = panel(page, "room-players");
   await manage.waitFor({ state: "visible" });
   check(!(await panel(page, "room-bans-panel").isVisible()), "the Bans panel shows with nobody banned");
-  check(await manage.getByRole("button", { name: "End match", exact: true }).isDisabled(), "End match is enabled with no match running");
+  check((await button(page, "End match").count()) === 0, "End match shows with no match running");
   const lock = manage.getByRole("button", { name: "Lock teams", exact: true });
   check(await lock.isEnabled(), "Lock teams is disabled");
   check(await manage.getByText("Players can change team.", { exact: true }).isVisible(), "no Players can change team line");
   await lock.click();
   await manage.getByRole("button", { name: "Unlock teams", exact: true }).waitFor({ state: "visible" });
-  check(await manage.getByText("Players cannot change team.", { exact: true }).isVisible(), "no Players cannot change team line after lock");
+  check(await manage.getByText("Only you can move players between teams.", { exact: true }).isVisible(), "no line on who can move players after lock");
   const { g, name: guestName } = await joinGuest(s, code, roomName);
   await chatLine(g.page, "Teams are locked, so you are watching. The host can move you into the game.").waitFor({ state: "attached" });
   await rosterGroup(page, /^Spectating \(/).locator("li.room-player").filter({ hasText: guestName }).waitFor({ state: "visible" });
+  await g.page.getByText("The host has locked the teams.", { exact: true }).waitFor({ state: "visible" });
+  check(await g.page.locator(".room-team-pick").getByRole("radio", { name: "Join", exact: true }).isDisabled(), "a guest can pick a team in a locked room");
   await manage.getByRole("button", { name: "Unlock teams", exact: true }).click();
   await manage.getByRole("button", { name: "Lock teams", exact: true }).waitFor({ state: "visible" });
-  check(await guestHasNoManage(g.page), "the Manage panel shows host controls to a guest");
-  return `Manage: Lock teams toggles to Unlock teams and back; a player joining a locked room spectates and is told; End match disabled; no Bans panel without bans; hidden for guest`;
+  check(await guestHasNoManage(g.page), "a guest gets host controls");
+  return `Lock teams toggles to Unlock teams and back; a player joining a locked room spectates, is told and cannot pick a team; no End match without a match; no Bans panel without bans; no host controls for a guest`;
 }
 
 /** room-score: the score to win sits in the Mode panel, named for the mode; picking a mode sets its usual score, a refused value returns to the field, and a guest reads it. */
@@ -480,17 +482,114 @@ async function roomSettings(s) {
   return `Match settings opens to ${count} rows; host inputs enabled; guest inputs disabled`;
 }
 
-/** room-appearance: the Appearance palette button opens the colour dialog, Cancel closes it. */
+/** room-appearance: the palette button on your own row opens the colour dialog, Cancel closes it. */
 async function roomAppearance(s) {
   const { h } = await openHostRoomNamed(s);
   const { page } = h;
-  await button(page, "Appearance").click();
+  await button(page, "Your colour").click();
   const dialog = page.getByRole("dialog").filter({ hasText: "Custom colour" });
   await dialog.waitFor({ state: "visible" });
   check(await dialog.getByRole("button", { name: "Save colour", exact: true }).isVisible(), "the colour dialog has no Save colour");
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  return `Appearance dialog: Custom colour, Cancel, Save colour`;
+  return `colour dialog: Custom colour, Cancel, Save colour`;
+}
+
+/** room-edit: the host's Edit room changes name, password, size and visibility; an empty password keeps the old one, the switch removes it. */
+async function roomEdit(s) {
+  const { h, roomName, code } = await openHostRoomNamed(s);
+  const { page } = h;
+  const fact = (label) => page.locator("div.room-fact").filter({ hasText: label }).locator("dd");
+  const form = page.getByRole("dialog", { name: "Edit room", exact: true });
+  const open = async () => {
+    await button(page, "Edit room").click();
+    await form.waitFor({ state: "visible" });
+  };
+  const save = async () => {
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await form.waitFor({ state: "hidden" });
+  };
+  await open();
+  check((await form.getByLabel("Room name", { exact: true }).inputValue()) === roomName, "the form does not start with the room's name");
+  check((await form.getByLabel("Remove the password", { exact: true }).count()) === 0, "an open room offers to remove a password");
+  const renamed = uniqueName("renamed");
+  await form.getByLabel("Room name", { exact: true }).fill(renamed);
+  await form.getByLabel("Password", { exact: true }).fill("sesame");
+  await form.getByLabel("Max players", { exact: true }).fill("4");
+  await form.getByLabel("Public", { exact: true }).uncheck();
+  await save();
+  await page.locator("h1.room-title").filter({ hasText: renamed }).waitFor({ state: "visible" });
+  await fact("Password").filter({ hasText: "On" }).waitFor({ state: "visible" });
+  check((await fact("Visibility").textContent()) === "Private", "the room is not private after the edit");
+  check(((await page.locator(".room-count").textContent()) ?? "") === "1/4", "the room does not hold 4 after the edit");
+  // an empty password field keeps the password: a player without it is asked for it
+  await open();
+  await form.getByLabel("Max players", { exact: true }).fill("5");
+  await save();
+  await page.locator(".room-count").filter({ hasText: "1/5" }).waitFor({ state: "visible" });
+  check((await fact("Password").count()) === 1, "saving with an empty password field removed the password");
+  await open();
+  await form.getByLabel("Remove the password", { exact: true }).check();
+  await save();
+  await fact("Password").waitFor({ state: "detached" });
+  const { g } = await joinGuest(s, code, renamed);
+  check(await guestHasNoManage(g.page), "a guest gets host controls");
+  return `Edit room: renamed, password on, kept and removed, 4 then 5 players, private; a guest joins without a password and has no Edit room`;
+}
+
+/** room-suggest: a player who is not the host suggests a map from its code; the host gets it in the chat with Use map, which loads it. */
+async function roomSuggest(s) {
+  const { h, roomName, code } = await openHostRoomNamed(s);
+  const { page } = h;
+  const { g, name: guestName } = await joinGuest(s, code, roomName);
+  await page.locator(".room-map-name").filter({ hasText: /\S/ }).waitFor({ state: "visible" });
+  const before = ((await page.locator(".room-map-name").textContent()) ?? "").trim();
+  await button(g.page, "Suggest a map").click();
+  const dialog = g.page.getByRole("dialog", { name: "Suggest a map", exact: true });
+  const other = dialog.locator('.room-map-list button[aria-pressed="false"]').first();
+  const mapName = ((await other.textContent()) ?? "").trim();
+  await other.click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".room-chat-line").filter({ hasText: `${guestName} suggests their map ${mapName}` }).waitFor({ state: "attached" });
+  check(((await page.locator(".room-map-name").textContent()) ?? "").trim() === before, "a suggestion changed the room's map by itself");
+  check((await button(g.page, "Use map").count()) === 0, "a guest gets Use map");
+  await button(page, "Use map").click();
+  await page.locator(".room-map-name").filter({ hasText: mapName }).waitFor({ state: "visible" });
+  // Their own map from the editor
+  await button(g.page, "Suggest a map").click();
+  await dialog.getByRole("button", { name: "Editor", exact: true }).click();
+  await button(g.page, "Suggest to host").waitFor({ state: "visible" });
+  await rosterRows(page).filter({ hasText: guestName }).getByText("drawing a map", { exact: true }).waitFor({ state: "visible" });
+  return `a guest suggests ${mapName}; the host's Use map loads it; the guest's editor offers Suggest to host and the host sees "drawing a map"`;
+}
+
+/** room-commands: "/" lists the commands (the host's only for the host), typing narrows them, Tab fills one in, then its values; Escape closes the list. */
+async function roomCommands(s) {
+  const { h, roomName, code } = await openHostRoomNamed(s);
+  const { page } = h;
+  const input = (p) => p.getByLabel("Chat message", { exact: true });
+  const options = (p) => p.getByRole("listbox", { name: "Commands", exact: true }).getByRole("option");
+  await input(page).pressSequentially("/mo");
+  check((await options(page).count()) === 1, "/mo does not narrow the list to one command");
+  await input(page).press("Tab");
+  check((await input(page).inputValue()) === "/mode ", `Tab filled in "${await input(page).inputValue()}"`);
+  await input(page).press("ArrowDown");
+  await input(page).press("Enter");
+  check((await input(page).inputValue()) === "/mode kills", "Enter on a marked choice did not fill it in");
+  await input(page).press("Enter");
+  await panel(page, "room-mode-panel").getByText("Kills", { exact: true }).waitFor({ state: "visible" });
+  check((await options(page).count()) === 0, "the list stays open after sending");
+  const { g } = await joinGuest(s, code, roomName);
+  await input(g.page).pressSequentially("/");
+  await options(g.page).first().waitFor({ state: "visible" });
+  check((await options(g.page).filter({ hasText: "/kick" }).count()) === 0, "a guest is offered the host's commands");
+  await options(g.page).filter({ hasText: "/join" }).click();
+  check((await input(g.page).inputValue()) === "/join ", "a click did not fill the command in");
+  await options(g.page).filter({ hasText: "spec" }).waitFor({ state: "visible" });
+  await input(g.page).press("Escape");
+  check((await options(g.page).count()) === 0, "Escape left the list open");
+  check(await g.page.locator("h1.room-title").isVisible(), "Escape left the room");
+  return `/mo + Tab, Down + Enter gives /mode kills, Enter sends it; a guest gets no host commands; a click fills in /join; Escape closes the list`;
 }
 
 /** room-dock, room-starting: the dock says how many are ready; Start shows Match starting with Abort start; Abort ends it. */
@@ -509,10 +608,10 @@ async function roomDock(s) {
   await button(page, "Abort start").waitFor({ state: "visible" });
   // The server gives a one-second countdown, and the match starts when it ends; read the notice and Start in one round trip, then click at once.
   const startState = await page.evaluate(() => ({
-    starting: [...document.querySelectorAll(".room-starting span")].some((el) => el.textContent.trim() === "Match starting"),
+    starting: document.querySelector(".room-dock-status")?.textContent === "Match starting",
     startDisabled: [...document.querySelectorAll("footer.room-dock button")].find((b) => b.textContent.trim() === "Start")?.disabled,
   }));
-  check(startState.starting, "the start notice does not say Match starting");
+  check(startState.starting, "the dock does not say Match starting");
   check(startState.startDisabled === true, "Start is enabled while starting");
   await button(page, "Abort start").click();
   await button(page, "Abort start").waitFor({ state: "hidden" });
@@ -743,7 +842,7 @@ async function lateJoinNotice(s) {
   return `late joiner: the match HUD opens with "has joined the game" (room ${roomName})`;
 }
 
-/** room-notice: a player who reloads into a running match sees "match in progress" on the room screen while the engine still loads (the resumed match waits for the engine). */
+/** room-notice: a player who reloads into a running match sees "Match in progress" in the room's dock while the engine still loads (the resumed match waits for the engine). */
 async function reconnectRoomNotice(s) {
   const { guest, guestName, code } = await matchWithGuest(s, { clipboard: false });
   let asked = () => {};
@@ -763,11 +862,11 @@ async function reconnectRoomNotice(s) {
   await guest.page.reload();
   const didAsk = await Promise.race([requested.then(() => true), sleep(10_000).then(() => false)]);
   check(didAsk, "the reloaded page did not ask for the engine");
-  await guest.page.locator("p.room-notice").filter({ hasText: "match in progress" }).waitFor({ state: "visible" });
+  await guest.page.locator(".room-dock-status").filter({ hasText: "Match in progress" }).waitFor({ state: "visible" });
   check((await guest.page.locator(".hud-leave").count()) === 0, "the match opened before the engine loaded");
   release();
   await guest.page.locator(".hud-leave").waitFor({ state: "visible", timeout: 20_000 });
-  return `reloaded guest ${guestName} sees p.room-notice "match in progress" in ${code} until the engine loads`;
+  return `reloaded guest ${guestName} sees "Match in progress" in ${code} until the engine loads`;
 }
 
 /** room-tabs, room-tabs-320: on a phone the room sections are tabs (Players, Match, Chat) and a tab selects its section; at 320x256 the tab bar sits inside the viewport. */
@@ -1031,6 +1130,7 @@ async function mapSuggest(s) {
   const { h, code, roomName } = await openHostRoomNamed(s);
   const { g, name: guestName } = await joinGuest(s, code, roomName);
   await panel(g.page, "room-map-panel").getByRole("button", { name: "Suggest a map", exact: true }).click();
+  await g.page.getByRole("dialog", { name: "Suggest a map", exact: true }).getByRole("button", { name: "Library", exact: true }).click();
   const picker = g.page.getByRole("dialog", { name: "Pick a map", exact: true });
   await picker.getByRole("searchbox", { name: "Search maps", exact: true }).fill(mapName);
   await picker.locator(".map-card").filter({ hasText: mapName }).first().click();
@@ -1237,6 +1337,9 @@ export const roomsInvScenarios = [
   { name: "inv rooms touch scores", inv: ["hud-scores"], run: touchScores },
   { name: "inv rooms map suggest", inv: ["map-suggest"], run: mapSuggest },
   { name: "inv rooms room appearance", inv: ["room-appearance"], run: roomAppearance },
+  { name: "inv rooms room edit", inv: ["room-edit"], run: roomEdit },
+  { name: "inv rooms room suggest", inv: ["room-suggest"], run: roomSuggest },
+  { name: "inv rooms room commands", inv: ["room-commands"], run: roomCommands },
   { name: "inv rooms room dock", inv: ["room-dock", "room-starting"], run: roomDock },
   { name: "inv rooms chat notices", inv: ["room-chat", "cmd-help", "notice-help", "notice-unknown", "notice-usage", "notice-no-player", "notice-record"], run: chatNotices },
   { name: "inv rooms chat settings", inv: ["cmd-settings", "cmd-set", "sys-settings", "cmd-reset", "cmd-mode", "sys-map"], run: chatSettings },
