@@ -41,10 +41,12 @@ export function openColorPicker(initial: number, onSave: (color: number) => void
   const colorName = h("span", { class: "color-name", "aria-live": "polite" });
   const custom = h("input", {
     type: "color",
-    class: "color-custom",
+    "aria-label": "Custom colour",
     value: cssHex(initial),
     oninput: () => select(Number.parseInt(custom.value.slice(1), 16)),
   });
+  const customMark = h("span", { "aria-hidden": "true", style: "display:grid" });
+  const customCell = h("label", { class: "color-swatch color-custom", title: "Custom colour" }, customMark, custom);
   const swatches: HTMLButtonElement[] = PRESETS.map(({ color, name }) =>
     h("button", {
       type: "button",
@@ -52,7 +54,7 @@ export function openColorPicker(initial: number, onSave: (color: number) => void
       class: "color-swatch",
       "aria-label": name,
       "aria-checked": "false",
-      style: `background:${cssHex(color)};color:${markColor(color)}`,
+      style: `background-color:${cssHex(color)};color:${markColor(color)}`,
       onclick: () => select(color),
     }),
   );
@@ -84,6 +86,11 @@ export function openColorPicker(initial: number, onSave: (color: number) => void
       el.tabIndex = on || (index < 0 && i === 0) ? 0 : -1;
       el.replaceChildren(...(on ? [icon("check", 18)] : []));
     });
+    const own = index < 0;
+    customCell.classList.toggle("is-chosen", own);
+    customCell.style.backgroundColor = own ? hex : "";
+    customCell.style.color = own ? markColor(color) : "";
+    customMark.replaceChildren(icon(own ? "check" : "pipette", 18));
   }
 
   const cancelBtn = h("button", { type: "button", onclick: () => close() }, icon("x", 18), "Cancel");
@@ -113,8 +120,12 @@ export function openColorPicker(initial: number, onSave: (color: number) => void
           preview,
           h("div", { class: "color-preview-text" }, colorName),
         ),
-        h("div", { class: "color-swatches", role: "radiogroup", "aria-label": "Colour", onkeydown: onGridKey }, swatches),
-        h("label", { class: "color-custom-row" }, "Custom colour", custom),
+        h(
+          "div",
+          { class: "color-swatches" },
+          h("div", { class: "color-presets", role: "radiogroup", "aria-label": "Colour", onkeydown: onGridKey }, swatches),
+          customCell,
+        ),
       ),
     ],
     actions: [cancelBtn, saveBtn],

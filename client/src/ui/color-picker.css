@@ -4,7 +4,6 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
-  width: min(100%, 360px);
 }
 
 .color-preview-row {
@@ -32,14 +31,25 @@
   font-weight: 500;
 }
 
-/* Fifteen presets: three full rows of five on every screen, no ragged last row. */
+/* Fifteen presets and the custom colour: two full rows of eight as wide as the dialog, four of four on a phone. */
 .color-swatches {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 8px;
 }
 
-/* A square chip in the picked colour. The chosen one wears an inset ink ring. */
+/* The presets are the radio group; its cells share the grid with the custom colour's. */
+.color-presets {
+  display: contents;
+}
+
+@media (max-width: 600px) and (orientation: portrait) {
+  .color-swatches {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* A square chip in the picked colour. The chosen one stands inside an ink ring. */
 .color-swatch {
   width: 100%;
   min-height: 44px;
@@ -56,42 +66,38 @@
   transform: scale(1.06);
 }
 
-.color-swatch[aria-checked="true"] {
-  box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 5px var(--ink);
+.color-swatch[aria-checked="true"],
+.color-custom.is-chosen {
+  padding: 3px;
+  border: 2px solid var(--ink);
+  background-clip: content-box;
+  box-shadow: none;
 }
 
-.color-custom-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: var(--step-small);
-}
-
-/* The native input as one more flat swatch, without its grey frame. */
+/* The last cell opens the browser's own picker: a pipette on a plain tile, or the custom colour once one is chosen. */
 .color-custom {
-  width: 64px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  background-color: var(--surface-2);
+  color: var(--ink);
   cursor: pointer;
 }
 
-.color-custom::-webkit-color-swatch-wrapper {
+.color-custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 
-.color-custom::-webkit-color-swatch {
-  border: 0;
-  border-radius: 0;
-  box-shadow: inset 0 0 0 1px rgb(128 128 128 / 0.5);
-}
-
-.color-custom::-moz-color-swatch {
-  border: 0;
-  border-radius: 0;
+.color-custom:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 
 /* A phone on its side: a smaller preview and short swatches, so the grid and the custom colour fit without scrolling. */
