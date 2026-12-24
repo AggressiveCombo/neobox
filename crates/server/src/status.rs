@@ -116,13 +116,13 @@ async fn api_status(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
         ServiceStatus {
             name: "Accounts and map library",
             status: if db_ok { "operational" } else { "down" },
-            detail: if db_ok { "Sign-in and maps work".into() } else { "Database unavailable".into() },
+            detail: if db_ok { "Working normally".into() } else { "Unavailable".into() },
         },
         // a feature this server does not run is off, not a fault
         ServiceStatus {
-            name: "Low-latency connection (WebRTC)",
+            name: "Low-latency connection",
             status: if webrtc_on { "operational" } else { "off" },
-            detail: if webrtc_on { "Matches use it when the network allows".into() } else { "Matches run over WebSocket".into() },
+            detail: if webrtc_on { "Matches use WebRTC when the network allows".into() } else { "Matches use WebSocket".into() },
         },
         ServiceStatus {
             name: "Hitbox.io map search",
