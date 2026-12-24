@@ -168,7 +168,10 @@ export const trainingScreen: ScreenFactory = (ctx) => {
     touch = null;
     rotate?.destroy();
     rotate = null;
-    releaseTop?.();
+    if (releaseTop) {
+      releaseTop();
+      ctx.setObjectiveInTopbar(false);
+    }
     releaseTop = null;
     unsubProfile?.();
     unsubProfile = null;
@@ -286,8 +289,6 @@ export const trainingScreen: ScreenFactory = (ctx) => {
     if (!lessonEl) return;
     const texts = lessons();
     lessonEl.replaceChildren(h("span", null, ...texts[lesson]));
-    // The lesson box is a scroll region only when the text overflows; a keyboard user can focus it then, and only then.
-    lessonEl.tabIndex = lessonEl.scrollHeight > lessonEl.clientHeight ? 0 : -1;
     markHits();
   }
 
@@ -358,7 +359,7 @@ export const trainingScreen: ScreenFactory = (ctx) => {
     );
     const card = h(
       "section",
-      { class: "training-lesson", "aria-label": "Lesson" },
+      { class: "training-lesson playfield-clear", "aria-label": "Lesson" },
       h("div", { class: "training-progress" }, h("span", { class: "training-steps" }, ...stepEls), countEl),
       lessonEl,
       nextBtn,
@@ -368,6 +369,8 @@ export const trainingScreen: ScreenFactory = (ctx) => {
     engineUi = null;
     root.replaceChildren(h("main", { class: "offline-play" }, touch.el, bar, card), rotate.el);
     releaseTop = ctx.reserveTop(bar);
+    // an endless hall has no score to count: no objective bar over the arena
+    ctx.setObjectiveInTopbar(true);
     renderLesson();
     loop.start();
   }

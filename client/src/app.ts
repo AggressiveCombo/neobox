@@ -817,8 +817,9 @@ export function start(): Store<AppState> {
 
   /**
    * The game view: the largest rect of the arena's aspect that nothing covers. Bars and panels across the window's centre
-   * line (.playfield-clear: the top bar, the replay scoreboard and dock) bound it above and below; in landscape the touch
-   * controls, which sit at the arena's two ends, bound it left and right at any Control size.
+   * line (.playfield-clear: the top bar, the lesson, the replay scoreboard and dock) bound it above and below. In landscape
+   * the touch controls, which sit at the arena's two ends, bound it left and right at any Control size; in portrait they
+   * lie along the bottom, and an arena that would slide under them moves up.
    */
   function gameView(): ViewRect {
     if (backdrop) return menuBox();
@@ -840,19 +841,20 @@ export function start(): Store<AppState> {
       top = top0;
       bottom = winH;
     }
-    if (winW > winH) {
-      for (const el of document.querySelectorAll<HTMLElement>(".hud-touch-layer .hud-stick, .hud-touch-layer .hud-actions")) {
-        const r = el.getBoundingClientRect();
-        if (r.width === 0) continue;
-        if (r.left + r.width / 2 < winW / 2) left = Math.max(left, r.right);
-        else right = Math.min(right, r.left);
-      }
-      if (right <= left) {
-        left = 0;
-        right = winW;
-      }
+    let controlsTop = bottom;
+    for (const el of document.querySelectorAll<HTMLElement>(".hud-touch-layer .hud-stick, .hud-touch-layer .hud-actions")) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0) continue;
+      if (winW <= winH) controlsTop = Math.min(controlsTop, r.top);
+      else if (r.left + r.width / 2 < winW / 2) left = Math.max(left, r.right);
+      else right = Math.min(right, r.left);
     }
-    const v = fitView(right - left, bottom - top, viewAspect);
+    if (right <= left) {
+      left = 0;
+      right = winW;
+    }
+    let v = fitView(right - left, bottom - top, viewAspect);
+    if (top + v.y + v.h > controlsTop && controlsTop - top >= winH * 0.4) v = fitView(right - left, controlsTop - top, viewAspect);
     return { x: left + v.x, y: top + v.y, w: v.w, h: v.h };
   }
 
