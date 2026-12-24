@@ -705,6 +705,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
       }
       if (inRoom && roomHost(state) !== roomHost(prev)) paintRoomMode();
       if (changed) refresh();
+      // Signed-in state that arrives after the draft opened: it can only now be compared with the library.
+      if (state.account && !prev.account && !loading) void saver.catchUp();
     },
     destroy() {
       destroyed = true;

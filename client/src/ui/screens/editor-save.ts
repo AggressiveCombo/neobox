@@ -370,9 +370,16 @@ export function librarySave(
     const link = ownLink();
     if (!link) return;
     // As the library has it now: what changed on the library page or another device is shown here, not sent back.
-    const now = await run(() => getMap(link.id));
+    let now: LibraryDetail;
+    try {
+      now = await getMap(link.id);
+    } catch (err) {
+      ctx.toast(errorText(err), "error");
+      return;
+    }
     const base = doc.link;
-    if (!now || base?.id !== link.id) return;
+    // The editor was left, or another map opened, while the library answered.
+    if (ctx.store.state.screen !== "editor" || base?.id !== link.id) return;
     // A title typed here and not saved yet wins over the library's.
     const name = nameInput(doc.name !== null && doc.name !== base.name ? doc.name : now.name);
     const description = descriptionInput(now.description);

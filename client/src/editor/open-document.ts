@@ -54,8 +54,10 @@ export class OpenDocument {
   private seen: Obj;
   private touched = false;
   private timer = 0;
-  /** The draft this tab holds, or is asking for (no `release` yet): only then is its record written. */
+  /** The draft this tab holds, or is asking for (no `release` yet). */
   private claim: { id: string; release?: () => void } | null = null;
+  /** The record this document was restored from: the one another tab may be writing. */
+  private restored: string | null = null;
   /** The editor is gone: a late write (a save that answered afterwards) holds the draft only while it writes. */
   private closed = false;
 
@@ -76,7 +78,8 @@ export class OpenDocument {
   /** Show `source` in place of the current document, whose pending draft is written first. */
   open(source: DocumentSource): void {
     this.flush();
-    this.id = source.draft ?? draftId();
+    this.restored = source.draft ?? null;
+    this.id = this.restored ?? draftId();
     if (this.claim?.id !== this.id) this.release();
     // The document closed last, back again: its Undo goes on, and undoing to what was saved reads as saved.
     const last = kept?.id === this.id && mapText(kept.history.present) === mapText(source.doc) ? kept : null;
@@ -187,8 +190,11 @@ export class OpenDocument {
     this.timer = 0;
     // A room's map as it was opened is in the room already: nothing to keep.
     if (this.room !== null && !this.touched) return;
-    // Written once the draft is this tab's.
-    if (!this.claim?.release) return this.take();
+    if (!this.claim?.release) {
+      this.take();
+      // A record another tab may hold is written only once it is this tab's. A new one cannot wait: the page may close.
+      if (this.id === this.restored) return;
+    }
     const { id, name, link, origin, room, dirty, unsent, sentCode: sent } = this;
     put({ id, doc: this.ctrl.doc, name, link, origin, room, sent, dirty, unsent, touched: this.touched ? 1 : 0, savedAt: Date.now() }).then(
       () => this.report(null),
