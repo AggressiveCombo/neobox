@@ -341,6 +341,9 @@ impl RPlayer {
         self.ws_sent = None;
         self.heard = false;
         self.wants_snapshot = false;
+        // a reloaded page numbers its frames from 1 again: the old number would make its clock ignore them
+        self.margin16 = 0;
+        self.margin_frame = 0;
     }
 
     /// The data channel is open but has confirmed nothing for longer than a working one can take. ICE does not see
@@ -2147,8 +2150,6 @@ impl Room {
             p.in_match = p.team != TEAM_SPECTATOR;
             p.restart_feed(start.start_tick, Instant::now());
             p.snapshot_at = None;
-            p.margin16 = 0;
-            p.margin_frame = 0;
             p.text(&ServerMsg::MatchStart { start: start.clone(), you: p.in_match.then_some(p.id) });
         }
         let now = Instant::now();

@@ -392,9 +392,9 @@ async function matchSpectateJoin(s) {
 }
 
 /**
- * A team change in a running match arrives as a new session, over a link with 100 ms round trip: the first batches after
- * it still carry timing readings of the old session. The new clock must take the readings of its own frames all the
- * same: without them the game steps at the 30 Hz tick rate and lags behind.
+ * A team change in a running match arrives as a new session, and so does a reload. Over a link with 100 ms round trip
+ * the first batches after it still carry timing readings of the old session. The new clock must take the readings of
+ * its own frames all the same: without them the game steps at the 30 Hz tick rate and lags behind.
  */
 async function matchTeamChangeClock(s) {
   const roomName = uniqueName("tc");
@@ -407,6 +407,10 @@ async function matchTeamChangeClock(s) {
     server.onMessage((m) => setTimeout(() => ws.send(m), 50));
   });
   await joinByInvite(guest, s.base, code, roomName);
+  // a mode that goes on with one player left
+  await host.page.getByLabel("Chat message", { exact: true }).fill("/mode endless");
+  await host.page.getByLabel("Chat message", { exact: true }).press("Enter");
+  await guest.page.locator(".room-mode-panel").getByText("Endless", { exact: true }).waitFor({ state: "visible" });
   await startMatch(host, [guest]);
   const { page } = guest;
   await sleep(6000); // frames enough that a session numbering them from 1 again stays behind for longer than this test
@@ -414,10 +418,17 @@ async function matchTeamChangeClock(s) {
   await menuItem(page, "Show lobby").click();
   await page.locator(".room-team-pick").getByText("Spectate", { exact: true }).click();
   await page.locator(".hud-spectate-label").waitFor({ state: "visible" });
-  await sleep(2000); // within the session's warm-up (3 s), after which the counters start afresh
-  const { margins, staleMargins } = await page.evaluate(() => __qaNet.engine.stallStats());
-  check(margins > 20 && staleMargins < margins, `2 s after a team change the clock took ${margins} timing readings and dropped ${staleMargins}`);
-  return `the clock took ${margins} timing readings in 2 s after a team change, dropped ${staleMargins}`;
+  const readings = async (after) => {
+    await sleep(2000); // within the session's warm-up (3 s), after which the counters start afresh
+    const { margins, staleMargins } = await page.evaluate(() => __qaNet.engine.stallStats());
+    check(margins > 20 && staleMargins < margins, `2 s after ${after} the clock took ${margins} timing readings and dropped ${staleMargins}`);
+    return `${after}: ${margins} taken, ${staleMargins} dropped`;
+  };
+  const change = await readings("a team change");
+  // a reloaded page takes its seat back and numbers its frames from 1 again
+  await page.reload();
+  await page.locator(".hud-spectate-label").waitFor({ state: "visible" });
+  return `timing readings in 2 s after ${change}; after ${await readings("a reload")}`;
 }
 
 /** Mask-only copy of the qa/input.mjs HOOK: each page records the input mask the engine receives (window.__mask). */
