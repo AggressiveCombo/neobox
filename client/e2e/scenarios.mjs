@@ -1496,7 +1496,21 @@ async function touchCancel(s) {
     await send("touchCancel", []);
     await page.waitForFunction(() => document.querySelectorAll(".hud-touch-layer .hud-on").length === 0);
   }
-  return "cancelled touches release Jump and the stick";
+  if (s.env.browser.browserType().name() === "chromium") {
+    // Two fingers on Grab: the grab holds while either stays down.
+    const grab = await centre(page, '.hud-touch[data-action="grab"]');
+    const [first, second] = [-8, 8].map((dx, i) => ({ x: grab.x + dx, y: grab.y, id: i + 3 }));
+    const pressed = page.locator('.hud-touch[data-action="grab"].hud-on');
+    await send("touchStart", [first]);
+    await send("touchStart", [first, second]);
+    // CDP lifts the points a move no longer lists
+    await send("touchMove", [first]);
+    await sleep(100);
+    check((await pressed.count()) === 1, "lifting the second finger let go of Grab");
+    await send("touchEnd", []);
+    await pressed.waitFor({ state: "detached" });
+  }
+  return "cancelled touches release Jump and the stick; two fingers hold Grab";
 }
 
 /** A landscape phone joins a match and drives the touch stick and Jump with real touch events. */

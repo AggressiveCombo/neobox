@@ -66,14 +66,21 @@ function touchButton(ctx: AppCtx, slot: TouchSlot, action: TouchAction): HTMLBut
     ctx.input.setTouch("buttons", spec.bit, on);
     btn.classList.toggle("hud-on", on);
   };
+  // Every finger on the button holds it: a second one that lifts must not let go (a grab would drop).
+  const fingers = new Set<number>();
   btn.addEventListener("pointerdown", (e: PointerEvent) => {
     if (btn.disabled) return;
     e.preventDefault();
     btn.setPointerCapture(e.pointerId);
+    // released from outside (setLive) while held: those fingers no longer count
+    if (!btn.classList.contains("hud-on")) fingers.clear();
+    fingers.add(e.pointerId);
     press(true);
   });
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-    btn.addEventListener(type, () => press(false));
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
+    btn.addEventListener(type, (e) => {
+      if (fingers.delete(e.pointerId) && fingers.size === 0) press(false);
+    });
   }
   btn.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
   btn.addEventListener("contextmenu", (e) => e.preventDefault());
