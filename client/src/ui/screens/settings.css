@@ -40,8 +40,10 @@
   padding-bottom: 80vh;
 }
 
+/* #ui's scroll padding already clears the page head: more than a little here landed a jumped-to section below the
+   line where the list marks it current. */
 .settings-section {
-  scroll-margin-top: 88px;
+  scroll-margin-top: 8px;
 }
 
 .settings-section > h2 {
@@ -160,8 +162,9 @@
   padding: 0 12px;
 }
 
-.bind-slot.is-capturing,
-.bind-add.is-capturing {
+/* Deeper than the panel's button hover: the pointer still rests on the key that was just clicked. */
+.settings-page .panel button.is-capturing,
+.settings-page .panel button.is-capturing:hover:not(:disabled) {
   background: var(--accent);
   color: var(--accent-ink);
   box-shadow: inset 0 0 0 2px var(--ink);
@@ -355,6 +358,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px 16px;
+  margin-top: 12px;
 }
 
 .touch-slot {
