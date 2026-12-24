@@ -228,6 +228,11 @@ async fn admin_counts(hub: &Hub) -> neobox_store::AdminCounts {
     }
 }
 
+/// An admin's decision shows in the counts at the next poll, not when the cache expires.
+fn recount(hub: &Hub) {
+    *hub.counts.lock().unwrap() = None;
+}
+
 async fn state(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
     if !authorized(&hub, &headers).await {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -664,6 +669,7 @@ async fn approve_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): 
     }
     let b: ApproveBody = parse_body(&body)?;
     db(&hub, move |s| s.moderate(id, b.rev, Verdict::Approve)).await?;
+    recount(&hub);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -681,6 +687,7 @@ async fn reject_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): P
     let b: RejectBody = parse_body(&body)?;
     let verdict = Verdict::Reject { reason: b.why.reason, reported: b.why.reported };
     db(&hub, move |s| s.moderate(id, b.rev, verdict)).await?;
+    recount(&hub);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -691,6 +698,7 @@ async fn remove_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): P
     }
     let why: Reason = parse_body(&body)?;
     db(&hub, move |s| s.remove_map(id, &why.reason, why.reported)).await?;
+    recount(&hub);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -743,6 +751,7 @@ async fn admin_delete_clip(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path
     }
     let why: Reason = parse_body(&body)?;
     db(&hub, move |s| s.remove_clip(id, &why.reason, why.reported)).await?;
+    recount(&hub);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -774,6 +783,7 @@ async fn report_status(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id)
     }
     let b: ReportStatusBody = parse_body(&body)?;
     db(&hub, move |s| s.set_report_status(id, b.status)).await?;
+    recount(&hub);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -782,6 +792,7 @@ async fn report_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id)
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     db(&hub, move |s| s.delete_report(id)).await?;
+    recount(&hub);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -812,6 +823,7 @@ async fn feedback_status(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(i
     }
     let b: FeedbackStatusBody = parse_body(&body)?;
     db(&hub, move |s| s.set_feedback_status(id, b.status)).await?;
+    recount(&hub);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -820,6 +832,7 @@ async fn feedback_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(i
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     db(&hub, move |s| s.delete_feedback(id)).await?;
+    recount(&hub);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -936,6 +949,7 @@ async fn account_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     db(&hub, move |s| s.admin_delete_account(id)).await?;
+    recount(&hub);
     cluster::evict(&hub, crate::hub::Evict::Account(id), Some("Your account was deleted"));
     Ok(StatusCode::NO_CONTENT.into_response())
 }

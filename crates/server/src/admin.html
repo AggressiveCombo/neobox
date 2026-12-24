@@ -6,408 +6,600 @@
 <title>neobox admin</title>
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
 <style>
-@font-face { font-family:"Hanken Grotesk"; src:url("/fonts/hanken-grotesk-latin.woff2") format("woff2"); font-display:swap; }
-/* Light by default; dark follows the system unless the player chose a theme in the game (admin.js sets data-theme). */
+@font-face { font-family: "Hanken Grotesk"; font-weight: 300 800; font-display: swap; src: url("/fonts/hanken-grotesk-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Hanken Grotesk"; font-weight: 300 800; font-display: swap; src: url("/fonts/hanken-grotesk-latin-ext.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "OpenDyslexic"; font-weight: 400; font-display: swap; size-adjust: 89%; src: url("/fonts/opendyslexic-regular.woff2") format("woff2"); }
+@font-face { font-family: "OpenDyslexic"; font-weight: 700; font-display: swap; size-adjust: 89%; src: url("/fonts/opendyslexic-bold.woff2") format("woff2"); }
+
+/* The game's tokens (client/src/style.css). Light by default; dark follows the system unless the player chose a theme. */
 :root {
   color-scheme: light;
-  --bg:#f7f7f7; --panel:#ebebeb; --card:#ffffff; --fg:#0a0a0a; --muted:#5c5c5c;
-  --rule:rgba(10,10,10,.16); --accent:#006fe0; --good:#18794e; --warn:#9a6700; --bad:#b3261e;
-  --accent-text:#006fe0; --info:#1d4fa3; --track:rgba(10,10,10,.1); --grid:rgba(10,10,10,.09);
-  --btn:#e0e0e0; --btn-hover:#d4d4d4; --btn-line:#d0d0d0; --btn-line-hover:#c4c4c4;
-  --good-fill:#18794e; --good-fill-hover:#13623f; --bad-fill:#b3261e; --bad-fill-hover:#8f1e17;
+  --ground: #f7f7f7; --surface: #ebebeb; --surface-2: #e0e0e0; --surface-3: #d4d4d4;
+  --ink: #0a0a0a; --muted: #5c5c5c; --line: rgb(10 10 10 / 0.14); --line-strong: rgb(10 10 10 / 0.34);
+  --accent: #006fe0; --accent-hover: #005fc4; --accent-ink: #ffffff; --accent-text: #005fc4;
+  --danger: #ae251d; --danger-ink: #ffffff; --good: #196839; --warn: #7d5000;
+  --font: "Hanken Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --step-small: 0.875rem; --step-lead: 1.25rem; --step-head: clamp(1.625rem, 1.3rem + 1.2vw, 2.25rem);
+  --margin: clamp(12px, 2.4vw, 32px); --control: 36px; --ease: cubic-bezier(0.2, 0, 0, 1); --fast: 140ms;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg:#0a0a0a; --panel:#161616; --card:#202020; --fg:#f2f2f2; --muted:#a6a6a6;
-    --rule:rgba(242,242,242,.16); --good:#5fd08c; --warn:#f0b840; --bad:#ff7a6e;
-    --accent-text:#0095ff; --info:#7fb2ff; --track:rgba(242,242,242,.12); --grid:rgba(242,242,242,.1);
-    --btn:#2b2b2b; --btn-hover:#363636; --btn-line:#3a3a3a; --btn-line-hover:#474747;
+    --ground: #0a0a0a; --surface: #161616; --surface-2: #202020; --surface-3: #2b2b2b;
+    --ink: #f2f2f2; --muted: #a6a6a6; --line: rgb(242 242 242 / 0.14); --line-strong: rgb(242 242 242 / 0.34);
+    --accent-text: #4dacff; --danger: #ff7a6e; --danger-ink: #0a0a0a; --good: #5fd08c; --warn: #f0b840;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg:#0a0a0a; --panel:#161616; --card:#202020; --fg:#f2f2f2; --muted:#a6a6a6;
-  --rule:rgba(242,242,242,.16); --good:#5fd08c; --warn:#f0b840; --bad:#ff7a6e;
-  --accent-text:#0095ff; --info:#7fb2ff; --track:rgba(242,242,242,.12); --grid:rgba(242,242,242,.1);
-  --btn:#2b2b2b; --btn-hover:#363636; --btn-line:#3a3a3a; --btn-line-hover:#474747;
+  --ground: #0a0a0a; --surface: #161616; --surface-2: #202020; --surface-3: #2b2b2b;
+  --ink: #f2f2f2; --muted: #a6a6a6; --line: rgb(242 242 242 / 0.14); --line-strong: rgb(242 242 242 / 0.34);
+  --accent-text: #4dacff; --danger: #ff7a6e; --danger-ink: #0a0a0a; --good: #5fd08c; --warn: #f0b840;
 }
-* { box-sizing: border-box; border-radius:0; }
-body { margin:0; font:14px/1.4 "Hanken Grotesk", system-ui, sans-serif; background:var(--bg); color:var(--fg); overflow-x:hidden; }
-header { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; padding:10px 16px; border-bottom:1px solid var(--fg); background:var(--bg); position:sticky; top:0; z-index:4; }
-header .brand { display:flex; align-items:center; gap:8px; }
-header h1 { font-size:16px; margin:0; font-weight:700; white-space:nowrap; }
-header .stats { display:flex; gap:6px 14px; flex-wrap:wrap; color:var(--muted); font-variant-numeric:tabular-nums; font-size:13px; }
-header .stats b { color:var(--fg); font-weight:600; }
-header .spacer { flex:1 1 auto; }
-header .broadcast { display:flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; }
-header .broadcast input { width:220px; min-width:0; flex:1 1 auto; }
-.admin-nav { display:none; gap:6px; overflow-x:auto; -webkit-overflow-scrolling:touch; padding:8px 10px; border-bottom:1px solid var(--rule); background:var(--bg); white-space:nowrap; }
-.admin-nav a { display:inline-flex; align-items:center; gap:5px; padding:6px 10px; background:var(--panel); color:var(--fg); text-decoration:none; font-size:13px; font-weight:500; }
-.admin-nav a .badge { display:inline-block; padding:0 5px; font-size:11px; font-weight:700; background:var(--fg); color:var(--bg); }
-.admin-nav a .badge.alert { background:var(--bad-fill); color:#fff; }
-main { display:grid; grid-template-columns: minmax(340px, 1fr) minmax(380px, 1.3fr); gap:12px; padding:12px; max-width:100%; }
-@media (max-width: 960px) { main { grid-template-columns: minmax(0, 1fr); } }
-section { background:var(--panel); padding:12px; min-width:0; max-width:100%; scroll-margin-top:56px; }
-section h2 { margin:0 0 8px; font-size:16px; font-weight:600; color:var(--fg); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
-section h2 .sub { font-size:12px; font-weight:500; color:var(--muted); }
-table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
-th, td { text-align:left; padding:6px; border-bottom:1px solid var(--rule); white-space:nowrap; vertical-align:middle; }
-th { color:var(--muted); font-weight:600; font-size:12px; border-bottom-color:var(--fg); }
-th.num, td.num { text-align:right; }
-tr.sel td { background:rgba(0,111,224,.15); }
-tbody tr { cursor:default; }
-#rooms tbody tr { cursor:pointer; }
-#rooms tbody tr:hover td { background:rgba(0,111,224,.08); }
-#rooms tbody tr.sel:hover td { background:rgba(0,111,224,.18); }
-button, input, select, textarea { font:inherit; color:var(--fg); background:var(--bg); border:1px solid var(--rule); padding:6px 9px; max-width:100%; }
-button { background:var(--btn); border-color:var(--btn-line); font-weight:500; cursor:pointer; touch-action:manipulation; }
-button:hover { background:var(--btn-hover); border-color:var(--btn-line-hover); }
-button:disabled { opacity:.45; cursor:default; }
-form button, #sayallbtn, button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-form button:hover, #sayallbtn:hover, button.primary:hover { background:#005fc4; border-color:#005fc4; }
-button.good { background:var(--good-fill); border-color:var(--good-fill); color:#fff; }
-button.good:hover { background:var(--good-fill-hover); border-color:var(--good-fill-hover); }
-button.bad { background:var(--bad-fill); border-color:var(--bad-fill); color:#fff; }
-button.bad:hover { background:var(--bad-fill-hover); border-color:var(--bad-fill-hover); }
-td button + button, td button + select, td select + button { margin-left:4px; }
-.row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; min-width:0; }
-.row input[type="text"], .row input[type="password"], .row input:not([type]), .row select { min-width:0; }
-[hidden] { display:none !important; }
-.muted { color:var(--muted); }
-.good-txt { color:var(--good); font-weight:600; }
-.warn-txt { color:var(--warn); font-weight:600; }
-.bad-txt { color:var(--bad); font-weight:600; }
-.wide { grid-column: 1 / -1; }
+:root[data-font="readable"] { --font: "OpenDyslexic", system-ui, sans-serif; }
+:root[data-font="readable"] body { letter-spacing: 0.05em; word-spacing: 0.1em; line-height: 1.6; }
+@media (pointer: coarse) { :root { --control: 44px; } }
 
-/* Insights KPI strip & sparklines */
-.kpi-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap:8px; }
-.kpi { background:var(--card); border:1px solid var(--rule); padding:10px 12px; display:flex; flex-direction:column; gap:3px; min-width:0; }
-.kpi.clickable { cursor:pointer; transition:border-color .12s; }
-.kpi.clickable:hover { border-color:var(--accent); }
-.kpi.alert { border-color:var(--bad); background:color-mix(in srgb, var(--bad) 7%, var(--card)); }
-.kpi.warn { border-color:var(--warn); background:color-mix(in srgb, var(--warn) 7%, var(--card)); }
-.kpi .k-lbl { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); display:flex; justify-content:space-between; gap:6px; }
-.kpi .k-val { font-size:22px; font-weight:700; line-height:1.15; font-variant-numeric:tabular-nums; }
-.kpi .k-sub { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.bar-track { height:5px; background:var(--track); margin-top:4px; overflow:hidden; }
-.bar-fill { height:100%; background:var(--good); transition:width .25s; }
-.bar-fill.warn { background:var(--warn); }
-.bar-fill.bad { background:var(--bad); }
+* { box-sizing: border-box; border-radius: 0; }
+[hidden] { display: none !important; }
+html { font-size: calc(100% * var(--text-scale, 1)); }
+body { margin: 0; background: var(--ground); color: var(--ink); font-family: var(--font); line-height: 1.45; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; overflow-wrap: break-word; }
+h1, h2, h3, p, ul, dl, dd { margin: 0; }
+h1, h2, h3 { font-weight: 500; letter-spacing: -0.02em; line-height: 1.15; }
+h1 { font-size: var(--step-head); }
+h1:focus { outline: none; }
+h2 { font-size: var(--step-lead); }
+h3 { font-size: 1rem; }
+a { color: inherit; text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.muted { color: var(--muted); }
+.small { font-size: var(--step-small); }
+.num { font-variant-numeric: tabular-nums; }
+time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.charts-grid { display:grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap:8px; margin-top:8px; }
-@media (max-width: 820px) { .charts-grid { grid-template-columns: minmax(0, 1fr); } }
-.chart-card { background:var(--card); border:1px solid var(--rule); padding:8px 10px; min-width:0; }
-.chart-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-size:12px; margin-bottom:4px; }
-.chart-head b { font-size:12px; }
-.chart-head span { color:var(--muted); font-variant-numeric:tabular-nums; }
-canvas.spark { width:100%; height:64px; aspect-ratio:auto; background:transparent; display:block; }
+/* ---- controls ---- */
+button, .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--control); padding: 0 14px; border: 0; background: var(--surface-2); color: var(--ink); font: inherit; font-weight: 500; line-height: 1.15; text-align: center; text-decoration: none; white-space: nowrap; cursor: pointer; touch-action: manipulation; transition: background-color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+button:hover:not(:disabled), .button:hover { background: var(--surface-3); }
+button:active:not(:disabled), .button:active { transform: scale(0.97); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button.primary { background: var(--accent); color: var(--accent-ink); }
+button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+button.danger { background: var(--danger); color: var(--danger-ink); }
+button.danger:hover:not(:disabled) { background: var(--danger); filter: brightness(0.9); }
+/* Destructive, but one of many on a page: red words, set apart at the end of the row. */
+button.risk { background: transparent; color: var(--danger); }
+button.risk:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 14%, transparent); }
+button.link { min-height: 0; padding: 0; background: none; color: var(--accent-text); text-decoration: underline; }
+button.link:hover:not(:disabled) { background: none; }
+@media (pointer: coarse) { button.link { min-height: var(--control); } }
 
-/* Live room/lobby canvas */
-canvas.live-canvas { width:100%; aspect-ratio: 16/10; background:#0b0d12; display:block; border:1px solid var(--rule); }
-.view-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-top:6px; font-size:12px; }
-.view-controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.view-controls label { display:inline-flex; align-items:center; gap:4px; font-size:12px; cursor:pointer; }
-.view-controls button { padding:3px 8px; font-size:12px; }
+input[type="text"], input[type="password"], input[type="number"], input[type="search"], select, textarea {
+  width: 100%; min-height: var(--control); padding: 6px 12px; border: 0; background: var(--ground); color: var(--ink); font: inherit; box-shadow: inset 0 -2px 0 var(--line-strong); }
+input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:disabled) { box-shadow: inset 0 -2px 0 var(--ink); }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 0; box-shadow: none; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+/* The dialog is the ground itself, so its fields step one tone up to read as fields. */
+dialog input, dialog textarea { background: var(--surface) !important; }
+input[type="number"] { appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+@media (pointer: coarse) { input, select, textarea { font-size: max(1rem, 16px) !important; } }
+textarea { min-height: 96px; resize: vertical; padding-block: 10px; }
+textarea.code { font: 0.75rem/1.4 ui-monospace, monospace; min-height: 120px; }
+select { appearance: none; padding-right: 36px; background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%); background-position: calc(100% - 18px) 50%, calc(100% - 12px) 50%; background-size: 6px 6px; background-repeat: no-repeat; cursor: pointer; }
+input[type="checkbox"] { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
+label.check { display: inline-flex; align-items: center; gap: 8px; min-height: var(--control); cursor: pointer; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: var(--step-small); font-weight: 500; }
+.field input, .field textarea, .field select { font-size: 1rem; font-weight: 400; }
+.field .hint { color: var(--muted); font-weight: 400; }
 
-/* Room chat */
-.chat-box { max-height:160px; overflow:auto; background:var(--bg); border:1px solid var(--rule); padding:6px 8px; font-size:12px; line-height:1.45; margin-top:8px; }
-.chat-line { margin:2px 0; overflow-wrap:anywhere; }
-.chat-line .t { color:var(--muted); font-variant-numeric:tabular-nums; margin-right:6px; font-size:11px; }
-.chat-line .n { font-weight:600; margin-right:4px; }
+/* Segmented filter: one choice of a few, all visible. */
+.seg { display: inline-flex; align-self: flex-start; flex-wrap: wrap; gap: 2px; background: var(--surface); padding: 2px; }
+.seg button { background: transparent; color: var(--muted); }
+.seg button:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--ground); }
 
-/* Map thumbnails */
-canvas.map-thumb { width:112px; height:70px; aspect-ratio:16/10; background:#0b0d12; display:block; border:1px solid var(--rule); cursor:pointer; }
-canvas.map-thumb:hover { border-color:var(--accent); outline:1px solid var(--accent); }
-.map-name-cell { white-space:normal; min-width:130px; max-width:240px; }
-.map-name-cell .desc { display:block; font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:230px; }
+.msg { font-size: var(--step-small); color: var(--good); font-weight: 500; }
+.msg:empty { display: none; }
+.msg.bad { color: var(--danger); }
 
-/* Pills & status */
-.pill { display:inline-flex; align-items:center; gap:4px; padding:1px 6px; font-size:11px; font-weight:600; background:var(--bg); border:1px solid var(--rule); white-space:nowrap; }
-.pill.live, .pill.approved { background:color-mix(in srgb, var(--good) 12%, var(--bg)); border-color:color-mix(in srgb, var(--good) 45%, var(--bg)); color:var(--good); }
-.pill.lobby { background:color-mix(in srgb, var(--accent-text) 12%, var(--bg)); border-color:color-mix(in srgb, var(--accent-text) 45%, var(--bg)); color:var(--accent-text); }
-.pill.pending { background:color-mix(in srgb, var(--warn) 14%, var(--bg)); border-color:color-mix(in srgb, var(--warn) 50%, var(--bg)); color:var(--warn); }
-.pill.rejected { background:color-mix(in srgb, var(--bad) 12%, var(--bg)); border-color:color-mix(in srgb, var(--bad) 45%, var(--bg)); color:var(--bad); }
-.pill.pick { background:var(--fg); border-color:var(--fg); color:var(--bg); }
-.dot { width:6px; height:6px; display:inline-block; background:currentColor; }
-.t0 { color:var(--muted); } .t2 { color:var(--bad); } .t3 { color:var(--info); }
+/* Labels set in a tone step, never a pill. */
+.chip { display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding: 1px 7px; background: var(--surface-2); color: var(--ink); font-size: 0.8125rem; font-weight: 500; line-height: 1.2; white-space: nowrap; max-width: 100%; }
+.chip.good { color: var(--good); }
+.chip.warn { color: var(--warn); }
+.chip.bad { color: var(--danger); }
+.chip.accent { color: var(--accent-text); }
+.chip.ink { background: var(--ink); color: var(--ground); }
+.chip.role { white-space: normal; }
+.sq { width: 8px; height: 8px; flex: none; display: inline-block; background: currentColor; }
+.empty { padding: 20px; background: var(--surface); color: var(--muted); }
 
-/* Logs */
-#logs { height:280px; overflow:auto; -webkit-overflow-scrolling:touch; font:12px/1.35 ui-monospace, monospace; background:var(--bg); border:1px solid var(--rule); padding:8px; white-space:pre-wrap; overflow-wrap:anywhere; }
-.WARN { color:var(--warn); } .ERROR { color:var(--bad); } .DEBUG, .TRACE { color:var(--muted); }
-#login { max-width:360px; margin:12vh auto; padding:0 12px; }
-.scroll { overflow-x:auto; max-width:100%; -webkit-overflow-scrolling:touch; }
+/* ---- shell ---- */
+.shell { display: grid; grid-template-columns: 14rem minmax(0, 1fr); min-height: 100vh; }
+.side { position: sticky; top: 0; height: 100vh; height: 100dvh; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 16px 0 12px; background: var(--surface); }
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 16px 12px; font-weight: 600; font-size: 1.0625rem; }
+.side .group { padding: 14px 16px 4px; color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
+.side a { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--control); flex: none; padding: 0 16px; text-decoration: none; font-weight: 500; }
+.side a:hover { background: var(--surface-2); }
+.side a:focus-visible { outline-offset: -2px; }
+.side a[aria-current="page"] { background: var(--ground); box-shadow: inset 4px 0 0 var(--ink); }
+.count { min-width: 22px; padding: 0 6px; background: var(--ink); color: var(--ground); font-size: 0.8125rem; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums; }
+.count.quiet { background: transparent; color: var(--muted); }
+.side-foot { margin-top: auto; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 16px 16px 0; font-size: var(--step-small); color: var(--muted); }
+.topbar { display: none; }
+main { min-width: 0; width: 100%; max-width: 1480px; padding: var(--margin) var(--margin) 64px; }
+.view { display: flex; flex-direction: column; gap: 16px; }
+.offline { margin-bottom: 16px; padding: 10px 16px; background: var(--danger); color: var(--danger-ink); font-weight: 500; }
+.view-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.view-head p { color: var(--muted); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.toolbar .grow { flex: 1 1 14rem; max-width: 28rem; }
+.panel { display: flex; flex-direction: column; gap: 12px; padding: 16px; background: var(--surface); min-width: 0; }
+.row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.row > .grow { flex: 1 1 12rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.actions > .end { margin-left: auto; }
+form.panel:not(#sayallform) { max-width: 44rem; }
 
-/* Map Inspector Dialog */
-dialog.inspector { width:min(980px, calc(100vw - 24px)); max-height:calc(100vh - 24px); padding:0; border:1px solid var(--fg); background:var(--bg); color:var(--fg); overflow:hidden; }
-dialog.inspector::backdrop { background:rgba(10,10,10,.58); }
-.ins-head { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; border-bottom:1px solid var(--rule); background:var(--panel); }
-.ins-head h3 { margin:0; font-size:17px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.ins-body { display:grid; grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr); gap:14px; padding:14px; overflow:auto; max-height:calc(100vh - 84px); }
-@media (max-width: 800px) { .ins-body { grid-template-columns: minmax(0, 1fr); } }
-.ins-canvas-wrap { display:flex; flex-direction:column; gap:6px; min-width:0; }
-.ins-meta { display:flex; flex-direction:column; gap:10px; min-width:0; }
-.ins-warns { display:flex; flex-direction:column; gap:4px; }
-.warn-item { padding:6px 8px; font-size:12px; font-weight:500; background:color-mix(in srgb, var(--warn) 14%, var(--bg)); border-left:3px solid var(--warn); color:color-mix(in srgb, var(--warn) 55%, var(--fg)); }
-.warn-item.ok { background:color-mix(in srgb, var(--good) 12%, var(--bg)); border-left-color:var(--good); color:color-mix(in srgb, var(--good) 55%, var(--fg)); }
-.warn-item.err { background:color-mix(in srgb, var(--bad) 12%, var(--bg)); border-left-color:var(--bad); color:color-mix(in srgb, var(--bad) 55%, var(--fg)); }
-.stat-grid { display:grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap:6px; }
-.stat-cell { background:var(--card); border:1px solid var(--rule); padding:6px 8px; }
-.stat-cell .l { font-size:11px; color:var(--muted); display:block; }
-.stat-cell .v { font-size:14px; font-weight:700; font-variant-numeric:tabular-nums; }
-.ins-desc { background:var(--card); border:1px solid var(--rule); padding:8px; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:110px; overflow:auto; }
-.ins-actions { display:flex; flex-wrap:wrap; gap:6px; padding-top:4px; border-top:1px solid var(--rule); }
-.ins-versions button[aria-pressed="true"] { background:var(--fg); border-color:var(--fg); color:var(--bg); }
+/* ---- cards (reports, feedback) ---- */
+.cards { display: flex; flex-direction: column; gap: 8px; }
+.card { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--surface); min-width: 0; }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.card-head h2 { font-size: 1.0625rem; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.card-head time { margin-left: auto; color: var(--muted); font-size: var(--step-small); }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 80ch; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.more { align-self: flex-start; }
+.meta { color: var(--muted); font-size: var(--step-small); overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; padding: 12px; background: var(--ground); font-size: var(--step-small); }
+.facts dt { color: var(--muted); }
+.facts dd { overflow-wrap: anywhere; white-space: pre-wrap; }
+.composer { display: flex; flex-direction: column; gap: 8px; }
+.done { padding: 12px 16px; background: var(--surface); color: var(--good); font-weight: 500; }
 
-/* Reason dialog: every removal, rejection and rename says why */
-dialog.reason { width:min(460px, calc(100vw - 24px)); max-height:calc(100vh - 24px); padding:14px; border:1px solid var(--fg); background:var(--bg); color:var(--fg); }
-dialog.reason::backdrop { background:rgba(10,10,10,.58); }
-dialog.reason h3 { margin:0 0 4px; font-size:17px; overflow-wrap:anywhere; }
-dialog.reason p { margin:0 0 10px; font-size:13px; }
-dialog.reason label { display:flex; flex-direction:column; gap:4px; margin-bottom:10px; font-size:13px; font-weight:600; }
-dialog.reason textarea { width:100%; resize:vertical; font-weight:400; }
-dialog.reason label.check { flex-direction:row; align-items:center; gap:8px; font-weight:400; }
-dialog.reason .row { justify-content:flex-end; margin:0; }
-dialog.reason button[type="button"] { background:var(--btn); border-color:var(--btn-line); color:var(--fg); }
-dialog.reason button[type="button"]:hover { background:var(--btn-hover); border-color:var(--btn-line-hover); }
+/* ---- tables; .is-cards turns the rows into cards when the table's box is too narrow (admin.js fits them) ---- */
+.table { min-width: 0; background: var(--surface); padding: 4px 16px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 10px 14px 10px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
+th:last-child, td:last-child { padding-right: 0; }
+tbody tr:last-child td { border-bottom: 0; }
+th { color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
+th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.nowrap { white-space: nowrap; }
+/* Free text of any length: it takes the width the other columns leave and breaks anywhere. */
+td.wrap { width: 40%; overflow-wrap: anywhere; }
+td .sub { display: block; color: var(--muted); font-size: var(--step-small); }
+td .name { font-weight: 600; }
+td .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+td .chips:empty { display: none; }
+td .sub.desc { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 52ch; white-space: pre-wrap; }
+td .sub.desc + .sub.desc { margin-top: 6px; }
+td .address { font-weight: 600; min-width: 18ch; display: inline-block; }
+/* Four buttons on a map row: two columns, the destructive one last. */
+.actions.grid { display: grid; grid-template-columns: repeat(2, max-content); }
+.actions.grid > .end { margin-left: 0; }
+/* A row's buttons stay on one line: the text columns give way, not the actions. */
+.table:not(.is-cards) td .actions { flex-wrap: nowrap; }
+tr.note td { color: var(--good); font-weight: 500; }
+tr.note td.bad { color: var(--danger); }
+/* The open room: the whole row is the control, its name is the button for keyboards. */
+#rooms tbody tr:not(.note) { cursor: pointer; }
+#rooms tbody tr:not(.note):hover td { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+#rooms tr.sel td { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+button.pick-room { min-height: 0; padding: 0; background: none; font-weight: 600; text-align: left; white-space: normal; overflow-wrap: anywhere; justify-content: flex-start; }
+button.pick-room:hover:not(:disabled) { background: none; text-decoration: underline; }
+@media (pointer: coarse) { button.pick-room { min-height: var(--control); } }
+#players select { min-width: 7.5rem; }
+/* Six short columns fit a phone when their gutters are small. */
+@media (max-width: 599px) {
+  #scoretable { font-size: var(--step-small); }
+  #scoretable th:not(:last-child), #scoretable td:not(:last-child) { padding-right: 6px; }
+}
 
-@media (max-width: 720px) {
-  header { position:static; padding:10px; gap:8px; }
-  header .spacer { display:none; }
-  header .brand { flex:1 1 auto; }
-  header #logout { order:2; }
-  header .stats { order:3; flex:1 1 100%; font-size:12px; gap:4px 10px; }
-  header .broadcast { order:4; flex:1 1 100%; }
-  header .broadcast input { width:auto; }
-  .admin-nav { display:flex; }
-  main { padding:8px; gap:8px; }
-  section { padding:10px; }
-  button, input, select, textarea { min-height:38px; font-size:15px; }
-  td button, td select { min-height:32px; font-size:13px; padding:4px 8px; }
-  th, td { padding:6px 5px; font-size:13px; }
-  #logs { height:220px; font-size:11px; }
-  canvas.map-thumb { width:84px; height:52px; }
-  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.table.is-cards { background: none; padding: 0; }
+.is-cards table, .is-cards tbody { display: block; }
+.is-cards thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.is-cards tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); align-content: start; gap: 10px 16px; padding: 14px 16px; background: var(--surface); }
+.is-cards tr + tr { margin-top: 8px; }
+.is-cards td { display: block; width: auto; min-width: 0; padding: 0; border: 0; text-align: left; white-space: normal; }
+.is-cards td .address { min-width: 0; overflow-wrap: anywhere; }
+.is-cards td.num { text-align: left; white-space: normal; }
+.is-cards td::before { content: attr(data-label); display: block; color: var(--muted); font-size: 0.8125rem; }
+.is-cards td[data-label=""]::before { content: none; }
+.is-cards td.full, .is-cards tr.note td { grid-column: 1 / -1; }
+.is-cards td:empty { display: none; }
+#rooms.is-cards tr.sel, .is-cards #rooms tr.sel { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
+.is-cards #rooms tr.sel td { background: none; }
+
+canvas.map-thumb { width: 112px; height: 70px; background: #0b0d12; display: block; cursor: pointer; }
+canvas.map-thumb:hover { outline: 2px solid var(--accent); }
+.is-cards canvas.map-thumb { width: 100%; max-width: 260px; height: auto; aspect-ratio: 16 / 10; }
+/* Room enough beside the preview: the map's details sit to its right. */
+@media (min-width: 600px) {
+  .is-cards #maps tr:not(.note), .is-cards #library tr:not(.note) { grid-template-columns: 180px repeat(3, minmax(0, 1fr)); }
+  .is-cards #maps tr:not(.note) td:first-child, .is-cards #library tr:not(.note) td:first-child { grid-row: 1 / span 2; }
+  .is-cards #maps td.full:nth-child(2), .is-cards #library td.full:nth-child(2) { grid-column: 2 / -1; }
+}
+
+/* ---- overview ---- */
+.queues { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 12px; align-items: stretch; }
+.queue { display: flex; flex-direction: column; gap: 12px; padding: 16px; background: var(--surface); min-width: 0; }
+.queue-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.queue-head .big { font-size: 2.25rem; font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
+.queue ul { list-style: none; padding: 0; display: flex; flex-direction: column; }
+.queue li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); font-size: var(--step-small); }
+.queue li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue li time { color: var(--muted); flex: none; }
+.queue .button { margin-top: auto; align-self: flex-start; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 8px; }
+.stat { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 14px 16px; background: var(--surface); }
+a.stat { text-decoration: none; }
+a.stat:hover { background: var(--surface-2); }
+.stat .l { color: var(--muted); font-size: var(--step-small); }
+.stat .v { font-size: 1.75rem; font-weight: 500; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.stat .s { color: var(--muted); font-size: var(--step-small); font-variant-numeric: tabular-nums; }
+.stat.warn .v { color: var(--warn); }
+.stat.bad .v { color: var(--danger); }
+.meter { height: 4px; background: var(--surface-3); }
+.meter i { display: block; height: 100%; background: var(--good); }
+.stat.warn .meter i { background: var(--warn); }
+.stat.bad .meter i { background: var(--danger); }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 8px; }
+.chart { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; background: var(--surface); min-width: 0; }
+.chart h3 { font-size: var(--step-small); font-weight: 600; }
+.chart p { color: var(--muted); font-size: var(--step-small); font-variant-numeric: tabular-nums; }
+canvas.spark { width: 100%; height: 88px; display: block; }
+.key { display: inline-block; width: 8px; height: 8px; margin-right: 4px; }
+
+/* ---- room ---- */
+.room-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.room-head h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.room-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1199px) { .room-grid { grid-template-columns: minmax(0, 1fr); } }
+/* On a phone on its side the whole arena has to fit the screen. */
+canvas.live-canvas { width: min(100%, (100dvh - 120px) * 1.6); margin-inline: auto; aspect-ratio: 16 / 10; background: #0b0d12; display: block; }
+.view-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; font-size: var(--step-small); }
+.col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.col .row .field input[type="number"] { width: 6.5rem; }
+/* The two setting buttons stand under each other whatever their labels say. */
+.col .row .field:has(input[type="number"]) { width: 11rem; }
+.chat { max-height: 260px; min-height: 72px; overflow: auto; padding: 8px 12px; background: var(--ground); font-size: var(--step-small); }
+.chat p { margin: 2px 0; overflow-wrap: anywhere; }
+.chat time { margin-right: 8px; color: var(--muted); }
+.chat b { margin-right: 6px; font-weight: 600; }
+.t2 { color: var(--danger); }
+.t3 { color: var(--accent-text); }
+
+/* ---- logs ---- */
+.log-box { height: max(280px, calc(100vh - 190px)); overflow: auto; padding: 10px 12px; background: var(--surface); font: 0.75rem/1.5 ui-monospace, monospace; }
+.log-box div { display: grid; grid-template-columns: max-content 3.2rem minmax(0, 1fr); column-gap: 10px; overflow-wrap: anywhere; }
+.log-box div > span:first-child { color: var(--muted); }
+.log-box .WARN { color: var(--warn); }
+.log-box .ERROR { color: var(--danger); }
+.log-box .DEBUG, .log-box .TRACE { color: var(--muted); }
+
+/* ---- dialogs ---- */
+dialog { width: min(100vw - 24px, 30rem); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); padding: 0; border: 0; background: var(--ground); color: var(--ink); box-shadow: 0 18px 48px rgb(0 0 0 / 0.35); }
+dialog[open] { display: flex; flex-direction: column; }
+dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+dialog.inspector { width: min(100vw - 24px, 68rem); }
+.d-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 16px 16px 8px; flex: none; }
+.d-head h2 { min-width: 0; overflow-wrap: anywhere; }
+.d-head .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.d-body { display: flex; flex-direction: column; gap: 12px; padding: 8px 16px 16px; overflow: auto; flex: 1 1 auto; min-height: 0; }
+.d-foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; border-top: 1px solid var(--line); }
+.d-foot.right .actions { justify-content: flex-end; }
+dialog form { display: flex; flex-direction: column; min-height: 0; }
+/* A short screen scrolls the whole inspector, so the preview is not squeezed between a fixed head and foot. */
+@media (max-height: 560px) {
+  dialog.inspector[open] { display: block; overflow: auto; }
+  .inspector .d-body { overflow: visible; }
+  .inspector .d-foot { position: sticky; bottom: 0; background: var(--ground); padding-block: 8px; }
+}
+.inspect { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 799px) { .inspect { grid-template-columns: minmax(0, 1fr); } }
+.warns { display: flex; flex-direction: column; gap: 4px; font-size: var(--step-small); }
+.warns p { padding: 8px 10px; background: var(--surface); color: var(--warn); font-weight: 500; }
+.warns p.ok { color: var(--good); }
+.warns p.bad { color: var(--danger); }
+
+/* ---- login ---- */
+.login { display: flex; flex-direction: column; gap: 14px; width: min(100%, 22rem); margin: 12vh auto 0; padding: 0 16px; }
+.login h1 { display: flex; align-items: center; gap: 12px; }
+
+/* ---- phone and tablet: the section list opens from a top bar ---- */
+@media (max-width: 899px) {
+  .shell { display: block; }
+  .topbar { position: sticky; top: 0; z-index: 3; height: var(--bar); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 var(--margin); background: var(--surface); }
+  .topbar .brand { padding: 0; }
+  .topbar button { min-height: 44px; }
+  .side { display: none; }
+  .nav-open .side { display: flex; position: fixed; inset: var(--bar) 0 0; z-index: 4; height: auto; }
+  .nav-open .side .brand { display: none; }
+  .side { padding-top: 0; }
+  .side a { min-height: 44px; }
+  :root { --bar: 60px; }
+  :root:has(.nav-open) { overflow: hidden; }
+  #room { scroll-margin-top: calc(var(--bar) + 10px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+  button:active:not(:disabled), .button:active { transform: none; }
 }
 </style>
 </head>
 <body>
 <div id="login" hidden>
-  <section>
-    <h2 style="font-size:16px;justify-content:flex-start"><img src="/logo.svg" width="28" height="28" alt="">neobox admin</h2>
-    <form id="loginform" class="row">
-      <input id="pw" type="password" placeholder="Admin password" autocomplete="current-password" required style="flex:1">
-      <button>Log in</button>
-    </form>
-    <div id="loginerr" class="muted"></div>
-  </section>
+  <form id="loginform" class="login" novalidate>
+    <h1><img src="/logo.svg" width="36" height="36" alt="">neobox admin</h1>
+    <label class="field">Admin password<input id="pw" type="password" autocomplete="current-password" required></label>
+    <button class="primary">Log in</button>
+    <p id="loginerr" class="msg bad" role="alert"></p>
+  </form>
 </div>
 
-<div id="app" hidden>
-<header>
-  <div class="brand"><img src="/logo.svg" width="24" height="24" alt=""><h1>neobox admin</h1></div>
-  <div class="stats" id="srv"></div>
-  <div class="spacer"></div>
-  <div class="broadcast"><input id="sayall" placeholder="Message to all rooms"><button id="sayallbtn">Send</button></div>
-  <button id="logout">Log out</button>
-</header>
-
-<nav class="admin-nav" aria-label="Sections">
-  <a href="#sec-insights">Overview</a>
-  <a href="#sec-rooms">Rooms <span class="badge" id="nav-rooms" hidden>0</span></a>
-  <a href="#sec-view">Live</a>
-  <a href="#sec-room">Room</a>
-  <a href="#sec-players">Players</a>
-  <a href="#sec-maps">Approvals <span class="badge alert" id="nav-maps" hidden>0</span></a>
-  <a href="#sec-library">Library</a>
-  <a href="#sec-feedback">Feedback <span class="badge alert" id="nav-feedback" hidden>0</span></a>
-  <a href="#sec-reports">Reports <span class="badge alert" id="nav-reports" hidden>0</span></a>
-  <a href="#sec-clips">Clips</a>
-  <a href="#sec-accounts">Accounts</a>
-  <a href="#sec-logs">Logs</a>
-</nav>
-
-<main>
-  <section id="sec-insights" class="wide">
-    <h2>Server insights <span class="sub" id="insights-sub">Live telemetry</span></h2>
-    <div class="kpi-grid" id="kpis"></div>
-    <div class="charts-grid">
-      <div class="chart-card">
-        <div class="chart-head"><b>Players &amp; rooms</b><span id="chart-pop-lbl">—</span></div>
-        <canvas class="spark" id="chart-pop"></canvas>
-      </div>
-      <div class="chart-card">
-        <div class="chart-head"><b>Bandwidth (in / out)</b><span id="chart-bw-lbl">—</span></div>
-        <canvas class="spark" id="chart-bw"></canvas>
-      </div>
-      <div class="chart-card">
-        <div class="chart-head"><b>Sim step time (µs)</b><span id="chart-step-lbl">—</span></div>
-        <canvas class="spark" id="chart-step"></canvas>
-      </div>
-    </div>
-  </section>
-
-  <section id="sec-rooms">
-    <h2>Rooms <span class="sub" id="rooms-sub">Click a room to inspect</span></h2>
-    <div class="scroll"><table id="rooms"><thead><tr><th>Code</th><th>Region</th><th>Name</th><th>Mode</th><th class="num">Players</th><th>State</th><th class="num">Tick</th><th class="num">Step µs</th><th class="num">In/Out</th><th>Map</th></tr></thead><tbody></tbody></table></div>
-    <div id="norooms" class="muted">No active rooms.</div>
-  </section>
-
-  <section id="sec-view">
-    <h2>Live view <span class="pill" id="viewbadge">Idle</span></h2>
-    <canvas class="live-canvas" id="view" width="960" height="600"></canvas>
-    <div class="view-bar">
-      <span class="muted" id="viewinfo">Select a room to view its live match or lobby map.</span>
-      <div class="view-controls">
-        <label><input type="checkbox" id="viewnames" checked> Names</label>
-        <button id="viewpause">Pause</button>
-      </div>
-    </div>
-  </section>
-
-  <section id="sec-room">
-    <h2 id="roomtitle">Room</h2>
-    <div id="roomdetail" class="muted">Select a room.</div>
-  </section>
-
-  <section id="sec-players">
-    <h2>Players <span class="sub" id="players-sub"></span></h2>
-    <div class="scroll"><table id="players"><thead><tr><th>Id</th><th>Name</th><th>Team</th><th class="num">Ping</th><th class="num">Margin</th><th class="num">In/Out</th><th>Input</th><th>Online</th><th>IP</th><th></th></tr></thead><tbody></tbody></table></div>
-  </section>
-
-  <section id="sec-maps" class="wide">
-    <h2>Map approvals <span class="sub" id="maps-sub">Click any preview or Inspect to review without copying code</span></h2>
-    <div class="scroll"><table id="maps"><thead><tr><th>Preview</th><th>Map</th><th>Author</th><th>Created</th><th class="num">Size</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
-    <div id="nomaps" class="muted">No maps or updates waiting for approval.</div>
-    <div id="mapmsg" class="muted"></div>
-    <textarea id="mapcode" readonly hidden style="width:100%;height:120px;font:12px ui-monospace, monospace;margin-top:8px"></textarea>
-  </section>
-
-  <section id="sec-library" class="wide">
-    <h2>Map library <span class="sub" id="libinfo"></span></h2>
-    <div class="row">
-      <input id="libq" placeholder="Search name or author" style="flex:1">
-      <button id="libprev">Prev</button>
-      <button id="libnext">Next</button>
-    </div>
-    <div class="scroll"><table id="library"><thead><tr><th>Preview</th><th>Map</th><th>Author</th><th>Status</th><th>Visibility</th><th>Picked</th><th>Created</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
-    <div id="libmsg" class="muted"></div>
-    <textarea id="libcode" readonly hidden style="width:100%;height:120px;font:12px ui-monospace, monospace;margin-top:8px"></textarea>
-  </section>
-
-  <section id="sec-feedback" class="wide">
-    <h2>Bugs &amp; suggestions <span class="sub" id="fb-sub">Player-submitted issues and ideas</span></h2>
-    <div class="row">
-      <select id="fbkind">
-        <option value="">All types</option>
-        <option value="bug">Bugs</option>
-        <option value="suggestion">Suggestions</option>
-      </select>
-      <select id="fbstatus">
-        <option value="open">Open</option>
-        <option value="resolved">Resolved</option>
-        <option value="dismissed">Dismissed</option>
-        <option value="">All statuses</option>
-      </select>
-      <button id="fbrefresh">Refresh</button>
-    </div>
-    <div class="scroll"><table id="feedback"><thead><tr><th>Type</th><th>Message</th><th>Screen</th><th>Author</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table></div>
-    <div id="nofb" class="muted" hidden>No feedback matching this filter.</div>
-    <div class="row"><button id="fbmore">More</button></div>
-    <div id="fbdetail" class="chat-box" hidden style="white-space:pre-wrap;max-height:220px"></div>
-    <div id="fbmsg" class="muted"></div>
-    <h3>Message a player</h3>
-    <div class="row"><input id="notename" placeholder="Player name" aria-label="Player name"></div>
-    <textarea id="notebody" rows="3" maxlength="2000" placeholder="Shown in the player's notifications" aria-label="Notification text" style="width:100%"></textarea>
-    <div class="row"><button id="notesend" class="primary">Send</button><span id="notemsg" class="muted"></span></div>
-  </section>
-
-  <section id="sec-reports">
-    <h2>Reports</h2>
-    <div class="row"><select id="repstatus"><option value="open">Open</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option><option value="">All</option></select></div>
-    <div class="scroll"><table id="reports"><thead><tr><th>Kind</th><th>Category</th><th>Subject</th><th>Reason</th><th>Reporter</th><th>Room</th><th>Created</th><th></th></tr></thead><tbody></tbody></table></div>
-    <div id="norep" class="muted" hidden>No reports.</div>
-    <div class="row"><button id="repmore">More</button></div>
-    <div id="repdetail" class="muted" style="white-space:pre-wrap"></div>
-    <div id="repmsg" class="muted"></div>
-  </section>
-
-  <section id="sec-clips">
-    <h2>Clips</h2>
-    <div class="scroll"><table id="clips"><thead><tr><th>Recorder</th><th>Map</th><th>Created</th><th class="num">Size</th><th></th></tr></thead><tbody></tbody></table></div>
-    <div id="noclips" class="muted" hidden>No clips.</div>
-    <div class="row"><button id="clipmore">More</button></div>
-    <div id="clipmsg" class="muted"></div>
-  </section>
-
-  <section id="sec-accounts">
-    <h2>Accounts</h2>
-    <div class="row"><input id="accq" placeholder="Search name" style="flex:1"></div>
-    <div class="scroll"><table id="accounts"><thead><tr><th>Name</th><th>Role</th><th class="num">XP</th><th>Created</th><th></th></tr></thead><tbody></tbody></table></div>
-    <div id="noacc" class="muted" hidden>No accounts.</div>
-    <div id="accmsg" class="muted"></div>
-    <h3>Sanctions in force</h3>
-    <div class="scroll"><table id="sanctions"><thead><tr><th>Kind</th><th>Subject</th><th>Reason</th><th>Until</th><th></th></tr></thead><tbody></tbody></table></div>
-    <div id="nosanc" class="muted" hidden>No suspensions or IP bans in force.</div>
-    <div class="row"><input id="banip" placeholder="IP address"><input id="bandays" type="number" min="1" max="365" placeholder="Days (1-365)" aria-label="Days banned, 1 to 365" style="width:130px"><input id="banreason" placeholder="Reason" style="flex:1"><button id="banbtn" class="bad">Ban IP</button></div>
-  </section>
-
-  <section id="sec-logs" class="wide">
-    <h2>Logs</h2>
-    <div class="row">
-      <select id="loglevel">
-        <option value="0">All levels</option>
-        <option value="1">INFO+</option>
-        <option value="2">WARN+</option>
-        <option value="3">ERROR only</option>
-      </select>
-      <input id="logfilter" placeholder="Filter text or target" style="flex:1">
-      <label><input type="checkbox" id="logfollow" checked> follow</label>
-      <button id="logclear">Clear</button>
-    </div>
-    <div id="logs"></div>
-  </section>
-</main>
-</div>
-
-<dialog id="mapmodal" class="inspector">
-  <div class="ins-head">
-    <h3 id="modaltitle">Map inspector</h3>
-    <button id="modalclose" aria-label="Close">Close</button>
+<div id="app" class="shell" hidden>
+  <div class="topbar">
+    <span class="brand"><img src="/logo.svg" width="24" height="24" alt="">neobox admin</span>
+    <button type="button" id="menu" aria-expanded="false" aria-controls="nav">Menu <span class="count" id="menu-count" hidden></span></button>
   </div>
-  <div class="ins-body">
-    <div class="ins-canvas-wrap">
-      <canvas class="live-canvas" id="modalcanvas" width="960" height="600"></canvas>
-      <div class="view-bar">
-        <span class="muted" id="modaldim">Loading preview…</span>
-        <div class="view-controls">
-          <label><input type="checkbox" id="modalspawns" checked> Show spawns</label>
+
+  <nav class="side" id="nav" aria-label="Sections">
+    <span class="brand"><img src="/logo.svg" width="24" height="24" alt="">neobox admin</span>
+    <a href="#overview">Overview</a>
+    <p class="group">To do</p>
+    <a href="#reports">Reports <span class="count" id="nav-reports" hidden></span></a>
+    <a href="#maps">Map approvals <span class="count" id="nav-maps" hidden></span></a>
+    <a href="#feedback">Feedback <span class="count" id="nav-feedback" hidden></span></a>
+    <p class="group">Live</p>
+    <a href="#rooms">Rooms <span class="count quiet" id="nav-rooms" hidden></span></a>
+    <p class="group">Community</p>
+    <a href="#accounts">Accounts</a>
+    <a href="#bans">Bans</a>
+    <a href="#library">Map library</a>
+    <a href="#clips">Clips</a>
+    <p class="group">Server</p>
+    <a href="#health">Health</a>
+    <a href="#logs">Logs</a>
+    <div class="side-foot">
+      <span id="version"></span>
+      <button type="button" id="logout">Log out</button>
+    </div>
+  </nav>
+
+  <main>
+    <p class="offline" id="offline" role="alert" hidden>The server does not answer. These are the last figures it sent.</p>
+    <section class="view" data-view="overview" hidden>
+      <div class="view-head"><h1 tabindex="-1">Overview</h1><p id="todo-sub"></p></div>
+      <div class="queues">
+        <section class="queue" aria-labelledby="q-reports">
+          <div class="queue-head"><h2 id="q-reports">Open reports</h2><span class="big" id="q-reports-n">0</span></div>
+          <ul id="q-reports-list"></ul>
+          <a class="button" href="#reports">Review reports</a>
+        </section>
+        <section class="queue" aria-labelledby="q-maps">
+          <div class="queue-head"><h2 id="q-maps">Maps to approve</h2><span class="big" id="q-maps-n">0</span></div>
+          <ul id="q-maps-list"></ul>
+          <a class="button" href="#maps">Review maps</a>
+        </section>
+        <section class="queue" aria-labelledby="q-feedback">
+          <div class="queue-head"><h2 id="q-feedback">Open feedback</h2><span class="big" id="q-feedback-n">0</span></div>
+          <ul id="q-feedback-list"></ul>
+          <a class="button" href="#feedback">Read feedback</a>
+        </section>
+      </div>
+      <h2>Right now</h2>
+      <div class="stats" id="now"></div>
+    </section>
+
+    <section class="view" data-view="reports" hidden>
+      <div class="view-head"><h1 tabindex="-1">Reports</h1><p>Players and maps that someone reported.</p></div>
+      <div class="toolbar">
+        <div class="seg" id="repstatus" role="group" aria-label="Show reports">
+          <button type="button" value="open" aria-pressed="true">Open</button><button type="button" value="resolved" aria-pressed="false">Resolved</button><button type="button" value="dismissed" aria-pressed="false">Dismissed</button><button type="button" value="" aria-pressed="false">All</button>
+        </div>
+        <button type="button" id="reprefresh">Refresh</button>
+      </div>
+      <p id="repmsg" class="msg" role="status"></p>
+      <div class="cards" id="reports"></div>
+      <p class="empty" id="norep" hidden></p>
+      <div><button type="button" id="repmore" hidden>Show older reports</button></div>
+    </section>
+
+    <section class="view" data-view="maps" hidden>
+      <div class="view-head"><h1 tabindex="-1">Map approvals</h1><p>New public maps and updates that wait for you. The preview opens the inspector.</p></div>
+      <p id="mapmsg" class="msg" role="status"></p>
+      <div class="table" data-cards="1000" hidden><table id="maps"><thead><tr><th data-label="">Preview</th><th data-label="">Map</th><th>Author</th><th>Submitted</th><th class="num">Size</th><th data-label="">Actions</th></tr></thead><tbody></tbody></table></div>
+      <p class="empty" id="nomaps" hidden>No maps or updates are waiting for approval.</p>
+      <textarea id="mapcode" class="code" readonly hidden aria-label="Map code"></textarea>
+    </section>
+
+    <section class="view" data-view="feedback" hidden>
+      <div class="view-head"><h1 tabindex="-1">Feedback</h1><p>Bugs and ideas from players.</p></div>
+      <div class="toolbar">
+        <div class="seg" id="fbstatus" role="group" aria-label="Show feedback">
+          <button type="button" value="open" aria-pressed="true">Open</button><button type="button" value="resolved" aria-pressed="false">Resolved</button><button type="button" value="dismissed" aria-pressed="false">Dismissed</button><button type="button" value="" aria-pressed="false">All</button>
+        </div>
+        <div class="seg" id="fbkind" role="group" aria-label="Type">
+          <button type="button" value="" aria-pressed="true">Both types</button><button type="button" value="bug" aria-pressed="false">Bugs</button><button type="button" value="suggestion" aria-pressed="false">Ideas</button>
+        </div>
+        <button type="button" id="fbrefresh">Refresh</button>
+      </div>
+      <p id="fbmsg" class="msg" role="status"></p>
+      <div class="cards" id="feedback"></div>
+      <p class="empty" id="nofb" hidden></p>
+      <div><button type="button" id="fbmore" hidden>Show older feedback</button></div>
+    </section>
+
+    <section class="view" data-view="rooms" hidden>
+      <div class="view-head"><h1 tabindex="-1">Rooms</h1><p id="rooms-sub"></p></div>
+      <form class="panel" id="sayallform" novalidate>
+        <div class="row">
+          <label class="field grow">Message every room<input id="sayall" type="text" maxlength="300" autocomplete="off" placeholder="Shown in each room's chat" required></label>
+          <button class="primary">Send to all rooms</button>
+        </div>
+        <p class="msg" id="sayallmsg" role="status"></p>
+      </form>
+      <p class="msg" id="roomsmsg" role="status"></p>
+      <div class="table" data-cards="850"><table id="rooms"><thead><tr><th data-label="">Room</th><th>Mode and map</th><th class="num">Players</th><th>State</th><th class="num">Step, average and longest</th><th class="num">Traffic</th></tr></thead><tbody></tbody></table></div>
+      <p class="empty" id="norooms" hidden>No rooms are open.</p>
+
+      <div id="room" class="view" hidden>
+        <div class="room-head">
+          <h2><span id="roomtitle"></span><span class="chip num" id="roomcode"></span></h2>
+          <div class="actions">
+            <button type="button" id="endmatch">End match</button>
+            <button type="button" id="close" class="risk">Close room</button>
+          </div>
+        </div>
+        <p class="meta" id="roominfo"></p>
+        <p class="msg" id="roommsg" role="status"></p>
+        <div class="room-grid">
+          <div class="panel">
+            <canvas class="live-canvas" id="view" width="960" height="600" aria-label="Live view of the room"></canvas>
+            <div class="view-bar">
+              <span><span class="chip" id="viewbadge">Idle</span> <span class="muted num" id="viewinfo"></span></span>
+              <span class="actions"><label class="check"><input type="checkbox" id="viewnames" checked> Names</label><button type="button" id="viewpause">Pause</button></span>
+            </div>
+          </div>
+          <div class="panel col">
+            <form class="row" id="hzform" novalidate>
+              <label class="field">Tick rate (5 to 120 Hz)<input id="hz" type="number" min="5" max="120" step="1"></label><button>Set tick rate</button>
+              <p class="msg" id="hzmsg" role="status"></p>
+            </form>
+            <form class="row" id="maxform" novalidate>
+              <label class="field"><span id="maxlabel">Max players</span><input id="maxp" type="number" min="1" step="1"></label><button>Set max players</button>
+              <p class="msg" id="maxmsg" role="status"></p>
+            </form>
+            <form class="row" id="sayform" novalidate>
+              <label class="field grow">Message this room<input id="say" type="text" maxlength="300" autocomplete="off" required></label><button class="primary">Send</button>
+              <p class="msg" id="saymsg" role="status"></p>
+            </form>
+            <h3>Recent chat</h3>
+            <div id="roomchat" class="chat"></div>
+          </div>
+        </div>
+        <h3 id="players-title">Players</h3>
+        <p class="msg" id="playermsg" role="status"></p>
+        <div class="table" data-cards="860"><table id="players"><thead><tr><th data-label="">Player</th><th>Team</th><th class="num">Ping</th><th class="num">Connection</th><th>Keys held</th><th class="num">Online</th><th data-label="">Actions</th></tr></thead><tbody></tbody></table></div>
+        <div id="scores" class="view" hidden>
+          <h3 id="scores-title"></h3>
+          <div class="table" data-cards="300"><table id="scoretable"><thead><tr><th data-label="">Player</th><th>Team</th><th class="num">Kills</th><th class="num">Wins</th><th class="num">Lives</th><th>Alive</th></tr></thead><tbody></tbody></table></div>
         </div>
       </div>
-    </div>
-    <div class="ins-meta">
-      <div id="modalversions" class="row ins-versions" hidden>
-        <button type="button" id="modalnew">New version</button>
-        <button type="button" id="modallive">Public version</button>
+    </section>
+
+    <section class="view" data-view="accounts" hidden>
+      <div class="view-head"><h1 tabindex="-1">Accounts</h1><p id="accsub"></p></div>
+      <div class="toolbar"><input id="accq" class="grow" type="search" placeholder="Search by name" aria-label="Search accounts by name"></div>
+      <p id="accmsg" class="msg" role="status"></p>
+      <div class="table" data-cards="900"><table id="accounts"><thead><tr><th data-label="">Name</th><th>Role</th><th class="num">XP</th><th>Joined</th><th data-label="">Actions</th></tr></thead><tbody></tbody></table></div>
+      <p class="empty" id="noacc" hidden></p>
+      <form class="panel" id="noteform" novalidate>
+        <h2>Message a player</h2>
+        <label class="field">Player name<input id="notename" type="text" maxlength="15" autocomplete="off" required></label>
+        <label class="field">Message<textarea id="notebody" rows="3" maxlength="2000" placeholder="Shown in the player's notifications" required></textarea></label>
+        <div class="row"><button class="primary">Send message</button><p id="notemsg" class="msg" role="status"></p></div>
+      </form>
+    </section>
+
+    <section class="view" data-view="bans" hidden>
+      <div class="view-head"><h1 tabindex="-1">Bans</h1><p>Suspended accounts and banned addresses in force now.</p></div>
+      <p id="sancmsg" class="msg" role="status"></p>
+      <div class="table" data-cards="760"><table id="sanctions"><thead><tr><th>Type</th><th>Name or address</th><th>Reason</th><th>Ends</th><th data-label="">Actions</th></tr></thead><tbody></tbody></table></div>
+      <p class="empty" id="nosanc" hidden>No suspensions or IP bans are in force.</p>
+      <form class="panel" id="banform" novalidate>
+        <h2>Ban an IP address</h2>
+        <p class="muted small">To suspend an account, find it under Accounts.</p>
+        <div class="row">
+          <label class="field grow">IP address<input id="banip" type="text" autocomplete="off" required></label>
+          <label class="field">Days (1 to 365)<input id="bandays" type="number" min="1" max="365" required></label>
+        </div>
+        <label class="field">Reason<input id="banreason" type="text" maxlength="500" autocomplete="off" required></label>
+        <div class="row"><button class="danger">Ban IP address</button><p id="banmsg" class="msg" role="status"></p></div>
+      </form>
+    </section>
+
+    <section class="view" data-view="library" hidden>
+      <div class="view-head"><h1 tabindex="-1">Map library</h1><p id="libinfo"></p></div>
+      <div class="toolbar">
+        <input id="libq" class="grow" type="search" placeholder="Search map or author" aria-label="Search the library by map or author name">
+        <div class="actions" id="libpager" hidden><button type="button" id="libprev">Newer</button><button type="button" id="libnext">Older</button></div>
       </div>
-      <div id="modalwarns" class="ins-warns"></div>
-      <div id="modalstats" class="stat-grid"></div>
-      <div id="modaldesc" class="ins-desc" hidden></div>
-      <div id="modalactions" class="ins-actions"></div>
-      <div id="modalmsg" class="muted"></div>
-      <textarea id="modalcode" readonly hidden style="width:100%;height:96px;font:12px ui-monospace, monospace"></textarea>
+      <p id="libmsg" class="msg" role="status"></p>
+      <div class="table" data-cards="1000"><table id="library"><thead><tr><th data-label="">Preview</th><th data-label="">Map</th><th>Author</th><th>Status</th><th>Added</th><th data-label="">Actions</th></tr></thead><tbody></tbody></table></div>
+      <p class="empty" id="nolib" hidden></p>
+    </section>
+
+    <section class="view" data-view="clips" hidden>
+      <div class="view-head"><h1 tabindex="-1">Clips</h1><p>Replays that players recorded, shown behind the main menu.</p></div>
+      <p id="clipmsg" class="msg" role="status"></p>
+      <div class="table" data-cards="640"><table id="clips"><thead><tr><th>Recorder</th><th>Map</th><th>Recorded</th><th class="num">Size</th><th data-label="">Actions</th></tr></thead><tbody></tbody></table></div>
+      <p class="empty" id="noclips" hidden>No clips.</p>
+      <div><button type="button" id="clipmore" hidden>Show older clips</button></div>
+    </section>
+
+    <section class="view" data-view="health" hidden>
+      <div class="view-head"><h1 tabindex="-1">Health</h1><p id="nodes-sub"></p></div>
+      <div class="stats" id="kpis"></div>
+      <div class="charts">
+        <div class="chart"><h3>Players and rooms</h3><p id="chart-pop-lbl"></p><canvas class="spark" id="chart-pop" role="img" aria-label="Players and rooms over the last two minutes"></canvas></div>
+        <div class="chart"><h3>Bandwidth</h3><p id="chart-bw-lbl"></p><canvas class="spark" id="chart-bw" role="img" aria-label="Bytes in and out over the last two minutes"></canvas></div>
+        <div class="chart"><h3>Simulation step time</h3><p id="chart-step-lbl"></p><canvas class="spark" id="chart-step" role="img" aria-label="Average and longest step over the last two minutes"></canvas></div>
+      </div>
+      <p class="muted small">The charts cover the last two minutes of this page being open.</p>
+    </section>
+
+    <section class="view" data-view="logs" hidden>
+      <div class="view-head"><h1 tabindex="-1">Logs</h1><p>Newest at the bottom. A level also shows everything worse than it.</p></div>
+      <div class="toolbar">
+        <div class="seg" id="loglevel" role="group" aria-label="Lowest level shown">
+          <button type="button" value="0" aria-pressed="true">All</button><button type="button" value="1" aria-pressed="false">Info</button><button type="button" value="2" aria-pressed="false">Warnings</button><button type="button" value="3" aria-pressed="false">Errors</button>
+        </div>
+        <input id="logfilter" class="grow" type="search" placeholder="Filter by text or source" aria-label="Filter logs by text or source">
+        <label class="check"><input type="checkbox" id="logfollow" checked> Follow new lines</label>
+        <button type="button" id="logclear">Clear view</button>
+      </div>
+      <div id="logs" class="log-box" tabindex="0" role="log" aria-label="Server log"></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="mapmodal" class="inspector" aria-labelledby="modaltitle">
+  <div class="d-head">
+    <div><h2 id="modaltitle">Map</h2><div class="chips" id="modalchips"></div></div>
+    <button type="button" id="modalclose">Close</button>
+  </div>
+  <div class="d-body">
+    <div id="modalversions" class="seg" role="group" aria-label="Version" hidden>
+      <button type="button" id="modalnew">New version</button><button type="button" id="modallive">Public version</button>
     </div>
+    <div id="modalwarns" class="warns"></div>
+    <div class="inspect">
+      <div class="col">
+        <canvas class="live-canvas" id="modalcanvas" width="960" height="600" aria-label="Map preview"></canvas>
+        <div class="view-bar"><span class="muted num" id="modaldim"></span><label class="check"><input type="checkbox" id="modalspawns" checked> Show spawns</label></div>
+        <p id="modaldesc" class="text" hidden></p>
+        <p id="modalwas" class="text muted" hidden></p>
+      </div>
+      <dl id="modalstats" class="facts"></dl>
+    </div>
+    <textarea id="modalcode" class="code" readonly hidden aria-label="Map code"></textarea>
+  </div>
+  <div class="d-foot">
+    <p id="modalmsg" class="msg" role="status"></p>
+    <div id="modalactions" class="actions"></div>
   </div>
 </dialog>
 
-<dialog id="reasonmodal" class="reason" aria-labelledby="reasontitle">
-  <form id="reasonform" method="dialog">
-    <h3 id="reasontitle"></h3>
-    <p class="muted" id="reasonnote"></p>
-    <label id="reasonnamerow">New name <input id="reasonname" maxlength="15" autocomplete="off"></label>
-    <label>Reason <textarea id="reasontext" rows="4" maxlength="500" required></textarea></label>
-    <label class="check"><input type="checkbox" id="reasonreported"> Someone reported it to us outside the game</label>
-    <div class="row"><button type="button" id="reasoncancel">Cancel</button><button id="reasonok" value="ok"></button></div>
+<dialog id="ask" aria-labelledby="asktitle">
+  <form id="askform" novalidate>
+    <div class="d-head"><h2 id="asktitle"></h2></div>
+    <div class="d-body">
+      <p class="muted" id="asknote"></p>
+      <div class="col" id="askfields"></div>
+      <p class="msg bad" id="askerr" role="alert"></p>
+    </div>
+    <div class="d-foot right"><div class="actions"><button type="button" id="askcancel">Cancel</button><button id="askok"></button></div></div>
   </form>
 </dialog>
 

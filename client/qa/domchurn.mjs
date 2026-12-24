@@ -196,14 +196,14 @@ try {
 
     // Admin: log in, select the room, then sit on the tables that refresh every second.
     const admin = await browser.newPage({ viewport: DESKTOP.viewport });
-    await admin.goto(`${base}/admin`);
+    await admin.goto(`${base}/admin#rooms`);
     await admin.locator("#pw").fill(ADMIN_PASSWORD);
     await button(admin, "Log in").click();
-    await admin.getByRole("heading", { name: "Map approvals" }).waitFor();
+    await admin.getByRole("heading", { name: "Rooms" }).waitFor();
     await admin.locator("#rooms tbody tr").filter({ hasText: code }).click();
-    await admin.locator("#players tbody button").first().waitFor();
+    await admin.locator("#players tbody button:enabled").first().waitFor();
     results.admin = await idleWindow(admin, "admin");
-    results.adminPlayerFocus = await focusSurvives(admin, "admin player Host", admin.locator("#players tbody button").first());
+    results.adminPlayerFocus = await focusSurvives(admin, "admin player Kick", admin.locator("#players tbody button:enabled").first());
     await admin.close();
     await page.close();
   });

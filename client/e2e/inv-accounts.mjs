@@ -469,7 +469,7 @@ async function libraryFlow(s) {
   check(await pending.getByText("Awaiting approval", { exact: false }).isVisible(), "pending card lacks Awaiting approval");
 
   const admin = await s.open("admin");
-  await admin.page.goto(`${s.base}/admin`);
+  await admin.page.goto(`${s.base}/admin#maps`);
   await admin.page.locator("#pw").fill(ADMIN_PASSWORD);
   await button(admin.page, "Log in").click();
   await admin.page.getByRole("heading", { name: "Map approvals" }).waitFor();

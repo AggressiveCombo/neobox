@@ -285,7 +285,7 @@ async function library(s) {
   check((await visitor.page.locator("ul[aria-label=maps] li").filter({ hasText: name }).count()) === 0, "unapproved map is public");
 
   const admin = await s.open("admin");
-  await admin.page.goto(`${s.base}/admin`);
+  await admin.page.goto(`${s.base}/admin#maps`);
   await admin.page.locator("#pw").fill(ADMIN_PASSWORD);
   await button(admin.page, "Log in").click();
   await admin.page.getByRole("heading", { name: "Map approvals" }).waitFor();

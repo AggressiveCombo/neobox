@@ -1191,7 +1191,7 @@ async function uploadApprovedMap(s, user, code, name) {
   await button(page, "Upload map").click();
   await page.locator("ul[aria-label=maps] li").filter({ hasText: name }).waitFor();
   const admin = await s.open("admin");
-  await gotoApp(admin.page, `${s.base}/admin`);
+  await gotoApp(admin.page, `${s.base}/admin#maps`);
   await admin.page.locator("#pw").fill(ADMIN_PASSWORD);
   await button(admin.page, "Log in").click();
   await admin.page.getByRole("heading", { name: "Map approvals" }).waitFor();
