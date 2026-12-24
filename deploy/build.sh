@@ -23,7 +23,11 @@ else
   server=target/release/neobox-server
   echo "== game module (WASM)"
   cargo build --profile wasm --target wasm32-unknown-unknown -p neobox-wasm
-  cp target/wasm32-unknown-unknown/wasm/neobox_wasm.wasm client/public/neobox.wasm
+  # A second optimiser, made for WebAssembly: the module loads sooner and runs faster in Firefox and Safari.
+  # Never with --fast-math or --traps-never-happen: every player has to compute the same bits.
+  bunx --bun --package binaryen@134.0.0 wasm-opt -O2 --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
+    --enable-mutable-globals --enable-multivalue --enable-reference-types \
+    target/wasm32-unknown-unknown/wasm/neobox_wasm.wasm -o client/public/neobox.wasm
 fi
 
 echo "== web client"
