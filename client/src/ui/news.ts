@@ -22,6 +22,14 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-24",
     items: [
+      "The main menu and every page use the whole window: a larger menu with the replay on its own card, bigger maps in Quick play and Practice, and Friends, Account, Settings and the lobby side by side.",
+      "Nothing jumps any more: panels keep their size when a scrollbar appears, and the menu stands still while the next page opens.",
+      "Colour picker: your own colour is a square in the grid, next to the others.",
+    ],
+  },
+  {
+    date: "2026-12-24",
+    items: [
       "Map editor: guests can save maps too. Without an account, Save keeps the map on your device, as many as you like, and they open from Menu, My maps (thanks for the suggestion).",
       "Map editor in a room: when the room's map is slow to arrive or does not load, the editor waits and offers Try again. It no longer opens empty, where one press could replace the room's map.",
     ],
@@ -249,7 +257,7 @@ export function openNews(): () => void {
   const counter = h("span", { class: "news-count", "aria-live": "polite" });
   // Newest first, so paging forward reads older news: the buttons say which way they go.
   const newer = h("button", { type: "button", "aria-label": "Newer news", onclick: () => show(index - 1) }, icon("arrow-left", 18), h("span", null, "Newer"));
-  const older = h("button", { type: "button", "aria-label": "Older news", onclick: () => show(index + 1) }, icon("arrow-right", 18), h("span", null, "Older"));
+  const older = h("button", { type: "button", "aria-label": "Older news", onclick: () => show(index + 1) }, h("span", null, "Older"), icon("arrow-right", 18));
   const done = h("button", { type: "button", onclick: () => close() }, "Close");
 
   function show(i: number): void {
