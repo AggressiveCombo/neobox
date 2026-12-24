@@ -2821,7 +2821,7 @@ export const scenarios = [
   { name: "phone older browser", run: olderBrowser },
   { name: "phone landscape touch", run: phoneLandscapeTouch },
   { name: "phone landscape touch jump hold ground", run: touchJumpHoldGround },
-  { name: "phone landscape touch jump hold landing", run: touchJumpHoldLanding },
+  { name: "phone landscape touch jump hold landing", run: touchJumpHoldLanding, serial: true },
   { name: "input latency", run: latency, serial: true },
   { name: "map editor", run: editor },
   { name: "map editor phone", run: editorPhone },
