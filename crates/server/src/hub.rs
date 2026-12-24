@@ -483,7 +483,7 @@ impl Hub {
 
     /// A fresh 6-character room code.
     pub fn new_code(&self) -> String {
-        use rand::Rng;
+        use rand::RngExt;
         let rooms = self.rooms.lock().unwrap();
         loop {
             let mut r = rand::rng();
