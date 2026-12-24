@@ -58,6 +58,8 @@ pub struct MapCommandBody {
 pub struct RecordBody {
     pub account: i64,
     pub map: i64,
+    /// `code_digest` of the code the match ran: the owner may replace it meanwhile.
+    pub code: [u8; 32],
     pub ticks: i64,
 }
 
@@ -141,7 +143,7 @@ impl Backend {
         match self {
             Backend::Local(s) => {
                 let s = s.clone();
-                blocking(move || s.record_time(body.account, body.map, body.ticks)).await
+                blocking(move || s.record_time(body.account, body.map, &body.code, body.ticks)).await
             }
             Backend::Remote(r) => r.send(json_post(&r.http, r.url("/internal/records"), &body)).await,
         }

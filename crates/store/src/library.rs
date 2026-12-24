@@ -1342,7 +1342,7 @@ mod tests {
         let o = raw_account(&s, "Owner");
         let fan = raw_account(&s, "Fan");
         let m = live_public(&s, o, "Map");
-        s.record_time(fan, m, 100).unwrap();
+        s.record_time(fan, m, &crate::code_digest(&valid_code()), 100).unwrap();
         let updated = s.update(o, m, "Renamed", Some(edited_code().as_str()), Visibility::Public, "").unwrap();
         assert_eq!((updated.status, updated.update(), updated.latest_name()), (Status::Approved, Some(Update::Pending), "Renamed"));
         for public in [s.get(m, Some(fan), false).unwrap(), s.get_live(m).unwrap()] {
@@ -1432,7 +1432,7 @@ mod tests {
         let s = store();
         let o = raw_account(&s, "Owner");
         let m = s.upload(o, "Race", &valid_code(), Visibility::Unlisted, "").unwrap();
-        s.record_time(o, m, 100).unwrap();
+        s.record_time(o, m, &crate::code_digest(&valid_code()), 100).unwrap();
         s.update(o, m, "Renamed", None, Visibility::Unlisted, "a race").unwrap();
         assert_eq!(s.records(m, Some(o), false).unwrap().len(), 1);
         s.update(o, m, "Renamed", Some(edited_code().as_str()), Visibility::Unlisted, "").unwrap();

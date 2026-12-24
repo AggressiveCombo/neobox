@@ -2426,8 +2426,9 @@ impl Room {
             match account {
                 Some(account) => {
                     let (hub, tx) = (self.hub.clone(), self.tx.clone());
+                    let code = neobox_store::code_digest(&self.map_code);
                     tokio::spawn(async move {
-                        let result = hub.backend.save_record(RecordBody { account, map, ticks }).await;
+                        let result = hub.backend.save_record(RecordBody { account, map, code, ticks }).await;
                         let _ = tx.send(RoomCmd::RecordSaved { name, ticks, result });
                     });
                 }

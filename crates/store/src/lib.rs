@@ -33,7 +33,7 @@ pub use library::{
 };
 pub use session::{ADMIN_SESSION_TTL, MAX_SESSIONS_PER_ACCOUNT, SESSION_TTL};
 pub use xp::{XP_PER_DAY, XP_PER_HOUR, XpGrant, XpLimit};
-pub use records::{Record, MAX_RECORDS};
+pub use records::{code_digest, Record, MAX_RECORDS};
 pub use reports::{
     NewReport, Report, ReportCategory, ReportChat, ReportKind, ReportStatus, ReportedMap, ReportedPlayer, Reporter,
     MAX_REASON_CHARS, MAX_REPORT_CHAT,

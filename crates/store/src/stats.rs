@@ -182,9 +182,10 @@ mod tests {
         let listed = map(&s, ada, "Pit", "public", 7);
         let private = map(&s, ada, "Secret", "private", 99);
         map(&s, bo, "Bo's", "public", 1);
-        s.record_time(ada, listed, 900).unwrap();
-        s.record_time(bo, listed, 1000).unwrap();
-        s.record_time(ada, private, 500).unwrap();
+        let code = crate::code_digest("code");
+        s.record_time(ada, listed, &code, 900).unwrap();
+        s.record_time(bo, listed, &code, 1000).unwrap();
+        s.record_time(ada, private, &code, 500).unwrap();
         s.db()
             .execute("INSERT INTO friendships (from_id, to_id, accepted, created) VALUES (?1, ?2, 1, 0)", params![ada, bo])
             .unwrap();
