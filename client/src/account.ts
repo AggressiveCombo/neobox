@@ -327,7 +327,8 @@ async function pushPrefs(ctx: AppCtx, keepalive: boolean): Promise<void> {
     await request<void>("PUT", "/api/account/prefs", prefs.value, keepalive);
     if (pushTimer === undefined) local.removeItem(PREFS_PENDING_KEY);
   } catch (err) {
-    ctx.toast(`Settings not saved to your account: ${errorText(err)}`, "error");
+    // Offline the save stays pending for the next sign-in, and the menu already says there is no connection.
+    if (navigator.onLine) ctx.toast(`Settings not saved to your account: ${errorText(err)}`, "error");
   }
 }
 
