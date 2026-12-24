@@ -954,16 +954,15 @@ button.room-menu-item.is-danger {
 /* ---- phone: one section at a time ---- */
 
 @media (max-width: 599px) {
-  /* The room's actions share one row: each takes an equal part, its icon above its label. */
-  .room-header-actions {
-    display: flex;
-    flex-wrap: nowrap;
+  /* The room's actions in equal cells, the icon above the label: one row where every label fits, two where large text needs them. */
+  .room-screen .room-header-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(calc(var(--step-small) * 3.7), 1fr));
     width: 100%;
-    gap: 8px;
+    gap: 6px;
   }
 
   .room-screen .room-header-actions > .room-btn {
-    flex: 1 1 0;
     flex-direction: column;
     justify-content: center;
     gap: 4px;
