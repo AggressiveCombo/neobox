@@ -1,5 +1,17 @@
 # Caddy: HTTPS (automatic Let's Encrypt certificates) in front of neobox.
-# Copy to /etc/caddy/Caddyfile and run `systemctl reload caddy`.
+# Copy to /etc/caddy/Caddyfile and run `systemctl reload caddy`; the admin socket needs deploy/caddy-hardening.conf.
+{
+	# not the default localhost:2019, where any program on this host could change the config
+	admin unix//run/caddy/admin.sock
+	servers {
+		# the firewall has UDP 443 closed, so browsers must not be told to try HTTP/3
+		protocols h1 h2
+		max_header_size 32KB
+		timeouts {
+			read_header 10s
+		}
+	}
+}
 neobox.aggressivecombo.com {
 	encode zstd gzip
 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"

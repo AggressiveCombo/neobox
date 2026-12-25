@@ -139,7 +139,7 @@ copy, set `NEOBOX_SOURCE_URL` to where your source is published.
 ```sh
 cd ~/neobox
 cp -r dist-server/* /opt/neobox/
-chown -R neobox:neobox /opt/neobox
+chown -R root:root /opt/neobox      # the game server only reads it, so a break-in cannot change the game
 
 cp deploy/neobox.env.example /etc/neobox.env
 chmod 600 /etc/neobox.env
@@ -155,9 +155,23 @@ systemctl daemon-reload
 systemctl enable --now neobox-geoip.timer
 systemctl start neobox-geoip.service    # first download now (about 60 MB)
 
+# Caddy with fewer rights, a restart after a crash and an admin socket only it can use
+mkdir -p /etc/systemd/system/caddy.service.d
+cp deploy/caddy-hardening.conf /etc/systemd/system/caddy.service.d/neobox.conf
 cp deploy/Caddyfile /etc/caddy/Caddyfile
-systemctl reload caddy
+systemctl daemon-reload
+systemctl restart caddy
+
+# packet limits per address, next to ufw
+cp deploy/neobox-guard.nft /etc/neobox-guard.nft
+cp deploy/neobox-guard.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now neobox-guard
 ```
+
+After a change to `deploy/Caddyfile`, `systemctl reload caddy` is enough. `nft list table inet neobox`
+shows how many packets the limits have dropped. If you change `NEOBOX_RTC_BIND`, change port 3478 in
+`neobox-guard.nft` too.
 
 Set `NEOBOX_LOCATION` in `/etc/neobox.env` to the server's latitude and
 longitude (your provider's data centre city is close enough, e.g.
@@ -197,7 +211,7 @@ systemctl stop neobox
 cp dist-server/neobox-server dist-server/geoip-update.sh /opt/neobox/
 rm -rf /opt/neobox/client && cp -r dist-server/client /opt/neobox/
 cp dist-server/maps/*.json /opt/neobox/maps/
-chown -R neobox:neobox /opt/neobox
+chown -R root:root /opt/neobox
 systemctl start neobox
 ```
 

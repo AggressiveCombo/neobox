@@ -26,11 +26,38 @@ RestartSec=2
 LimitNOFILE=65536
 # if memory runs away, the kernel ends this service (which restarts), not Caddy or ssh on the 2 GB host
 MemoryMax=1500M
-# hardening
+# when Caddy or another service is busy too, the matches get most of the processor
+CPUWeight=400
+# hardening: a hole in the game server must not reach the rest of the host. It may write its own data directory,
+# talk over the network and nothing else; the provider's metadata address (link-local) is out of reach.
 NoNewPrivileges=true
+CapabilityBoundingSet=
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
+PrivateUsers=true
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RemoveIPC=true
+UMask=0077
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+IPAddressDeny=link-local
 
 [Install]
 WantedBy=multi-user.target

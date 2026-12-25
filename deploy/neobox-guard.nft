@@ -1,0 +1,36 @@
+# Packet limits per address in front of Caddy and the game's UDP port; loaded by neobox-guard.service, next to ufw.
+# One address may hold 256 web connections and open 30 a second after the first 300: a school class behind one
+# address stays far below that, a single machine cannot use up the server's memory or its only core with TLS handshakes.
+table inet neobox
+delete table inet neobox
+table inet neobox {
+	set held4 { type ipv4_addr; flags dynamic; size 65535; }
+	set held6 { type ipv6_addr; flags dynamic; size 65535; }
+	set opened4 { type ipv4_addr; flags dynamic,timeout; timeout 1m; size 65535; }
+	set opened6 { type ipv6_addr; flags dynamic,timeout; timeout 1m; size 65535; }
+	set game4 { type ipv4_addr; flags dynamic,timeout; timeout 10s; size 65535; }
+
+	chain web {
+		type filter hook input priority filter - 10; policy accept;
+		iifname != "lo" tcp dport { 80, 443 } ct state new jump web_new
+	}
+	chain web_new {
+		update @opened4 { ip saddr limit rate over 30/second burst 300 packets } counter drop
+		add @held4 { ip saddr ct count over 256 } counter drop
+		# an IPv6 customer owns at least a /64
+		update @opened6 { ip6 saddr & ffff:ffff:ffff:ffff:: limit rate over 30/second burst 300 packets } counter drop
+		add @held6 { ip6 saddr & ffff:ffff:ffff:ffff:: ct count over 256 } counter drop
+	}
+
+	# Game packets skip connection tracking: a flood with forged sender addresses would fill its table (65,536 entries)
+	# and lock everybody out of the whole server. A player sends about 150 packets a second.
+	chain game_in {
+		type filter hook prerouting priority raw; policy accept;
+		udp dport 3478 update @game4 { ip saddr limit rate over 10000/second burst 10000 packets } counter drop
+		udp dport 3478 notrack
+	}
+	chain game_out {
+		type filter hook output priority raw; policy accept;
+		udp sport 3478 notrack
+	}
+}

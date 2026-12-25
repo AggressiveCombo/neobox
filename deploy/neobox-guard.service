@@ -1,0 +1,15 @@
+# Loads the packet limits of neobox-guard.nft at boot. Copy both as described in DEPLOY.md, step 5.
+[Unit]
+Description=neobox packet limits per address
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/nft -f /etc/neobox-guard.nft
+ExecReload=/usr/sbin/nft -f /etc/neobox-guard.nft
+ExecStop=/usr/sbin/nft delete table inet neobox
+
+[Install]
+WantedBy=multi-user.target
