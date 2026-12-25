@@ -9,6 +9,8 @@ use tracing_subscriber::layer::Context;
 use tracing_subscriber::Layer;
 
 const CAPACITY: usize = 4000;
+/// Most bytes kept of a line: some of a line's text is up to whoever sent the request.
+const MAX_LINE: usize = 2048;
 
 #[derive(serde::Serialize, Clone)]
 pub struct LogLine {
@@ -35,19 +37,26 @@ pub fn since(since: u64, limit: usize) -> Vec<LogLine> {
 
 struct Fields(String);
 
+impl Write for Fields {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.0.push_str(&s[..s.floor_char_boundary(MAX_LINE.saturating_sub(self.0.len()))]);
+        Ok(())
+    }
+}
+
 impl Visit for Fields {
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
         if field.name() == "message" {
-            let _ = write!(self.0, "{value:?}");
+            let _ = write!(self, "{value:?}");
         } else {
-            let _ = write!(self.0, " {}={value:?}", field.name());
+            let _ = write!(self, " {}={value:?}", field.name());
         }
     }
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "message" {
-            self.0.push_str(value);
+            let _ = self.write_str(value);
         } else {
-            let _ = write!(self.0, " {}={value}", field.name());
+            let _ = write!(self, " {}={value}", field.name());
         }
     }
 }

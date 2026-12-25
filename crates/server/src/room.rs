@@ -1,7 +1,7 @@
 //! A room: lobby (players, teams, chat, host settings, map) and, while a
 //! match runs, the authoritative input timeline ticking at the room's rate.
 
-use crate::hub::{close, AccountRef, BuiltinMap, ConnInfo, Evict, Hub, Out, RoomHandle};
+use crate::hub::{close, AccountRef, BuiltinMap, ConnInfo, Evict, Hub, Load, Out, RoomHandle};
 use crate::{award, emoji, moderation, qa_events, youtube};
 use base64::Engine;
 use neobox_net::*;
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{error, info, warn};
@@ -330,6 +330,8 @@ struct RPlayer {
     team_changed: Option<Instant>,
     /// Host-muted: chat lines and typing signals are refused.
     muted: bool,
+    /// A map they proposed from the editor is being read.
+    offering: bool,
 }
 
 impl RPlayer {
@@ -388,8 +390,6 @@ struct Game {
     step_total_us: f64,
     step_count: u64,
     step_max_us: f64,
-    /// time spent in consecutive steps slower than real time
-    slow_us: f64,
     /// per-player numbers of this game, for the signed-in players' stats
     tallies: award::Tallies,
     /// the server's own record of the match, when NEOBOX_QA_EVENTS is set
@@ -399,9 +399,6 @@ struct Game {
     /// whether finish times count (see [`standard_physics`])
     records: bool,
 }
-
-/// A match whose steps stay slower than real time this long is stopped.
-const SLOW_LIMIT_US: f64 = 3e6;
 
 /// The room's jukebox video, which loops until the host stops it. The position
 /// is kept as a base plus the time it has been playing since; the server does
@@ -505,6 +502,11 @@ pub struct Room {
     /// The lobby state changed since everyone was last sent it (see [`ROOM_GAP`]).
     room_dirty: bool,
     room_sent: Instant,
+    /// The address that opened the room, and the computing time of its matches (a quick-play room counts its own).
+    owner: IpAddr,
+    load: Arc<Mutex<Load>>,
+    /// The map and settings of the last match stopped as too heavy: they do not start again.
+    too_heavy: Option<([u8; 32], GameSettings)>,
 }
 
 fn now_ms() -> u64 {
@@ -581,28 +583,34 @@ pub struct LoadedMap {
     state: State,
 }
 
-/// Decodes `maps` off the runtime (see `hub::decoding`). One that does not decode is left out.
+/// The decoded maps of the rotation by the digest of their code: every new room needs some of them.
+static LOADED: LazyLock<Mutex<HashMap<[u8; 32], State>>> = LazyLock::new(Mutex::default);
+/// Most maps kept decoded. The rotation has fewer; replaced fresh maps go when this many have come together.
+const MAX_LOADED: usize = 128;
+
+/// Decodes `maps`, the server's own, off the runtime (see `hub::decoding_own`). One that does not decode is left out.
 pub async fn load(maps: Vec<BuiltinMap>) -> Vec<LoadedMap> {
-    let decode = move || {
-        let decoded = maps.into_iter().filter_map(|m| match MapData::from_code(&m.code) {
-            Ok(data) => Some(LoadedMap { state: State::from_map(&data), name: m.name, code: m.code }),
-            Err(e) => {
-                warn!(map = %m.name, "map left out: {e}");
-                None
-            }
-        });
-        decoded.collect()
+    let state = |m: &BuiltinMap| {
+        let key = neobox_store::code_digest(&m.code);
+        if let Some(state) = LOADED.lock().unwrap().get(&key) {
+            return Some(state.clone());
+        }
+        let state = MapData::from_code(&m.code).map(|data| State::from_map(&data)).map_err(|e| warn!(map = %m.name, "map left out: {e}")).ok()?;
+        let mut loaded = LOADED.lock().unwrap();
+        if loaded.len() >= MAX_LOADED {
+            loaded.clear();
+        }
+        loaded.insert(key, state.clone());
+        Some(state)
     };
-    crate::hub::decoding(decode).await.unwrap_or_default()
+    let decode = move || maps.into_iter().filter_map(|m| Some(LoadedMap { state: state(&m)?, name: m.name, code: m.code })).collect();
+    crate::hub::decoding_own(decode).await.unwrap_or_default()
 }
 
 /// The lobby state of map code `code`, decoded off the runtime, with the code given back.
 async fn load_state(code: String) -> Result<(String, State), String> {
     let decode = move || MapData::from_code(&code).map(|data| (code, State::from_map(&data)));
-    match crate::hub::decoding(decode).await {
-        Some(loaded) => loaded.map_err(|e| e.to_string()),
-        None => Err("it could not be read".into()),
-    }
+    crate::hub::decoding(decode).await?.map_err(|e| e.to_string())
 }
 
 /// Whether finish times set with `s` count: besides the mode, the goal and these switches, every setting that shapes a
@@ -671,6 +679,7 @@ pub fn spawn(
         Some(m) => (m.code, m.name, Some(m.state)),
         None => Default::default(),
     };
+    let load = if quick.is_some() { Arc::new(Mutex::new(Load::new())) } else { hub.load_of(owner) };
     let room = Room {
         tick_hz: hub.cfg.default_tick_hz,
         hub: hub.clone(),
@@ -714,6 +723,9 @@ pub fn spawn(
         chat_buckets: HashMap::new(),
         room_dirty: false,
         room_sent: Instant::now(),
+        owner,
+        load,
+        too_heavy: None,
     };
     let handle = RoomHandle { tx, summary, owner };
     tokio::spawn(room.run(rx));
@@ -1004,21 +1016,24 @@ impl Room {
                 }
                 Err(_) => self.notice(from, "Only public maps can be suggested"),
             },
-            RoomCmd::MapOffered { from, name, title, result } => match result {
+            RoomCmd::MapOffered { from, name, title, result } => {
                 // left while the map was being read
-                Ok(_) if self.player(from).is_none() => {}
-                Ok(code) => {
-                    let id = self.next_offer;
-                    self.next_offer += 1;
-                    if self.offers.len() == MAX_OFFERS {
-                        self.offers.pop_front();
+                let Some(p) = self.player_mut(from) else { return };
+                p.offering = false;
+                match result {
+                    Ok(code) => {
+                        let id = self.next_offer;
+                        self.next_offer += 1;
+                        if self.offers.len() == MAX_OFFERS {
+                            self.offers.pop_front();
+                        }
+                        self.offers.push_back(Offer { id, from, code, title: title.clone() });
+                        self.keep_chat(&name, &format!("suggests {title}"));
+                        self.broadcast(&ServerMsg::MapSuggest { from, name: name.clone(), map: None, offer: Some(id), title, author: name });
                     }
-                    self.offers.push_back(Offer { id, from, code, title: title.clone() });
-                    self.keep_chat(&name, &format!("suggests {title}"));
-                    self.broadcast(&ServerMsg::MapSuggest { from, name: name.clone(), map: None, offer: Some(id), title, author: name });
+                    Err(e) => self.error(from, "bad_map", &format!("Could not read the map: {e}")),
                 }
-                Err(e) => self.error(from, "bad_map", &format!("Could not read the map: {e}")),
-            },
+            }
         }
     }
 
@@ -1235,6 +1250,7 @@ impl Room {
             record_seen: None,
             team_changed: left,
             muted: self.mutes.iter().any(|m| m.iter().any(|k| keys.contains(k))),
+            offering: false,
         });
         // quick-play rooms have no host
         if self.host.is_none() && self.quick.is_none() {
@@ -1966,10 +1982,16 @@ impl Room {
                 self.edit_room(&name, password, max_players, public);
             }
             ClientMsg::SuggestCode { code, name: title } => {
+                if self.player(id).is_some_and(|p| p.offering) {
+                    return self.error(id, "rate_limited", "You're doing that too much!");
+                }
                 let title = map_label(title.as_deref());
                 let Some(name) = self.may_suggest(id, &title) else { return };
                 if code.len() > MAX_MAP_CODE {
                     return self.error(id, "map_too_large", "Map is too large");
+                }
+                if let Some(p) = self.player_mut(id) {
+                    p.offering = true;
                 }
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
@@ -2250,6 +2272,17 @@ impl Room {
         if states.is_empty() {
             return self.system_chat("No map selected");
         }
+        if self.quick.is_none() {
+            let heavy = self.too_heavy.as_ref();
+            if heavy.is_some_and(|(map, settings)| *settings == self.settings && *map == neobox_store::code_digest(&self.map_code)) {
+                self.system_chat("This map is too complex to simulate. Pick another one.");
+                return self.room_changed();
+            }
+            if self.hub.heavy.full(&self.owner) {
+                self.system_chat("Several matches from your network were too complex to simulate. Try again in a few minutes.");
+                return self.room_changed();
+            }
+        }
         let start = MatchStart {
             seed: rand::random::<u16>() as u32 + 1,
             start_tick: 0,
@@ -2284,7 +2317,6 @@ impl Room {
             step_total_us: 0.0,
             step_count: 0,
             step_max_us: 0.0,
-            slow_us: 0.0,
             tallies: award::Tallies::default(),
             qa: qa_events::EventLog::open(self.players.iter().filter(|p| p.team != TEAM_SPECTATOR).map(|p| (p.id, p.name.clone())).collect()),
             play_counted: false,
@@ -2580,9 +2612,7 @@ impl Room {
             g.step_total_us += us;
             g.step_count += 1;
             g.step_max_us = g.step_max_us.max(us);
-            // one slow tick is a hiccup; seconds of them mean the map cannot run in real time
-            g.slow_us = if us > period.as_secs_f64() * 1e6 { g.slow_us + us } else { 0.0 };
-            let too_heavy = g.m.overloaded() || g.slow_us > SLOW_LIMIT_US;
+            let too_heavy = self.hub.too_heavy(&self.load, us, Instant::now()) || g.m.overloaded();
             g.history.push_back(data);
             while g.history.len() > HISTORY {
                 g.history.pop_front();
@@ -2598,6 +2628,10 @@ impl Room {
             if too_heavy {
                 warn!(room = %self.code, map = %self.map_name, "map too complex to simulate: match stopped");
                 self.system_chat("This map is too complex to simulate, so the match was stopped.");
+                if self.quick.is_none() {
+                    self.hub.heavy.allow(self.owner);
+                    self.too_heavy = Some((neobox_store::code_digest(&self.map_code), self.settings.clone()));
+                }
                 self.end_match("map too complex");
                 return;
             }
@@ -3673,11 +3707,16 @@ mod tests {
             }
         }
         send(&room, one_id, &one, offer("garbage", "Broken"));
+        // one map of a player's is read at a time
+        let mut heard = Vec::new();
+        while heard.is_empty() {
+            heard = codes(&room, &mut one_rx).await;
+        }
+        assert_eq!(heard, ["bad_map"], "the sender hears that a map is broken");
         send(&room, one_id, &one, offer(&code, "First"));
         let got = offered(&mut host_rx).await;
         let shown = (got["title"].as_str(), got["author"].as_str(), got["map"].is_null(), got["offer"].as_u64());
-        assert_eq!(shown, (Some("First"), Some("One"), true, Some(1)));
-        assert_eq!(codes(&room, &mut one_rx).await, ["bad_map"], "only the sender hears that a map is broken");
+        assert_eq!(shown, (Some("First"), Some("One"), true, Some(1)), "the host heard nothing of the broken one");
         for (id, info, name) in [(one_id, &one, "Second"), (two_id, &two, "Third"), (two_id, &two, "Fourth"), (two_id, &two, "Fifth")] {
             send(&room, id, info, offer(&code, name));
             assert_eq!(offered(&mut host_rx).await["title"], name);

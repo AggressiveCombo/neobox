@@ -197,9 +197,9 @@ async fn build(hub: &Hub) -> Rotation {
         }
         None => Vec::new(),
     };
-    // decoding a map is not for the runtime (see `hub::decoding`)
+    // decoding a map is not for the runtime (see `hub::decoding_own`)
     let base = hub.rotation.clone();
-    crate::hub::decoding(move || base.with_fresh(fresh)).await.unwrap_or_else(|| hub.rotation.clone())
+    crate::hub::decoding_own(move || base.with_fresh(fresh)).await.unwrap_or_else(|| hub.rotation.clone())
 }
 
 /// `YYYY-MM-DD HH:MM:SS` (UTC) of a unix time, as the original lists it.

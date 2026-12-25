@@ -4,10 +4,11 @@
 use crate::admin::client_ip;
 use crate::cluster;
 use crate::hitbox::{self, HitboxError, HitboxQuery};
-use crate::hub::{decode_permit, AccountRef, Hub, Limiter};
+use crate::hub::{decode_turn, AccountRef, Hub, Limiter, BUSY};
 use crate::room::Voter;
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
+use axum::handler::Handler;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -24,7 +25,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tracing::error;
 
 const COOKIE: &str = "nb_session";
@@ -45,6 +46,14 @@ static UPLOADS_BY_IP: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(
 /// Saves of a map's code per account and per address per hour. The editor saves often.
 static SAVES: LazyLock<Limiter<i64>> = LazyLock::new(|| Limiter::new(60, Duration::from_secs(3600)));
 static SAVES_BY_IP: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(120, Duration::from_secs(3600)));
+/// Changes to maps' names, descriptions and visibility, and saves, per account per hour.
+static EDITS: LazyLock<Limiter<i64>> = LazyLock::new(|| Limiter::new(300, Duration::from_secs(3600)));
+/// Map codes being received; each may take 2 MB until it is stored.
+static RECEIVING: Semaphore = Semaphore::const_new(8);
+/// Longest a map code may take to arrive.
+const RECEIVE_TIME: Duration = Duration::from_secs(30);
+/// Largest request body but for maps. Preferences, the largest one, are 16 KiB at most.
+const MAX_BODY: usize = 32 * 1024;
 /// argon2 takes 19 MB and a core for tens of milliseconds, so only this many run at once.
 static HASHING: Semaphore = Semaphore::const_new(2);
 
@@ -58,9 +67,11 @@ pub fn prune_limiters() {
     UPLOADS_BY_IP.prune();
     SAVES.prune();
     SAVES_BY_IP.prune();
+    EDITS.prune();
 }
 
 pub fn router() -> Router<Arc<Hub>> {
+    let map_body = || DefaultBodyLimit::max(MAX_CODE_BYTES + 64 * 1024);
     Router::new()
         .route("/api/stats", get(stats))
         .route("/api/rotation", get(rotation))
@@ -78,12 +89,12 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/api/friends/request", post(friend_request))
         .route("/api/friends/accept", post(friend_accept))
         .route("/api/friends/remove", post(friend_remove))
-        .route("/api/library", get(library_list).post(library_upload))
+        .route("/api/library", get(library_list).post(library_upload.layer(map_body())))
         .route("/api/library/mine", get(library_mine))
         .route("/api/library/makers", get(library_makers))
         .route("/api/library/favourites", get(library_favourites))
         .route("/api/library/delete", post(library_delete_many))
-        .route("/api/library/{id}", get(library_get).patch(library_update).delete(library_delete))
+        .route("/api/library/{id}", get(library_get).patch(library_update.layer(map_body())).delete(library_delete))
         .route("/api/library/{id}/versions", get(library_versions))
         .route("/api/library/{id}/versions/{version}", get(library_version))
         .route("/api/library/{id}/vote", post(library_vote))
@@ -95,14 +106,25 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/api/notifications", get(notifications))
         .route("/api/notifications/read", post(read_notifications))
         .route("/api/players/{name}", get(player))
-        .layer(DefaultBodyLimit::max(MAX_CODE_BYTES + 64 * 1024))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+}
+
+/// Reads a JSON body that may hold a map code. The caller has checked who sends it: nobody else gets to fill the
+/// server's memory with it.
+async fn receive_map<T: serde::de::DeserializeOwned>(req: Request) -> Result<(T, SemaphorePermit<'static>), Fail> {
+    let place = RECEIVING.try_acquire().map_err(|_| Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY))?;
+    match tokio::time::timeout(RECEIVE_TIME, Json::<T>::from_request(req, &())).await {
+        Ok(Ok(Json(body))) => Ok((body, place)),
+        Ok(Err(refused)) => Err(Fail(refused.into_response())),
+        Err(_) => Err(Fail::new(StatusCode::REQUEST_TIMEOUT, "The map took too long to arrive. Try again.")),
+    }
 }
 
 /// An error response: the store's error as a status and `{"error": text}`.
 pub struct Fail(Response);
 
 impl Fail {
-    fn new(status: StatusCode, msg: &str) -> Fail {
+    pub(crate) fn new(status: StatusCode, msg: &str) -> Fail {
         Fail((status, Json(serde_json::json!({ "error": msg }))).into_response())
     }
 }
@@ -762,17 +784,18 @@ async fn library_upload(
     State(hub): State<Arc<Hub>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(b): Json<UploadBody>,
+    req: Request,
 ) -> Result<Response, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
     if !(hub.uploads.allow(me) && UPLOADS_BY_IP.allow(limit_key(client_ip(&hub, &headers, peer)))) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many uploads, try again later"));
     }
+    let (b, place) = receive_map::<UploadBody>(req).await?;
     let visibility = parse_visibility(&b.visibility)?;
     // the store decodes the code to check it
-    let permit = decode_permit().await;
+    let turn = decode_turn().await.ok_or_else(|| Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY))?;
     let map = db(&hub, move |s| {
-        let _permit = permit;
+        let _held = (place, turn);
         let id = s.upload(me, &b.name, &b.code, visibility, &b.description)?;
         Ok(s.get(id, Some(me), false)?.map)
     })
@@ -809,19 +832,23 @@ async fn library_update(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Path(id): Path<i64>,
-    Json(b): Json<PatchBody>,
+    req: Request,
 ) -> Result<Json<MapJson>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
+    if !EDITS.allow(me) {
+        return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many changes, try again later"));
+    }
+    let (b, place) = receive_map::<PatchBody>(req).await?;
     if b.code.is_some() && !(SAVES.allow(me) && SAVES_BY_IP.allow(limit_key(client_ip(&hub, &headers, peer)))) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many saves, try again later"));
     }
     let visibility = b.visibility.as_deref().map(parse_visibility).transpose()?;
-    let permit = match b.code {
-        Some(_) => Some(decode_permit().await),
+    let turn = match b.code {
+        Some(_) => Some(decode_turn().await.ok_or_else(|| Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY))?),
         None => None,
     };
     let map = db(&hub, move |s| {
-        let _permit = permit;
+        let _held = (place, turn);
         let cur = s.get(id, Some(me), false)?.map;
         let name = b.name.as_deref().unwrap_or(cur.latest_name());
         let description = b.description.as_deref().unwrap_or(cur.latest_description());

@@ -40,6 +40,7 @@ use hub::{close, Config, Hub};
 use neobox_store::Store;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::compression::CompressionLayer;
@@ -116,6 +117,9 @@ async fn api_not_found() -> Response {
     (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "not found" }))).into_response()
 }
 
+/// Most game connections at once: each can make the server hold a few megabytes for it.
+const MAX_CONNS: usize = 1500;
+
 async fn ws(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
     let ip = admin::client_ip(&hub, &headers, peer);
     // nothing is read from a refused socket but its close frame
@@ -126,6 +130,9 @@ async fn ws(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAd
         Ok(None) => {}
         Ok(Some(ban)) => return refuse(upgrade, ban, close::BANNED),
         Err(f) => return f.into_response(),
+    }
+    if hub.conns.load(Ordering::Relaxed) >= MAX_CONNS {
+        return refuse(upgrade, "The server is full. Try again in a few minutes.".into(), close::TOO_MANY);
     }
     let Some(slot) = conn::take_ip_slot(&hub, ip) else {
         return refuse(upgrade, "Too many connections from your network. Close some and try again.".into(), close::TOO_MANY);
@@ -153,8 +160,15 @@ fn log_colors() -> bool {
     return true;
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    // Matches run on these threads: with a single one, on a machine with one core, a slow tick in one room would hold up
+    // every other connection. The system shares the core among them.
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).max(4);
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(threads).enable_all().build();
+    runtime.expect("the runtime starts").block_on(run());
+}
+
+async fn run() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     let console = tracing_subscriber::fmt::layer().with_ansi(log_colors());
     tracing_subscriber::registry().with(filter).with(console).with(logbuf::RingLayer).init();
@@ -190,7 +204,7 @@ async fn main() {
         Router::new()
             .route("/ws", get(ws))
             .route("/healthz", get(|| async { "ok" }))
-            .merge(cluster::router())
+            .merge(cluster::router(&hub))
             .fallback(cluster::to_main)
     } else {
         Router::new()
@@ -203,7 +217,7 @@ async fn main() {
             .merge(status::router())
             .merge(api::router())
             .merge(clips::router())
-            .merge(cluster::router())
+            .merge(cluster::router(&hub))
             .route("/api/{*rest}", any(api_not_found))
             .fallback_service(files)
             .layer(middleware::from_fn_with_state(hub.clone(), share::preview))
@@ -302,6 +316,8 @@ fn spawn_housekeeping(hub: Arc<Hub>) {
             hub.reports.prune();
             hub.feedback.prune();
             hub.plays.prune();
+            hub.heavy.prune();
+            hub.prune_loads();
             api::prune_limiters();
             clips::prune_limiters();
             youtube::prune();

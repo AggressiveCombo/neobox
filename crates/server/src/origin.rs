@@ -11,7 +11,7 @@ use axum::http::{header, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use std::sync::Arc;
-use tracing::warn;
+use tracing::debug;
 
 /// Whether an `Origin` header value may use a server reached at `host` (its
 /// `Host` header) or is in `list` (lowercase origins such as
@@ -36,7 +36,9 @@ pub async fn guard(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> Res
     if origin.to_str().is_ok_and(|o| allowed(o, host, &hub.cfg.allowed_origins)) {
         return next.run(req).await;
     }
-    warn!(path = req.uri().path(), origin = ?origin, "refused a cross-origin request");
+    // both are up to the sender, who can send as many and as long ones as they like
+    let origin = origin.to_str().unwrap_or("unreadable");
+    debug!("refused a cross-origin request to {:.128} from {origin:.128}", req.uri().path());
     (StatusCode::FORBIDDEN, "cross-origin request refused").into_response()
 }
 

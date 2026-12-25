@@ -4,7 +4,7 @@
 use crate::admin::client_ip;
 use crate::api::{db, socket_account, Fail};
 use crate::backend::NAME_TAKEN;
-use crate::hub::{decode_permit, Hub, Limiter};
+use crate::hub::{decode_turn, Hub, Limiter, BUSY};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -27,6 +27,8 @@ const PAGE_SIZE: usize = 10;
 const CHECK_TIME: Duration = Duration::from_secs(2);
 /// Clips are checked one at a time, so uploads never take more than one core.
 static CHECK: Semaphore = Semaphore::const_new(1);
+/// Uploads being checked or waiting for it; each holds its recording.
+static CHECK_QUEUE: Semaphore = Semaphore::const_new(4);
 /// Clip uploads per address per hour.
 static UPLOADS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(5, Duration::from_secs(3600)));
 
@@ -80,15 +82,17 @@ async fn upload(
     if map_name.is_empty() || map_name.chars().count() > MAX_MAP_NAME_CHARS {
         return Err(Fail::from(Error::Invalid("Map name is missing or too long")).into_response());
     }
+    let busy = || Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY).into_response();
+    let place = CHECK_QUEUE.try_acquire().map_err(|_| busy())?;
     // checks queue here, so only one of them at a time waits for the turn to decode maps
     let permit = CHECK.acquire().await.expect("the semaphore is never closed");
     // a recording brings its own maps, and keeps them decoded until the check ends
-    let decode = decode_permit().await;
+    let decode = decode_turn().await.ok_or_else(busy)?;
     let (text, name) = (b.replay, recorder.clone());
     // other players' engines run what is uploaded: play it through here first, off the runtime (a recording crafted
     // to crash the simulation only ends this task)
     let checked = tokio::task::spawn_blocking(move || {
-        let _permits = (permit, decode);
+        let _permits = (place, permit, decode);
         check(&text, &name)
     })
     .await

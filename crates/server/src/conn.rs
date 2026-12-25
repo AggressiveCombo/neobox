@@ -19,6 +19,10 @@ use tracing::{debug, info};
 
 /// Largest accepted text message (bytes): map codes travel this way.
 const MAX_TEXT: usize = crate::room::MAX_MAP_CODE + 4096;
+/// Largest text message that carries no map (bytes). The largest one, a WebRTC offer, stays under 16 KiB.
+const MAX_PLAIN_TEXT: usize = 32 * 1024;
+/// A message the client's network does not take for this long means nobody reads at the other end.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_BINARY: usize = 4096;
 /// Messages per second before a connection is dropped.
 const MAX_MSG_RATE: u32 = 400;
@@ -29,8 +33,6 @@ pub const LEAVE_CODE: u16 = 4000;
 /// (hello, list, create, map, start and the map previews) takes about 50 within seconds.
 const BUDGET_BURST: f64 = 80.0;
 const BUDGET_REFILL: f64 = 10.0;
-/// Bytes that may wait for a connection's writer; past this the client is not reading and is dropped.
-const MAX_QUEUED: usize = 16 * 1024 * 1024;
 /// Rooms one address may hold open. A dropped player's seat keeps a room for a minute, so without a cap one address
 /// could fill the server with rooms nobody is in.
 const MAX_ROOMS_PER_IP: usize = 8;
@@ -200,7 +202,31 @@ impl Session {
         }
     }
 
+    /// Why no room can be opened now, as an error code and message.
+    fn no_room(&self, rooms: &HashMap<String, RoomHandle>) -> Option<(&'static str, &'static str)> {
+        let owner = limit_key(self.ip);
+        if rooms.len() >= self.hub.cfg.max_rooms {
+            Some(("server_full", "Too many rooms right now, try again later"))
+        } else if rooms.values().filter(|r| r.owner == owner).count() >= MAX_ROOMS_PER_IP {
+            Some(("too_many_rooms", "Too many rooms are open from your network. Try again in a minute."))
+        } else {
+            None
+        }
+    }
+
+    /// Tells the client when no room can be opened now: checked before the maps for one are loaded.
+    fn refused_room(&self) -> bool {
+        let refused = self.no_room(&self.hub.rooms.lock().unwrap());
+        if let Some((code, message)) = refused {
+            self.error(code, message);
+        }
+        refused.is_some()
+    }
+
     async fn create_room(&mut self, name: String, password: Option<String>, max_players: u8, public: bool) {
+        if self.refused_room() {
+            return;
+        }
         let rotation = crate::rotation::current(&self.hub).await;
         let map = rotation.maps_of("custom").into_iter().next().or_else(|| self.hub.maps.first().cloned());
         let map = crate::room::load(map.into_iter().collect()).await.pop();
@@ -220,14 +246,13 @@ impl Session {
         // checked and inserted under one lock: connections of one address create rooms side by side
         let opened = {
             let mut rooms = self.hub.rooms.lock().unwrap();
-            if rooms.len() >= self.hub.cfg.max_rooms {
-                Err(("server_full", "Too many rooms right now, try again later"))
-            } else if rooms.values().filter(|r| r.owner == owner).count() >= MAX_ROOMS_PER_IP {
-                Err(("too_many_rooms", "Too many rooms are open from your network. Try again in a minute."))
-            } else {
-                let room = crate::room::spawn(self.hub.clone(), code.clone(), owner, name, password.clone(), max_players, public, setup);
-                rooms.insert(code, room.clone());
-                Ok(room)
+            match self.no_room(&rooms) {
+                Some(why) => Err(why),
+                None => {
+                    let room = crate::room::spawn(self.hub.clone(), code.clone(), owner, name, password.clone(), max_players, public, setup);
+                    rooms.insert(code, room.clone());
+                    Ok(room)
+                }
             }
         };
         let room = match opened {
@@ -305,6 +330,9 @@ impl Session {
                 self.send(&ServerMsg::Redirect { url: node.url, then: Box::new(then) });
             }
             Site::Local => {
+                if self.refused_room() {
+                    return;
+                }
                 let maps = crate::room::load(rotation.maps_of(&mode.id)).await;
                 let (title, max) = (mode.meta.title.clone(), mode.meta.max_players.max(1));
                 self.open_room(title, None, max, true, crate::room::RoomSetup::Quick { mode, maps }).await
@@ -317,6 +345,9 @@ impl Session {
             Ok(m) => m,
             Err(_) => return self.error("bad_message", "Malformed message"),
         };
+        if text.len() > MAX_PLAIN_TEXT && !matches!(msg, ClientMsg::SetMap { .. } | ClientMsg::SuggestCode { .. }) {
+            return self.error("bad_message", "That message is too long");
+        }
         if !self.budget.spend(cost(&msg), Instant::now()) {
             return self.error("rate_limited", "You're doing that too much!");
         }
@@ -325,7 +356,7 @@ impl Session {
                 if let Some(id) = &self.hub.cfg.build_id {
                     if build.as_deref() != Some(id.as_str()) {
                         self.error("outdated", "A new version of neobox is out. Reload to play.");
-                        let _ = self.out.send(Out::Close(close::OUTDATED));
+                        self.stats.send(&self.out, Out::Close(close::OUTDATED));
                         return;
                     }
                 }
@@ -556,7 +587,7 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
             tokio::select! {
                 o = out_rx.recv() => {
                     if let Some(o) = &o {
-                        writer_stats.queued.fetch_sub(o.bytes(), Ordering::Relaxed);
+                        writer_stats.taken(o);
                     }
                     let msg = match o {
                         Some(Out::Text(t)) => Message::Text(Utf8Bytes::from(t)),
@@ -585,13 +616,14 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
                             break;
                         }
                     };
-                    if sink.send(msg).await.is_err() {
+                    if !matches!(tokio::time::timeout(WRITE_TIMEOUT, sink.send(msg)).await, Ok(Ok(()))) {
                         break;
                     }
                 }
                 _ = ping.tick() => {
                     let t = started.elapsed().as_micros() as u64;
-                    if sink.send(Message::Ping(t.to_le_bytes().to_vec().into())).await.is_err() {
+                    let ping = sink.send(Message::Ping(t.to_le_bytes().to_vec().into()));
+                    if !matches!(tokio::time::timeout(WRITE_TIMEOUT, ping).await, Ok(Ok(()))) {
                         break;
                     }
                 }
@@ -610,7 +642,7 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
     // the writer sent a close frame, or the socket failed under it: nothing more goes out
     let mut writer_done = false;
     while closing.is_none() {
-        if stats.queued.load(Ordering::Relaxed) > MAX_QUEUED {
+        if stats.backed_up() {
             // no close frame: it would wait behind what the client does not read
             info!(conn = conn_id, %ip, "client stopped reading: disconnecting");
             break;
@@ -707,7 +739,7 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
     }
     if let Some(c) = closing {
         // queued behind everything sent so far; the writer sends it and exits
-        let _ = s.out.send(Out::Close(c));
+        s.stats.send(&s.out, Out::Close(c));
     }
     s.drop_room(leaving);
     drop(s);

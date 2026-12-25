@@ -3,7 +3,7 @@
 
 use crate::api::{db, hashing, update_name, Fail, MapDetailJson, MapJson};
 use crate::cluster;
-use crate::hub::{decoding, Hub};
+use crate::hub::{decoding_own, Hub};
 use crate::room::{AdminCmd, RoomCmd};
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Path, Query, State};
@@ -530,7 +530,7 @@ async fn map_preview(
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let d = review_detail(&hub, id, q.live).await?;
-    let bytes = decoding(move || -> Result<Vec<u8>, Error> {
+    let bytes = decoding_own(move || -> Result<Vec<u8>, Error> {
         let map = neobox_sim::MapData::from_code(&d.code).map_err(|_| Error::Invalid("Could not decode map"))?;
         let st = neobox_sim::State::from_map(&map);
         let mut fb = neobox_wasm::frame::FrameBuilder::default();
@@ -572,7 +572,7 @@ async fn map_inspect(
     let code_size = d.code.len();
     // decoding a large map takes long enough to stall every room
     let (analysis, d) =
-        decoding(move || (analyse(&d.code), d)).await.ok_or_else(|| Error::Internal("the map decode panicked".into()))?;
+        decoding_own(move || (analyse(&d.code), d)).await.ok_or_else(|| Error::Internal("the map decode panicked".into()))?;
     let mut map = ReviewMapJson::new(&d.map);
     if q.live {
         d.map.name.clone_into(&mut map.map.name);

@@ -188,7 +188,19 @@ impl Out {
             Out::DropUdp | Out::Close(_) => 0,
         }
     }
+
+    /// Memory it takes in the queue: the payload and its place there, which is more than a small payload.
+    fn held(&self) -> usize {
+        self.bytes() + 64
+    }
 }
+
+/// Memory that may wait for one connection's writer; past this the client is not reading and is dropped.
+const MAX_QUEUED: usize = 16 * 1024 * 1024;
+/// Memory that may wait for all writers together. Past this, whoever has more than [`FAIR_QUEUED`] waiting is dropped.
+const MAX_ALL_QUEUED: usize = 256 * 1024 * 1024;
+const FAIR_QUEUED: usize = 1024 * 1024;
+static ALL_QUEUED: AtomicUsize = AtomicUsize::new(0);
 
 /// How a connection is closed: a WebSocket close code and the reason the
 /// client reads (machine-readable; the client picks its message from it).
@@ -232,8 +244,15 @@ pub struct ConnStats {
     pub rtt_ms: AtomicU32,
     /// Binary frames travel over the WebRTC data channel.
     pub udp: AtomicBool,
-    /// Bytes handed to the writer and not yet taken by it: a client that stops reading lets them pile up.
-    pub queued: AtomicUsize,
+    /// Memory handed to the writer and not yet taken by it: a client that stops reading lets it pile up.
+    queued: AtomicUsize,
+}
+
+impl Drop for ConnStats {
+    fn drop(&mut self) {
+        // the queue goes with the connection
+        ALL_QUEUED.fetch_sub(*self.queued.get_mut(), Ordering::Relaxed);
+    }
 }
 
 impl ConnStats {
@@ -246,8 +265,21 @@ impl ConnStats {
         let n = o.bytes();
         self.bytes_out.fetch_add(n as u64, Ordering::Relaxed);
         self.msgs_out.fetch_add(1, Ordering::Relaxed);
-        self.queued.fetch_add(n, Ordering::Relaxed);
+        self.queued.fetch_add(o.held(), Ordering::Relaxed);
+        ALL_QUEUED.fetch_add(o.held(), Ordering::Relaxed);
         let _ = out.send(o);
+    }
+
+    /// The writer took `o` from the queue.
+    pub fn taken(&self, o: &Out) {
+        self.queued.fetch_sub(o.held(), Ordering::Relaxed);
+        ALL_QUEUED.fetch_sub(o.held(), Ordering::Relaxed);
+    }
+
+    /// Whether so much waits for the writer that the connection has to go.
+    pub fn backed_up(&self) -> bool {
+        let queued = self.queued.load(Ordering::Relaxed);
+        queued > MAX_QUEUED || (queued > FAIR_QUEUED && ALL_QUEUED.load(Ordering::Relaxed) > MAX_ALL_QUEUED)
     }
 }
 
@@ -314,24 +346,87 @@ struct Socket {
     evict: mpsc::UnboundedSender<Option<String>>,
 }
 
-/// Untrusted maps decode one at a time: a small code grows to many times its size while it is parsed.
+/// Maps players send decode one at a time: a small code grows to many times its size while it is parsed.
 static DECODE: Semaphore = Semaphore::const_new(1);
+/// Maps of players being decoded or waiting for it. Each holds its code, up to 2 MB.
+static DECODE_QUEUE: Semaphore = Semaphore::const_new(8);
+/// The server's own decodes (rotation, map review) take turns apart from the players', so nobody's maps hold them up.
+static OWN_DECODE: Semaphore = Semaphore::const_new(1);
 
-/// The turn to decode an untrusted map. Move it to the blocking thread that decodes, so a dropped request
-/// does not let the next decode start early.
-pub async fn decode_permit() -> SemaphorePermit<'static> {
-    DECODE.acquire().await.expect("the semaphore is never closed")
+/// What a player hears when too many maps are waiting.
+pub const BUSY: &str = "The server is busy. Try again in a moment.";
+
+/// A turn to decode a map a player sent. Move it to the blocking thread that decodes, so a dropped request does not
+/// let the next decode start early.
+pub struct DecodeTurn {
+    _turn: SemaphorePermit<'static>,
+    _place: SemaphorePermit<'static>,
 }
 
-/// Runs `f`, a map decode, on a blocking thread once no other one runs. `None` if it panicked.
-pub async fn decoding<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-    let permit = decode_permit().await;
+/// Waits for a turn to decode a map a player sent; `None` at once when too many wait already.
+pub async fn decode_turn() -> Option<DecodeTurn> {
+    let place = DECODE_QUEUE.try_acquire().ok()?;
+    let turn = DECODE.acquire().await.expect("the semaphore is never closed");
+    Some(DecodeTurn { _turn: turn, _place: place })
+}
+
+/// Runs `f`, the decode of a map a player sent, on a blocking thread in its turn. The error says why it did not run.
+pub async fn decoding<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, &'static str> {
+    let turn = decode_turn().await.ok_or(BUSY)?;
+    let run = tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        f()
+    });
+    run.await.map_err(|_| "it could not be read")
+}
+
+/// Runs `f`, a map decode of the server's own, on a blocking thread once no other of them runs. `None` if it panicked.
+pub async fn decoding_own<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let turn = OWN_DECODE.acquire().await.expect("the semaphore is never closed");
     tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+        let _turn = turn;
         f()
     })
     .await
     .ok()
+}
+
+/// Share of a processor core one address's matches may use for long. The heaviest public map takes about a tenth of one.
+const LOAD_SHARE: f64 = 0.5;
+/// The same while all matches together use more than [`ALL_SHARE`] of every core: a few addresses at the full share
+/// would hold up everyone else's matches.
+const CROWDED_SHARE: f64 = 0.15;
+const ALL_SHARE: f64 = 0.7;
+/// Computing time past its share, in microseconds, after which a match is stopped. One slow tick is a hiccup; seconds
+/// of them mean the map cannot run in real time or crowds out everyone else's matches.
+const LOAD_LIMIT_US: f64 = 3e6;
+
+/// The computing time of one address's matches, or of all: a bucket that drains at a share of real time.
+pub struct Load {
+    us: f64,
+    at: Instant,
+}
+
+impl Load {
+    pub fn new() -> Load {
+        Load { us: 0.0, at: Instant::now() }
+    }
+
+    /// Adds a tick that took `us` microseconds and ended at `now` to a bucket that drains at `share` of real time.
+    /// True, leaving it half full, when that was too much.
+    fn add(&mut self, us: f64, now: Instant, share: f64) -> bool {
+        self.us = self.left(now, share) + us;
+        self.at = now;
+        let over = self.us > LOAD_LIMIT_US;
+        if over {
+            self.us = LOAD_LIMIT_US / 2.0;
+        }
+        over
+    }
+
+    fn left(&self, now: Instant, share: f64) -> f64 {
+        (self.us - now.saturating_duration_since(self.at).as_secs_f64() * 1e6 * share).max(0.0)
+    }
 }
 
 /// A built-in map shipped with the server.
@@ -365,6 +460,12 @@ pub struct Hub {
     pub feedback: Limiter<IpAddr>,
     /// Counted plays per library map and address, so reopening rooms cannot farm a map's play count.
     pub plays: Limiter<(i64, IpAddr)>,
+    /// Matches stopped as too heavy, per address that opened the room.
+    pub heavy: Limiter<IpAddr>,
+    /// Computing time per address that opened a room, and of all matches (see [`Load`]).
+    loads: Mutex<HashMap<IpAddr, Arc<Mutex<Load>>>>,
+    all_load: Mutex<Load>,
+    cores: f64,
     /// Open game sockets by connection id.
     sockets: Mutex<HashMap<u64, Socket>>,
     /// Admin dashboard summary counts, reused for a few seconds (see `admin::admin_counts`).
@@ -415,6 +516,10 @@ impl Hub {
             reports: Limiter::new(10, Duration::from_secs(3600)),
             feedback: Limiter::new(12, Duration::from_secs(600)),
             plays: Limiter::new(1, Duration::from_secs(3600)),
+            heavy: Limiter::new(3, Duration::from_secs(600)),
+            loads: Mutex::new(HashMap::new()),
+            all_load: Mutex::new(Load::new()),
+            cores: std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64),
             sockets: Mutex::new(HashMap::new()),
             counts: Mutex::new(None),
             online: Mutex::new(HashMap::new()),
@@ -479,6 +584,28 @@ impl Hub {
         let mut v: Vec<RoomSummary> = rooms.iter().map(|r| r.summary.lock().unwrap().clone()).collect();
         v.sort_by(|a, b| a.created_ms.cmp(&b.created_ms));
         v
+    }
+
+    /// The computing time that rooms opened from `owner` share. It outlives them: closing a room does not reset it.
+    pub fn load_of(&self, owner: IpAddr) -> Arc<Mutex<Load>> {
+        self.loads.lock().unwrap().entry(owner).or_insert_with(|| Arc::new(Mutex::new(Load::new()))).clone()
+    }
+
+    /// Counts a tick that took `us` microseconds and ended at `now` towards `load`; true when its match has to stop.
+    pub fn too_heavy(&self, load: &Mutex<Load>, us: f64, now: Instant) -> bool {
+        let crowded = {
+            let mut all = self.all_load.lock().unwrap();
+            // past the limit it stays half full, which still reads as crowded
+            all.add(us, now, ALL_SHARE * self.cores);
+            all.us >= LOAD_LIMIT_US / 2.0
+        };
+        load.lock().unwrap().add(us, now, if crowded { CROWDED_SHARE } else { LOAD_SHARE })
+    }
+
+    /// Forgets the loads of addresses without a room once they have drained.
+    pub fn prune_loads(&self) {
+        let now = Instant::now();
+        self.loads.lock().unwrap().retain(|_, load| Arc::strong_count(load) > 1 || load.lock().unwrap().left(now, LOAD_SHARE) > 0.0);
     }
 
     /// A fresh 6-character room code.
@@ -552,6 +679,13 @@ impl<K: Hash + Eq> Limiter<K> {
         true
     }
 
+    /// Whether `key` is at its limit, without recording an attempt.
+    pub fn full(&self, key: &K) -> bool {
+        let now = Instant::now();
+        let hits = self.hits.lock().unwrap();
+        hits.get(key).is_some_and(|list| list.iter().filter(|t| now.duration_since(**t) < self.window).count() >= self.max)
+    }
+
     /// Take back the latest attempt recorded for `key`: it turned out not to count.
     pub fn forgive(&self, key: &K) {
         if let Some(list) = self.hits.lock().unwrap().get_mut(key) {
@@ -566,5 +700,66 @@ impl<K: Hash + Eq> Limiter<K> {
             list.retain(|t| now.duration_since(*t) < self.window);
             !list.is_empty()
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether ticks of `us[i % len]` microseconds at 30 a second stop the match within a minute.
+    fn stopped(us: &[f64]) -> bool {
+        let start = Instant::now();
+        let mut load = Load::new();
+        (0..1800).any(|i| load.add(us[i % us.len()], start + Duration::from_secs_f64(i as f64 / 30.0), LOAD_SHARE))
+    }
+
+    #[tokio::test]
+    async fn a_crowded_server_stops_the_matches_that_crowd_it() {
+        let (hub, _) = crate::conn::tests::start().await;
+        let start = Instant::now();
+        // on every core three addresses at 40% of one, each within its own share, and one light match
+        let heavy: Vec<_> = (0..3 * hub.cores as usize).map(|_| Mutex::new(Load::new())).collect();
+        let light = Mutex::new(Load::new());
+        let mut stopped = 0;
+        for i in 0..1800 {
+            let now = start + Duration::from_secs_f64(i as f64 / 30.0);
+            stopped += heavy.iter().filter(|load| hub.too_heavy(load, 13_300.0, now)).count();
+            assert!(!hub.too_heavy(&light, 1_000.0, now), "the light match was stopped");
+        }
+        assert!(stopped >= heavy.len(), "only {stopped} of {} stopped", heavy.len());
+    }
+
+    #[test]
+    fn a_match_that_takes_most_of_a_core_is_stopped() {
+        assert!(!stopped(&[5_000.0]), "a heavy map that leaves room for others");
+        assert!(stopped(&[30_000.0]), "just under real time, all the time");
+        assert!(stopped(&[200_000.0, 1_000.0]), "a light tick after each heavy one");
+        let mut hiccup = vec![1_000.0; 1800];
+        hiccup[50] = 2_000_000.0;
+        assert!(!stopped(&hiccup), "one long stall of the machine");
+    }
+
+    #[test]
+    fn tiny_messages_nobody_reads_count_for_what_they_take() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let stats = ConnStats::default();
+        for _ in 0..300_000 {
+            stats.send(&tx, Out::Binary(vec![0; 6]));
+        }
+        assert!(stats.backed_up(), "1.8 MB of payload, ten times that in memory");
+    }
+
+    #[tokio::test]
+    async fn maps_past_the_queue_are_refused_at_once() {
+        let mut turns = vec![decode_turn().await.unwrap()];
+        let waiting: Vec<_> = (0..7).map(|_| tokio::spawn(decode_turn())).collect();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(decoding(|| ()).await, Err(BUSY));
+        turns.clear();
+        for w in waiting {
+            assert!(w.await.unwrap().is_some());
+        }
+        assert_eq!(decoding(|| ()).await, Ok(()));
     }
 }

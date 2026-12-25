@@ -7,8 +7,9 @@ use crate::backend::{Backend, MapCommandBody, RecordBody, StatsBody, XpBody};
 use crate::geo::distance_km;
 use crate::hub::{Evict, Hub};
 use crate::room::{gather_evidence, AdminCmd, Evidence, RoomCmd, RoomSummary, Voter};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -121,8 +122,9 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn denied() -> Response {
-    StatusCode::UNAUTHORIZED.into_response()
+/// Middleware: only callers with the cluster secret get further, before anything of the body is read.
+async fn members_only(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> Response {
+    if authorized(&hub, req.headers()) { next.run(req).await } else { StatusCode::UNAUTHORIZED.into_response() }
 }
 
 fn failed(msg: String) -> Response {
@@ -134,7 +136,7 @@ fn done() -> Response {
 }
 
 /// The `/internal` API, served by the main server and by game nodes.
-pub fn router() -> Router<Arc<Hub>> {
+pub fn router(hub: &Arc<Hub>) -> Router<Arc<Hub>> {
     Router::new()
         .route("/internal/heartbeat", post(heartbeat))
         .route("/internal/xp", post(xp))
@@ -148,13 +150,11 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/internal/evidence", post(evidence))
         .route("/internal/ip-ban", get(ip_ban))
         .route("/internal/name-taken", get(name_taken))
+        .route_layer(middleware::from_fn_with_state(hub.clone(), members_only))
 }
 
 /// The ban message for an address, or `null` when it may connect. Game nodes ask the main server.
-async fn ip_ban(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query<IpQuery>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn ip_ban(State(hub): State<Arc<Hub>>, Query(q): Query<IpQuery>) -> Response {
     match hub.backend.ip_ban(q.ip).await {
         Ok(msg) => Json(msg).into_response(),
         Err(e) => failed(e),
@@ -166,10 +166,7 @@ struct IpQuery {
     ip: IpAddr,
 }
 
-async fn name_taken(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query<NameQuery>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn name_taken(State(hub): State<Arc<Hub>>, Query(q): Query<NameQuery>) -> Response {
     match hub.backend.name_registered(&q.name).await {
         Ok(taken) => Json(taken).into_response(),
         Err(e) => failed(e),
@@ -181,10 +178,7 @@ struct NameQuery {
     name: String,
 }
 
-async fn heartbeat(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<Beat>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn heartbeat(State(hub): State<Arc<Hub>>, Json(b): Json<Beat>) -> Response {
     let country = b.country.or_else(|| crate::geo::region_country(&b.region));
     let info = NodeInfo {
         region: b.region,
@@ -204,70 +198,49 @@ async fn heartbeat(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Jso
     done()
 }
 
-async fn xp(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<XpBody>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn xp(State(hub): State<Arc<Hub>>, Json(b): Json<XpBody>) -> Response {
     match hub.backend.grant_xp(b.account, b.amount).await {
         Ok(grant) => Json(grant).into_response(),
         Err(e) => failed(e),
     }
 }
 
-async fn records(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<RecordBody>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn records(State(hub): State<Arc<Hub>>, Json(b): Json<RecordBody>) -> Response {
     match hub.backend.save_record(b).await {
         Ok(new_best) => Json(new_best).into_response(),
         Err(e) => failed(e),
     }
 }
 
-async fn stats(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<StatsBody>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn stats(State(hub): State<Arc<Hub>>, Json(b): Json<StatsBody>) -> Response {
     match hub.backend.record_stats(b.account, b.stats).await {
         Ok(()) => Json(()).into_response(),
         Err(e) => failed(e),
     }
 }
 
-async fn map_command(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<MapCommandBody>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn map_command(State(hub): State<Arc<Hub>>, Json(b): Json<MapCommandBody>) -> Response {
     match hub.backend.map_command(b).await {
         Ok(()) => done(),
         Err(e) => failed(e),
     }
 }
 
-async fn room_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, Query(q): Query<ViewerQuery>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn room_map(State(hub): State<Arc<Hub>>, Path(id): Path<i64>, Query(q): Query<ViewerQuery>) -> Response {
     match hub.backend.room_map(id, q.viewer).await {
         Ok(map) => Json(map).into_response(),
         Err(e) => failed(e),
     }
 }
 
-async fn record_play(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn record_play(State(hub): State<Arc<Hub>>, Path(id): Path<i64>) -> Response {
     match hub.backend.record_play(id).await {
         Ok(()) => done(),
         Err(e) => failed(e),
     }
 }
 
-async fn admin(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<AdminBody>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn admin(State(hub): State<Arc<Hub>>, Json(b): Json<AdminBody>) -> Response {
     match hub.room(&b.room) {
         Some(r) => {
             let _ = r.tx.send(RoomCmd::Admin(b.cmd));
@@ -277,10 +250,7 @@ async fn admin(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<Ad
     }
 }
 
-async fn eviction(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<EvictBody>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn eviction(State(hub): State<Arc<Hub>>, Json(b): Json<EvictBody>) -> Response {
     hub.evict(b.who, b.reason.as_deref());
     done()
 }
@@ -349,10 +319,7 @@ struct EvidenceBody {
     reporter: Option<Voter>,
 }
 
-async fn evidence(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<EvidenceBody>) -> Response {
-    if !authorized(&hub, &headers) {
-        return denied();
-    }
+async fn evidence(State(hub): State<Arc<Hub>>, Json(b): Json<EvidenceBody>) -> Response {
     let Some(handle) = hub.room(&b.room) else {
         return StatusCode::NOT_FOUND.into_response();
     };
