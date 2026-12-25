@@ -40,7 +40,7 @@ pub use reports::{
 };
 pub use stats::{MatchStats, Profile, ProfileMap};
 pub use retention::Purged;
-pub use sanctions::{limit_key, IpBanEntry, Sanction, Sanctions, SuspensionEntry};
+pub use sanctions::{limit_key, wide_key, IpBanEntry, Sanction, Sanctions, SuspensionEntry, WIDE_ALLOWANCE};
 
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode};

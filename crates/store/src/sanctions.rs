@@ -111,6 +111,19 @@ pub fn limit_key(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// The wider block an address is counted in beside its [`limit_key`], with [`WIDE_ALLOWANCE`] times the allowance:
+/// IPv6 cut to its /48, which one customer may hold whole, 65536 /64s of it. IPv4 has none: behind a carrier's NAT many
+/// players sit at neighbouring addresses.
+pub fn wide_key(ip: IpAddr) -> Option<IpAddr> {
+    match ip.to_canonical() {
+        IpAddr::V6(a) => Some(IpAddr::V6(Ipv6Addr::from_bits(a.to_bits() & (!0 << 80)))),
+        IpAddr::V4(_) => None,
+    }
+}
+
+/// How many times the allowance of one [`limit_key`] all of one [`wide_key`] block gets together.
+pub const WIDE_ALLOWANCE: usize = 4;
+
 fn ban_key(ip: &str) -> Option<IpAddr> {
     ip.trim().parse().ok().map(limit_key)
 }

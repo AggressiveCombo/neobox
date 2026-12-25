@@ -53,6 +53,8 @@ const PLAY_LOG_KEEP: i64 = 30 * DAY;
 /// How old an account must be for its votes to count for the quick-play rotation, so that accounts made
 /// for the purpose do not decide what everyone plays.
 const ROTATION_VOTER_AGE: i64 = 3 * DAY;
+/// The least vote score that brings a new map into the quick-play rotation: one account's vote is not enough.
+const ROTATION_MIN_SCORE: i64 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Visibility {
@@ -654,8 +656,8 @@ impl Store {
 
     /// The best-rated public maps created at or after `since` (unix seconds),
     /// up to `limit`: highest vote score first, newer first on a tie. Only
-    /// votes of accounts some days old count, and only maps with a positive
-    /// score qualify. The quick-play rotation adds them.
+    /// votes of accounts some days old count, and only maps with a score of at
+    /// least [`ROTATION_MIN_SCORE`] qualify. The quick-play rotation adds them.
     pub fn rotation_picks(&self, since: i64, limit: usize) -> Result<Vec<RoomMap>> {
         let score = "(SELECT COALESCE(SUM(v.value), 0) FROM map_votes v JOIN accounts va ON va.id = v.account_id \
              WHERE v.map_id = m.id AND va.created <= ?3)";
@@ -664,7 +666,7 @@ impl Store {
             "SELECT m.id, m.name, a.name, m.description, m.created, m.code, \
              (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = 1), \
              (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = -1) \
-             FROM {MAP_FROM} WHERE {LISTED} AND m.created >= ?1 AND {score} > 0 \
+             FROM {MAP_FROM} WHERE {LISTED} AND m.created >= ?1 AND {score} >= {ROTATION_MIN_SCORE} \
              ORDER BY {score} DESC, m.created DESC, m.id DESC LIMIT ?2"
         ))?;
         let maps = stmt
@@ -1194,7 +1196,9 @@ mod tests {
         let best = live_public(&s, o, "Best");
         vote(best, 3, 1);
         let good = live_public(&s, o, "Good");
-        vote(good, 1, 1);
+        vote(good, 2, 1);
+        let one_vote = live_public(&s, o, "One vote");
+        vote(one_vote, 1, 1);
         let disliked = live_public(&s, o, "Disliked");
         vote(disliked, 2, -1);
         live_public(&s, o, "Unrated");
@@ -1212,7 +1216,7 @@ mod tests {
         }
 
         let picks: Vec<i64> = s.rotation_picks(100, 4).unwrap().iter().map(|m| m.id).collect();
-        assert_eq!(picks, [best, good], "best first; no old, unlisted, unrated or disliked maps");
+        assert_eq!(picks, [best, good], "best first; no old, unlisted, unrated, disliked or one-vote maps");
         assert_eq!(s.rotation_picks(100, 1).unwrap().len(), 1, "limit");
         let picks = s.rotation_picks(100, 4).unwrap();
         assert_eq!((picks[0].name.as_str(), picks[0].author.as_str(), picks[0].code.as_str(), picks[0].up), ("Best", "Owner", valid_code().as_str(), 3));

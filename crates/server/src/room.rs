@@ -1,7 +1,9 @@
 //! A room: lobby (players, teams, chat, host settings, map) and, while a
 //! match runs, the authoritative input timeline ticking at the room's rate.
 
-use crate::hub::{close, local_address, AccountRef, BrowserKey, BuiltinMap, ConnInfo, Evict, Hub, Limiter, Load, Out, RoomHandle, TOO_MANY_JOINS};
+use crate::hub::{
+    close, local_address, AccountRef, BrowserKey, BuiltinMap, ConnInfo, Evict, Hub, Limiter, Meter, Out, RoomHandle, Stop, TOO_MANY_JOINS,
+};
 use crate::{award, emoji, moderation, qa_events, youtube};
 use base64::Engine;
 use neobox_net::*;
@@ -68,6 +70,13 @@ const HOST_AWAY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 })
 const MAX_OFFERS: usize = 4;
 /// Countdown between the host's start and the match (two or more players).
 const START_DELAY: Duration = Duration::from_secs(1);
+/// Least time between two match starts while others are in the room: each start sends every one of them the whole map.
+const RESTART_GAP: Duration = Duration::from_secs(3);
+/// The longest a page that keeps asking for snapshots waits for one. Under [`UDP_SILENT`]: it gets nothing while it
+/// waits.
+const RESYNC_GAP_MAX: Duration = Duration::from_secs(3);
+/// Without a snapshot it asked for this long, a page's next one comes as soon as the first.
+const RESYNC_CALM: Duration = Duration::from_secs(30);
 /// Least time between two team changes a player makes during a match.
 const TEAM_GAP: Duration = Duration::from_secs(5);
 /// The same in Lives teams, where joining again brings new lives. A player who leaves such a match and comes back
@@ -349,6 +358,9 @@ struct RPlayer {
     /// A snapshot owed for another reason than lagging; it goes out once [`SNAPSHOT_GAP`] allows.
     wanted: Option<Wanted>,
     snapshot_at: Option<Instant>,
+    /// Snapshots sent because the page asked, each within [`RESYNC_CALM`] of the one before, and when the last went.
+    resyncs: u32,
+    resynced_at: Option<Instant>,
     margin16: i32,
     /// The client frame number `margin16` was measured from.
     margin_frame: u32,
@@ -401,6 +413,20 @@ impl RPlayer {
 
     fn text(&self, m: &ServerMsg) {
         self.send(Out::Text(json(m)));
+    }
+
+    /// Whether a snapshot asked for at `now` is another in a row.
+    fn resyncing(&self, now: Instant) -> bool {
+        self.resynced_at.is_some_and(|at| now.duration_since(at) < RESYNC_CALM)
+    }
+
+    /// How long after the last snapshot one the page asks for waits: the usual gap, twice as long for each it was given
+    /// in a row.
+    fn resync_gap(&self, now: Instant) -> Duration {
+        if !self.resyncing(now) {
+            return SNAPSHOT_GAP;
+        }
+        (SNAPSHOT_GAP * (1 << self.resyncs.min(3))).min(RESYNC_GAP_MAX)
     }
 
     /// The client continues from `tick`: at a match start, or after a snapshot of that tick.
@@ -522,6 +548,8 @@ pub struct Room {
     rotation: Vec<LoadedMap>,
     /// When the start countdown ends.
     starting: Option<Instant>,
+    /// When the last match started (see [`RESTART_GAP`]).
+    started: Option<Instant>,
     jukebox: Option<Jukebox>,
     /// Songs the host started so far (`JukeboxState::play`).
     jukebox_plays: u32,
@@ -559,9 +587,9 @@ pub struct Room {
     /// The lobby state changed since everyone was last sent it (see [`ROOM_GAP`]).
     room_dirty: bool,
     room_sent: Instant,
-    /// The address that opened the room, and the computing time of its matches (a quick-play room counts its own).
+    /// The address that opened the room, and what the ticks of its matches count against.
     owner: IpAddr,
-    load: Arc<Mutex<Load>>,
+    load: Meter,
     /// The map and settings of the last match stopped as too heavy: they do not start again.
     too_heavy: Option<([u8; 32], GameSettings)>,
 }
@@ -753,7 +781,7 @@ fn build(
         Some(m) => (m.code, m.name, Some(m.state)),
         None => Default::default(),
     };
-    let load = if quick.is_some() { Arc::new(Mutex::new(Load::new())) } else { hub.load_of(owner) };
+    let load = if quick.is_some() { Meter::quick() } else { hub.meter(owner) };
     let room = Room {
         tick_hz: hub.cfg.default_tick_hz,
         hub: hub.clone(),
@@ -777,6 +805,7 @@ fn build(
         quick,
         rotation,
         starting: None,
+        started: None,
         jukebox: None,
         jukebox_plays: 0,
         next_tick_hz: None,
@@ -1378,6 +1407,8 @@ impl Room {
             heard: false,
             wanted: None,
             snapshot_at: None,
+            resyncs: 0,
+            resynced_at: None,
             margin16: 0,
             margin_frame: 0,
             last_bytes: (0, 0),
@@ -2049,11 +2080,17 @@ impl Room {
                 if running || self.starting.is_some() {
                     return;
                 }
-                // like the original: alone you start at once, together after a countdown
-                if self.players.iter().filter(|p| p.team != TEAM_SPECTATOR).count() < 2 {
+                // like the original: alone you start at once, together after a countdown. With others in the room a start
+                // also waits out what is left of [`RESTART_GAP`]
+                let now = Instant::now();
+                let alone = self.players.iter().filter(|p| p.team != TEAM_SPECTATOR).count() < 2;
+                let countdown = if alone { Duration::ZERO } else { START_DELAY };
+                let last = self.started.filter(|_| self.players.len() > 1);
+                let wait = countdown.max(last.map_or(Duration::ZERO, |at| RESTART_GAP.saturating_sub(now.duration_since(at))));
+                if wait.is_zero() {
                     return self.start_match();
                 }
-                self.starting = Some(Instant::now() + START_DELAY);
+                self.starting = Some(now + wait);
                 self.system_chat("Game starting");
                 self.room_changed();
             }
@@ -2520,7 +2557,7 @@ impl Room {
                 self.system_chat("This map is too complex to simulate. Pick another one.");
                 return self.room_changed();
             }
-            if self.hub.heavy.full(&self.owner) {
+            if self.hub.heavy.full(self.owner) {
                 self.system_chat("Several matches from your network were too complex to simulate. Try again in a few minutes.");
                 return self.room_changed();
             }
@@ -2537,6 +2574,7 @@ impl Room {
         };
         let m = ServerMatch::with_maps(start.clone(), states);
         self.left.clear();
+        self.load.restart();
         info!(room = %self.code, players = start.players.len(), map = %self.map_name, mode = self.settings.game_mode, "match start");
         let records = self.settings.record_mode && standard_physics(&self.settings);
         if self.settings.record_mode && !records && self.map_meta.is_some() {
@@ -2554,6 +2592,7 @@ impl Room {
             p.text(&ServerMsg::MatchStart { start: start.clone(), you: p.in_match.then_some(p.id) });
         }
         let now = Instant::now();
+        self.started = Some(now);
         self.game = Some(Game {
             m,
             history: VecDeque::with_capacity(HISTORY),
@@ -2723,7 +2762,7 @@ impl Room {
         for (account, stats) in games {
             let hub = self.hub.clone();
             tokio::spawn(async move {
-                if let Err(e) = hub.backend.record_stats(account, stats).await {
+                if let Err(e) = hub.record_stats(account, stats).await {
                     warn!(account, error = %e, "could not record player stats");
                 }
             });
@@ -2868,7 +2907,7 @@ impl Room {
             g.step_total_us += us;
             g.step_count += 1;
             g.step_max_us = g.step_max_us.max(us);
-            let too_heavy = self.hub.too_heavy(&self.load, us, Instant::now()) || g.m.overloaded();
+            let stop = self.hub.too_heavy(&self.load, us, Instant::now()).or(g.m.overloaded().then_some(Stop::TooComplex));
             g.history.push_back(data);
             while g.history.len() > HISTORY {
                 g.history.pop_front();
@@ -2881,14 +2920,21 @@ impl Room {
             let rotation_index = g.m.state.round.map_index;
             self.check_records();
             self.send_batches(checksum);
-            if too_heavy {
-                warn!(room = %self.code, map = %self.map_name, "map too complex to simulate: match stopped");
-                self.system_chat("This map is too complex to simulate, so the match was stopped.");
+            if let Some(stop) = stop {
+                let (line, reason) = match stop {
+                    Stop::TooComplex => ("This map is too complex to simulate, so the match was stopped.", "map too complex"),
+                    Stop::ServerFull => ("The server is too busy to run this match, so it was stopped.", "server busy"),
+                };
+                warn!(room = %self.code, map = %self.map_name, ?stop, "match stopped");
+                self.system_chat(line);
                 if self.quick.is_none() {
                     self.hub.heavy.allow(self.owner);
-                    self.too_heavy = Some((neobox_store::code_digest(&self.map_code), self.settings.clone()));
+                    // a busy server says nothing against the map
+                    if stop == Stop::TooComplex {
+                        self.too_heavy = Some((neobox_store::code_digest(&self.map_code), self.settings.clone()));
+                    }
                 }
-                self.end_match("map too complex");
+                self.end_match(reason);
                 return;
             }
             if quick_game_over {
@@ -2948,7 +2994,13 @@ impl Room {
             if p.wanted.is_some() || behind {
                 // a page that has not answered the last snapshot is frozen: another would only queue up behind it
                 let answered = p.heard || p.snapshot_at.is_none();
-                if (p.wanted.is_some() || answered) && p.snapshot_at.is_none_or(|t| now.duration_since(t) >= SNAPSHOT_GAP) {
+                let asked = matches!(p.wanted, Some(Wanted::Resync(_)));
+                let gap = if asked { p.resync_gap(now) } else { SNAPSHOT_GAP };
+                if (p.wanted.is_some() || answered) && p.snapshot_at.is_none_or(|t| now.duration_since(t) >= gap) {
+                    if asked {
+                        p.resyncs = if p.resyncing(now) { p.resyncs.saturating_add(1) } else { 1 };
+                        p.resynced_at = Some(now);
+                    }
                     let (why, reason) = match &p.wanted {
                         Some(Wanted::Team) => ("team", None),
                         Some(Wanted::Resync(r)) => ("resync", r.as_deref()),
@@ -3348,6 +3400,57 @@ mod tests {
     fn from_browser(mut info: ConnInfo, key: u128) -> ConnInfo {
         info.browser = Some(key);
         info
+    }
+
+    #[tokio::test]
+    async fn a_page_that_keeps_asking_for_snapshots_waits_longer_each_time() {
+        let (hub, _) = start().await;
+        let (room, id, info, mut rx) = running_match(hub).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drain(&mut rx);
+        let ask = || send(&room, id, &info, ClientMsg::Resync { reason: None });
+        let snapshots = |rx: &mut mpsc::UnboundedReceiver<Out>| drain(rx).1.iter().filter(|k| *k == "snapshot").count();
+        // asked once, it comes at once
+        ask();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(snapshots(&mut rx), 1);
+        // asked all the time, one comes a second later and the next two seconds after that
+        for _ in 0..35 {
+            ask();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let more = snapshots(&mut rx);
+        assert!((1..=2).contains(&more), "{more} snapshots in three and a half seconds");
+    }
+
+    /// With others in the room, a start right after another waits out [`RESTART_GAP`]; a host alone, or one whose last
+    /// start is a while ago, starts as before.
+    #[tokio::test]
+    async fn a_start_right_after_another_waits_when_others_are_in_the_room() {
+        let (hub, _) = start().await;
+        let (room, id, host, mut rx) = running_match(hub).await;
+        let restart = || {
+            send(&room, id, &host, ClientMsg::EndMatch);
+            send(&room, id, &host, ClientMsg::Start);
+        };
+        let starts = |rx: &mut mpsc::UnboundedReceiver<Out>| drain(rx).1.iter().filter(|k| *k == "match_start").count();
+        restart();
+        settle(&room).await;
+        assert_eq!(starts(&mut rx), 1, "alone");
+        let (guest, _guest_rx) = conn("Guest", "10.0.0.2");
+        let other = join(&room, guest.clone()).await;
+        send(&room, other, &guest, ClientMsg::SetTeam { team: TEAM_SPECTATOR });
+        settle(&room).await;
+        starts(&mut rx);
+        restart();
+        settle(&room).await;
+        assert_eq!(starts(&mut rx), 0, "no second map for the watcher right after the first");
+        tokio::time::sleep(RESTART_GAP + Duration::from_millis(200)).await;
+        assert_eq!(starts(&mut rx), 1, "it starts by itself");
+        tokio::time::sleep(RESTART_GAP).await;
+        restart();
+        settle(&room).await;
+        assert_eq!(starts(&mut rx), 1, "after a match of a few seconds a restart is immediate");
     }
 
     #[tokio::test]

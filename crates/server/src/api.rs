@@ -6,7 +6,7 @@ use crate::backend::MAP_KEY_HEADER;
 use crate::clips;
 use crate::cluster;
 use crate::hitbox::{self, HitboxError, HitboxQuery};
-use crate::hub::{decode_turn, AccountRef, Evict, Hub, Limiter, BUSY};
+use crate::hub::{decode_turn, AccountRef, Evict, Hub, IpLimiter, Limiter, BUSY};
 use crate::room::{RoomSummary, Voter};
 use axum::body::{Body, Bytes, HttpBody};
 use axum::handler::Handler;
@@ -74,7 +74,11 @@ static FIRST_PAGES: [Kept<Arc<Vec<MapSummary>>>; 5] = [const { Kept::new() }; 5]
 static MAKERS: Kept<Vec<(String, i64)>> = Kept::new();
 static STATS: Kept<StatsJson> = Kept::new();
 /// New accounts per address per day: every account can vote and upload.
-static REGISTRATIONS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(10, Duration::from_secs(86_400)));
+static REGISTRATIONS: LazyLock<IpLimiter> = LazyLock::new(|| IpLimiter::new(10, Duration::from_secs(86_400)));
+/// Notices of illegal content one address may still give an hour once its general allowance, or the server's, is spent,
+/// so that nobody's other reports shut them off; and the same from all addresses together.
+static SPARE_NOTICES: LazyLock<IpLimiter> = LazyLock::new(|| IpLimiter::new(3, Duration::from_secs(3600)));
+static ALL_SPARE_NOTICES: LazyLock<Limiter<()>> = LazyLock::new(|| Limiter::new(300, Duration::from_secs(3600)));
 /// New maps per address per hour, whatever the account.
 static UPLOADS_BY_IP: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(20, Duration::from_secs(3600)));
 /// Saves of a map's code per account and per address per hour. The editor saves often.
@@ -106,6 +110,8 @@ pub fn prune_limiters() {
     FRIEND_REQUESTS.prune();
     EXPORTS.prune();
     REGISTRATIONS.prune();
+    SPARE_NOTICES.prune();
+    ALL_SPARE_NOTICES.prune();
     UPLOADS_BY_IP.prune();
     SAVES.prune();
     SAVES_BY_IP.prune();
@@ -414,12 +420,12 @@ async fn password_check<T: Send + 'static>(
         return Err(too_many_attempts());
     }
     if !PASSWORD_GUESSES.allow(key.clone()) {
-        hub.account_login.forgive(&ip);
+        hub.account_login.forgive(ip);
         return Err(too_many_attempts());
     }
     let counted = sign_in.is_some() && WRONG_BY_NAME.allow(name.clone());
     let refund = || {
-        hub.account_login.forgive(&ip);
+        hub.account_login.forgive(ip);
         PASSWORD_GUESSES.forgive(&key);
         if counted {
             WRONG_BY_NAME.forgive(&name);
@@ -571,12 +577,11 @@ async fn register(
     Json(b): Json<Credentials>,
 ) -> Result<Response, Fail> {
     let ip = client_ip(&hub, &headers, peer);
-    let key = limit_key(ip);
     // every try counts here: a taken name is only found after its password is hashed
-    if !hub.account_login.allow(key) {
+    if !hub.account_login.allow(ip) {
         return Err(too_many_attempts());
     }
-    if !REGISTRATIONS.allow(key) {
+    if !REGISTRATIONS.allow(ip) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many new accounts from this network, try again tomorrow"));
     }
     let remember = b.remember;
@@ -587,7 +592,7 @@ async fn register(
     })
     .await;
     if made.is_err() {
-        REGISTRATIONS.forgive(&key);
+        REGISTRATIONS.forgive(ip);
     }
     let (acc, token) = made?;
     sign_in(&hub, &headers, acc, token, remember).await
@@ -1458,7 +1463,10 @@ async fn report(
     Json(b): Json<ReportBody>,
 ) -> Result<StatusCode, Fail> {
     let ip = client_ip(&hub, &headers, peer);
-    if !hub.reports.allow(limit_key(ip)) {
+    let category = ReportCategory::parse(b.category().unwrap_or("")).unwrap_or(ReportCategory::Other);
+    let illegal = category == ReportCategory::Illegal;
+    let own = hub.reports.allow(ip);
+    if !own && !illegal {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many reports, try again later"));
     }
     let raw_reason = match &b {
@@ -1467,9 +1475,8 @@ async fn report(
     if !(1..=neobox_store::MAX_REASON_CHARS).contains(&raw_reason.chars().count()) {
         return Err(Error::Invalid("Reasons are 1 to 500 characters").into());
     }
-    let category = ReportCategory::parse(b.category().unwrap_or("")).unwrap_or(ReportCategory::Other);
     // a banned address may still give notice of illegal content, and nothing else
-    if category != ReportCategory::Illegal {
+    if !illegal {
         refuse_banned(&hub, ip).await?;
     }
     let reporter = match signed_in(&hub, &headers).await {
@@ -1488,14 +1495,17 @@ async fn report(
             return Err(Fail::new(StatusCode::BAD_REQUEST, "A map report names either a room or a library map"));
         }
     };
-    if !REPORTS.take(guest) {
+    let general = own && REPORTS.take(guest);
+    if !general && !(illegal && SPARE_NOTICES.allow(ip) && ALL_SPARE_NOTICES.allow(())) {
         return Err(Fail::new(
             StatusCode::TOO_MANY_REQUESTS,
             "Too many reports are coming in. Try again later, or write to neobox@aggressivecombo.com",
         ));
     }
     if let Err(fail) = db(&hub, move |s| s.create_report(&report)).await {
-        REPORTS.forgive(guest);
+        if general {
+            REPORTS.forgive(guest);
+        }
         return Err(fail);
     }
     Ok(StatusCode::NO_CONTENT)
@@ -1877,6 +1887,74 @@ mod tests {
             read(export().await).await;
         }
         assert_eq!(status(export().await), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn a_block_of_ipv6_addresses_shares_a_wider_number_of_attempts_and_accounts() {
+        let (hub, base) = serve().await;
+        let register = |ip: String, name: String, password: &str| {
+            let (url, body) = (format!("{base}/api/account/register"), json!({ "name": name, "password": password }));
+            async move {
+                let (status, _, answer) = call(Method::POST, url, &ip, "", body).await;
+                (status, answer["error"].as_str().unwrap_or_default().to_owned())
+            }
+        };
+        // attempts that make no account count towards signing in: thirty an address a minute, 120 a /48
+        for i in 0..120 {
+            let ip = format!("2001:db8:11:{}::1", i / 30);
+            assert_eq!(register(ip, "Short".into(), "x").await.0, StatusCode::BAD_REQUEST);
+        }
+        let refused = register("2001:db8:11:9::1".into(), "Short".into(), "x").await;
+        assert!(refused.0 == StatusCode::TOO_MANY_REQUESTS && refused.1.starts_with("Too many attempts"), "{refused:?}");
+        assert_eq!(register("2001:db8:12::1".into(), "Short".into(), "x").await.0, StatusCode::BAD_REQUEST, "the next block");
+        // ten new accounts an address a day, forty a /48
+        for i in 0..40 {
+            let ip = format!("2001:db8:13:{}::1", i / 10);
+            assert_eq!(register(ip, format!("Block{i}"), PASSWORD).await.0, StatusCode::OK);
+        }
+        let refused = register("2001:db8:13:9::1".into(), "Block40".into(), PASSWORD).await;
+        assert!(refused.0 == StatusCode::TOO_MANY_REQUESTS && refused.1.starts_with("Too many new accounts"), "{refused:?}");
+        assert_eq!(register("192.0.2.77".into(), "Neighbour".into(), PASSWORD).await.0, StatusCode::OK);
+        assert!(hub.store().unwrap().find_account("Block39").unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn reports_are_limited_but_notices_of_illegal_content_keep_an_allowance_of_their_own() {
+        let (hub, base) = serve().await;
+        let (id, _) = account(&hub, "Uploader");
+        let code = neobox_sim::MapData::default().to_code();
+        let store = hub.store().unwrap();
+        let map = store.upload(id, "Map", &code, Visibility::Public, "").unwrap();
+        let rev = store.get(map, None, true, Pass::Id).unwrap().map.rev;
+        store.moderate(map, rev, neobox_store::Verdict::Approve).unwrap();
+        let report = |ip: String, category: &str| {
+            let body = json!({ "kind": "map", "map": map, "reason": "x", "category": category });
+            let url = format!("{base}/api/report");
+            async move { call(Method::POST, url, &ip, "", body).await.0 }
+        };
+        // ten an hour from an address, forty from a /48
+        for i in 0..40 {
+            assert_eq!(report(format!("2001:db8:21:{}::1", i / 10), "spam").await, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(report("2001:db8:21:9::1".into(), "spam").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(report("2001:db8:22::1".into(), "spam").await, StatusCode::NO_CONTENT, "the next block");
+        let ip = "198.51.100.50";
+        for _ in 0..10 {
+            assert_eq!(report(ip.into(), "spam").await, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(report(ip.into(), "spam").await, StatusCode::TOO_MANY_REQUESTS);
+        for _ in 0..3 {
+            assert_eq!(report(ip.into(), "illegal").await, StatusCode::NO_CONTENT);
+        }
+        assert_eq!(report(ip.into(), "illegal").await, StatusCode::TOO_MANY_REQUESTS, "the spare one is small");
+        // once others have used up what guests may send in all
+        let taken = std::iter::from_fn(|| REPORTS.take(true).then_some(())).count();
+        let other = "198.51.100.51";
+        let (spam, notice) = (report(other.into(), "spam").await, report(other.into(), "illegal").await);
+        for _ in 0..taken {
+            REPORTS.forgive(true);
+        }
+        assert_eq!((spam, notice), (StatusCode::TOO_MANY_REQUESTS, StatusCode::NO_CONTENT));
     }
 
     #[test]

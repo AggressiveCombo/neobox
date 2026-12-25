@@ -343,7 +343,7 @@ All settings are environment variables (in `/etc/neobox.env`).
 | `NEOBOX_RTC_PUBLIC` | auto-detected | Public `IP:port` browsers use to reach the UDP port. |
 | `NEOBOX_MAX_ROOMS` | `200` | Room limit. |
 | `NEOBOX_MAX_PLAYERS` | `32` | Players per room limit (rooms choose 1..this). |
-| `NEOBOX_MAX_CONNS_PER_IP` | `32` | Simultaneous connections per IP address (a household or school shares one). Besides this, one address can hold at most 8 rooms open. |
+| `NEOBOX_MAX_CONNS_PER_IP` | `32` | Simultaneous connections per IP address (a household or school shares one). Besides this, one address can hold at most 8 rooms open. An IPv6 address counts as its /64; all of one /48 together get four times each of these (and of the sign-in, registration and report limits). |
 | `NEOBOX_TRUST_PROXY` | `false` | Believe the `X-Forwarded-For` and `X-Forwarded-Host` headers, but only from a proxy: a loopback peer (Caddy on this host) or one listed in `NEOBOX_TRUSTED_PROXIES`. The client IP is the rightmost `X-Forwarded-For` address that is not a proxy (the one Caddy appended), never the leftmost, which a client can set. **Set `true` when Caddy runs on this host** (the example env file does). With it off, every player behind Caddy shares Caddy's address for the per-IP connection and login limits. |
 | `NEOBOX_TRUSTED_PROXIES` | (empty) | Comma-separated IP addresses of proxies other than loopback (for example a load balancer on another machine). Used only when `NEOBOX_TRUST_PROXY=true`. |
 | `NEOBOX_GEOIP` | (empty: no distances or flags; the service sets `/var/lib/neobox/dbip-city-lite.mmdb`) | MaxMind-format city database for the room list (`neobox-geoip.timer` keeps DB-IP's free one current). |

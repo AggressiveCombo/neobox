@@ -114,13 +114,14 @@ async function act(el, path, body, done, failed) {
   return !error;
 }
 
-/** Sends a notification and writes what happened into `el`; true when it arrived. */
-async function notify(el, name, body, done) {
+/** Sends a notification to `to`, `{ account }` by id or `{ name }`, and writes what happened into `el`; true when it arrived. */
+async function notify(el, to, body, done) {
   say(el, "");
   let error;
   try {
-    const r = await api("/admin/api/notifications", { name, body });
-    error = r.ok ? null : r.status === 404 ? `No account is called ${name}.` : "Not sent. " + (await errorText(r));
+    const r = await api("/admin/api/notifications", { ...to, body });
+    const gone = to.name ? `No account is called ${to.name}.` : "That account no longer exists.";
+    error = r.ok ? null : r.status === 404 ? gone : "Not sent. " + (await errorText(r));
   } catch (e) {
     error = "Not sent. " + e.message;
   }
@@ -1450,7 +1451,7 @@ function feedbackCard(item) {
     e.preventDefault();
     const body = box.value.trim();
     if (!body) return say(replyMsg, "Write a message.", true);
-    if (await notify(replyMsg, item.author_name, body, "Sent.")) box.value = "";
+    if (await notify(replyMsg, { account: item.author_account }, body, "Sent.")) box.value = "";
   };
   const reply = button("Reply", () => {
     composer.hidden = !composer.hidden;
@@ -1492,7 +1493,7 @@ $("#noteform").onsubmit = async (e) => {
   e.preventDefault();
   const name = $("#notename").value.trim(), body = $("#notebody").value.trim();
   if (!name || !body) return say($("#notemsg"), "Write a name and a message.", true);
-  if (await notify($("#notemsg"), name, body, `Sent to ${name}.`)) $("#notebody").value = "";
+  if (await notify($("#notemsg"), { name }, body, `Sent to ${name}.`)) $("#notebody").value = "";
 };
 
 // ---- reports ----

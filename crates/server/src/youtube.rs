@@ -1,6 +1,7 @@
 //! YouTube links in chat: spotting a bare link (jukebox suggestions) and
 //! fetching a video's title from YouTube's public oEmbed endpoint.
 
+use crate::hub::Limiter;
 use neobox_net::clean_label;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
@@ -20,6 +21,9 @@ const FAILED_TTL: Duration = Duration::from_secs(60);
 /// Video id to its title (`None`: it could not be fetched) and when it was asked for.
 type Cache = HashMap<String, (Option<String>, Instant)>;
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
+/// Titles asked of YouTube a minute by all rooms together: more and YouTube may stop answering the server. Past it a
+/// video shows as its id.
+static LOOKUPS: LazyLock<Limiter<()>> = LazyLock::new(|| Limiter::new(60, Duration::from_secs(60)));
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -61,12 +65,15 @@ pub fn video_id(text: &str) -> Option<String> {
 }
 
 /// The title of a YouTube video (`video` is the 11-character id), or None if
-/// it cannot be fetched. Titles are cached for [`CACHE_TTL`], a failure for
-/// [`FAILED_TTL`].
+/// it cannot be fetched now. Titles are cached for [`CACHE_TTL`], a failure for
+/// [`FAILED_TTL`]; a lookup past [`LOOKUPS`] is not cached.
 pub async fn title(video: &str) -> Option<String> {
     let id = to_id(video)?;
     if let Some((cached, _)) = lock_cache().get(&id).filter(|e| fresh(e, Instant::now())) {
         return cached.clone();
+    }
+    if !LOOKUPS.allow(()) {
+        return None;
     }
     let title = fetch(&id).await;
     remember(&mut lock_cache(), id, title.clone(), Instant::now());
@@ -160,6 +167,19 @@ mod tests {
     fn a_title_reaches_the_room_without_invisible_characters_or_markup() {
         let body = serde_json::json!({ "title": " <b>\u{202E}Song\u{200B} " }).to_string();
         assert_eq!(title_of(body.as_bytes()).as_deref(), Some("bSong"));
+    }
+
+    #[tokio::test]
+    async fn past_the_server_wide_limit_only_known_titles_are_given() {
+        let spent = std::iter::from_fn(|| LOOKUPS.allow(()).then_some(())).count();
+        assert!((1..=60).contains(&spent), "{spent}");
+        seed("seededSong1", "A song");
+        assert_eq!(title("seededSong1").await.as_deref(), Some("A song"));
+        assert_eq!(title("unknownSong").await, None);
+        assert!(!lock_cache().contains_key("unknownSong"), "asked for again once the limit allows");
+        for _ in 0..spent {
+            LOOKUPS.forgive(&());
+        }
     }
 
     #[test]

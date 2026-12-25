@@ -121,6 +121,7 @@ async fn api_not_found() -> Response {
 const MAX_CONNS: usize = 1500;
 
 async fn ws(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
+    let arrived = std::time::Instant::now();
     let ip = admin::client_ip(&hub, &headers, peer);
     // nothing is read from a refused socket but its close frame
     let refuse = |upgrade: WebSocketUpgrade, why: String, close| {
@@ -138,7 +139,7 @@ async fn ws(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAd
         return refuse(upgrade, "Too many connections from your network. Close some and try again.".into(), close::TOO_MANY);
     };
     let account = api::socket_account(&hub, &headers).await;
-    upgrade.max_message_size(room::MAX_MAP_CODE + 8192).on_upgrade(move |socket| conn::serve(hub, socket, ip, slot, account))
+    upgrade.max_message_size(room::MAX_MAP_CODE + 8192).on_upgrade(move |socket| conn::serve(hub, socket, ip, slot, account, arrived))
 }
 
 async fn map_list(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
@@ -325,6 +326,7 @@ fn spawn_housekeeping(hub: Arc<Hub>) {
             hub.feedback.prune();
             hub.plays.prune();
             hub.heavy.prune();
+            hub.hourly.prune();
             hub.prune_loads();
             api::prune_limiters();
             clips::prune_limiters();

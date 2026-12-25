@@ -407,6 +407,9 @@ impl GameSettings {
         if self.rocket_radius <= 0.0 || self.egg_size <= 0.0 {
             return Err("projectile size (must be positive)");
         }
+        if self.rocket_radius > 100.0 || self.egg_size > 100.0 || self.ghost_rocket_radius > 100.0 {
+            return Err("projectile size (at most 100)");
+        }
         if self.rocket_explode_radius > 100.0 || self.egg_explode_radius > 100.0 {
             return Err("explosion radius (at most 100)");
         }
@@ -629,5 +632,23 @@ mod tests {
         assert_eq!(s.set("bbEnabled", "yes").unwrap_err(), "bbEnabled takes true or false");
         assert_eq!(s.set("pushRange", "far").unwrap_err(), "pushRange needs a number");
         assert!(!s.bat_enabled && s.push_range == 12.5, "a refused value changes nothing");
+    }
+
+    #[test]
+    fn projectiles_are_at_most_a_hundred_wide() {
+        // the original's sizes, and giant ones played for fun
+        for radius in [0.11, 5.0, 100.0] {
+            let s = GameSettings { rocket_radius: radius, egg_size: radius, ghost_rocket_radius: radius, ..GameSettings::default() };
+            assert_eq!(s.validate(), Ok(()), "{radius}");
+        }
+        for set in [
+            (|s: &mut GameSettings| s.rocket_radius = 101.0) as fn(&mut GameSettings),
+            |s| s.egg_size = 1e9,
+            |s| s.ghost_rocket_radius = 1e9,
+        ] {
+            let mut s = GameSettings::default();
+            set(&mut s);
+            assert_eq!(s.validate(), Err("projectile size (at most 100)"));
+        }
     }
 }

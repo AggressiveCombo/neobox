@@ -220,7 +220,7 @@ async fn records(State(hub): State<Arc<Hub>>, Json(b): Json<RecordBody>) -> Resp
 }
 
 async fn stats(State(hub): State<Arc<Hub>>, Json(b): Json<StatsBody>) -> Response {
-    match hub.backend.record_stats(b.account, b.stats).await {
+    match hub.record_stats(b.account, b.stats).await {
         Ok(()) => Json(()).into_response(),
         Err(e) => failed(e),
     }

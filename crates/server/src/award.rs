@@ -9,6 +9,8 @@ use neobox_sim::GameSettings;
 use neobox_store::{limit_key, MatchStats};
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const TEAM_RED: f64 = 2.0;
 const TEAM_BLUE: f64 = 3.0;
@@ -92,6 +94,50 @@ pub fn quick_award(round: &Round, game_mode: i32, me: u32) -> Option<(i32, u32)>
         _ => 0,
     };
     Some((place, xp))
+}
+
+/// What one account's profile may grow by in an hour, far above what keen play reaches: a second account of one's own
+/// counts as an opponent, so games could otherwise be staged without end. Play time has room for a long game, which is
+/// recorded whole at its end.
+const HOURLY: MatchStats =
+    MatchStats { games: 180, wins: 180, rounds_won: 600, kills: 1500, deaths: 1500, play_seconds: 4 * 3600 };
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// When each account's hour began, and what its profile gained in it.
+#[derive(Default)]
+pub struct HourlyStats(Mutex<HashMap<i64, (Instant, MatchStats)>>);
+
+impl HourlyStats {
+    /// What of the game `s` still fits `account`'s hour at `now` (see [`HOURLY`]); `None` once its games are used up.
+    pub fn fit(&self, account: i64, s: &MatchStats, now: Instant) -> Option<MatchStats> {
+        let mut accounts = self.0.lock().unwrap();
+        let (since, had) = accounts.entry(account).or_insert((now, MatchStats::default()));
+        if now.duration_since(*since) >= HOUR {
+            (*since, *had) = (now, MatchStats::default());
+        }
+        if had.games >= HOURLY.games {
+            return None;
+        }
+        let fit = |had: &mut i64, more: i64, most: i64| {
+            let n = more.min(most - *had).max(0);
+            *had += n;
+            n
+        };
+        Some(MatchStats {
+            games: fit(&mut had.games, s.games, HOURLY.games),
+            wins: fit(&mut had.wins, s.wins, HOURLY.wins),
+            rounds_won: fit(&mut had.rounds_won, s.rounds_won, HOURLY.rounds_won),
+            kills: fit(&mut had.kills, s.kills, HOURLY.kills),
+            deaths: fit(&mut had.deaths, s.deaths, HOURLY.deaths),
+            play_seconds: fit(&mut had.play_seconds, s.play_seconds, HOURLY.play_seconds),
+        })
+    }
+
+    /// Forgets the hours that are over.
+    pub fn prune(&self) {
+        let now = Instant::now();
+        self.0.lock().unwrap().retain(|_, (since, _)| now.duration_since(*since) < HOUR);
+    }
 }
 
 /// What the sim's counters held for one player at the last tick.

@@ -8,7 +8,7 @@ use crate::room::{json, quick_seats_taken, RoomCmd};
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use neobox_net::*;
-use neobox_store::{limit_key, reserved_name, FriendState};
+use neobox_store::{limit_key, reserved_name, wide_key, FriendState, WIDE_ALLOWANCE};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
@@ -123,11 +123,17 @@ impl Drop for IpSlot {
     }
 }
 
-/// Claim one of `ip`'s slots, or `None` when it is at the cap.
+/// Claim one of `ip`'s slots, or `None` when it, or its wider block, is at the cap.
 pub fn take_ip_slot(hub: &Arc<Hub>, ip: IpAddr) -> Option<IpSlot> {
-    let ip = limit_key(ip);
+    let (ip, wide) = (limit_key(ip), wide_key(ip));
+    let max = hub.cfg.max_conns_per_ip;
     let mut per_ip = hub.ip_conns.lock().unwrap();
-    if per_ip.get(&ip).copied().unwrap_or(0) >= hub.cfg.max_conns_per_ip {
+    if per_ip.get(&ip).copied().unwrap_or(0) >= max {
+        return None;
+    }
+    // the block's count is summed from its addresses: the table holds no more than the connections there are
+    let block = || per_ip.iter().filter(|(a, _)| wide_key(**a) == wide).map(|(_, n)| n).sum::<usize>();
+    if wide.is_some() && block() >= max.saturating_mul(WIDE_ALLOWANCE) {
         return None;
     }
     *per_ip.entry(ip).or_insert(0) += 1;
@@ -150,10 +156,11 @@ fn close_message(c: Close) -> Message {
 
 /// Serve one WebSocket. `account`: the signed-in account of the request's
 /// session cookie, if any. `_slot` holds the address's slot until this returns.
-pub async fn serve(hub: Arc<Hub>, socket: WebSocket, ip: IpAddr, _slot: IpSlot, account: Option<AccountRef>) {
+/// `arrived`: when the request came in, before its ban and session were checked.
+pub async fn serve(hub: Arc<Hub>, socket: WebSocket, ip: IpAddr, _slot: IpSlot, account: Option<AccountRef>, arrived: Instant) {
     hub.conns.fetch_add(1, Ordering::Relaxed);
     let conn_id = hub.next_conn.fetch_add(1, Ordering::Relaxed);
-    run(&hub, socket, ip, conn_id, account).await;
+    run(&hub, socket, ip, conn_id, account, arrived).await;
     hub.conns.fetch_sub(1, Ordering::Relaxed);
 }
 
@@ -166,7 +173,11 @@ fn room_for(
     quick: bool,
     now: Instant,
 ) -> Result<Option<String>, (&'static str, &'static str)> {
-    if rooms.values().filter(|r| r.owner == owner).count() >= MAX_ROOMS_PER_IP {
+    let block = wide_key(owner);
+    let in_block = || rooms.values().filter(|r| wide_key(r.owner) == block).count();
+    if rooms.values().filter(|r| r.owner == owner).count() >= MAX_ROOMS_PER_IP
+        || (block.is_some() && in_block() >= MAX_ROOMS_PER_IP * WIDE_ALLOWANCE)
+    {
         return Err(("too_many_rooms", "Too many rooms are open from your network. Try again in a minute."));
     }
     let customs = || rooms.values().filter(|r| r.summary.lock().unwrap().quick.is_none()).count();
@@ -600,7 +611,7 @@ const SILENT_AFTER: Duration = Duration::from_secs(10);
 /// Minimum gap between WebRTC offers from one connection; a legitimate client retries after 15 s.
 const RTC_OFFER_GAP: Duration = Duration::from_secs(3);
 
-async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, account: Option<AccountRef>) {
+async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, account: Option<AccountRef>, arrived: Instant) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
     let (rtc_tx, mut rtc_rx) = mpsc::channel::<Vec<u8>>(RTC_IN_QUEUE);
@@ -608,7 +619,8 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
     // friends see the account online while any of its sockets is open
     let presence = account.as_ref().map(|a| hub.presence(a.id));
     let (evict_tx, mut evicted) = mpsc::unbounded_channel::<Option<String>>();
-    hub.add_socket(conn_id, ip, account.as_ref().map(|a| a.id), evict_tx);
+    let account_id = account.as_ref().map(|a| a.id);
+    hub.add_socket(conn_id, ip, account_id, evict_tx);
     let mut s = Session {
         hub: hub.clone(),
         info: None,
@@ -683,6 +695,13 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
     // why the server closes this socket, if it does: sent as the close frame. subscribe() marks the current value as
     // seen, so a shutdown that began before this socket subscribed is read here, not awaited by changed().
     let mut closing: Option<Close> = if *stop.borrow_and_update() { Some(close::SHUTDOWN) } else { None };
+    // a ban or suspension made while the request was being checked and upgraded found no socket to close
+    if let Some(reason) = hub.evicted_since(arrived, ip, account_id) {
+        if let Some(reason) = reason {
+            s.send(&ServerMsg::Kicked { reason });
+        }
+        closing = Some(close::BANNED);
+    }
     let mut leaving = false;
     // the writer sent a close frame, or the socket failed under it: nothing more goes out
     let mut writer_done = false;
@@ -967,6 +986,75 @@ pub(crate) mod tests {
         // but not before it has been quiet long enough
         let soon = t0 + QUIET_ROOM - Duration::from_secs(1);
         assert_eq!(room_for(&rooms, 10, owner, false, soon).map_err(|e| e.0), Err("server_full"));
+    }
+
+    #[tokio::test]
+    async fn a_block_of_ipv6_addresses_shares_a_wider_number_of_connections() {
+        let (hub, _) = start().await;
+        let slot = |ip: String| take_ip_slot(&hub, ip.parse().unwrap());
+        let _held: Vec<_> = (0..128).map(|i| slot(format!("2001:db8:1:{}::1", i / 32)).unwrap()).collect();
+        assert!(slot("2001:db8:1:9::1".into()).is_none(), "four times one address's 32 from a /48");
+        assert!(slot("2001:db8:2::1".into()).is_some(), "the next block");
+        // thirty players behind one IPv4 address, at each of several neighbours
+        let behind: Vec<_> = (0..180).filter_map(|i| slot(format!("192.0.2.{}", i / 30))).collect();
+        assert_eq!(behind.len(), 180);
+    }
+
+    #[test]
+    fn a_block_of_ipv6_addresses_shares_a_wider_number_of_rooms() {
+        let t0 = Instant::now();
+        let of = |ip: &str| limit_key(ip.parse().unwrap());
+        let mut rooms: HashMap<String, RoomHandle> = (0..32)
+            .map(|i| (format!("R{i}"), RoomHandle { owner: of(&format!("2001:db8:1:{}::1", i / 8)), ..listed(0, 2, false, t0) }))
+            .collect();
+        let place = |rooms: &HashMap<String, RoomHandle>, ip: &str| room_for(rooms, 200, of(ip), false, t0).map_err(|e| e.0);
+        assert_eq!(place(&rooms, "2001:db8:1:9::1"), Err("too_many_rooms"));
+        assert_eq!(place(&rooms, "2001:db8:2::1"), Ok(None), "the next block");
+        rooms.remove("R0");
+        assert_eq!(place(&rooms, "2001:db8:1:9::1"), Ok(None));
+        // IPv4 neighbours each have their own eight
+        let neighbours = (0..48).map(|i| (format!("N{i}"), RoomHandle { owner: of(&format!("192.0.2.{}", i / 8)), ..listed(0, 2, false, t0) }));
+        rooms.extend(neighbours);
+        assert_eq!(place(&rooms, "192.0.2.6"), Ok(None));
+    }
+
+    #[tokio::test]
+    async fn an_eviction_made_while_a_socket_upgrades_reaches_it() {
+        let (hub, url) = start().await;
+        // one made before a socket arrives was checked at the door
+        hub.evict(crate::hub::Evict::Ip("127.0.0.1".parse().unwrap()), Some("over"));
+        let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        let told = tokio::time::timeout(Duration::from_millis(500), async {
+            loop {
+                match ws.next().await {
+                    Some(Ok(ClientMsg::Ping(_))) => {}
+                    other => return other,
+                }
+            }
+        });
+        assert!(told.await.is_err(), "a socket that came later stays");
+        // here the suspension lands after the upgrade's checks and before the socket is listed
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        let upgrade = |axum::extract::State(hub): axum::extract::State<Arc<Hub>>, upgrade: axum::extract::WebSocketUpgrade| async move {
+            let (arrived, ip): (_, IpAddr) = (Instant::now(), "127.0.0.1".parse().unwrap());
+            hub.evict(crate::hub::Evict::Account(7), Some("suspended"));
+            let slot = take_ip_slot(&hub, ip).unwrap();
+            let account = AccountRef { id: 7, name: "Ann".into() };
+            upgrade.on_upgrade(move |socket| serve(hub, socket, ip, slot, Some(account), arrived))
+        };
+        let app = axum::Router::new().route("/ws", axum::routing::get(upgrade)).with_state(hub.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(Ok(ClientMsg::Text(t))) = ws.next().await {
+                    return t.to_string();
+                }
+            }
+        });
+        assert_eq!(first.await.expect("told why"), json(&ServerMsg::Kicked { reason: "suspended".into() }));
+        assert_eq!(read_close(&mut ws).await, Some((close::BANNED.code, close::BANNED.reason.to_string())));
     }
 
     #[tokio::test]

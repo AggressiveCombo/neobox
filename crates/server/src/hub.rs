@@ -1,17 +1,18 @@
 //! Shared server state: configuration, room registry, connection stats.
 
+use crate::award::HourlyStats;
 use crate::room::{RoomCmd, RoomSummary};
 use crate::rtc::RtcHub;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
-use neobox_store::{limit_key, Store};
+use neobox_store::{limit_key, wide_key, MatchStats, Store, WIDE_ALLOWANCE};
 use crate::backend::{Backend, Remote};
 use tokio::sync::{mpsc, Semaphore, SemaphorePermit};
 
@@ -361,6 +362,9 @@ pub fn local_address(ip: IpAddr) -> bool {
     }
 }
 
+/// How long an eviction is remembered for sockets that were on their way in: far longer than an upgrade's checks take.
+const EVICTION_MEMORY: Duration = Duration::from_secs(60);
+
 /// An open game socket, as eviction finds it.
 struct Socket {
     ip: IpAddr,
@@ -417,6 +421,7 @@ pub async fn decoding_own<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'sta
 }
 
 /// Share of a processor core one address's matches may use for long. The heaviest public map takes about a tenth of one.
+/// All of one [`wide_key`] block get [`WIDE_ALLOWANCE`] times that together.
 const LOAD_SHARE: f64 = 0.5;
 /// The same while all matches together use more than [`ALL_SHARE`] of every core: a few addresses at the full share
 /// would hold up everyone else's matches.
@@ -425,6 +430,10 @@ const ALL_SHARE: f64 = 0.7;
 /// Computing time past its share, in microseconds, after which a match is stopped. One slow tick is a hiccup; seconds
 /// of them mean the map cannot run in real time or crowds out everyone else's matches.
 const LOAD_LIMIT_US: f64 = 3e6;
+/// Seconds over which what a match computed fades, where the server looks for its heaviest one.
+const HEAT_SPAN: f64 = 3.0;
+/// A match that has not ticked for this long is not running.
+const HEAT_STALE: Duration = Duration::from_secs(2);
 
 /// The computing time of one address's matches, or of all: a bucket that drains at a share of real time.
 pub struct Load {
@@ -454,6 +463,63 @@ impl Load {
     }
 }
 
+/// What one custom room's match computed lately.
+struct Heat {
+    us: f64,
+    at: Instant,
+    /// Picked to make way for the others: its next tick stops it.
+    out: bool,
+}
+
+impl Heat {
+    fn new() -> Heat {
+        Heat { us: 0.0, at: Instant::now(), out: false }
+    }
+
+    fn left(&self, now: Instant) -> f64 {
+        self.us * (-now.saturating_duration_since(self.at).as_secs_f64() / HEAT_SPAN).exp()
+    }
+
+    fn add(&mut self, us: f64, now: Instant) {
+        self.us = self.left(now) + us;
+        self.at = now;
+    }
+}
+
+/// What a room's ticks count against (see [`Hub::too_heavy`]).
+pub struct Meter {
+    /// The computing time of the address that opened the room (a quick-play room counts its own).
+    own: Arc<Mutex<Load>>,
+    /// That of the address's [`wide_key`] block.
+    wide: Option<Arc<Mutex<Load>>>,
+    /// What this room alone computed lately. `None` for quick play: its maps are the server's own and it is never
+    /// stopped to make room for others.
+    heat: Option<Arc<Mutex<Heat>>>,
+}
+
+impl Meter {
+    /// A quick-play room's.
+    pub fn quick() -> Meter {
+        Meter { own: Arc::new(Mutex::new(Load::new())), wide: None, heat: None }
+    }
+
+    /// A match starts: what the one before computed does not count towards picking this one.
+    pub fn restart(&self) {
+        if let Some(heat) = &self.heat {
+            *heat.lock().unwrap() = Heat::new();
+        }
+    }
+}
+
+/// Why a match has to stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// Its address, or that address's wider block, is past its share of the processor.
+    TooComplex,
+    /// All matches together are past theirs, and this custom one computed the most.
+    ServerFull,
+}
+
 /// A built-in map shipped with the server.
 #[derive(Clone, Debug)]
 pub struct BuiltinMap {
@@ -474,28 +540,35 @@ pub struct Hub {
     pub ip_conns: Mutex<HashMap<IpAddr, usize>>,
     pub admin_sessions: Mutex<HashMap<String, Instant>>,
     /// Admin sign-in attempts per IP.
-    pub admin_login: Limiter<IpAddr>,
+    pub admin_login: IpLimiter,
     /// Per IP: registrations, and password attempts that did not turn out right.
-    pub account_login: Limiter<IpAddr>,
+    pub account_login: IpLimiter,
     /// Map uploads per account.
     pub uploads: Limiter<i64>,
     /// Report submissions per address.
-    pub reports: Limiter<IpAddr>,
+    pub reports: IpLimiter,
     /// Bug reports and suggestions per address.
     pub feedback: Limiter<IpAddr>,
     /// Counted plays per library map and address, so reopening rooms cannot farm a map's play count.
     pub plays: Limiter<(i64, IpAddr)>,
     /// Matches stopped as too heavy, per address that opened the room.
-    pub heavy: Limiter<IpAddr>,
+    pub heavy: IpLimiter,
+    /// The hour's ceiling on each account's profile numbers (see [`Hub::record_stats`]).
+    pub hourly: HourlyStats,
     /// Joins of rooms per address (a reconnect to one's own seat is not counted): far above a school class behind one
     /// address, far below what joining in a loop or guessing room codes needs.
     pub joins: Limiter<IpAddr>,
-    /// Computing time per address that opened a room, and of all matches (see [`Load`]).
-    loads: Mutex<HashMap<IpAddr, Arc<Mutex<Load>>>>,
+    /// Computing time per address that opened a room (`false`) and per wider block (`true`), and of all matches (see
+    /// [`Load`]).
+    loads: Mutex<HashMap<(bool, IpAddr), Arc<Mutex<Load>>>>,
     all_load: Mutex<Load>,
+    /// What each custom room computed lately (see [`Meter`]).
+    heats: Mutex<Vec<Weak<Mutex<Heat>>>>,
     cores: f64,
     /// Open game sockets by connection id.
     sockets: Mutex<HashMap<u64, Socket>>,
+    /// The evictions of the last [`EVICTION_MEMORY`], oldest first: a socket on its way in is held to them too.
+    evictions: Mutex<VecDeque<(Instant, Evict, Option<String>)>>,
     /// Admin dashboard summary counts, reused for a few seconds (see `admin::admin_counts`).
     pub counts: Mutex<Option<(Instant, neobox_store::AdminCounts)>>,
     /// Signed-in accounts with an open WebSocket, with the number of sockets.
@@ -538,18 +611,21 @@ impl Hub {
             conns: AtomicUsize::new(0),
             ip_conns: Mutex::new(HashMap::new()),
             admin_sessions: Mutex::new(HashMap::new()),
-            admin_login: Limiter::new(5, Duration::from_secs(60)),
-            account_login: Limiter::new(30, Duration::from_secs(60)),
+            admin_login: IpLimiter::new(5, Duration::from_secs(60)),
+            account_login: IpLimiter::new(30, Duration::from_secs(60)),
             uploads: Limiter::new(10, Duration::from_secs(3600)),
-            reports: Limiter::new(10, Duration::from_secs(3600)),
+            reports: IpLimiter::new(10, Duration::from_secs(3600)),
             feedback: Limiter::new(12, Duration::from_secs(600)),
             plays: Limiter::new(1, Duration::from_secs(3600)),
-            heavy: Limiter::new(3, Duration::from_secs(600)),
+            heavy: IpLimiter::new(3, Duration::from_secs(600)),
+            hourly: HourlyStats::default(),
             joins: Limiter::new(60, Duration::from_secs(60)),
             loads: Mutex::new(HashMap::new()),
             all_load: Mutex::new(Load::new()),
+            heats: Mutex::new(Vec::new()),
             cores: std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64),
             sockets: Mutex::new(HashMap::new()),
+            evictions: Mutex::new(VecDeque::new()),
             counts: Mutex::new(None),
             online: Mutex::new(HashMap::new()),
             nodes: Mutex::new(HashMap::new()),
@@ -590,12 +666,36 @@ impl Hub {
     /// Closes this server's sockets of `who`, telling them `reason` (`None`: the player did it, nothing to tell),
     /// and frees the seats rooms hold for them.
     pub fn evict(&self, who: Evict, reason: Option<&str>) {
+        // remembered before the listed sockets are told, so one being listed now is in one or the other
+        {
+            let mut past = self.evictions.lock().unwrap();
+            let now = Instant::now();
+            while past.front().is_some_and(|(at, ..)| now.duration_since(*at) > EVICTION_MEMORY) {
+                past.pop_front();
+            }
+            past.push_back((now, who, reason.map(str::to_string)));
+        }
         for s in self.sockets.lock().unwrap().values().filter(|s| who.matches(s.ip, s.account)) {
             let _ = s.evict.send(reason.map(str::to_string));
         }
         for room in self.rooms.lock().unwrap().values() {
             let _ = room.tx.send(RoomCmd::Evict(who));
         }
+    }
+
+    /// Adds one finished game to a signed-in player's profile, as far as its hour still takes (see [`HourlyStats`]).
+    /// A game node's own count is checked again by the main server.
+    pub async fn record_stats(&self, account: i64, stats: MatchStats) -> Result<(), String> {
+        let Some(stats) = self.hourly.fit(account, &stats, Instant::now()) else { return Ok(()) };
+        self.backend.record_stats(account, stats).await
+    }
+
+    /// The reason of an eviction made since `arrived` that takes in `ip` and `account`, if there was one. A socket
+    /// asks once it is listed: what was made while it was being checked and upgraded found nothing to close.
+    pub fn evicted_since(&self, arrived: Instant, ip: IpAddr, account: Option<i64>) -> Option<Option<String>> {
+        let past = self.evictions.lock().unwrap();
+        let mut since = past.iter().rev().take_while(|(at, ..)| *at >= arrived);
+        since.find(|(_, who, _)| who.matches(ip, account)).map(|(.., reason)| reason.clone())
     }
 
     /// ISO 3166-1 alpha-2 country code of this server's region (explicit `NEOBOX_COUNTRY`, inferred from
@@ -615,27 +715,62 @@ impl Hub {
         v
     }
 
-    /// The computing time that rooms opened from `owner` share. It outlives them: closing a room does not reset it.
-    pub fn load_of(&self, owner: IpAddr) -> Arc<Mutex<Load>> {
-        self.loads.lock().unwrap().entry(owner).or_insert_with(|| Arc::new(Mutex::new(Load::new()))).clone()
+    /// The meter of a custom room opened from `owner`. The computing time of the address and of its wider block
+    /// outlives the room: closing a room does not reset it.
+    pub fn meter(&self, owner: IpAddr) -> Meter {
+        let heat = Arc::new(Mutex::new(Heat::new()));
+        self.heats.lock().unwrap().push(Arc::downgrade(&heat));
+        let mut loads = self.loads.lock().unwrap();
+        let mut load = |wide, key| loads.entry((wide, key)).or_insert_with(|| Arc::new(Mutex::new(Load::new()))).clone();
+        Meter { own: load(false, owner), wide: wide_key(owner).map(|w| load(true, w)), heat: Some(heat) }
     }
 
-    /// Counts a tick that took `us` microseconds and ended at `now` towards `load`; true when its match has to stop.
-    pub fn too_heavy(&self, load: &Mutex<Load>, us: f64, now: Instant) -> bool {
-        let crowded = {
+    /// Counts a tick that took `us` microseconds and ended at `now`; `Some` when its match has to stop.
+    pub fn too_heavy(&self, meter: &Meter, us: f64, now: Instant) -> Option<Stop> {
+        if let Some(heat) = &meter.heat {
+            heat.lock().unwrap().add(us, now);
+        }
+        let (over, crowded) = {
             let mut all = self.all_load.lock().unwrap();
             // past the limit it stays half full, which still reads as crowded
-            all.add(us, now, ALL_SHARE * self.cores);
-            all.us >= LOAD_LIMIT_US / 2.0
+            let over = all.add(us, now, ALL_SHARE * self.cores);
+            (over, all.us >= LOAD_LIMIT_US / 2.0)
         };
-        load.lock().unwrap().add(us, now, if crowded { CROWDED_SHARE } else { LOAD_SHARE })
+        // shares alone do not hold when enough addresses each keep within theirs
+        if over {
+            self.pick_heaviest(now);
+        }
+        let share = if crowded { CROWDED_SHARE } else { LOAD_SHARE };
+        let own = meter.own.lock().unwrap().add(us, now, share);
+        let wide = meter.wide.as_ref().is_some_and(|w| w.lock().unwrap().add(us, now, share * WIDE_ALLOWANCE as f64));
+        if own || wide {
+            return Some(Stop::TooComplex);
+        }
+        meter.heat.as_ref().filter(|h| h.lock().unwrap().out).map(|_| Stop::ServerFull)
     }
 
-    /// Forgets the loads of addresses without a room once they have drained, and the joins that no longer count.
+    /// Picks the running custom match that computed the most lately, to stop at its next tick. Quick play has no
+    /// [`Heat`]: the server chose its maps.
+    fn pick_heaviest(&self, now: Instant) {
+        let running = |heat: Arc<Mutex<Heat>>| {
+            let h = heat.lock().unwrap();
+            let us = (!h.out && now.saturating_duration_since(h.at) < HEAT_STALE).then(|| h.left(now))?;
+            drop(h);
+            Some((us, heat))
+        };
+        let heaviest = self.heats.lock().unwrap().iter().filter_map(Weak::upgrade).filter_map(running).max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, heat)) = heaviest {
+            heat.lock().unwrap().out = true;
+        }
+    }
+
+    /// Forgets the loads of addresses without a room once they have drained, the heat of closed rooms, and the joins
+    /// that no longer count.
     pub fn prune_loads(&self) {
         self.joins.prune();
         let now = Instant::now();
         self.loads.lock().unwrap().retain(|_, load| Arc::strong_count(load) > 1 || load.lock().unwrap().left(now, LOAD_SHARE) > 0.0);
+        self.heats.lock().unwrap().retain(|heat| heat.strong_count() > 0);
     }
 
     /// A fresh 6-character room code.
@@ -733,6 +868,51 @@ impl<K: Hash + Eq> Limiter<K> {
     }
 }
 
+/// A [`Limiter`] by address: `max` attempts in `window` for each [`limit_key`], and [`WIDE_ALLOWANCE`] times as many
+/// for all of one [`wide_key`] block together.
+pub struct IpLimiter {
+    own: Limiter<IpAddr>,
+    wide: Limiter<IpAddr>,
+}
+
+impl IpLimiter {
+    pub fn new(max: usize, window: Duration) -> IpLimiter {
+        IpLimiter { own: Limiter::new(max, window), wide: Limiter::new(max * WIDE_ALLOWANCE, window) }
+    }
+
+    /// Record an attempt from `ip`. False when either allowance is used up (the refused attempt is not recorded).
+    pub fn allow(&self, ip: IpAddr) -> bool {
+        let own = limit_key(ip);
+        if !self.own.allow(own) {
+            return false;
+        }
+        let allowed = wide_key(ip).is_none_or(|wide| self.wide.allow(wide));
+        if !allowed {
+            self.own.forgive(&own);
+        }
+        allowed
+    }
+
+    /// Whether `ip` is at either limit, without recording an attempt.
+    pub fn full(&self, ip: IpAddr) -> bool {
+        self.own.full(&limit_key(ip)) || wide_key(ip).is_some_and(|wide| self.wide.full(&wide))
+    }
+
+    /// Take back the latest attempt recorded for `ip`.
+    pub fn forgive(&self, ip: IpAddr) {
+        self.own.forgive(&limit_key(ip));
+        if let Some(wide) = wide_key(ip) {
+            self.wide.forgive(&wide);
+        }
+    }
+
+    /// Forget addresses with no attempt inside the window.
+    pub fn prune(&self) {
+        self.own.prune();
+        self.wide.prune();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -744,20 +924,111 @@ mod tests {
         (0..1800).any(|i| load.add(us[i % us.len()], start + Duration::from_secs_f64(i as f64 / 30.0), LOAD_SHARE))
     }
 
-    #[tokio::test]
-    async fn a_crowded_server_stops_the_matches_that_crowd_it() {
-        let (hub, _) = crate::conn::tests::start().await;
+    /// A hub on `cores` processor cores.
+    fn hub_of(cores: f64) -> Arc<Hub> {
+        let store = Store::open_in_memory().unwrap();
+        let mut hub = Hub::new(Config::from_env(), Vec::new(), crate::rotation::Rotation::default(), None, Some(store));
+        Arc::get_mut(&mut hub).unwrap().cores = cores;
+        hub
+    }
+
+    /// Feeds each meter a tick of `us[i]` microseconds 30 times a second for a minute, a stopped one no more. The stops
+    /// in order, each with the meter's place.
+    fn minute(hub: &Hub, meters: &[Meter], us: &[f64]) -> Vec<(usize, Stop)> {
         let start = Instant::now();
-        // on every core three addresses at 40% of one, each within its own share, and one light match
-        let heavy: Vec<_> = (0..3 * hub.cores as usize).map(|_| Mutex::new(Load::new())).collect();
-        let light = Mutex::new(Load::new());
-        let mut stopped = 0;
-        for i in 0..1800 {
-            let now = start + Duration::from_secs_f64(i as f64 / 30.0);
-            stopped += heavy.iter().filter(|load| hub.too_heavy(load, 13_300.0, now)).count();
-            assert!(!hub.too_heavy(&light, 1_000.0, now), "the light match was stopped");
+        let mut running = vec![true; meters.len()];
+        let mut stops = Vec::new();
+        for tick in 0..1800 {
+            let now = start + Duration::from_secs_f64(tick as f64 / 30.0);
+            for (i, meter) in meters.iter().enumerate() {
+                if running[i] {
+                    if let Some(stop) = hub.too_heavy(meter, us[i], now) {
+                        running[i] = false;
+                        stops.push((i, stop));
+                    }
+                }
+            }
         }
-        assert!(stopped >= heavy.len(), "only {stopped} of {} stopped", heavy.len());
+        stops
+    }
+
+    #[test]
+    fn a_crowded_server_stops_the_matches_that_crowd_it() {
+        let hub = hub_of(4.0);
+        // on every core three addresses at 40% of one, each within its own share, and one light match
+        let meters: Vec<_> = (0..13).map(|i| hub.meter(IpAddr::from([192, 0, 2, i]))).collect();
+        let mut us = vec![13_300.0; 12];
+        us.push(1_000.0);
+        let stops = minute(&hub, &meters, &us);
+        assert!(stops.len() >= 6, "4.8 cores of 4 is far past what everyone may use: {stops:?}");
+        assert!(stops.iter().all(|&(i, _)| i != 12), "the light match was stopped: {stops:?}");
+    }
+
+    #[test]
+    fn the_addresses_of_one_ipv6_block_share_a_wider_load() {
+        // 40% of a core each, within an address's own half, on a server far from crowded
+        let stops = |ips: &[String]| {
+            let hub = hub_of(64.0);
+            let meters: Vec<_> = ips.iter().map(|ip| hub.meter(limit_key(ip.parse().unwrap()))).collect();
+            minute(&hub, &meters, &vec![13_300.0; ips.len()])
+        };
+        let addresses = |n: u32, address: fn(u32) -> String| (0..n).map(address).collect::<Vec<_>>();
+        let one_block = stops(&addresses(8, |i| format!("2001:db8:1:{i}::1")));
+        assert!(one_block.len() >= 3 && one_block.iter().all(|s| s.1 == Stop::TooComplex), "3.2 cores of its 2: {one_block:?}");
+        assert_eq!(stops(&addresses(4, |i| format!("2001:db8:1:{i}::1"))), [], "four households of one block");
+        assert_eq!(stops(&addresses(8, |i| format!("2001:db8:{i}::1"))), [], "eight blocks");
+        assert_eq!(stops(&addresses(8, |i| format!("192.0.2.{i}"))), [], "IPv4 neighbours");
+    }
+
+    #[test]
+    fn a_full_server_stops_its_heaviest_custom_match_and_never_quick_play() {
+        // all matches together may use 1.4 of the two cores; every address keeps within the crowded share of 0.15
+        let hub = hub_of(2.0);
+        let mut meters: Vec<_> = (0..11).map(|i| hub.meter(IpAddr::from([192, 0, 2, i]))).collect();
+        meters.push(Meter::quick());
+        let mut us = vec![4_300.0; 11];
+        us[3] = 4_700.0;
+        us.push(4_950.0);
+        let stops = minute(&hub, &meters, &us);
+        assert_eq!(stops.first(), Some(&(3, Stop::ServerFull)), "{stops:?}");
+        assert!(stops.iter().all(|&(i, stop)| i < 11 && stop == Stop::ServerFull), "{stops:?}");
+        // the same custom matches on a server they fit in: nothing stops
+        let hub = hub_of(2.2);
+        let meters: Vec<_> = (0..11).map(|i| hub.meter(IpAddr::from([192, 0, 2, i]))).collect();
+        assert_eq!(minute(&hub, &meters, &us[..11]), []);
+    }
+
+    #[tokio::test]
+    async fn an_accounts_hour_takes_only_so_many_games_and_kills() {
+        let hub = hub_of(1.0);
+        let store = hub.store().unwrap();
+        let id = store.register("Keen", "correct horse").unwrap().id;
+        let stats = || store.profile("Keen").unwrap().unwrap().stats;
+        // a keen hour, a game every half minute with ten kills, is kept whole
+        let game = MatchStats { games: 1, wins: 1, rounds_won: 2, kills: 10, deaths: 5, play_seconds: 30 };
+        for _ in 0..120 {
+            hub.record_stats(id, game).await.unwrap();
+        }
+        let keen = MatchStats { games: 120, wins: 120, rounds_won: 240, kills: 1200, deaths: 600, play_seconds: 3600 };
+        assert_eq!(stats(), keen);
+        // staged games stop at the ceiling
+        for _ in 0..200 {
+            hub.record_stats(id, game).await.unwrap();
+        }
+        assert_eq!(stats(), MatchStats { games: 180, wins: 180, rounds_won: 360, kills: 1500, deaths: 900, play_seconds: 5400 });
+        // and the next hour has room again
+        let next = Instant::now() + Duration::from_secs(3601);
+        assert_eq!(hub.hourly.fit(id, &game, next), Some(game));
+    }
+
+    #[test]
+    fn a_wider_block_has_an_allowance_of_its_own() {
+        let limiter = IpLimiter::new(3, Duration::from_secs(60));
+        let address = |block: u32, i: u32| format!("2001:db8:{block}:{i}::1").parse::<IpAddr>().unwrap();
+        let taken = (0..20).flat_map(|i| [address(1, i); 3]).filter(|ip| limiter.allow(*ip)).count();
+        assert_eq!(taken, 12, "four times one address's, for all of a /48");
+        assert!(limiter.full(address(1, 99)) && limiter.allow(address(2, 0)), "the next block is its own");
+        assert_eq!((0..30).filter(|i| limiter.allow(IpAddr::from([192, 0, 2, *i]))).count(), 30, "IPv4 neighbours");
     }
 
     #[test]

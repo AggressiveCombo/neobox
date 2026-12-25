@@ -3,7 +3,7 @@
 
 use crate::api::{db, hashing, library_changed, update_name, Fail, MapDetailJson, MapJson};
 use crate::cluster;
-use crate::hub::{decoding_own, Hub};
+use crate::hub::{decoding_own, Hub, Limiter};
 use crate::room::{AdminCmd, RoomCmd};
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Path, Query, State};
@@ -12,15 +12,14 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use neobox_store::{
-    limit_key, Error, FeedbackKind, FeedbackStatus, MapDetail, MapSummary, Pass, ReportStatus, Verdict, ADMIN_SESSION_TTL,
-    MAX_LIBRARY_BYTES,
+    Error, FeedbackKind, FeedbackStatus, MapDetail, MapSummary, Pass, ReportStatus, Verdict, ADMIN_SESSION_TTL, MAX_LIBRARY_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 const COOKIE: &str = "neobox_admin";
 const SESSION_TTL: Duration = Duration::from_secs(ADMIN_SESSION_TTL as u64);
@@ -158,17 +157,25 @@ struct LoginBody {
     password: String,
 }
 
+/// Wrong admin passwords an hour that reach the log view, from all addresses together: anyone can send any number, and
+/// the view holds only the newest lines.
+static REFUSALS_LOGGED: LazyLock<Limiter<()>> = LazyLock::new(|| Limiter::new(30, Duration::from_secs(3600)));
+
 async fn login(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, Json(b): Json<LoginBody>) -> Response {
     let ip = client_ip(&hub, &headers, peer);
     if hub.cfg.admin_password.is_empty() {
         return (StatusCode::SERVICE_UNAVAILABLE, "admin interface disabled: set NEOBOX_ADMIN_PASSWORD").into_response();
     }
-    if !hub.admin_login.allow(limit_key(ip)) {
-        warn!(%ip, "admin login rate limited");
+    if !hub.admin_login.allow(ip) {
+        debug!(%ip, "admin login rate limited");
         return (StatusCode::TOO_MANY_REQUESTS, "too many attempts, wait a minute").into_response();
     }
     if !constant_time_eq(b.password.as_bytes(), hub.cfg.admin_password.as_bytes()) {
-        warn!(%ip, "admin login failed");
+        if REFUSALS_LOGGED.allow(()) {
+            warn!(%ip, "admin login failed");
+        } else {
+            debug!(%ip, "admin login failed");
+        }
         return (StatusCode::UNAUTHORIZED, "wrong password").into_response();
     }
     let token = if hub.store().is_some() {
@@ -852,19 +859,28 @@ async fn feedback_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(i
 
 #[derive(Deserialize)]
 struct NotifyBody {
+    /// The account by id: a reply stays with whoever wrote through a rename, and never reaches who took the old name.
+    account: Option<i64>,
+    /// Else its name, as typed by hand.
+    #[serde(default)]
     name: String,
     body: String,
 }
 
-/// Send an in-game notification to the account with this name (any case).
+/// Send an in-game notification to an account, by id or else by name (any case).
 async fn send_notification(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes) -> Result<Response, Fail> {
     if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: NotifyBody = parse_body(&body)?;
-    let name = b.name.trim().to_string();
-    let account = db(&hub, move |s| s.find_account(&name)).await?.ok_or(Error::NotFound)?;
-    let id = db(&hub, move |s| s.create_notification(account.id, &b.body)).await?;
+    let account = match b.account {
+        Some(account) => account,
+        None => {
+            let name = b.name.trim().to_string();
+            db(&hub, move |s| s.find_account(&name)).await?.ok_or(Error::NotFound)?.id
+        }
+    };
+    let id = db(&hub, move |s| s.create_notification(account, &b.body)).await?;
     Ok(Json(serde_json::json!({ "id": id })).into_response())
 }
 
@@ -1087,6 +1103,76 @@ mod tests {
         let renamed = account_rename(State(hub.clone()), headers, Path(id), body).await;
         assert_eq!(renamed.ok().unwrap().status(), StatusCode::NO_CONTENT);
         assert!(evicted.try_recv().is_ok());
+    }
+
+    /// An admin session's headers.
+    fn signed_in(hub: &Hub) -> HeaderMap {
+        let token = hub.store().unwrap().create_admin_session(PASSWORD).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, format!("{COOKIE}={token}").parse().unwrap());
+        headers
+    }
+
+    #[tokio::test]
+    async fn a_reply_to_the_account_follows_it_through_a_rename() {
+        let hub = hub();
+        let store = hub.store().unwrap();
+        let writer = store.register("Old name", "correct horse").unwrap().id;
+        store.admin_rename_account(writer, "New name", "asked for it", false).unwrap();
+        let taker = store.register("Old name", "correct horse").unwrap().id;
+        let headers = signed_in(&hub);
+        let unread = |id| store.unread_notification_count(id).unwrap();
+        let before = unread(writer);
+        let send = |body: String| send_notification(State(hub.clone()), headers.clone(), Bytes::from(body));
+        let reply = send(format!(r#"{{"account":{writer},"body":"Thanks"}}"#)).await;
+        assert_eq!(reply.ok().unwrap().status(), StatusCode::OK);
+        assert_eq!((unread(writer) - before, unread(taker)), (1, 0));
+        // by hand, by name
+        let note = send(r#"{"name":"old NAME","body":"Hello"}"#.into()).await;
+        assert_eq!(note.ok().unwrap().status(), StatusCode::OK);
+        assert_eq!(unread(taker), 1);
+        let gone = send(r#"{"account":999,"body":"Hello"}"#.into()).await;
+        assert_eq!(gone.map_or_else(IntoResponse::into_response, |r| r).status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_block_of_ipv6_addresses_shares_a_wider_number_of_sign_ins() {
+        let hub = hub();
+        let guess = |ip: String| {
+            let from = ConnectInfo(SocketAddr::new(ip.parse().unwrap(), 1));
+            let body = Json(LoginBody { password: "not the password".into() });
+            let answer = login(State(hub.clone()), from, HeaderMap::new(), body);
+            async move { answer.await.status() }
+        };
+        // five an address a minute, twenty a /48
+        for i in 0..20 {
+            assert_eq!(guess(format!("2001:db8:31:{}::1", i / 5)).await, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(guess("2001:db8:31:9::1".into()).await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(guess("2001:db8:32::1".into()).await, StatusCode::UNAUTHORIZED, "the next block");
+        assert_eq!(guess("192.0.2.9".into()).await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn refused_sign_ins_leave_the_log_view_to_other_lines() {
+        use tracing_subscriber::layer::SubscriberExt;
+        let filtered = tracing_subscriber::registry().with(tracing_subscriber::filter::LevelFilter::INFO);
+        let _log = tracing::subscriber::set_default(filtered.with(crate::logbuf::RingLayer));
+        let hub = hub();
+        let guess = |n: u32| {
+            let from = ConnectInfo(SocketAddr::from(([198, 18, (n / 250) as u8, (n % 250) as u8], 1)));
+            let body = Json(LoginBody { password: "not the password".into() });
+            login(State(hub.clone()), from, HeaderMap::new(), body)
+        };
+        // many addresses, each past its own limit of five a minute
+        for n in 0..300 {
+            for _ in 0..8 {
+                guess(n).await;
+            }
+        }
+        let lines = crate::logbuf::since(0, 10_000);
+        let refused = lines.iter().filter(|l| l.text.contains("admin login")).count();
+        assert!((1..=30).contains(&refused), "{refused} of 2400 refusals in the log");
     }
 
     #[test]
