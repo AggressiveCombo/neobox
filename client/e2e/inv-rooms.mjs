@@ -1033,10 +1033,10 @@ async function matchChat(page, text) {
   await sayPaced(page, text);
 }
 
-/** cmd-record, cmd-end: in a match /record saves the last 15 seconds (toast), and /end returns the host to the room. */
+/** cmd-record, cmd-end: in a match /record saves a clip (chat line), and /end returns the host to the room. */
 async function matchRecordEnd(s) {
   const { host } = await matchWithGuest(s);
-  await sleep(6000); // a clip needs 5 s of play (clips.ts MIN_CLIP_SECS)
+  await sleep(6000); // a clip needs 5 s of play (clips.rs MIN_CLIP_SECS)
   const { page } = host;
   await matchChat(page, "/record");
   await page.getByText("Clip saved. It can play on the main menu.", { exact: true }).waitFor({ state: "visible" });

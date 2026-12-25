@@ -73,8 +73,8 @@ otherwise only the sender is told. The host loads it with `set_library_map {id, 
 unlisted map's link.
 
 A player who joins while the teams are locked spectates. Chat lines starting with `/` are commands; `/help` lists
-the player's commands, and the host's on a second line. In a match the client cuts `/record` itself instead of
-sending it.
+the player's commands, and the host's on a second line. `/record` in a running match makes a clip (see Replays and
+clips); only its sender is told how it went.
 
 ## WASM exports
 
@@ -278,24 +278,30 @@ takes the widest free run between them, else it goes under them, centred.
 ## Replays and clips
 
 `nb_replay_export(names, len)` takes a JSON array of `[player id, name]` pairs
-and returns the whole recording as replay JSON text. `nb_replay_clip(names,
-len, max_secs, min_secs)` cuts the last `max_secs` of the recording the same
-way; it returns null when less than `min_secs` of play is recorded. Before it
-stores an uploaded clip the server plays it through: settings, player ids, maps,
-snapshot and every tick must be within limits and finish in time. It stores the
-clip with the names of the recorder and of those who play in it; the names of
-others who only watched are dropped. Renaming an account changes its name in
-every clip, and deleting it leaves `Deleted player` there.
+and returns the whole recording as replay JSON text.
 
 `nb_replay_load(json, len)` parses replay JSON (rejects unknown versions),
 `nb_replay_frame(tick, follow)` builds the frame buffer for a tick and
 `nb_replay_close()` releases the replay. The replay viewer loads files
 (gunzipped first when needed) and clips (plain text) through the same path.
 
-Clips are uploaded with `POST /api/clips` `{replay, map_name}` and listed with
-`GET /api/clips?before=<id>` (newest first, 10 per page). `GET /api/clips/<id>`
-returns the replay JSON text. The main menu hands a clip to the replay screen
-with `queueReplay(name, text)`; the screen opens it as soon as it mounts.
+Clips are recorded by the server: nothing uploads one, and `POST /api/clips`
+only answers 410 with an `error` asking for a reload. On `/record` the game
+server cuts the running match, from the whole of it up to 20 seconds, else its
+last 15 to 20, up to the command, under the room's map. A match shorter than 5
+seconds makes none, and neither does one whose maps alone are larger than a clip
+may be (256 KiB of replay JSON). The clip names the recorder and those who play in it, not
+others who only watched; a player who was evicted is not named. Signed-in
+players are named by their account, guests by the name they play under. One
+address records 5 clips an hour and all guests together 60; suspended accounts
+and banned addresses record none. Game nodes send their clips to the main
+server, which keeps 500. Renaming an account changes its name in every clip,
+and deleting it leaves `Deleted player` there.
+
+Clips are listed with `GET /api/clips?before=<id>` (newest first, 10 per page).
+`GET /api/clips/<id>` returns the replay JSON text. The main menu hands a clip
+to the replay screen with `queueReplay(name, text)`; the screen opens it as soon
+as it mounts.
 
 ## Map library
 

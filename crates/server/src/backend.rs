@@ -66,6 +66,18 @@ pub struct RecordBody {
     pub ticks: i64,
 }
 
+/// A clip a room recorded, as sent between servers.
+#[derive(Serialize, Deserialize)]
+pub struct ClipBody {
+    /// The recorder's address, which the limits and IP bans go by.
+    pub ip: IpAddr,
+    pub account: Option<i64>,
+    pub recorder: String,
+    pub map_name: String,
+    /// Replay JSON.
+    pub replay: String,
+}
+
 /// Refusal for a guest who takes an account's name.
 pub const NAME_TAKEN: &str = "That name belongs to an account. Sign in to use it, or pick another name";
 
@@ -163,6 +175,20 @@ impl Backend {
                 blocking(move || s.record_time(body.account, body.map, &body.code, body.ticks)).await
             }
             Backend::Remote(r) => r.send(json_post(&r.http, r.url("/internal/records"), &body)).await,
+        }
+    }
+
+    /// Keep a recorded clip, under the rules for clips (see `clips::store`).
+    pub async fn save_clip(&self, body: ClipBody) -> Result<(), String> {
+        match self {
+            Backend::Local(s) => {
+                let s = s.clone();
+                blocking(move || crate::clips::store(&s, &body)).await
+            }
+            Backend::Remote(r) => {
+                let _: serde_json::Value = r.send(json_post(&r.http, r.url("/internal/clips"), &body)).await?;
+                Ok(())
+            }
         }
     }
 

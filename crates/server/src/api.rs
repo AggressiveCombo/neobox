@@ -1721,6 +1721,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn nobody_can_upload_a_clip() {
+        let (hub, base) = serve().await;
+        let (_, cookie) = account(&hub, "Forger");
+        // a recording that plays, with names of the sender's choosing
+        let forged = include_str!("../../../client/public/clips/demo.json");
+        for cookie in [cookie.as_str(), ""] {
+            let body = json!({ "replay": forged, "map_name": "m", "name": "Somebody" });
+            let url = format!("{base}/api/clips");
+            let (status, _, answer) = call(Method::POST, url, "198.51.100.50", cookie, body).await;
+            assert_eq!(status, StatusCode::GONE);
+            assert_eq!(answer["error"], "Please reload the page: the game was updated");
+        }
+        assert!(hub.store().unwrap().clips(None, 1).unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn large_answers_are_held_to_their_share_of_memory() {
         let (hub, base) = serve().await;
         let (id, cookie) = account(&hub, "Painter");

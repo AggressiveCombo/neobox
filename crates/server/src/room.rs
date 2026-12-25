@@ -4,7 +4,7 @@
 use crate::hub::{
     close, local_address, AccountRef, BrowserKey, BuiltinMap, ConnInfo, Evict, Hub, Limiter, Meter, Out, RoomHandle, Stop, TOO_MANY_JOINS,
 };
-use crate::{award, emoji, moderation, qa_events, youtube};
+use crate::{award, clips, emoji, moderation, qa_events, youtube};
 use base64::Engine;
 use neobox_net::*;
 use neobox_sim::settings::mode;
@@ -146,6 +146,8 @@ pub enum RoomCmd {
     MapSuggested { from: u32, name: String, result: Result<RoomMap, String> },
     /// A player's own map was read (`result`: its code, if it decodes).
     MapOffered { from: u32, name: String, title: String, result: Result<String, String> },
+    /// A clip `player` recorded was saved, or why it was not.
+    ClipSaved { player: u32, result: Result<(), String> },
     /// An award's store answer arrived.
     XpGranted { player: u32, award: PendingAward, result: Result<XpGrant, String> },
     /// A map vote or favourite change was applied; `done` is the notice on success.
@@ -460,7 +462,9 @@ enum Wanted {
 
 struct Game {
     m: ServerMatch,
+    /// The newest [`HISTORY`] confirmed ticks, or more: all from where a clip would start.
     history: VecDeque<TickData>,
+    tape: clips::Tape,
     next_tick: Instant,
     started: Instant,
     step_total_us: f64,
@@ -1067,6 +1071,10 @@ impl Room {
                 let _ = reply.send(frame);
             }
             RoomCmd::XpGranted { player, award, result } => self.xp_granted(player, award, result),
+            RoomCmd::ClipSaved { player, result } => match result {
+                Ok(()) => self.notice(player, "Clip saved. It can play on the main menu."),
+                Err(e) => self.notice(player, &format!("Could not save the clip: {e}")),
+            },
             RoomCmd::MapCommandDone { player, done, refresh, result } => match result {
                 Ok(()) => {
                     self.notice(player, done);
@@ -1670,6 +1678,10 @@ impl Room {
                 g.m.leave(id);
             }
         }
+        // a clip may still show them; an evicted player is not named again
+        if why != "evicted" && let Some(g) = self.game.as_mut() {
+            g.tape.left(g.m.tick, id, &p.name);
+        }
         // kicks and bans announce themselves, and a player who reconnected has not left
         if why != "kicked" && why != "banned" && why != "reconnected" && !p.muted {
             self.announce(p.ip, &format!("{} has left the game", p.name));
@@ -1859,8 +1871,7 @@ impl Room {
             "resume" => ClientMsg::Jukebox { action: "resume".into(), video: None },
             "stop" => ClientMsg::Jukebox { action: "stop".into(), video: None },
             "upvote" | "downvote" | "fav" | "fave" | "unfav" | "unfave" => return self.map_command(id, &word),
-            // clips are cut on the client from its own recording of the match
-            "record" => return self.notice(id, "Type /record in a running match to send its last 15 seconds to the main menu"),
+            "record" => return self.record(id),
             _ => {
                 return match closest(&word, COMMANDS) {
                     Some(c) => self.notice(id, &format!("Unknown command /{word}. Did you mean /{c}?")),
@@ -1869,6 +1880,26 @@ impl Room {
             }
         };
         self.message(id, msg);
+    }
+
+    /// `/record`: the end of the running match becomes a clip for the main menu. Only `id` hears how it went.
+    fn record(&mut self, id: u32) {
+        let Some(g) = self.game.as_ref() else {
+            return self.notice(id, "Type /record in a running match to send its last 15 to 20 seconds to the main menu");
+        };
+        let Some(p) = self.player(id) else { return };
+        let by = clips::Recorder { id, name: p.name.clone(), account: p.account.as_ref().map(|a| a.id), ip: p.ip };
+        let present = self.players.iter().map(|p| (p.id, p.name.as_str()));
+        match clips::cut(&g.tape, &g.m, &g.history, present, by, self.map_name.clone()) {
+            Ok(clip) => {
+                let (hub, tx) = (self.hub.clone(), self.tx.clone());
+                tokio::spawn(async move {
+                    let result = clips::save(&hub, clip).await;
+                    let _ = tx.send(RoomCmd::ClipSaved { player: id, result });
+                });
+            }
+            Err(why) => self.notice(id, &why),
+        }
     }
 
     /// `error` from a refused `/set` of `key`, with the setting the player likely meant.
@@ -2596,6 +2627,7 @@ impl Room {
         self.game = Some(Game {
             m,
             history: VecDeque::with_capacity(HISTORY),
+            tape: clips::Tape::new(&start),
             // give clients a moment to set up before the first tick
             next_tick: now + Duration::from_millis(100),
             started: now,
@@ -2909,7 +2941,8 @@ impl Room {
             g.step_max_us = g.step_max_us.max(us);
             let stop = self.hub.too_heavy(&self.load, us, Instant::now()).or(g.m.overloaded().then_some(Stop::TooComplex));
             g.history.push_back(data);
-            while g.history.len() > HISTORY {
+            let clip_from = g.tape.stepped(&g.m);
+            while g.history.len() > HISTORY && g.history.front().is_some_and(|d| d.tick < clip_from) {
                 g.history.pop_front();
             }
             g.next_tick += period;
@@ -4453,5 +4486,149 @@ mod tests {
         settle(&room).await;
         let line = msgs(&mut rx).into_iter().find(|m| m["t"] == "chat").expect("the cut line");
         assert_eq!(line["text"].as_str().unwrap().chars().count(), MAX_CHAT_LEN);
+    }
+
+    /// A room on the built-in map, driven by hand.
+    async fn map_room(hub: Arc<Hub>) -> (Room, mpsc::UnboundedReceiver<RoomCmd>) {
+        let (mut room, cmds, _) = idle_room(hub);
+        let map: serde_json::Value = serde_json::from_str(MAP).unwrap();
+        let (code, state) = load_state(MapData::from_json(&map["map"]).unwrap().to_code()).await.unwrap();
+        (room.map_code, room.map_state, room.map_name) = (code, Some(state), "Proving Grounds".into());
+        (room, cmds)
+    }
+
+    /// Seats `name` in the room, signed in when `account` is given.
+    fn seat(room: &mut Room, name: &str, ip: &str, account: Option<i64>) -> (u32, mpsc::UnboundedReceiver<Out>) {
+        let (info, rx) = conn(name, ip);
+        let info = match account {
+            Some(id) => signed_in(info, id),
+            None => info,
+        };
+        (room.join(info, None, None).unwrap().0, rx)
+    }
+
+    /// Ticks the match up to tick `to` while everyone in it presses keys, keeping the state hash of every tick.
+    fn play(room: &mut Room, to: u32, hashes: &mut Vec<u64>) {
+        // the next tick is due long after this one, so a slow machine cannot run two in one call and skip a hash
+        room.tick_hz = 0.001;
+        while room.game.as_ref().unwrap().m.tick < to {
+            let g = room.game.as_mut().unwrap();
+            if g.m.tick % 8 == 0 {
+                for p in room.players.iter().filter(|p| p.in_match) {
+                    let mask = (g.m.tick / 8 * (p.id * 5 + 3)) as u8 & 0x0f;
+                    let changes = vec![(g.m.input_ack(p.id) + 1, g.m.tick, mask)];
+                    g.m.submit(p.id, &InputFrame { ack: 0, now: g.m.tick, frame: 0, changes });
+                }
+            }
+            g.next_tick = Instant::now();
+            room.run_ticks();
+            hashes.push(room.game.as_ref().unwrap().m.checksum());
+        }
+    }
+
+    /// Types `/record` as `id` and returns what the room answers.
+    async fn record(room: &mut Room, cmds: &mut mpsc::UnboundedReceiver<RoomCmd>, rx: &mut mpsc::UnboundedReceiver<Out>, id: u32) -> String {
+        let said = |rx: &mut mpsc::UnboundedReceiver<Out>| {
+            msgs(rx).into_iter().rfind(|m| m["t"] == "chat").map(|m| m["text"].as_str().unwrap().to_string())
+        };
+        msgs(rx);
+        room.command(id, "record");
+        if let Some(refused) = said(rx) {
+            return refused;
+        }
+        let saved = cmds.recv().await.expect("the clip is saved");
+        room.handle(saved).await;
+        said(rx).expect("an answer")
+    }
+
+    /// The newest stored clip and its recording.
+    fn newest_clip(hub: &Hub) -> (neobox_store::ClipSummary, Replay) {
+        let store = hub.store().unwrap();
+        let clip = store.clips(None, 1).unwrap().remove(0);
+        let replay = Replay::from_json(&store.clip_data(clip.id).unwrap()).unwrap();
+        (clip, replay)
+    }
+
+    #[tokio::test]
+    async fn a_recorded_clip_replays_the_servers_match() {
+        let (hub, _) = start().await;
+        let account = hub.store().unwrap().register("Watcher", "correct horse").unwrap().id;
+        let (mut room, mut cmds) = map_room(hub.clone()).await;
+        let (one, _one) = seat(&mut room, "One", "10.9.1.1", None);
+        let (gone, _gone) = seat(&mut room, "Gone", "10.9.1.2", None);
+        let (watcher, mut watching) = seat(&mut room, "Watcher", "10.9.1.3", Some(account));
+        let (onlooker, _onlooker) = seat(&mut room, "Onlooker", "10.9.1.4", None);
+        let (rude, _rude) = seat(&mut room, "Rude", "10.9.1.5", None);
+        for spectator in [watcher, onlooker] {
+            room.move_to_team(spectator, TEAM_SPECTATOR).unwrap();
+        }
+        room.start_match();
+        let mut hashes = vec![room.game.as_ref().unwrap().m.checksum()];
+        play(&mut room, 30, &mut hashes);
+        room.remove(gone, "left");
+        play(&mut room, 500, &mut hashes);
+        let (late, _late) = seat(&mut room, "Late", "10.9.1.6", None);
+        play(&mut room, 600, &mut hashes);
+        room.handle(RoomCmd::Evict(Evict::Ip("10.9.1.5".parse().unwrap()))).await;
+        play(&mut room, 700, &mut hashes);
+        room.remove(late, "left");
+        play(&mut room, 750, &mut hashes);
+        let answer = record(&mut room, &mut cmds, &mut watching, watcher).await;
+        assert_eq!(answer, "Clip saved. It can play on the main menu.");
+
+        let (clip, replay) = newest_clip(&hub);
+        assert_eq!((clip.recorder.as_str(), clip.map_name.as_str()), ("Watcher", "Proving Grounds"));
+        // those who play in it, though one has left since, and the recorder; not who left before it, who only watched
+        // or who was evicted
+        let mut named = replay.names.clone();
+        named.sort();
+        assert_eq!(named, [(one, "One".to_string()), (watcher, "Watcher".to_string()), (late, "Late".to_string())]);
+        assert!(![gone, onlooker, rude].iter().any(|id| named.iter().any(|n| n.0 == *id)));
+
+        let mut player = ReplayPlayer::new(replay).unwrap();
+        assert_eq!((player.first_tick(), player.end_tick()), (300, 750));
+        loop {
+            assert_eq!(checksum(player.states().1), hashes[player.tick() as usize], "tick {}", player.tick());
+            if !player.step() {
+                break;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_match_whose_maps_are_too_large_for_a_clip_keeps_nothing_for_one() {
+        let (hub, _) = start().await;
+        let account = hub.store().unwrap().register("Big", "correct horse").unwrap().id;
+        let (mut room, mut cmds) = map_room(hub).await;
+        let (id, mut rx) = seat(&mut room, "Big", "10.9.3.1", Some(account));
+        room.map_code.push_str(&" ".repeat(neobox_store::MAX_CLIP_BYTES));
+        room.start_match();
+        play(&mut room, 700, &mut Vec::new());
+        assert_eq!(room.game.as_ref().unwrap().history.len(), HISTORY);
+        let answer = record(&mut room, &mut cmds, &mut rx, id).await;
+        assert_eq!(answer, "Could not save the clip: Clip is too large");
+    }
+
+    #[tokio::test]
+    async fn a_clip_is_the_whole_short_match_or_its_last_15_to_20_seconds() {
+        let (hub, _) = start().await;
+        let account = hub.store().unwrap().register("Recorder", "correct horse").unwrap().id;
+        let (mut room, mut cmds) = map_room(hub.clone()).await;
+        let (id, mut rx) = seat(&mut room, "Recorder", "10.9.2.1", Some(account));
+        assert!(record(&mut room, &mut cmds, &mut rx, id).await.starts_with("Type /record in a running match"));
+        room.start_match();
+        let mut hashes = Vec::new();
+        play(&mut room, 149, &mut hashes);
+        let early = record(&mut room, &mut cmds, &mut rx, id).await;
+        assert_eq!(early, "Nothing to clip yet: a clip needs at least 5 seconds of play.");
+        // at 30 ticks a second: the whole match below 20 seconds, then 15 to 20 of them
+        for (now, first) in [(150, 0), (599, 0), (600, 150), (749, 150), (750, 300)] {
+            play(&mut room, now, &mut hashes);
+            assert_eq!(record(&mut room, &mut cmds, &mut rx, id).await, "Clip saved. It can play on the main menu.");
+            let player = ReplayPlayer::new(newest_clip(&hub).1).unwrap();
+            assert_eq!((player.first_tick(), player.end_tick()), (first, now), "recorded at tick {now}");
+        }
+        let sixth = record(&mut room, &mut cmds, &mut rx, id).await;
+        assert_eq!(sixth, "Could not save the clip: Too many clips, try again later");
     }
 }

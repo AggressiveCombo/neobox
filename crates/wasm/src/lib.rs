@@ -744,49 +744,6 @@ pub unsafe extern "C" fn nb_replay_export(names: u32, len: u32) -> i32 {
 }
 
 /// # Safety
-/// `names`/`len` must describe readable memory.
-///
-/// The last `max_secs` (at least `min_secs`) of the recording of the current
-/// or last online match, as a clip: replay JSON that starts from a state
-/// snapshot, at `nb_out_ptr()`. Returns its length, or 0 when the recording
-/// is too short or empty. `names`: as in [`nb_replay_export`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nb_replay_clip(names: u32, len: u32, max_secs: f64, min_secs: f64) -> i32 {
-    let text = unsafe { bytes(names, len) };
-    with(|a| {
-        let names: Vec<(u32, String)> = match serde_json::from_slice(text) {
-            Ok(n) => n,
-            Err(e) => return fail(a, e),
-        };
-        let Some(r) = a.recorder.as_ref() else { return 0 };
-        let hz = r.start().tick_hz;
-        if r.is_empty() || (r.len() as f64) < min_secs * hz {
-            return 0;
-        }
-        let max_ticks = (max_secs * hz).round() as u32;
-        match neobox_net::clip(&r.finish(names), max_ticks) {
-            Ok(c) => {
-                a.out = c.to_json().into_bytes();
-                a.out.len() as i32
-            }
-            Err(e) => fail(a, e),
-        }
-    })
-}
-
-/// Newest tick of the running online match: ahead of the ticks the server has confirmed. 0 without one.
-#[unsafe(no_mangle)]
-pub extern "C" fn nb_shown_tick() -> u32 {
-    with(|a| a.session.as_ref().map_or(0, ClientSession::head))
-}
-
-/// The tick at which the recording ends, which holds only confirmed ticks. 0 without one.
-#[unsafe(no_mangle)]
-pub extern "C" fn nb_recorded_tick() -> u32 {
-    with(|a| a.recorder.as_ref().map_or(0, ReplayRecorder::next_tick))
-}
-
-/// # Safety
 /// `json`/`len` must describe readable memory.
 ///
 /// Load a replay (its JSON, already decompressed) for watching. Summary JSON

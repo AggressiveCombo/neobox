@@ -71,27 +71,6 @@ fn check_shapes<'a>(bodies: impl Iterator<Item = &'a BodyDef>) -> Result<(), Map
     at_most("squared points in polygons", work, MAX_POLYGON_WORK)
 }
 
-impl crate::State {
-    /// Whether a state someone sent holds no more than a map may have and a match can reach. Its map objects have the
-    /// limits of [`MapData::from_code`]; what moves is far under these numbers in the busiest real matches.
-    pub fn check_limits(&self) -> Result<(), MapError> {
-        check_shapes(self.bodies.values().map(|b| &*b.def))?;
-        at_most("turrets", self.turrets.values().count(), MAX_TURRETS)?;
-        at_most("capture points", self.caps.len(), MAX_CAPS)?;
-        at_most("spawns", self.spawns.values().count(), MAX_SPAWNS)?;
-        at_most("joints", self.joints.values().count(), MAX_JOINTS)?;
-        at_most("grapple points", self.grapples.values().count(), MAX_GRAPPLES)?;
-        at_most("pickups", self.pickups.values().count(), MAX_PICKUPS)?;
-        at_most("pushes", self.bodies.values().map(|b| b.push_from.values().count()).max().unwrap_or(0), MAX_PUSH_FROM)?;
-        at_most("players", self.players.values().count(), 256)?;
-        at_most("player records", self.round.players.values().count(), 4096)?;
-        at_most("bat hits", self.players.values().map(|p| p.bat_hits.len()).max().unwrap_or(0), 256)?;
-        at_most("projectiles", self.projectiles.values().count(), 4096)?;
-        at_most("effects", self.effects.values().count(), 1024)?;
-        at_most("sounds", self.sounds.len(), 4096)
-    }
-}
-
 #[derive(Debug)]
 pub enum MapError {
     TooLarge,

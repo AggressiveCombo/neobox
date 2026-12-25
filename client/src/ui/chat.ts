@@ -1,9 +1,7 @@
 // The chat box of the lobby and the match: its placeholder, how a line is sent, the sent lines that Up and Down
 // recall, and the unsent text carried from one screen to the other.
 
-import { recordClip } from "../clips";
 import type { AppCtx } from "../ctx";
-import { appendChat } from "../state";
 
 /** The chat input placeholder for this device: touch players tap the box to type, everyone else presses Enter. */
 export function chatPlaceholder(): string {
@@ -27,16 +25,12 @@ export function keepDraft(text: string): void {
   back = -1;
 }
 
-/** Sends a line. `/record` in a running match is cut from this client's own recording; its outcome is a local line. */
+/** Sends a line. */
 export function sendLine(ctx: AppCtx, text: string): void {
   sent.push(text);
   if (sent.length > SENT_LIMIT) sent.shift();
   keepDraft("");
-  if (text.toLowerCase() === "/record" && ctx.store.state.inMatch) {
-    void recordClip(ctx).then((notice) => ctx.store.set({ chat: appendChat(ctx.store.state.chat, { from: null, name: "", text: notice }) }));
-  } else {
-    ctx.send({ t: "chat", text });
-  }
+  ctx.send({ t: "chat", text });
 }
 
 /** Up (1) steps back through the sent lines, Down (-1) forward again; past the newest, what was typed returns. */

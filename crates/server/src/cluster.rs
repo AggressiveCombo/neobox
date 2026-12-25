@@ -3,7 +3,7 @@
 //! is created or closes). Both sides talk over the `/internal` API, which
 //! checks the cluster secret (bearer token).
 
-use crate::backend::{Backend, MapCommandBody, RecordBody, StatsBody, XpBody, MAP_KEY_HEADER};
+use crate::backend::{Backend, ClipBody, MapCommandBody, RecordBody, StatsBody, XpBody, MAP_KEY_HEADER};
 use crate::geo::distance_km;
 use crate::hub::{Evict, Hub};
 use crate::room::{gather_evidence, AdminCmd, Evidence, RoomCmd, RoomSummary, Voter};
@@ -148,6 +148,7 @@ pub fn router(hub: &Arc<Hub>) -> Router<Arc<Hub>> {
         .route("/internal/heartbeat", post(heartbeat))
         .route("/internal/xp", post(xp))
         .route("/internal/records", post(records))
+        .route("/internal/clips", post(clip))
         .route("/internal/stats", post(stats))
         .route("/internal/map-command", post(map_command))
         .route("/internal/maps/{id}", get(room_map))
@@ -215,6 +216,13 @@ async fn xp(State(hub): State<Arc<Hub>>, Json(b): Json<XpBody>) -> Response {
 async fn records(State(hub): State<Arc<Hub>>, Json(b): Json<RecordBody>) -> Response {
     match hub.backend.save_record(b).await {
         Ok(new_best) => Json(new_best).into_response(),
+        Err(e) => failed(e),
+    }
+}
+
+async fn clip(State(hub): State<Arc<Hub>>, Json(b): Json<ClipBody>) -> Response {
+    match hub.backend.save_clip(b).await {
+        Ok(()) => done(),
         Err(e) => failed(e),
     }
 }

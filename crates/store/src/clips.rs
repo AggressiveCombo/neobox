@@ -1,5 +1,5 @@
 //! Clips: short replays of recorded matches, played behind the main menu.
-//! At most [`MAX_CLIPS`] are kept. When the list is full, an upload drops the oldest
+//! At most [`MAX_CLIPS`] are kept. When the list is full, a new one drops the oldest
 //! clip of whoever holds the most, all guests counting as one.
 
 use crate::notifications::notify_decision;
@@ -189,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn clip_data_round_trips_and_guests_may_upload() {
+    fn clip_data_round_trips_and_guests_may_record() {
         let s = store();
         let id = s.add_clip(None, "guest", "Arena", b"replay json").unwrap();
         assert_eq!(s.clip_data(id).unwrap(), b"replay json");

@@ -975,7 +975,7 @@ async function news(s) {
   return "players online, news dialog";
 }
 
-/** /record in a match saves a clip that reaches the tick on screen when it was typed, names its players and plays behind the main menu. */
+/** /record in a match saves a clip of the match so far that names its players and plays behind the main menu. */
 async function clips(s) {
   const m = await matchWithGuest(s, { clipboard: false });
   const { host, hostName, guestName } = m;
@@ -983,28 +983,21 @@ async function clips(s) {
   await sleep(7000);
   await host.page.keyboard.press("Enter");
   await host.page.keyboard.type("/record");
-  // Read in the page as Enter goes down, before the chat box handles it.
-  await host.page.evaluate(() => {
-    const read = (e) => {
-      if (e.key === "Enter") globalThis.__shownAtRecord = globalThis.__qaNet.engine.shownTick();
-    };
-    addEventListener("keydown", read, { capture: true, once: true });
-  });
   await host.page.keyboard.press("Enter");
   await host.page.getByText("Clip saved", { exact: false }).first().waitFor({ timeout: 15_000 });
-  const shown = await host.page.evaluate(() => globalThis.__shownAtRecord);
   const [saved] = await (await fetch(`${s.base}/api/clips`)).json();
   const clip = await (await fetch(`${s.base}/api/clips/${saved.id}`)).json();
   const named = clip.names.map(([, name]) => name).sort().join(", ");
   check(named === [hostName, guestName].sort().join(", "), `the clip names ${named}, not ${hostName} and ${guestName}`);
+  // the match is younger than 15 s, so the clip is all of it
   const end = clipEnd(clip);
-  check(shown > 0 && end >= shown, `the clip ends at tick ${end}, and /record was typed at tick ${shown}`);
+  check(clip.first_tick === 0 && end >= 6 * clip.start.tick_hz, `the clip runs from tick ${clip.first_tick} to ${end}`);
   const viewer = await s.open("clip-viewer", { name: uniqueName("cv") });
   await viewer.page.goto(s.base);
   await menuName(viewer.page).waitFor();
   await viewer.page.locator(".menu-square.is-live").waitFor({ timeout: 20_000 });
   await waitForPixels(viewer, "menu clip canvas");
-  return `clip up to tick ${end} (typed at ${shown}), played behind the menu`;
+  return `clip of ticks 0 to ${end}, played behind the menu`;
 }
 
 /** The tick a replay ends at: its first one and the count its ticks start with (LEB128). */

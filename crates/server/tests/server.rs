@@ -792,18 +792,6 @@ async fn map_review_keeps_the_public_version_and_tells_the_owner() {
     assert_eq!((status, &body["deleted"]), (200, &json!([own[0], own[1]])), "{body}");
 }
 
-/// A clip's map name is shown to everyone on the menu, so it gets the same cleaning as a room's name.
-#[tokio::test]
-async fn a_clips_map_name_is_cleaned() {
-    let server = Server::start();
-    let demo = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../client/public/clips/demo.json")).unwrap();
-    let upload = json!({ "replay": demo, "map_name": "<Are\u{202e}na>", "name": "Guest" });
-    let (status, _, body) = server.http("POST", "/api/clips", None, Some(upload)).await;
-    assert_eq!(status, 201, "{body}");
-    let (_, _, clips) = server.http("GET", "/api/clips", None, None).await;
-    assert_eq!(clips[0]["map_name"], "Arena");
-}
-
 /// An admin password that can be guessed, or the example one, leaves the admin interface off.
 #[tokio::test]
 async fn weak_admin_passwords_leave_the_admin_page_off() {
