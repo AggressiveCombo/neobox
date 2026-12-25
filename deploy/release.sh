@@ -33,6 +33,8 @@ version_at() {
 take_over() {
     new=$1
     old=$(version_at current)
+    # released again because it does not run: nothing comes before it
+    [ "$old" != "$new" ] || old=
     point current "$new"
     if [ -n "$node" ] && [ -n "$old" ]; then systemctl stop "neobox@$old"; fi
     systemctl restart "neobox@$new"
@@ -70,7 +72,7 @@ fi
 dist=${1:?usage: release.sh <dist-server> | --back}
 [ -x "$dist/neobox-server" ] || { echo "$dist has no neobox-server" >&2; exit 1; }
 build=$(cat "$dist/client/build-id.txt")
-[ "$build" != "$(version_at current)" ] || { echo "$build is live already"; exit; }
+if [ "$build" = "$(version_at current)" ] && serves "$build"; then echo "$build is live already"; exit; fi
 
 dir=$root/releases/$build
 if [ ! -d "$dir" ]; then
