@@ -686,6 +686,20 @@ pub fn create_fixture(
     id: BodyId,
     def: &FixtureDef,
 ) -> FixtureId {
+    let fid = add_fixture(store, bp, id, def);
+    if store.fixture(fid).density > 0.0 {
+        reset_mass_data(store, id);
+    }
+    fid
+}
+
+/// [`create_fixture`] without weighing the body again, which looks at every fixture it has.
+pub fn add_fixture(
+    store: &mut Store,
+    bp: &mut BroadPhase,
+    id: BodyId,
+    def: &FixtureDef,
+) -> FixtureId {
     let xf = store.body(id).xf;
     let fid = FixtureId(store.fixtures.insert(Fixture::new(id, def)));
     if store.body(id).is_active() {
@@ -693,9 +707,6 @@ pub fn create_fixture(
         store.fixture_mut(fid).create_proxy(bp, &xf, fid, mover);
     }
     store.body_mut(id).fixture_list.push(fid);
-    if store.fixture(fid).density > 0.0 {
-        reset_mass_data(store, id);
-    }
     fid
 }
 

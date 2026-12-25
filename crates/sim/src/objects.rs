@@ -134,12 +134,16 @@ pub(crate) fn body_create(ctx: &mut Ctx<'_>, world: &mut World, i: usize) {
     let body = world.create_body(&bd);
     o.body = Some(body);
     let shapes = def.physics_shapes();
-    for (s, shape) in def.shapes.iter().zip(shapes) {
+    let density = |s: &MapShape| s.density.unwrap_or(def.density);
+    // The original weighs the body after each fixture with a density, every time over all of them. Only the last
+    // weighing shows: the velocity the others change is set below.
+    let weighed = def.shapes.iter().zip(shapes).rposition(|(s, shape)| shape.is_some() && density(s) > 0.0);
+    for (k, (s, shape)) in def.shapes.iter().zip(shapes).enumerate() {
         let Some(shape) = shape else {
             continue;
         };
         let mut fd = FixtureDef::new(shape.clone());
-        fd.density = s.density.unwrap_or(def.density);
+        fd.density = density(s);
         fd.friction = s.friction.unwrap_or(def.friction);
         fd.restitution = s.restitution.unwrap_or(def.restitution);
         if def.zone_x != 0.0 || def.zone_y != 0.0 {
@@ -170,7 +174,11 @@ pub(crate) fn body_create(ctx: &mut Ctx<'_>, world: &mut World, i: usize) {
         if def.player_pass == 1.0 {
             fd.filter.mask_bits -= crate::player::CATEGORY;
         }
-        world.create_fixture(body, &fd);
+        if weighed == Some(k) {
+            world.create_fixture(body, &fd);
+        } else {
+            world.add_fixture(body, &fd);
+        }
     }
     let store = world.store_mut();
     store.body_mut(body).set_linear_velocity(v2(o.row.vx, o.row.vy));

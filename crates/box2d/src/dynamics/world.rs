@@ -213,6 +213,14 @@ impl World {
         fid
     }
 
+    /// [`World::create_fixture`] for a body that gets more fixtures: its mass stays as it was until a fixture with a
+    /// density is made with `create_fixture`, which weighs them all.
+    pub fn add_fixture(&mut self, body: BodyId, def: &FixtureDef) -> FixtureId {
+        let fid = body::add_fixture(&mut self.store, &mut self.contact_manager.broad_phase, body, def);
+        self.flags |= E_NEW_FIXTURE;
+        fid
+    }
+
     /// `b2Body.DestroyFixture`. Does nothing while the world is stepping.
     pub fn destroy_fixture(&mut self, id: FixtureId, listener: &mut dyn ContactListener) {
         if self.is_locked() {
