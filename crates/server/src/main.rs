@@ -27,21 +27,25 @@ mod rtc;
 mod share;
 mod status;
 mod ticket;
+mod wire;
 mod youtube;
 
-use axum::extract::{ConnectInfo, Request, State, WebSocketUpgrade};
+use axum::body::{Body, HttpBody};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{any, get};
 use axum::serve::ListenerExt;
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use hub::{close, Config, Hub};
 use neobox_store::Store;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
@@ -120,13 +124,34 @@ async fn api_not_found() -> Response {
 /// Most game connections at once: each can make the server hold a few megabytes for it.
 const MAX_CONNS: usize = 1500;
 
-async fn ws(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {
+/// A request body not complete this long after its request arrived fails, on every route: a sender who stops keeps
+/// nothing for long. A map code, the largest body, has less time of its own (see `api::receive_map`).
+const BODY_TIME: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+
+/// Gives the request's body [`BODY_TIME`] to arrive. Answers, streamed ones included, and sockets are not timed.
+async fn bound_bodies(req: Request, next: middleware::Next) -> Response {
+    if req.body().is_end_stream() {
+        return next.run(req).await;
+    }
+    let deadline = tokio::time::Instant::now() + BODY_TIME;
+    let req = req.map(|body| {
+        let pieces = futures_util::stream::unfold(Some(body.into_data_stream()), move |body| async move {
+            let mut body = body?;
+            match tokio::time::timeout_at(deadline, body.next()).await {
+                Ok(piece) => piece.map(|piece| (piece, Some(body))),
+                Err(late) => Some((Err(axum::Error::new(late)), None)),
+            }
+        });
+        Body::from_stream(pieces)
+    });
+    next.run(req).await
+}
+
+async fn ws(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, upgrade: wire::Upgrade) -> Response {
     let arrived = std::time::Instant::now();
     let ip = admin::client_ip(&hub, &headers, peer);
     // nothing is read from a refused socket but its close frame
-    let refuse = |upgrade: WebSocketUpgrade, why: String, close| {
-        upgrade.max_message_size(1024).on_upgrade(move |socket| conn::refuse(socket, why, close))
-    };
+    let refuse = |upgrade: wire::Upgrade, why: String, close| upgrade.on_upgrade(ip, 1024, move |socket| conn::refuse(socket, why, close));
     match api::ip_ban_message(&hub, ip).await {
         Ok(None) => {}
         Ok(Some(ban)) => return refuse(upgrade, ban, close::BANNED),
@@ -139,7 +164,7 @@ async fn ws(State(hub): State<Arc<Hub>>, ConnectInfo(peer): ConnectInfo<SocketAd
         return refuse(upgrade, "Too many connections from your network. Close some and try again.".into(), close::TOO_MANY);
     };
     let account = api::socket_account(&hub, &headers).await;
-    upgrade.max_message_size(room::MAX_MAP_CODE + 8192).on_upgrade(move |socket| conn::serve(hub, socket, ip, slot, account, arrived))
+    upgrade.on_upgrade(ip, room::MAX_MAP_CODE + 8192, move |socket| conn::serve(hub, socket, ip, slot, account, arrived))
 }
 
 async fn map_list(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
@@ -223,7 +248,7 @@ async fn run() {
             .route("/healthz", get(|| async { "ok" }))
             .route("/robots.txt", get(share::robots))
             .route("/sitemap.xml", get(share::sitemap))
-            .merge(admin::router())
+            .merge(admin::router(&hub))
             .merge(status::router())
             .merge(api::routes(&hub))
             .merge(cluster::router(&hub))
@@ -233,6 +258,7 @@ async fn run() {
     };
     let shutdown_hub = hub.clone();
     let app = routes
+        .layer(middleware::from_fn(bound_bodies))
         .layer(SetResponseHeaderLayer::if_not_present(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
         // YouTube's player refuses to play without the origin as its referrer
         .layer(SetResponseHeaderLayer::if_not_present(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin")))
@@ -361,4 +387,36 @@ fn spawn_retention(hub: Arc<Hub>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn a_body_that_stops_coming_is_given_up() {
+        let (hub, _) = conn::tests::start().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = admin::router(&hub).merge(api::routes(&hub)).layer(middleware::from_fn(bound_bodies)).with_state(hub);
+        tokio::spawn(async move { axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap() });
+        // the status line answering a POST of which only `body` of `length` bytes is ever sent
+        let post = |path: &'static str, body: &'static str, length: usize| async move {
+            let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            let request = format!(
+                "POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: {length}\r\n\r\n{body}"
+            );
+            socket.write_all(request.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            let read = tokio::time::timeout(BODY_TIME * 3, socket.read_to_string(&mut answer)).await;
+            read.expect("an answer, however much is missing").unwrap();
+            answer.lines().next().unwrap_or_default().to_owned()
+        };
+        for path in ["/api/account/login", "/admin/api/login"] {
+            assert_eq!(post(path, "{", 100).await, "HTTP/1.1 400 Bad Request", "{path}");
+        }
+        let whole = r#"{"name":"Nobody","password":"wrong horse"}"#;
+        assert_eq!(post("/api/account/login", whole, whole.len()).await, "HTTP/1.1 401 Unauthorized");
+    }
 }

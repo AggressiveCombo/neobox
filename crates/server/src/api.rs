@@ -6,7 +6,7 @@ use crate::backend::MAP_KEY_HEADER;
 use crate::clips;
 use crate::cluster;
 use crate::hitbox::{self, HitboxError, HitboxQuery};
-use crate::hub::{decode_turn, AccountRef, Evict, Hub, IpLimiter, Limiter, BUSY};
+use crate::hub::{decode_turn_for, AccountRef, Evict, Hub, IpLimiter, Limiter, BUSY};
 use crate::room::{RoomSummary, Voter};
 use axum::body::{Body, Bytes, HttpBody};
 use axum::handler::Handler;
@@ -56,9 +56,10 @@ static LIBRARY_MAPS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(1
 static FRIEND_REQUESTS: LazyLock<Limiter<i64>> = LazyLock::new(|| Limiter::new(40, Duration::from_secs(3600)));
 /// Data downloads per account per hour.
 static EXPORTS: LazyLock<Limiter<i64>> = LazyLock::new(|| Limiter::new(3, Duration::from_secs(3600)));
-/// One data download is built and sent at a time: an account's data can be tens of megabytes.
+/// One data download is built at a time: an account's data can be tens of megabytes. It is sent like any other large
+/// answer (see [`SENDING`]), so a slow reader keeps nobody else waiting.
 static EXPORTING: Semaphore = Semaphore::const_new(1);
-/// Longest a download may take to be read.
+/// Longest a large answer may take to be read.
 const SEND_TIME: Duration = Duration::from_secs(120);
 /// Answers larger than this count against [`SENDING`] until they are read.
 const LARGE_ANSWER: u64 = 256 * 1024;
@@ -86,12 +87,12 @@ static SAVES: LazyLock<Limiter<i64>> = LazyLock::new(|| Limiter::new(60, Duratio
 static SAVES_BY_IP: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(120, Duration::from_secs(3600)));
 /// Changes to maps' names, descriptions and visibility, and saves, per account per hour.
 static EDITS: LazyLock<Limiter<i64>> = LazyLock::new(|| Limiter::new(300, Duration::from_secs(3600)));
-/// Map codes being received; each may take 2 MB until it is stored.
-static RECEIVING: Semaphore = Semaphore::const_new(8);
+/// Map codes being received, 8 in all and 3 of one address; each may take 2 MB until it is stored.
+static RECEIVING: Shares = Shares::new(8, 3);
 /// Longest a map code may take to arrive.
 const RECEIVE_TIME: Duration = Duration::from_secs(30);
 /// Largest request body but for maps. Preferences, the largest one, are 16 KiB at most.
-const MAX_BODY: usize = 32 * 1024;
+pub(crate) const MAX_BODY: usize = 32 * 1024;
 /// argon2 takes 19 MB and a core for tens of milliseconds, so only this many run at once.
 static HASHING: Semaphore = Semaphore::const_new(2);
 /// Password hashes running or waiting: 18 in all, 8 of one address (a class signing in at once). A full queue
@@ -169,10 +170,10 @@ fn router() -> Router<Arc<Hub>> {
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 
-/// Reads a JSON body that may hold a map code. The caller has checked who sends it: nobody else gets to fill the
-/// server's memory with it.
-async fn receive_map<T: serde::de::DeserializeOwned>(req: Request) -> Result<(T, SemaphorePermit<'static>), Fail> {
-    let place = RECEIVING.try_acquire().map_err(|_| Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY))?;
+/// Reads a JSON body that may hold a map code, sent from `ip`. The caller has checked who sends it: nobody else gets to
+/// fill the server's memory with it.
+async fn receive_map<T: serde::de::DeserializeOwned>(ip: IpAddr, req: Request) -> Result<(T, Held<'static>), Fail> {
+    let place = RECEIVING.take(limit_key(ip), 1).ok_or_else(|| Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY))?;
     match tokio::time::timeout(RECEIVE_TIME, Json::<T>::from_request(req, &())).await {
         Ok(Ok(Json(body))) => Ok((body, place)),
         Ok(Err(refused)) => Err(Fail(refused.into_response())),
@@ -338,46 +339,79 @@ fn too_many_attempts() -> Fail {
 }
 
 /// Places in all, and how many of them one address may hold.
-struct Shares {
+pub(crate) struct Shares {
     places: Semaphore,
     per_ip: u32,
     by_ip: Mutex<BTreeMap<IpAddr, u32>>,
 }
 
-/// The places one request holds, given back when dropped.
-struct Held<'a> {
+/// The places one holder has, given back when dropped.
+pub(crate) struct Held<'a> {
     shares: &'a Shares,
-    ip: IpAddr,
+    /// `None`: counted against the total alone.
+    ip: Option<IpAddr>,
     n: u32,
-    _places: SemaphorePermit<'a>,
+    places: SemaphorePermit<'a>,
 }
 
 impl Shares {
-    const fn new(places: usize, per_ip: u32) -> Shares {
+    pub(crate) const fn new(places: usize, per_ip: u32) -> Shares {
         Shares { places: Semaphore::const_new(places), per_ip, by_ip: Mutex::new(BTreeMap::new()) }
     }
 
     /// `n` places for `ip`; `None` when it, or everyone together, holds too many already. An address that holds
     /// nothing may take more than its share at once, or an answer that large would never go out.
-    fn take(&self, ip: IpAddr, n: u32) -> Option<Held<'_>> {
+    pub(crate) fn take(&self, ip: IpAddr, n: u32) -> Option<Held<'_>> {
         let places = self.places.try_acquire_many(n).ok()?;
+        // built only when counted: dropping one gives back what it counts
+        self.count(ip, n).then(|| Held { shares: self, ip: Some(ip), n, places })
+    }
+
+    /// `n` places that count against the total alone.
+    pub(crate) fn take_any(&self, n: u32) -> Option<Held<'_>> {
+        let places = self.places.try_acquire_many(n).ok()?;
+        Some(Held { shares: self, ip: None, n, places })
+    }
+
+    /// Adds `n` to what `ip` holds, unless that would pass its share.
+    fn count(&self, ip: IpAddr, n: u32) -> bool {
         let mut by_ip = self.by_ip.lock().unwrap();
         let held = by_ip.get(&ip).copied().unwrap_or(0);
         if held > 0 && held + n > self.per_ip {
-            return None;
+            return false;
         }
         by_ip.insert(ip, held + n);
-        Some(Held { shares: self, ip, n, _places: places })
+        true
+    }
+
+    /// Places `ip` holds now.
+    #[cfg(test)]
+    pub(crate) fn held_by(&self, ip: IpAddr) -> u32 {
+        self.by_ip.lock().unwrap().get(&ip).copied().unwrap_or(0)
+    }
+}
+
+impl Held<'_> {
+    /// `n` more places for the same holder, under the same limits; `false` leaves it as it was.
+    pub(crate) fn grow(&mut self, n: u32) -> bool {
+        let Ok(places) = self.shares.places.try_acquire_many(n) else { return false };
+        if self.ip.is_some_and(|ip| !self.shares.count(ip, n)) {
+            return false;
+        }
+        self.places.merge(places);
+        self.n += n;
+        true
     }
 }
 
 impl Drop for Held<'_> {
     fn drop(&mut self) {
+        let Some(ip) = self.ip else { return };
         let mut by_ip = self.shares.by_ip.lock().unwrap();
-        if let Some(held) = by_ip.get_mut(&self.ip) {
+        if let Some(held) = by_ip.get_mut(&ip) {
             *held -= self.n;
             if *held == 0 {
-                by_ip.remove(&self.ip);
+                by_ip.remove(&ip);
             }
         }
     }
@@ -685,6 +719,7 @@ async fn export_account(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Resu
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "You downloaded your data a few times just now. Try again in an hour"));
     }
     let doc = db(&hub, move |s| {
+        let _held = place;
         let doc = s.export_account(me)?;
         serde_json::to_vec(&doc).map_err(|e| Error::Internal(e.to_string()))
     })
@@ -692,9 +727,9 @@ async fn export_account(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Resu
     let headers = [
         (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
         (header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment; filename=\"neobox-export.json\"")),
-        (header::CONTENT_LENGTH, HeaderValue::from(doc.len())),
     ];
-    Ok((headers, send_slowly(Bytes::from(doc), place)).into_response())
+    // a large one is held to its share of memory until it is read (see `bound_large_answers`)
+    Ok((headers, doc).into_response())
 }
 
 /// `doc` as a body that keeps `place` until the reader has taken nearly all of it, or for [`SEND_TIME`] at most.
@@ -1125,13 +1160,14 @@ async fn library_upload(
     req: Request,
 ) -> Result<Response, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    if !(hub.uploads.allow(me) && UPLOADS_BY_IP.allow(limit_key(client_ip(&hub, &headers, peer)))) {
+    let ip = client_ip(&hub, &headers, peer);
+    if !(hub.uploads.allow(me) && UPLOADS_BY_IP.allow(limit_key(ip))) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many uploads, try again later"));
     }
-    let (b, place) = receive_map::<UploadBody>(req).await?;
+    let (b, place) = receive_map::<UploadBody>(ip, req).await?;
     let visibility = parse_visibility(&b.visibility)?;
     // the store decodes the code to check it
-    let turn = decode_turn().await.ok_or_else(|| Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY))?;
+    let turn = decode_turn_for(ip).await.ok_or_else(|| Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY))?;
     let map = db(&hub, move |s| {
         let _held = (place, turn);
         let id = s.upload(me, &b.name, &b.code, visibility, &b.description)?;
@@ -1201,13 +1237,14 @@ async fn library_update(
     if !EDITS.allow(me) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many changes, try again later"));
     }
-    let (b, place) = receive_map::<PatchBody>(req).await?;
-    if b.code.is_some() && !(SAVES.allow(me) && SAVES_BY_IP.allow(limit_key(client_ip(&hub, &headers, peer)))) {
+    let ip = client_ip(&hub, &headers, peer);
+    let (b, place) = receive_map::<PatchBody>(ip, req).await?;
+    if b.code.is_some() && !(SAVES.allow(me) && SAVES_BY_IP.allow(limit_key(ip))) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many saves, try again later"));
     }
     let visibility = b.visibility.as_deref().map(parse_visibility).transpose()?;
     let turn = match b.code {
-        Some(_) => Some(decode_turn().await.ok_or_else(|| Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY))?),
+        Some(_) => Some(decode_turn_for(ip).await.ok_or_else(|| Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY))?),
         None => None,
     };
     let map = db(&hub, move |s| {
@@ -1880,29 +1917,71 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn one_data_download_is_sent_at_a_time_and_a_few_an_hour() {
-        let (hub, _) = serve().await;
+    async fn an_unread_data_download_keeps_nobody_waiting_and_is_held_to_the_share() {
+        let (hub, base) = serve().await;
         let (id, cookie) = account(&hub, "Exporter");
-        // more than one piece, so that a reader who takes nothing holds the download open
+        // large enough to count as a large answer
         for _ in 0..200 {
-            hub.store().unwrap().create_notification(id, &"x".repeat(1000)).unwrap();
+            hub.store().unwrap().create_notification(id, &"x".repeat(2000)).unwrap();
         }
         let mut headers = HeaderMap::new();
         headers.insert(header::COOKIE, cookie.parse().unwrap());
         let export = || export_account(State(hub.clone()), headers.clone());
         let status = |res: Result<Response, Fail>| res.unwrap_or_else(IntoResponse::into_response).status();
-        let read = |res: Result<Response, Fail>| async move {
-            let res = res.unwrap_or_else(IntoResponse::into_response);
-            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
-            serde_json::from_slice::<Value>(&body).unwrap()
+        let unread = export().await;
+        assert_eq!(status(export().await), StatusCode::OK, "a reader who takes nothing holds no export slot");
+        // over HTTP it is sent under the large answers' shares
+        let ip = "198.51.100.50";
+        // another test may hold every place for a moment
+        let share = loop {
+            match SENDING.take(ip.parse().unwrap(), 16 * 1024) {
+                Some(share) => break share,
+                None => tokio::time::sleep(Duration::from_millis(5)).await,
+            }
         };
-        let first = export().await;
-        assert_eq!(status(export().await), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(read(first).await["notifications"].as_array().unwrap().len(), 200);
-        for _ in 0..2 {
-            read(export().await).await;
+        let get = || call(Method::GET, format!("{base}/api/account/export"), ip, &cookie, Value::Null);
+        assert_eq!(get().await.0, StatusCode::SERVICE_UNAVAILABLE);
+        drop(share);
+        assert_eq!(status(export().await), StatusCode::TOO_MANY_REQUESTS, "a few an hour");
+        drop(unread);
+    }
+
+    #[tokio::test]
+    async fn map_codes_being_received_are_shared_between_addresses() {
+        use tokio::io::AsyncWriteExt;
+        let (hub, base) = serve().await;
+        let (id, cookie) = account(&hub, "Saver");
+        let code = neobox_sim::MapData::default().to_code();
+        let map = hub.store().unwrap().upload(id, "Map", &code, Visibility::Private, "").unwrap();
+        let address = base.trim_start_matches("http://");
+        let ip: IpAddr = "198.51.100.70".parse().unwrap();
+        // saves whose bodies never arrive
+        let mut stalled = Vec::new();
+        for _ in 0..3 {
+            let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            let head = format!(
+                "PATCH /api/library/{map} HTTP/1.1\r\nhost: x\r\ncookie: {cookie}\r\nx-forwarded-for: {ip}\r\n\
+                 content-type: application/json\r\ncontent-length: 1000\r\n\r\n{{"
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            stalled.push(socket);
         }
-        assert_eq!(status(export().await), StatusCode::TOO_MANY_REQUESTS);
+        let held = |n| async move {
+            while RECEIVING.held_by(ip) != n {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), held(3)).await.expect("three places are taken");
+        let save = |from: &'static str| {
+            let (url, cookie) = (format!("{base}/api/library/{map}"), cookie.clone());
+            async move { call(Method::PATCH, url, from, &cookie, json!({ "name": "Map" })).await.0 }
+        };
+        assert_eq!(save("198.51.100.70").await, StatusCode::SERVICE_UNAVAILABLE, "one address has its share");
+        assert_eq!(save("198.51.100.71").await, StatusCode::OK, "another still saves");
+        // a sender who goes away gives the place back
+        drop(stalled);
+        tokio::time::timeout(Duration::from_secs(5), held(0)).await.expect("the places come back");
+        assert_eq!(save("198.51.100.70").await, StatusCode::OK);
     }
 
     #[tokio::test]
@@ -1978,8 +2057,10 @@ mod tests {
         let shares = Shares::new(5, 3);
         let ip = |n: u8| IpAddr::from([192, 0, 2, n]);
         let first = shares.take(ip(1), 2).unwrap();
-        let _second = shares.take(ip(1), 1).unwrap();
+        let mut second = shares.take(ip(1), 1).unwrap();
         assert!(shares.take(ip(1), 1).is_none(), "one address has its share");
+        assert!(!second.grow(1), "nor does what it holds grow past it");
+        assert_eq!(shares.held_by(ip(1)), 3, "a refusal counts nothing");
         let _other = shares.take(ip(2), 2).unwrap();
         assert!(shares.take(ip(3), 1).is_none(), "all places are taken");
         drop(first);

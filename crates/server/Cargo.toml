@@ -11,7 +11,7 @@ neobox-sim = { path = "../sim" }
 neobox-net = { path = "../net" }
 neobox-store = { path = "../store" }
 neobox-wasm = { path = "../wasm" }
-axum = { version = "0.8", features = ["ws"] }
+axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "signal", "fs"] }
 tower-http = { version = "0.7", features = ["fs", "compression-gzip", "compression-br", "set-header"] }
 tracing = "0.1"
@@ -21,6 +21,10 @@ serde_json = "1"
 base64 = "0.23"
 rand = "0.10"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# the game socket is opened by hand (see `src/wire.rs`)
+hyper = "1"
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "form", "query"] }
 maxminddb = { version = "0.34", features = ["mmap"] }

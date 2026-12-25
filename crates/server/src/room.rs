@@ -1,8 +1,9 @@
 //! A room: lobby (players, teams, chat, host settings, map) and, while a
 //! match runs, the authoritative input timeline ticking at the room's rate.
 
+use crate::api::{Held, Shares};
 use crate::hub::{
-    close, local_address, AccountRef, BrowserKey, BuiltinMap, ConnInfo, Evict, Hub, Limiter, Meter, Out, RoomHandle, Stop, TOO_MANY_JOINS,
+    close, local_address, AccountRef, BrowserKey, BuiltinMap, ConnInfo, Evict, Hub, Limiter, Meter, Out, RoomHandle, Stop, BUSY, TOO_MANY_JOINS,
 };
 use crate::{award, clips, emoji, moderation, qa_events, youtube};
 use base64::Engine;
@@ -68,6 +69,8 @@ const LEAVING_LIMIT: Duration = Duration::from_secs(5);
 const HOST_AWAY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 /// Maps of players' own a room keeps on offer to the host (each up to [`MAX_MAP_CODE`]); the oldest goes first.
 const MAX_OFFERS: usize = 4;
+/// Bytes of the maps all rooms hold on offer, 128 MiB in all and 16 MiB of those offered from one address.
+static OFFERED: Shares = Shares::new(128 << 20, 16 << 20);
 /// Countdown between the host's start and the match (two or more players).
 const START_DELAY: Duration = Duration::from_secs(1);
 /// Least time between two match starts while others are in the room: each start sends every one of them the whole map.
@@ -162,6 +165,9 @@ pub enum RoomCmd {
     Evict(Evict),
     /// The room table is full and this room has been quiet long: close it (see `conn::room_for`).
     MakeWay,
+    /// Sent right behind a large message, and dropped once the room has come that far: the memory it counted for is free
+    /// again (see `conn::TO_ROOMS`).
+    Taken(Held<'static>),
     #[cfg(test)]
     Panic,
 }
@@ -519,6 +525,8 @@ struct Offer {
     from: u32,
     code: String,
     title: String,
+    /// The bytes of `code` in [`OFFERED`].
+    _held: Held<'static>,
 }
 
 pub struct Room {
@@ -696,10 +704,10 @@ pub async fn load(maps: Vec<BuiltinMap>) -> Vec<LoadedMap> {
     crate::hub::decoding_own(decode).await.unwrap_or_default()
 }
 
-/// The lobby state of map code `code`, decoded off the runtime, with the code given back.
-async fn load_state(code: String) -> Result<(String, State), String> {
+/// The lobby state of map code `code`, asked for by the player at `ip`, decoded off the runtime, with the code given back.
+async fn load_state(ip: IpAddr, code: String) -> Result<(String, State), String> {
     let decode = move || MapData::from_code(&code).map(|data| (code, State::from_map(&data)));
-    crate::hub::decoding(decode).await?.map_err(|e| e.to_string())
+    crate::hub::decoding(ip, decode).await?.map_err(|e| e.to_string())
 }
 
 /// Whether finish times set with `s` count: besides the mode, the goal and these switches, every setting that shapes a
@@ -1111,6 +1119,7 @@ impl Room {
                     self.remove(id, "evicted");
                 }
             }
+            RoomCmd::Taken(waiting) => drop(waiting),
             RoomCmd::MakeWay => {
                 let reason = "This room was closed to make space, because nobody had played or chatted in it for a while. Create a new room to play on";
                 self.broadcast(&ServerMsg::Kicked { reason: reason.into() });
@@ -1144,14 +1153,17 @@ impl Room {
                 // left while the map was being read
                 let Some(p) = self.player_mut(from) else { return };
                 p.offering = false;
+                let ip = limit_key(p.ip);
                 match result {
                     Ok(code) => {
-                        let id = self.next_offer;
-                        self.next_offer += 1;
+                        // a refused offer pushes no other out
+                        let Some(held) = OFFERED.take(ip, code.len() as u32) else { return self.error(from, "busy", BUSY) };
                         if self.offers.len() == MAX_OFFERS {
                             self.offers.pop_front();
                         }
-                        self.offers.push_back(Offer { id, from, code, title: title.clone() });
+                        let id = self.next_offer;
+                        self.next_offer += 1;
+                        self.offers.push_back(Offer { id, from, code, title: title.clone(), _held: held });
                         self.keep_chat(&name, &format!("suggests {title}"));
                         self.broadcast(&ServerMsg::MapSuggest { from, name: name.clone(), map: None, offer: Some(id), title, author: name });
                     }
@@ -2140,14 +2152,15 @@ impl Room {
                 if running {
                     return self.error(id, "in_match", "Wait for the match to end");
                 }
-                let viewer = self.player(id).and_then(|p| p.account.as_ref()).map(|a| a.id);
+                let Some(asker) = self.player(id) else { return };
+                let (viewer, ip) = (asker.account.as_ref().map(|a| a.id), asker.ip);
                 let hub = self.hub.clone();
                 let tx = self.tx.clone();
                 self.map_pick += 1;
                 let pick = self.map_pick;
                 tokio::spawn(async move {
                     let result = match hub.backend.room_map(map, viewer, Pass::from(key)).await {
-                        Ok(mut found) => load_state(std::mem::take(&mut found.code)).await.map(|(code, state)| {
+                        Ok(mut found) => load_state(ip, std::mem::take(&mut found.code)).await.map(|(code, state)| {
                             found.code = code;
                             (found, state)
                         }),
@@ -2273,13 +2286,13 @@ impl Room {
                 if code.len() > MAX_MAP_CODE {
                     return self.error(id, "map_too_large", "Map is too large");
                 }
-                if let Some(p) = self.player_mut(id) {
-                    p.offering = true;
-                }
+                let Some(p) = self.player_mut(id) else { return };
+                p.offering = true;
+                let ip = p.ip;
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
                     // decoded here, so the player hears that a map is broken, not the host who tries to load it
-                    let result = load_state(code.trim().to_string()).await.map(|(code, _)| code);
+                    let result = load_state(ip, code.trim().to_string()).await.map(|(code, _)| code);
                     let _ = tx.send(RoomCmd::MapOffered { from: id, name, title, result });
                 });
             }
@@ -2416,7 +2429,8 @@ impl Room {
             return self.error(id, "map_too_large", "Map is too large");
         }
         self.map_pick += 1;
-        match load_state(code.trim().to_string()).await {
+        let Some(ip) = self.player(id).map(|p| p.ip) else { return };
+        match load_state(ip, code.trim().to_string()).await {
             Ok((code, state)) => {
                 self.map_code = code;
                 self.map_state = Some(state);
@@ -4080,7 +4094,8 @@ mod tests {
         let (hub, _) = start().await;
         let (mut room, _cmds, _) = idle_room(hub);
         let map: serde_json::Value = serde_json::from_str(MAP).unwrap();
-        let (code, state) = load_state(MapData::from_json(&map["map"]).unwrap().to_code()).await.unwrap();
+        let ip = IpAddr::from([10, 0, 0, 1]);
+        let (code, state) = load_state(ip, MapData::from_json(&map["map"]).unwrap().to_code()).await.unwrap();
         (room.map_code, room.map_state) = (code, Some(state));
         room.settings.game_mode = mode::TEAM_ROUNDS;
         let mut seats = Vec::new();
@@ -4416,6 +4431,22 @@ mod tests {
         assert_eq!(lobby(&mut host_rx).await["password"].as_bool(), Some(false));
     }
 
+    /// The next offer the host hears of; maps are read off the room task.
+    async fn offered(rx: &mut mpsc::UnboundedReceiver<Out>) -> serde_json::Value {
+        let next = async {
+            loop {
+                if let Some(Out::Text(t)) = rx.recv().await {
+                    let m: serde_json::Value = serde_json::from_str(&t).unwrap();
+                    if m["t"] == "map_suggest" {
+                        return m;
+                    }
+                }
+            }
+        };
+        // one deadline for all of it: the room says other things every second
+        tokio::time::timeout(Duration::from_secs(5), next).await.expect("an offer")
+    }
+
     #[tokio::test]
     async fn offered_maps_reach_the_host_and_leave_with_their_player() {
         let map: serde_json::Value = serde_json::from_str(MAP).unwrap();
@@ -4429,17 +4460,6 @@ mod tests {
         let (two, _two_rx) = conn("Two", "10.0.0.3");
         let two_id = join(&room, two.clone()).await;
         let offer = |code: &str, name: &str| ClientMsg::SuggestCode { code: code.into(), name: Some(name.into()) };
-        // the next offer the host hears of; maps are read off the room task
-        async fn offered(rx: &mut mpsc::UnboundedReceiver<Out>) -> serde_json::Value {
-            loop {
-                if let Some(Out::Text(t)) = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.expect("an offer") {
-                    let m: serde_json::Value = serde_json::from_str(&t).unwrap();
-                    if m["t"] == "map_suggest" {
-                        return m;
-                    }
-                }
-            }
-        }
         send(&room, one_id, &one, offer("garbage", "Broken"));
         // one map of a player's is read at a time
         let mut heard = Vec::new();
@@ -4468,6 +4488,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn offered_maps_give_their_bytes_back_however_they_go() {
+        let code = MapData::default().to_code();
+        let size = code.len();
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut host_rx) = conn("Host", "10.0.0.1");
+        join(&room, host.clone()).await;
+        // an address of their own: what it holds is counted apart from the other tests
+        let ip: IpAddr = "198.51.100.80".parse().unwrap();
+        let (one, mut one_rx) = conn("One", "198.51.100.80");
+        let one_id = join(&room, one.clone()).await;
+        let (two, _two_rx) = conn("Two", "198.51.100.80");
+        let two_id = join(&room, two.clone()).await;
+        let offer = |name: &str| ClientMsg::SuggestCode { code: code.clone(), name: Some(name.into()) };
+        // titles unlike each other: chat's repeat guard counts near copies
+        send(&room, one_id, &one, offer("Canyon"));
+        assert_eq!(offered(&mut host_rx).await["title"], "Canyon");
+        assert_eq!(OFFERED.held_by(ip) as usize, size);
+        // with its share taken, the address's next offer is refused and holds nothing
+        let full = OFFERED.take(ip, (16 << 20) - size as u32).unwrap();
+        msgs(&mut one_rx);
+        send(&room, one_id, &one, offer("Glacier"));
+        let refused = async {
+            loop {
+                let heard = codes(&room, &mut one_rx).await;
+                if !heard.is_empty() {
+                    return heard;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), refused).await.expect("an answer"), ["busy"]);
+        drop(full);
+        assert_eq!(OFFERED.held_by(ip) as usize, size);
+        // four are kept: the fifth takes the first's place and its bytes
+        let more = [(one_id, &one, "Meadow", 2), (two_id, &two, "Volcano", 3), (two_id, &two, "Harbour", 4), (two_id, &two, "Tundra", 4)];
+        for (id, info, name, kept) in more {
+            send(&room, id, info, offer(name));
+            assert_eq!(offered(&mut host_rx).await["title"], name);
+            assert_eq!(OFFERED.held_by(ip) as usize, kept * size);
+        }
+        // offers leave with their player
+        let _ = room.tx.send(RoomCmd::Leave { player: one_id, out: one.out.clone() });
+        settle(&room).await;
+        assert_eq!(OFFERED.held_by(ip) as usize, 3 * size);
+        // and with their room
+        let _ = room.tx.send(RoomCmd::MakeWay);
+        let gone = async {
+            while OFFERED.held_by(ip) != 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), gone).await.expect("a closed room holds nothing");
+    }
+
+    #[tokio::test]
     async fn typos_and_oversized_values_are_answered() {
         let (hub, _) = start().await;
         let room = new_room(hub);
@@ -4492,7 +4568,7 @@ mod tests {
     async fn map_room(hub: Arc<Hub>) -> (Room, mpsc::UnboundedReceiver<RoomCmd>) {
         let (mut room, cmds, _) = idle_room(hub);
         let map: serde_json::Value = serde_json::from_str(MAP).unwrap();
-        let (code, state) = load_state(MapData::from_json(&map["map"]).unwrap().to_code()).await.unwrap();
+        let (code, state) = load_state("127.0.0.1".parse().unwrap(), MapData::from_json(&map["map"]).unwrap().to_code()).await.unwrap();
         (room.map_code, room.map_state, room.map_name) = (code, Some(state), "Proving Grounds".into());
         (room, cmds)
     }

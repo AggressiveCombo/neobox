@@ -1,5 +1,6 @@
 //! Shared server state: configuration, room registry, connection stats.
 
+use crate::api::{Held, Shares};
 use crate::award::HourlyStats;
 use crate::room::{RoomCmd, RoomSummary};
 use crate::rtc::RtcHub;
@@ -213,7 +214,13 @@ pub struct Close {
 
 pub mod close {
     use super::Close;
-    use axum::extract::ws::close_code;
+    /// WebSocket close codes (RFC 6455 and the IANA registry).
+    mod close_code {
+        pub const AWAY: u16 = 1001;
+        pub const POLICY: u16 = 1008;
+        pub const SIZE: u16 = 1009;
+        pub const AGAIN: u16 = 1013;
+    }
     /// Another socket took over this player's seat.
     pub const REPLACED: Close = Close { code: close_code::POLICY, reason: "replaced" };
     /// Removed by the room's host (kick) or a ban.
@@ -229,6 +236,8 @@ pub mod close {
     pub const SILENT: Close = Close { code: close_code::POLICY, reason: "silent" };
     /// A message exceeded the size limit.
     pub const TOO_BIG: Close = Close { code: close_code::SIZE, reason: "too_big" };
+    /// Too much of other large messages is on its way to take this one in (see `wire`): the client comes back.
+    pub const BUSY: Close = Close { code: close_code::AGAIN, reason: "busy" };
     /// The server is restarting.
     pub const SHUTDOWN: Close = Close { code: close_code::AWAY, reason: "shutdown" };
     /// The client runs another build than this server (see `Config::build_id`).
@@ -375,8 +384,9 @@ struct Socket {
 
 /// Maps players send decode one at a time: a small code grows to many times its size while it is parsed.
 static DECODE: Semaphore = Semaphore::const_new(1);
-/// Maps of players being decoded or waiting for it. Each holds its code, up to 2 MB.
-static DECODE_QUEUE: Semaphore = Semaphore::const_new(8);
+/// Maps of players being decoded or waiting for it, 8 in all and 3 of one address, so that no address keeps everyone
+/// else out. Each holds its code, up to 2 MB.
+static DECODE_QUEUE: Shares = Shares::new(8, 3);
 /// The server's own decodes (rotation, map review) take turns apart from the players', so nobody's maps hold them up.
 static OWN_DECODE: Semaphore = Semaphore::const_new(1);
 
@@ -389,19 +399,21 @@ pub const TOO_MANY_JOINS: &str = "Too many joins from your network. Wait a minut
 /// let the next decode start early.
 pub struct DecodeTurn {
     _turn: SemaphorePermit<'static>,
-    _place: SemaphorePermit<'static>,
+    _place: Held<'static>,
 }
 
-/// Waits for a turn to decode a map a player sent; `None` at once when too many wait already.
-pub async fn decode_turn() -> Option<DecodeTurn> {
-    let place = DECODE_QUEUE.try_acquire().ok()?;
+/// Waits for a turn to decode a map a player at `ip` sent; `None` at once when too many wait already, of everyone or of
+/// that address. A local address (see [`local_address`]) has no share of its own.
+pub async fn decode_turn_for(ip: IpAddr) -> Option<DecodeTurn> {
+    let place = if local_address(ip) { DECODE_QUEUE.take_any(1) } else { DECODE_QUEUE.take(limit_key(ip), 1) }?;
     let turn = DECODE.acquire().await.expect("the semaphore is never closed");
     Some(DecodeTurn { _turn: turn, _place: place })
 }
 
-/// Runs `f`, the decode of a map a player sent, on a blocking thread in its turn. The error says why it did not run.
-pub async fn decoding<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, &'static str> {
-    let turn = decode_turn().await.ok_or(BUSY)?;
+/// Runs `f`, the decode of a map a player at `ip` sent, on a blocking thread in its turn. The error says why it did not
+/// run.
+pub async fn decoding<T: Send + 'static>(ip: IpAddr, f: impl FnOnce() -> T + Send + 'static) -> Result<T, &'static str> {
+    let turn = decode_turn_for(ip).await.ok_or(BUSY)?;
     let run = tokio::task::spawn_blocking(move || {
         let _turn = turn;
         f()
@@ -1051,16 +1063,31 @@ mod tests {
         assert!(stats.backed_up(), "1.8 MB of payload, ten times that in memory");
     }
 
+    // one test for both: the places are one set for the whole process
     #[tokio::test]
     async fn maps_past_the_queue_are_refused_at_once() {
-        let mut turns = vec![decode_turn().await.unwrap()];
-        let waiting: Vec<_> = (0..7).map(|_| tokio::spawn(decode_turn())).collect();
+        use std::task::{Context, Poll, Waker};
+        let address = |n: u8| IpAddr::from([192, 0, 2, n]);
+        {
+            // polled once, a turn has its place or has been refused, without any waiting
+            let mut cx = Context::from_waker(Waker::noop());
+            let mut mine: Vec<_> = (0..4).map(|_| Box::pin(decode_turn_for(address(91)))).collect();
+            let asked: Vec<_> = mine.iter_mut().map(|turn| turn.as_mut().poll(&mut cx)).collect();
+            assert!(matches!(asked[3], Poll::Ready(None)), "a fourth of one address is refused");
+            assert!(asked[..3].iter().all(|turn| !matches!(turn, Poll::Ready(None))));
+            let mut theirs = Box::pin(decode_turn_for(address(92)));
+            assert!(!matches!(theirs.as_mut().poll(&mut cx), Poll::Ready(None)), "another address is still let in");
+        }
+        let ip = address(90);
+        let local = "127.0.0.1".parse().unwrap();
+        let mut turns = vec![decode_turn_for(local).await.unwrap()];
+        let waiting: Vec<_> = (0..7).map(|_| tokio::spawn(decode_turn_for(local))).collect();
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(decoding(|| ()).await, Err(BUSY));
+        assert_eq!(decoding(ip, || ()).await, Err(BUSY));
         turns.clear();
         for w in waiting {
             assert!(w.await.unwrap().is_some());
         }
-        assert_eq!(decoding(|| ()).await, Ok(()));
+        assert_eq!(decoding(ip, || ()).await, Ok(()));
     }
 }

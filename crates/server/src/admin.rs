@@ -1,13 +1,14 @@
 //! Authenticated admin interface: live view and control of rooms, players,
 //! tick rate, latency, bandwidth, match state, logs and map review.
 
-use crate::api::{db, hashing, library_changed, update_name, Fail, MapDetailJson, MapJson};
+use crate::api::{db, hashing, library_changed, update_name, Fail, MapDetailJson, MapJson, MAX_BODY};
 use crate::cluster;
 use crate::hub::{decoding_own, Hub, Limiter};
 use crate::room::{AdminCmd, RoomCmd};
 use axum::body::{Body, Bytes};
-use axum::extract::{ConnectInfo, Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -19,19 +20,16 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
+use tower_http::set_header::SetResponseHeaderLayer;
 use tracing::{debug, info, warn};
 
 const COOKIE: &str = "neobox_admin";
 const SESSION_TTL: Duration = Duration::from_secs(ADMIN_SESSION_TTL as u64);
 
-pub fn router() -> Router<Arc<Hub>> {
+/// The admin page and its API. Every body is small, and nothing of one is read before its sender is known to be signed
+/// in, but for the sign-in itself. No browser keeps an answer unless its route says it may.
+pub fn router(hub: &Arc<Hub>) -> Router<Arc<Hub>> {
     Router::new()
-        .route("/admin", get(page))
-        .route("/admin/", get(page))
-        .route("/admin/admin.js", get(script))
-        .route("/admin/api/login", post(login))
-        .route("/admin/api/logout", post(logout))
-        .route("/admin/api/session", get(session))
         .route("/admin/api/state", get(state))
         .route("/admin/api/logs", get(logs))
         .route("/admin/api/broadcast", post(broadcast))
@@ -65,6 +63,24 @@ pub fn router() -> Router<Arc<Hub>> {
         .route("/admin/api/ip-bans", post(ip_ban))
         .route("/admin/api/ip-bans/lift", post(ip_ban_lift))
         .route("/admin/api/sanctions", get(sanctions))
+        // the routes above are for a signed-in admin
+        .route_layer(middleware::from_fn_with_state(hub.clone(), admins_only))
+        .route("/admin", get(page))
+        .route("/admin/", get(page))
+        .route("/admin/admin.js", get(script))
+        .route("/admin/api/login", post(login))
+        .route("/admin/api/logout", post(logout))
+        .route("/admin/api/session", get(session))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
+}
+
+/// Refuses a stranger's POST before its body is read; the handlers check every request again.
+async fn admins_only(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> Response {
+    if req.method() == Method::POST && !authorized(&hub, req.headers()).await {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    next.run(req).await
 }
 
 async fn page() -> impl IntoResponse {
@@ -1081,6 +1097,56 @@ mod tests {
 
     fn peer(n: u8) -> ConnectInfo<SocketAddr> {
         ConnectInfo(SocketAddr::from(([192, 0, 2, n], 1)))
+    }
+
+    /// The admin routes of a hub of their own on a free local port, and its address.
+    async fn serve() -> SocketAddr {
+        let hub = hub();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = router(&hub).with_state(hub);
+        tokio::spawn(async move { axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap() });
+        address
+    }
+
+    #[tokio::test]
+    async fn a_strangers_body_is_not_waited_for() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let address = serve().await;
+        for path in ["/admin/api/broadcast", "/admin/api/rooms/ABCDEF", "/admin/api/accounts/1/suspend"] {
+            let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            let request = format!("POST {path} HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\ncontent-length: 1000\r\n\r\n{{");
+            socket.write_all(request.as_bytes()).await.unwrap();
+            let mut status = [0; 12];
+            let answered = tokio::time::timeout(Duration::from_secs(5), socket.read_exact(&mut status)).await;
+            answered.expect("refused before the body is in").unwrap();
+            assert_eq!(&status, b"HTTP/1.1 401", "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn admin_bodies_are_small_and_no_answer_is_kept() {
+        let address = serve().await;
+        let http = reqwest::Client::new();
+        let login = |password: String| {
+            let body = serde_json::json!({ "password": password }).to_string();
+            let request = http.post(format!("http://{address}/admin/api/login")).header(header::CONTENT_TYPE, "application/json");
+            async move { request.body(body).send().await.unwrap() }
+        };
+        assert_eq!(login("x".repeat(MAX_BODY)).await.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let res = login(PASSWORD.into()).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+        let cookie = res.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+        let asked = [("state", &cookie), ("accounts", &cookie), ("sanctions", &cookie), ("state", &String::new())];
+        for (path, cookie) in asked {
+            let res = http.get(format!("http://{address}/admin/api/{path}")).header(header::COOKIE, cookie).send().await.unwrap();
+            assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store", "{path}");
+        }
+        // a signed-in admin's POST still reaches its handler
+        let say = http.post(format!("http://{address}/admin/api/broadcast")).header(header::COOKIE, &cookie);
+        let res = say.header(header::CONTENT_TYPE, "application/json").body(r#"{"text":"hello"}"#).send().await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
     }
 
     #[tokio::test]

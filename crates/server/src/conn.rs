@@ -1,12 +1,13 @@
 //! One WebSocket connection: identification, room routing, I/O.
 
+use crate::api::Shares;
 use crate::backend::NAME_TAKEN;
 use crate::geo::distance_km;
 use crate::cluster::{self, Site};
-use crate::hub::{browser_key, close, AccountRef, Close, ConnInfo, ConnStats, Hub, Out, Presence, RoomHandle, TOO_MANY_JOINS};
+use crate::hub::{browser_key, close, AccountRef, Close, ConnInfo, ConnStats, Hub, Out, Presence, RoomHandle, BUSY, TOO_MANY_JOINS};
 use crate::room::{json, quick_seats_taken, RoomCmd};
-use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
-use futures_util::{SinkExt, StreamExt};
+use crate::wire::{self, Socket, PIECE};
+use futures_util::{Sink, SinkExt, StreamExt};
 use neobox_net::*;
 use neobox_store::{limit_key, reserved_name, wide_key, FriendState, WIDE_ALLOWANCE};
 use std::collections::HashMap;
@@ -15,12 +16,20 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
+use tokio_tungstenite::tungstenite::protocol::frame::{CloseFrame, Frame, Utf8Bytes};
+use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tracing::{debug, info};
 
 /// Largest accepted text message (bytes): map codes travel this way.
 const MAX_TEXT: usize = crate::room::MAX_MAP_CODE + 4096;
 /// Largest text message that carries no map (bytes). The largest one, a WebRTC offer, stays under 16 KiB.
-const MAX_PLAIN_TEXT: usize = 32 * 1024;
+pub(crate) const MAX_PLAIN_TEXT: usize = 32 * 1024;
+/// A message longer than this waits for its room against [`TO_ROOMS`].
+const QUEUED_FREE: usize = 4 * 1024;
+/// Bytes of long messages waiting in rooms' queues, 64 MiB in all and 8 MiB of one address: a room busy decoding a map
+/// must not collect them without end.
+static TO_ROOMS: Shares = Shares::new(64 << 20, 8 << 20);
 /// A message the client's network does not take for this long means nobody reads at the other end.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_BINARY: usize = 4096;
@@ -142,7 +151,7 @@ pub fn take_ip_slot(hub: &Arc<Hub>, ip: IpAddr) -> Option<IpSlot> {
 
 /// Answers a connection that is not let in: why, as a `kicked` message, then the close frame. A browser cannot read
 /// an HTTP refusal of the upgrade, so it is told on the socket.
-pub async fn refuse(mut socket: WebSocket, reason: String, close: Close) {
+pub async fn refuse(mut socket: Socket, reason: String, close: Close) {
     let kicked = Message::Text(json(&ServerMsg::Kicked { reason }).into());
     if socket.send(kicked).await.is_ok() && socket.send(close_message(close)).await.is_ok() {
         // as in `run`: dropping the socket before the client's answer can reset it and lose both frames
@@ -151,13 +160,29 @@ pub async fn refuse(mut socket: WebSocket, reason: String, close: Close) {
 }
 
 fn close_message(c: Close) -> Message {
-    Message::Close(Some(CloseFrame { code: c.code, reason: Utf8Bytes::from_static(c.reason) }))
+    Message::Close(Some(CloseFrame { code: c.code.into(), reason: Utf8Bytes::from_static(c.reason) }))
+}
+
+/// Sends `msg`, a large one as fragments: the library's write buffer grows to the largest frame it has sent and never
+/// shrinks.
+async fn send_whole<S: Sink<Message> + Unpin>(sink: &mut S, msg: Message) -> Result<(), S::Error> {
+    let (mut kind, mut rest): (Data, Bytes) = match msg {
+        Message::Text(t) if t.len() > PIECE => (Data::Text, t.into()),
+        Message::Binary(b) if b.len() > PIECE => (Data::Binary, b),
+        msg => return sink.send(msg).await,
+    };
+    while !rest.is_empty() {
+        let piece = rest.split_to(rest.len().min(PIECE));
+        sink.send(Message::Frame(Frame::message(piece, OpCode::Data(kind), rest.is_empty()))).await?;
+        kind = Data::Continue;
+    }
+    Ok(())
 }
 
 /// Serve one WebSocket. `account`: the signed-in account of the request's
 /// session cookie, if any. `_slot` holds the address's slot until this returns.
 /// `arrived`: when the request came in, before its ban and session were checked.
-pub async fn serve(hub: Arc<Hub>, socket: WebSocket, ip: IpAddr, _slot: IpSlot, account: Option<AccountRef>, arrived: Instant) {
+pub async fn serve(hub: Arc<Hub>, socket: Socket, ip: IpAddr, _slot: IpSlot, account: Option<AccountRef>, arrived: Instant) {
     hub.conns.fetch_add(1, Ordering::Relaxed);
     let conn_id = hub.next_conn.fetch_add(1, Ordering::Relaxed);
     run(&hub, socket, ip, conn_id, account, arrived).await;
@@ -558,9 +583,18 @@ impl Session {
                 }
                 match &self.room {
                     Some((r, id)) => {
+                        let mut waiting = None;
+                        if text.len() > QUEUED_FREE {
+                            waiting = TO_ROOMS.take(limit_key(self.ip), text.len() as u32);
+                            if waiting.is_none() {
+                                return self.error("busy", BUSY);
+                            }
+                        }
                         if r.tx.send(RoomCmd::Msg { player: *id, msg: other, out: self.out.clone() }).is_err() {
                             self.room = None;
                             self.error("not_in_room", "Room closed");
+                        } else if let Some(waiting) = waiting {
+                            let _ = r.tx.send(RoomCmd::Taken(waiting));
                         }
                     }
                     None => self.error("not_in_room", "Join a room first"),
@@ -611,7 +645,7 @@ const SILENT_AFTER: Duration = Duration::from_secs(10);
 /// Minimum gap between WebRTC offers from one connection; a legitimate client retries after 15 s.
 const RTC_OFFER_GAP: Duration = Duration::from_secs(3);
 
-async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, account: Option<AccountRef>, arrived: Instant) {
+async fn run(hub: &Arc<Hub>, socket: Socket, ip: IpAddr, conn_id: u64, account: Option<AccountRef>, arrived: Instant) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
     let (rtc_tx, mut rtc_rx) = mpsc::channel::<Vec<u8>>(RTC_IN_QUEUE);
@@ -673,7 +707,7 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
                             break;
                         }
                     };
-                    if !matches!(tokio::time::timeout(WRITE_TIMEOUT, sink.send(msg)).await, Ok(Ok(()))) {
+                    if !matches!(tokio::time::timeout(WRITE_TIMEOUT, send_whole(&mut sink, msg)).await, Ok(Ok(()))) {
                         break;
                     }
                 }
@@ -716,8 +750,9 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
             m = stream.next() => match m {
                 Some(Ok(m)) => m,
                 Some(Err(e)) => {
-                    if e.to_string().contains("Space limit") {
-                        closing = Some(close::TOO_BIG);
+                    closing = wire::close_for(&e);
+                    if closing.is_some_and(|c| c.reason == close::BUSY.reason) {
+                        s.error("busy", BUSY);
                     }
                     break;
                 }
@@ -790,9 +825,10 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
                     stats.rtt_ms.store(smoothed as u32, Ordering::Relaxed);
                 }
             }
-            Message::Ping(_) => {}
+            // reading never yields a bare frame
+            Message::Ping(_) | Message::Frame(_) => {}
             Message::Close(frame) => {
-                leaving = frame.is_some_and(|f| f.code == LEAVE_CODE);
+                leaving = frame.is_some_and(|f| u16::from(f.code) == LEAVE_CODE);
                 break;
             }
         }
@@ -840,6 +876,8 @@ pub(crate) mod tests {
         let mut cfg = Config::from_env();
         cfg.data = dir.join("neobox.db");
         cfg.max_conns_per_ip = 32;
+        // tests give a socket an address of its own with `X-Forwarded-For`
+        cfg.trust_proxy = true;
         let store = crate::open_store(&cfg.data);
         let hub = Hub::new(cfg, Vec::new(), crate::rotation::Rotation::default(), None, Some(store));
         let app = axum::Router::new().route("/ws", axum::routing::get(crate::ws)).with_state(hub.clone());
@@ -1036,12 +1074,12 @@ pub(crate) mod tests {
         // here the suspension lands after the upgrade's checks and before the socket is listed
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/ws", listener.local_addr().unwrap());
-        let upgrade = |axum::extract::State(hub): axum::extract::State<Arc<Hub>>, upgrade: axum::extract::WebSocketUpgrade| async move {
+        let upgrade = |axum::extract::State(hub): axum::extract::State<Arc<Hub>>, upgrade: wire::Upgrade| async move {
             let (arrived, ip): (_, IpAddr) = (Instant::now(), "127.0.0.1".parse().unwrap());
             hub.evict(crate::hub::Evict::Account(7), Some("suspended"));
             let slot = take_ip_slot(&hub, ip).unwrap();
             let account = AccountRef { id: 7, name: "Ann".into() };
-            upgrade.on_upgrade(move |socket| serve(hub, socket, ip, slot, Some(account), arrived))
+            upgrade.on_upgrade(ip, 1 << 16, move |socket| serve(hub, socket, ip, slot, Some(account), arrived))
         };
         let app = axum::Router::new().route("/ws", axum::routing::get(upgrade)).with_state(hub.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -1055,6 +1093,102 @@ pub(crate) mod tests {
         });
         assert_eq!(first.await.expect("told why"), json(&ServerMsg::Kicked { reason: "suspended".into() }));
         assert_eq!(read_close(&mut ws).await, Some((close::BANNED.code, close::BANNED.reason.to_string())));
+    }
+
+    #[tokio::test]
+    async fn long_messages_waiting_for_a_busy_room_are_limited_per_address() {
+        let (hub, _) = start().await;
+        // a room actor whose queue is not read
+        let (room_tx, room_rx) = mpsc::unbounded_channel::<RoomCmd>();
+        let room = RoomHandle { tx: room_tx, summary: Arc::new(Mutex::new(RoomSummary::default())), owner: "127.0.0.1".parse().unwrap() };
+        let seated = |ip: &str| {
+            let (mut s, rx) = session(hub.clone(), None);
+            s.ip = ip.parse().unwrap();
+            s.room = Some((room.clone(), 1));
+            s.info = Some(ConnInfo {
+                name: "Sender".into(),
+                out: s.out.clone(),
+                stats: s.stats.clone(),
+                ip: s.ip,
+                connected: Instant::now(),
+                account: None,
+                color: None,
+                xp: None,
+                browser: None,
+            });
+            (s, rx)
+        };
+        let refused = |rx: &mut mpsc::UnboundedReceiver<Out>| {
+            std::iter::from_fn(|| rx.try_recv().ok()).any(|o| matches!(o, Out::Text(t) if t.contains("\"busy\"")))
+        };
+        let map = json(&neobox_net::ClientMsg::SetMap { code: "x".repeat(2 << 20), name: None });
+        let (mut s, mut rx) = seated("198.51.100.90");
+        let ip: IpAddr = "198.51.100.90".parse().unwrap();
+        // the first four come to just over 8 MiB, the address's share
+        for _ in 0..3 {
+            s.text(&map).await;
+        }
+        assert!(!refused(&mut rx));
+        s.text(&map).await;
+        assert!(refused(&mut rx), "the address has its share waiting");
+        assert_eq!(TO_ROOMS.held_by(ip) as usize, 3 * map.len());
+        // what is short still goes through, and so does another address
+        s.text(&json(&neobox_net::ClientMsg::Chat { text: "hello".into() })).await;
+        assert!(!refused(&mut rx));
+        let (mut other, mut other_rx) = seated("198.51.100.91");
+        other.text(&map).await;
+        assert!(!refused(&mut other_rx));
+        // the room takes what waited (or is gone): the bytes are free again
+        drop((room_rx, room, s, other));
+        assert_eq!(TO_ROOMS.held_by(ip), 0);
+    }
+
+    #[tokio::test]
+    async fn large_messages_go_out_in_pieces() {
+        let text = "é€😀x".repeat(50_000);
+        let mut sent: Vec<Message> = Vec::new();
+        send_whole(&mut sent, Message::text(text.clone())).await.unwrap();
+        send_whole(&mut sent, Message::text("small")).await.unwrap();
+        assert_eq!(sent.pop(), Some(Message::text("small")));
+        let mut joined = Vec::new();
+        for (i, msg) in sent.iter().enumerate() {
+            let Message::Frame(frame) = msg else { panic!("not a fragment: {msg:?}") };
+            assert!(frame.payload().len() <= PIECE);
+            assert_eq!(frame.header().opcode, OpCode::Data(if i == 0 { Data::Text } else { Data::Continue }));
+            assert_eq!(frame.header().is_final, i == sent.len() - 1);
+            joined.extend_from_slice(frame.payload());
+        }
+        assert_eq!(joined, text.as_bytes());
+    }
+
+    #[tokio::test]
+    async fn a_map_of_the_largest_size_travels_there_and_back() {
+        let (_, url) = start().await;
+        let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        // a valid code grown large: the decoder skips blanks inside it
+        let code = neobox_sim::MapData::default().to_code();
+        let code = format!("{}{}{}", &code[..1], " ".repeat(crate::room::MAX_MAP_CODE - code.len()), &code[1..]);
+        for msg in [
+            neobox_net::ClientMsg::Hello { version: PROTOCOL_VERSION, name: "Painter".into(), color: None, ticket: None, build: None, key: None },
+            neobox_net::ClientMsg::CreateRoom { name: "r".into(), password: None, max_players: 4, public: false },
+            neobox_net::ClientMsg::SetMap { code: code.clone(), name: None },
+            neobox_net::ClientMsg::GetMap,
+        ] {
+            ws.send(ClientMsg::text(json(&msg))).await.unwrap();
+        }
+        let back = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Some(Ok(ClientMsg::Text(t))) = ws.next().await {
+                    let m: serde_json::Value = serde_json::from_str(&t).unwrap();
+                    assert_ne!(m["t"], "error", "{m}");
+                    if m["t"] == "map_code" {
+                        return m["code"].as_str().unwrap().to_owned();
+                    }
+                }
+            }
+        });
+        // the room keeps the code trimmed, blanks inside and all
+        assert_eq!(back.await.expect("the map comes back"), code);
     }
 
     #[tokio::test]
