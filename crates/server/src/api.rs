@@ -245,6 +245,11 @@ fn session_cookie(hub: &Hub, headers: &HeaderMap, value: &str, max_age: Option<i
     cookie(hub, headers, COOKIE, value, "/", max_age)
 }
 
+/// Only the account requests ask for it, so only they are sent it.
+fn known_cookie(hub: &Hub, headers: &HeaderMap, value: &str) -> String {
+    cookie(hub, headers, KNOWN_COOKIE, value, "/api/account", Some(KNOWN_BROWSER_TTL))
+}
+
 /// The account of the request's session cookie; `None` for guests. A suspended account is an error.
 async fn session_of(hub: &Hub, headers: &HeaderMap) -> Result<Option<Account>, Fail> {
     let Some(token) = session_token(headers) else { return Ok(None) };
@@ -448,8 +453,7 @@ async fn sign_in(hub: &Hub, headers: &HeaderMap, acc: Account, token: String, re
     let (browser, xp) = db(hub, move |s| Ok((s.remember_browser(id, browser.as_deref())?, s.account_xp(id)?))).await?;
     let cookies = AppendHeaders([
         (header::SET_COOKIE, session_cookie(hub, headers, &token, remember.then_some(SESSION_TTL))),
-        // only the account requests ask for it, so only they are sent it
-        (header::SET_COOKIE, cookie(hub, headers, KNOWN_COOKIE, &browser, "/api/account", Some(KNOWN_BROWSER_TTL))),
+        (header::SET_COOKIE, known_cookie(hub, headers, &browser)),
     ]);
     Ok((cookies, Json(AccountJson::new(acc, xp))).into_response())
 }
@@ -524,12 +528,15 @@ async fn rotation(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
 // Accounts
 
 /// The signed-in account, or `null` for guests: every page load asks, and a
-/// guest is not an error.
-async fn me(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json<Option<AccountJson>>, Fail> {
-    let Some(account) = session_of(&hub, &headers).await? else { return Ok(Json(None)) };
+/// guest is not an error. A signed-in browser without the `nb_known` cookie gets one.
+async fn me(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Response, Fail> {
+    let Some(account) = session_of(&hub, &headers).await? else { return Ok(Json(None::<AccountJson>).into_response()) };
     let id = account.id;
-    let xp = db(&hub, move |s| s.account_xp(id)).await?;
-    Ok(Json(Some(AccountJson::new(account, xp))))
+    let unknown = cookie_value(&headers, KNOWN_COOKIE).is_none();
+    let (browser, xp) =
+        db(&hub, move |s| Ok((unknown.then(|| s.remember_browser(id, None)).transpose()?, s.account_xp(id)?))).await?;
+    let known = browser.map(|b| [(header::SET_COOKIE, known_cookie(&hub, &headers, &b))]);
+    Ok((known, Json(Some(AccountJson::new(account, xp)))).into_response())
 }
 
 #[derive(Deserialize)]
@@ -643,6 +650,7 @@ async fn delete_account(
     let id = acc.id;
     let ip = client_ip(&hub, &headers, peer);
     password_check(&hub, ip, &acc.name, None, move |s| s.delete_account(id, &b.password)).await?;
+    library_changed();
     cluster::evict(&hub, Evict::Account(id), None);
     Ok(signed_out(&hub, &headers))
 }
@@ -992,6 +1000,16 @@ impl<T: Clone> Kept<T> {
     pub(crate) fn put(&self, answer: T) {
         *self.0.lock().unwrap() = Some((Instant::now(), answer));
     }
+
+    fn clear(&self) {
+        *self.0.lock().unwrap() = None;
+    }
+}
+
+/// A map was listed, taken off the list or renamed, or its maker was: guests see it at once.
+pub(crate) fn library_changed() {
+    FIRST_PAGES.iter().for_each(Kept::clear);
+    MAKERS.clear();
 }
 
 /// Refuses an address past its share of a kind of library read.
@@ -1159,12 +1177,14 @@ async fn library_update(
         s.update_from(b.rev, me, id, name, b.code.as_deref(), visibility.unwrap_or(cur.visibility), description)
     })
     .await?;
+    library_changed();
     Ok(Json(own_json(&hub, me, vec![map]).await?.remove(0)))
 }
 
 async fn library_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<StatusCode, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
     db(&hub, move |s| s.delete_map(me, id)).await?;
+    library_changed();
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1181,6 +1201,7 @@ async fn library_delete_many(
 ) -> Result<Json<serde_json::Value>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
     let deleted = db(&hub, move |s| s.delete_maps(me, &b.ids)).await?;
+    library_changed();
     Ok(Json(serde_json::json!({ "deleted": deleted })))
 }
 
@@ -1702,6 +1723,14 @@ mod tests {
         let known = cookies.find(|c| c.starts_with("nb_known=")).unwrap();
         assert!(known.ends_with("; Path=/api/account; HttpOnly; SameSite=Lax; Max-Age=15552000"), "{known}");
         let known = known.split(';').next().unwrap().to_owned();
+        // a browser that has been signed in since before is remembered at its next visit, once
+        let me = |cookie: String| {
+            let url = format!("{base}/api/account/me");
+            async move { call(Method::GET, url, "198.51.100.31", &cookie, Value::Null).await.1 }
+        };
+        let visited = me(session.clone()).await[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+        assert!(me(format!("{session}; {visited}")).await.get(header::SET_COOKIE).is_none());
+        assert!(me(String::new()).await.get(header::SET_COOKIE).is_none(), "a guest");
         // a wrong old password with the account's own session does not count against the name
         assert_eq!(change("192.0.2.100", "wrong password").await.0, StatusCode::FORBIDDEN);
         for i in 0..30 {
@@ -1709,6 +1738,7 @@ mod tests {
         }
         assert_eq!(login(home, String::new(), PASSWORD).await.0, StatusCode::TOO_MANY_REQUESTS, "another browser");
         assert_eq!(login("192.0.2.200".into(), known, PASSWORD).await.0, StatusCode::OK, "the browser, at a new address");
+        assert_eq!(login("192.0.2.201".into(), visited, PASSWORD).await.0, StatusCode::OK, "the one signed in before");
         assert_eq!(change("192.0.2.101", PASSWORD).await.0, StatusCode::OK, "the name's limit does not stop a session");
     }
 

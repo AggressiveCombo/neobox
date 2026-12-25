@@ -1,7 +1,7 @@
 //! Authenticated admin interface: live view and control of rooms, players,
 //! tick rate, latency, bandwidth, match state, logs and map review.
 
-use crate::api::{db, hashing, update_name, Fail, MapDetailJson, MapJson};
+use crate::api::{db, hashing, library_changed, update_name, Fail, MapDetailJson, MapJson};
 use crate::cluster;
 use crate::hub::{decoding_own, Hub};
 use crate::room::{AdminCmd, RoomCmd};
@@ -673,6 +673,7 @@ async fn approve_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): 
     }
     let b: ApproveBody = parse_body(&body)?;
     db(&hub, move |s| s.moderate(id, b.rev, Verdict::Approve)).await?;
+    library_changed();
     recount(&hub);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -702,6 +703,7 @@ async fn remove_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): P
     }
     let why: Reason = parse_body(&body)?;
     db(&hub, move |s| s.remove_map(id, &why.reason, why.reported)).await?;
+    library_changed();
     recount(&hub);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -718,6 +720,7 @@ async fn pick_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Pat
     }
     let b: PickBody = parse_body(&body)?;
     db(&hub, move |s| s.set_pick(id, b.pick)).await?;
+    library_changed();
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -942,6 +945,7 @@ async fn account_rename(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id
     }
     let b: RenameBody = parse_body(&body)?;
     db(&hub, move |s| s.admin_rename_account(id, &b.name, &b.why.reason, b.why.reported)).await?;
+    library_changed();
     // their sockets still play under the old name
     let notice = "Your name was changed by an administrator. Press Play to join again.";
     cluster::evict(&hub, crate::hub::Evict::Account(id), Some(notice));
@@ -970,6 +974,7 @@ async fn account_delete(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     db(&hub, move |s| s.admin_delete_account(id)).await?;
+    library_changed();
     recount(&hub);
     cluster::evict(&hub, crate::hub::Evict::Account(id), Some("Your account was deleted"));
     Ok(StatusCode::NO_CONTENT.into_response())
