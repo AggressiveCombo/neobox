@@ -3,7 +3,7 @@
 // are sent; no pointer input. Records go to <QA_OUT>/keyflow-<engine>.json (Results format).
 // Usage: bun qa/keyflow.mjs   (QA_ENGINES=chromium,firefox,webkit to choose engines; NEOBOX_DIST for the build)
 
-import { Results, launchEngine, onCleanup, runCleanups, selectedEngines, startServer } from "./lib-qa.mjs";
+import { Results, button, launchEngine, onCleanup, rollDrum, runCleanups, selectedEngines, startServer } from "./lib-qa.mjs";
 
 const TRAP_TABS = 25;
 const NEWS_TABS = 20;
@@ -15,7 +15,7 @@ const FOCUS_INFO = () => {
   if (!el || el === document.body) return { tag: "BODY", name: "", role: "", inDialog: false, ring: "none" };
   const labelledby = el.getAttribute("aria-labelledby");
   const lb = labelledby ? labelledby.split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" ") : "";
-  const name = (el.getAttribute("aria-label") || lb || el.getAttribute("title") || el.textContent || el.getAttribute("placeholder") || el.value || "").replace(/\s+/g, " ").trim();
+  const name = (el.getAttribute("aria-label") || lb || el.labels?.[0]?.textContent || el.getAttribute("title") || el.textContent || el.getAttribute("placeholder") || el.value || "").replace(/\s+/g, " ").trim();
   const r = el.getBoundingClientRect();
   const dlg = el.closest("[role=dialog],[role=alertdialog],dialog");
   return {
@@ -25,7 +25,8 @@ const FOCUS_INFO = () => {
     inDialog: !!dlg,
     dialogName: dlg ? (dlg.getAttribute("aria-label") || dlg.querySelector("h1,h2,h3")?.textContent || "").trim().slice(0, 60) : "",
     // Computed-style indicator only (outline or box-shadow). Border-based indicators are checked by focus.mjs.
-    ring: (() => { const cs = getComputedStyle(el); return (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== "none" ? "indicator" : "none"; })(),
+    // The home drum draws it on its front option.
+    ring: (() => { const cs = getComputedStyle(el.matches("[role=listbox]") ? (el.querySelector('[aria-selected="true"]') ?? el) : el); return (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) || cs.boxShadow !== "none" ? "indicator" : "none"; })(),
     box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)],
   };
 };
@@ -62,11 +63,11 @@ async function tabTo(page, re, { max = 80, shift = false, scope = null } = {}) {
   return { ok: false, f: await focused(page), trail };
 }
 
-// Rolls the home drum to `label` from the keyboard: Tab to the Destinations listbox, then ArrowDown until the option is centred.
+// Rolls the home drum to `label` from the keyboard: Tab to the Destinations listbox, then arrow keys until the option is centred.
 async function drumByKeys(page, label) {
   const toDrum = await tabTo(page, /^Destinations$/);
   const opt = page.getByRole("option", { name: label, exact: true });
-  for (let k = 0; k < 24 && (await opt.getAttribute("aria-selected")) !== "true"; k += 1) await page.keyboard.press("ArrowDown");
+  await rollDrum(page, label);
   return { ok: toDrum.ok && (await opt.getAttribute("aria-selected")) === "true", trail: toDrum.trail };
 }
 
@@ -138,6 +139,8 @@ async function runEngine(engine, base) {
     rec("menu.reachBrowse", toBrowse.ok, { trail: toBrowse.trail.slice(-6) });
     await page.keyboard.press("Enter");
     await page.getByRole("heading", { name: "Browse rooms", exact: true }).waitFor({ timeout: 8000 }).catch(() => {});
+    // Off, and so no Tab stop, until the room list is there.
+    await button(page, "New room").and(page.locator(":enabled")).waitFor({ timeout: 8000 }).catch(() => {});
     const toNew = await tabTo(page, /^New room$/);
     rec("browse.reachNewRoom", toNew.ok, { trail: toNew.trail.slice(-6) });
     await page.keyboard.press("Enter");
@@ -149,7 +152,7 @@ async function runEngine(engine, base) {
     await page.keyboard.press("Shift+Tab");
     const toName = await tabTo(page, /room name/i, { max: 30, shift: true, scope: (f) => f.tag === "INPUT" }).catch(() => ({ ok: false, trail: [] }));
     const nameFocus = await focused(page);
-    if (!/room name/i.test(nameFocus.name) && nameFocus.tag !== "INPUT") {
+    if (!toName.ok) {
       rec("createRoom.nameFieldReachable", false, { focus: nameFocus, trail: toName.trail?.slice(-8) });
     } else {
       await page.keyboard.type("KB qa room");
@@ -173,6 +176,8 @@ async function runEngine(engine, base) {
     await page.keyboard.down("ArrowRight");
     await page.waitForTimeout(400);
     await page.keyboard.up("ArrowRight");
+    // Tab is the scoreboard until the keyboard is in the HUD: Escape opens the menu, which puts it there.
+    await page.keyboard.press("Escape");
     const leaveTo = await tabTo(page, /leave/i, { max: 120 });
     rec("match.reachLeave", leaveTo.ok, { trail: leaveTo.trail.slice(-8) });
     if (leaveTo.ok) await page.keyboard.press("Enter");

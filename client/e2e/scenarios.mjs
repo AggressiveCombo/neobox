@@ -961,6 +961,82 @@ async function keyboardFocus(s) {
   return "screen focus and title, menu place, dialog and match menu focus return";
 }
 
+/**
+ * The arrow keys, Home, End and "/" outside a match: from the search field into the room list and back, through the
+ * settings without changing one, and a control that goes away hands the focus on. Space and the arrows scroll a page.
+ */
+async function keyboardPages(s) {
+  const prefix = uniqueName("kb");
+  for (const n of [1, 2, 3]) {
+    const host = await s.open(`host${n}`, { name: uniqueName("host") });
+    await createRoom(host, s.base, `${prefix}${n}`, { isPublic: true });
+  }
+  const { page } = await s.open("keys", { name: uniqueName("keys") });
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  const until = async (what, ok) => {
+    for (let i = 0; i < 100; i++) {
+      if (await ok()) return;
+      await sleep(50);
+    }
+    throw new Error(what);
+  };
+
+  await button(page, "Privacy").click();
+  await page.getByRole("heading", { name: "Privacy", exact: true }).waitFor();
+  const scrolled = () => page.evaluate(() => document.querySelector("#ui").scrollTop);
+  await page.keyboard.press("Space");
+  await until("Space does not scroll a page", async () => (await scrolled()) > 0);
+  await page.keyboard.press("Home");
+  await until("Home does not scroll a page back", async () => (await scrolled()) === 0);
+  await page.keyboard.press("Escape");
+  await menuName(page).waitFor();
+
+  await playFromMenu(page, null);
+  const row = page.locator("li.room-item .room-row").filter({ hasText: prefix });
+  await row.nth(2).waitFor();
+  const search = page.getByLabel("Search rooms");
+  await page.keyboard.press("/");
+  check(await hasFocus(search), '"/" does not go to the search field');
+  await page.keyboard.type(prefix);
+  await until("the search does not leave the three rooms", async () => (await page.locator("li.room-item").count()) === 3);
+  for (const [key, at] of [["ArrowDown", 0], ["End", 2], ["ArrowDown", null], ["Home", 0], ["ArrowDown", 1], ["ArrowDown", 2], ["ArrowUp", 1], ["ArrowUp", 0]]) {
+    if (key === "Home") await row.nth(2).focus();
+    await page.keyboard.press(key);
+    if (at !== null) check(await hasFocus(row.nth(at)), `${key} does not lead to room ${at + 1} of the list`);
+  }
+  await page.keyboard.press("ArrowUp");
+  check(await hasFocus(search), "ArrowUp from the first room does not lead back to the search field");
+  check((await search.inputValue()) === prefix, "the arrows changed the search");
+
+  await page.keyboard.press("Escape");
+  await menuName(page).waitFor();
+  await navTo(page, "Settings");
+  await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+  const values = () =>
+    page.evaluate(() => JSON.stringify([...document.querySelectorAll(".settings-page :is(input, select, [aria-checked])")].map((el) => [el.value, el.checked, el.getAttribute("aria-checked")])));
+  const before = await values();
+  const volume = page.getByRole("slider", { name: "Volume", exact: true }).first();
+  const theme = page.getByRole("radiogroup", { name: "Theme", exact: true }).locator('[aria-checked="true"]');
+  for (const start of [volume, theme]) {
+    await start.focus();
+    for (const key of ["ArrowDown", "ArrowUp"]) {
+      for (let i = 0; i < 12; i++) await page.keyboard.press(key);
+      check(!(await hasFocus(start)) || key === "ArrowUp", `${key} does not leave the control`);
+    }
+  }
+  check((await values()) === before, "going through the settings with Up and Down changed one");
+
+  // the first key of the first action goes: its place is taken by a neighbour, not by the page
+  const keys = page.locator(".bind-row").first().locator(".bind-remove");
+  const had = await keys.count();
+  await keys.first().focus();
+  await page.keyboard.press("Enter");
+  await until("the key was not removed", async () => (await keys.count()) === had - 1);
+  await until("a removed control leaves the focus on the page", () => page.evaluate(() => document.activeElement?.closest(".bind-row") !== null && document.activeElement !== document.body));
+  return "arrows, Home, End and / in a list and the settings; Space scrolls; a removed control hands the focus on";
+}
+
 /** Update news: opens, pages, closes; the menu shows players online. */
 async function news(s) {
   const h = await s.open("news", { name: uniqueName("nw") });
@@ -2950,6 +3026,7 @@ export const scenarios = [
   { name: "room match", run: roomMatch },
   { name: "match menu", run: matchMenu },
   { name: "keyboard focus", run: keyboardFocus },
+  { name: "keyboard pages", run: keyboardPages },
   { name: "touch cancel", run: touchCancel },
   { name: "reconnect", run: reconnect },
   { name: "reconnect slow engine", run: reconnectSlowEngine },

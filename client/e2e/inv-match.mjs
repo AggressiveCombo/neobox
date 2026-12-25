@@ -435,6 +435,80 @@ async function matchChatHistory(s) {
   return "wheel and Page Up reach the first line; a new line does not move it; the name opens the profile, a guest's does not; the held key alone reaches the engine";
 }
 
+/**
+ * The match by keyboard: the arrows, Home and End go round the menu, "/" starts a command, Shift+Tab in the chat box goes
+ * to the names, and none of it moves the player. A key held since before the menu opened stays the player's.
+ */
+async function matchKeyboard(s) {
+  withMaskHook(s);
+  const host = await s.open("host", { name: uniqueName("host") });
+  const { page } = host;
+  const roomName = uniqueName("room");
+  const code = await createRoom(host, s.base, roomName, { isPublic: true });
+  const pal = await signedIn(s, "pal");
+  await joinByInvite(pal, s.base, code, roomName);
+  for (const text of ["words one", "words two"]) await say(pal.page, text);
+  await page.locator(".room-chat-log").getByText("words two").waitFor();
+  await startMatch(host, [pal]);
+  await waitForPixels(host, "match canvas");
+  await sleep(4000);
+  await page.evaluate(() => (window.__mask.seen = 0));
+
+  const focused = (locator) => locator.evaluate((el) => el === document.activeElement);
+  const items = menuPanel(page).locator("button:visible, input:visible");
+  await page.keyboard.press("Escape");
+  await menuPanel(page).waitFor({ state: "visible" });
+  const last = (await items.count()) - 1;
+  for (const [key, at] of [["ArrowDown", 1], ["ArrowUp", 0], ["ArrowUp", last], ["ArrowDown", 0], ["End", last], ["Home", 0]]) {
+    await page.keyboard.press(key);
+    check(await focused(items.nth(at)), `${key} does not lead to item ${at + 1} of the match menu`);
+  }
+  await page.keyboard.press("Escape");
+  await menuPanel(page).waitFor({ state: "hidden" });
+
+  const form = page.locator(".hud-chat-form");
+  const box = page.getByLabel("Chat message", { exact: true });
+  await page.keyboard.press("/");
+  await form.waitFor({ state: "visible" });
+  check((await box.inputValue()) === "/", `"/" opened the chat with "${await box.inputValue()}"`);
+  await page.keyboard.press("Escape");
+  if (await form.isVisible()) await page.keyboard.press("Escape"); // the first one closed the command list
+  await form.waitFor({ state: "hidden" });
+
+  const name = (text) => page.locator(".hud-chat-line").filter({ hasText: text }).getByRole("button", { name: pal.userName, exact: true });
+  await page.keyboard.press("Enter");
+  await form.waitFor({ state: "visible" });
+  await page.keyboard.press("Shift+Tab");
+  check(await focused(name("words two")), "Shift+Tab does not lead to the newest name");
+  await page.keyboard.press("ArrowUp");
+  check(await focused(name("words one")), "ArrowUp does not lead to the name before");
+  await page.keyboard.press("Enter");
+  const profile = page.locator("dialog.profile-dialog");
+  await profile.getByText(pal.userName).first().waitFor();
+  await page.keyboard.press("Escape");
+  await profile.waitFor({ state: "hidden" });
+  check(await focused(name("words one")), "the closed profile does not give the focus back to the name");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  check(await focused(box), "ArrowDown past the newest name does not lead to the chat box");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.type("on");
+  check((await box.inputValue()) === "on", `typing on a name wrote "${await box.inputValue()}"`);
+  await page.keyboard.press("Escape");
+  await form.waitFor({ state: "hidden" });
+  check((await page.evaluate(() => window.__mask.seen)) === 0, "a key for the menu or the chat was input for the game");
+
+  await page.keyboard.down("ArrowUp");
+  await page.waitForFunction(() => window.__mask.cur !== 0);
+  await page.keyboard.press("Escape");
+  await menuPanel(page).waitFor({ state: "visible" });
+  await page.keyboard.down("ArrowUp"); // the keyboard repeats a held key
+  check(await focused(items.first()), "a held Jump goes through the menu");
+  await page.keyboard.up("ArrowUp");
+  await page.waitForFunction(() => window.__mask.cur === 0);
+  return "menu by arrows, / for a command, names by Shift+Tab, no input for the game";
+}
+
 /** Controls rows: the Change button arms a key capture ("Press a key"); each reserved key is refused with its notice; Escape cancels. */
 async function matchKeys(s) {
   const { host } = await matchWithGuest(s, { clipboard: true });
@@ -1731,6 +1805,7 @@ export const matchInvScenarios = [
   { name: "inv match back asks", inv: ["hud-menu (Show lobby)"], run: matchBackAsks },
   { name: "inv match chat", inv: ["chat-open-enter", "chat-send", "chat-history", "chat-close", "chat-escape-menu", "chat-length", "hud-typing"], run: matchChat },
   { name: "inv match chat history", inv: ["chat-scrollback", "chat-profile"], run: matchChatHistory },
+  { name: "inv match keyboard", run: matchKeyboard },
   { name: "inv match chat colours", inv: ["chat-name-colour"], run: matchChatColours },
   { name: "inv match keys", inv: ["kb-reserved (F3/Tab/Enter in capture)"], run: matchKeys },
   { name: "inv match defaults", inv: ["kb-default-bindings"], run: matchDefaults },
