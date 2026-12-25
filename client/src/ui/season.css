@@ -158,9 +158,9 @@
   overflow: visible;
 }
 
-/* Phones: panels reach the window's edges, and so does their snow. */
+/* Phones: panels reach the window's edges, and so does their snow. (Twice .panel: the rule above counts as dialog.modal.) */
 @media (max-width: 600px) {
-  :root[data-season="christmas"] .panel::before {
+  :root[data-season="christmas"] .panel.panel::before {
     left: 0;
     right: 0;
     border-radius: 0;
@@ -249,6 +249,15 @@
   margin-top: -4px;
   background: url("/season/lights.svg") center top / 480px 28px repeat-x;
   pointer-events: none;
+}
+
+/* On phones the head spans the window itself (style.css): lights past it would let the page be dragged sideways. */
+@media (max-width: 600px) {
+  :root[data-season="christmas"] .page-head::before,
+  :root[data-season="christmas"] .page-head::after {
+    left: 0;
+    right: 0;
+  }
 }
 
 :root[data-season="christmas"][data-theme="dark"] :is(.page-head, .home, .room-screen)::before {

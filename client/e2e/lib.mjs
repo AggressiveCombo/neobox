@@ -1112,11 +1112,11 @@ export async function measureFirstChange(page, timeoutMs = 1500) {
 
 /** Fails on any horizontal overflow of the page. */
 export async function expectNoOverflow(page, label) {
-  const { scroll, inner } = await page.evaluate(() => ({
-    scroll: document.scrollingElement?.scrollWidth ?? 0,
-    inner: window.innerWidth,
-  }));
-  if (scroll > inner) throw new Error(`${label}: horizontal overflow (${scroll}px > ${inner}px)`);
+  // the pages scroll in #ui, not in the document
+  const boxes = await page.evaluate(() =>
+    [document.scrollingElement, document.querySelector("#ui")].map((el) => ({ scroll: el?.scrollWidth ?? 0, inner: el?.clientWidth ?? 0 })),
+  );
+  for (const { scroll, inner } of boxes) if (scroll > inner) throw new Error(`${label}: horizontal overflow (${scroll}px > ${inner}px)`);
 }
 
 export function writeTemp(dir, name, bytes) {
