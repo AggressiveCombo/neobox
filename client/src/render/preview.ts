@@ -9,6 +9,12 @@ const MAX_DPR = 2;
 const WORDS_PER_VERTEX = 3;
 const WORDS_PER_TRIANGLE = 3 * WORDS_PER_VERTEX;
 
+/** Whether the canvas already holds as many pixels as its box shows. */
+export function previewFits(canvas: HTMLCanvasElement): boolean {
+  const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+  return canvas.width === Math.round(canvas.clientWidth * dpr) && canvas.height === Math.round(canvas.clientHeight * dpr);
+}
+
 export function drawMapPreview(canvas: HTMLCanvasElement, fb: FrameView): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;

@@ -12,6 +12,7 @@ import type { AppState } from "../../state";
 import { h, setText } from "../dom";
 import { field, loading, page, pageHead, setFieldError } from "../kit";
 import { icon } from "../icons";
+import { previewFits } from "../../render/preview";
 import { previewCode } from "../map-list";
 import { nameProblem, readStoredName, saveTypedName, writeStoredName } from "./menu";
 
@@ -99,11 +100,13 @@ export const quickScreen: ScreenFactory = (ctx) => {
         if (maps[at] === map) missing.hidden = err === null;
       });
     };
-    // The canvas holds as many pixels as the box had when it was drawn.
+    // The canvas holds as many pixels as the box had when it was drawn. The first report is of that size: nothing to draw.
     let timer = 0;
     const size = new ResizeObserver(() => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(draw, REDRAW_MS);
+      timer = window.setTimeout(() => {
+        if (!previewFits(canvas)) draw();
+      }, REDRAW_MS);
     });
     size.observe(box);
     sizes.push(size);
