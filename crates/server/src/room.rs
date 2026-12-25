@@ -2382,9 +2382,9 @@ impl Room {
                 if !f.changes.is_empty() {
                     p.active = now;
                 }
-                // peers learn each accepted change now rather than with the next batch
+                // everyone else, spectators too, learns each accepted change now rather than with the next batch
                 for &(tick, mask) in &receipt.taken {
-                    for q in self.players.iter().filter(|q| q.id != id && q.in_match) {
+                    for q in self.players.iter().filter(|q| q.id != id) {
                         q.send(Out::Binary(ServerFrame::Hint { player: id, tick, mask }.encode()));
                     }
                 }
@@ -2991,6 +2991,33 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
         let (dropped, udp, _) = sent(&mut rx);
         assert!(!dropped && udp > 0, "dropped {dropped}, udp {udp}");
+    }
+
+    /// Spectators predict like players do, so a key change that reached them with its batch alone was corrected later.
+    #[tokio::test]
+    async fn a_key_change_goes_ahead_of_its_batch_to_spectators_too() {
+        let (hub, _) = start().await;
+        let (room, id, host, mut host_rx) = running_match(hub).await;
+        let (guest, mut rx) = conn("Guest", "10.0.0.2");
+        let watching = join(&room, guest.clone()).await;
+        send(&room, watching, &guest, ClientMsg::SetTeam { team: TEAM_SPECTATOR });
+        settle(&room).await;
+        let frame = ClientFrame::Input(InputFrame { ack: 0, now: 0, frame: 1, changes: vec![(1, 0, 5)] });
+        let _ = room.tx.send(RoomCmd::Frame { player: id, frame, udp: false, out: host.out.clone() });
+        settle(&room).await;
+        let hints = |rx: &mut mpsc::UnboundedReceiver<Out>| -> Vec<(u32, u8)> {
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .filter_map(|o| match o {
+                    Out::Binary(b) => match ServerFrame::decode(&b) {
+                        Ok(ServerFrame::Hint { player, mask, .. }) => Some((player, mask)),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(hints(&mut rx), [(id, 5)]);
+        assert_eq!(hints(&mut host_rx), [], "the sender knows its own keys");
     }
 
     #[tokio::test]
