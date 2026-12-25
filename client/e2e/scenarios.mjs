@@ -51,6 +51,7 @@ import { steadyScenarios } from "./steady.mjs";
 import { transitionScenarios } from "./transition.mjs";
 import { mapAspectScenarios } from "./mapaspect.mjs";
 import { versionScenarios } from "./version.mjs";
+import { updateScenarios } from "./update.mjs";
 import { editorScenarios } from "./editor.mjs";
 import { editorCanvasScenarios } from "./editor-canvas.mjs";
 import { writeFileSync, mkdtempSync, readFileSync } from "node:fs";
@@ -546,7 +547,7 @@ async function reconnectSlowEngine(s) {
   const gate = new Promise((resolve) => {
     release = resolve;
   });
-  await guest.context.route("**/neobox.wasm*", async (route) => {
+  await guest.context.route("**/neobox*.wasm", async (route) => {
     asked();
     await gate;
     await route.continue();
@@ -2848,7 +2849,7 @@ async function trainingSlowEngine(s) {
   const gate = new Promise((resolve) => {
     release = resolve;
   });
-  await page.route("**/neobox.wasm*", async (route) => {
+  await page.route("**/neobox*.wasm", async (route) => {
     await gate;
     await route.continue();
   });
@@ -3001,4 +3002,5 @@ export const scenarios = [
   ...mapAspectScenarios,
   ...livenessScenarios,
   ...versionScenarios,
+  ...updateScenarios,
 ];

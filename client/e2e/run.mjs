@@ -71,6 +71,8 @@ if (!Number.isInteger(shard) || !Number.isInteger(shards) || shard < 1 || shard 
  */
 const SECS = {
   "version editor keeps unsaved work": 68,
+  "update in practice": 50,
+  "update while a match runs": 25,
   "version prompt and reload": 67,
   "inv match quick xp": 25,
   "wip mark desktop": 40,
@@ -183,7 +185,7 @@ for (const engine of engines) {
     const label = multi ? `${scenario.name} [${engine}]` : scenario.name;
     const outcome = { label, status: "ok", line: "", details: [] };
     outcomes.push(outcome);
-    let reason = null;
+    let reason = scenario.skip ?? null;
     if (scenario.webrtc && !browser.webrtc) reason = `${engine} has no RTCPeerConnection`;
     // Raw-socket and HTTP checks open no page: the first engine of the run covers them.
     if (scenario.wire && engine !== engines[0]) reason = `no browser page: ran on ${engines[0]}`;

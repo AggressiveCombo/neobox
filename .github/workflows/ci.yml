@@ -99,6 +99,13 @@ jobs:
       - name: Install Chromium
         working-directory: client
         run: bunx playwright-core install --no-shell chromium
+      # The version the live server runs: an update while people play is tested behind it (client/e2e/update.mjs).
+      - name: Install Caddy
+        run: |
+          curl -fsSL -o caddy.tar.gz https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz
+          echo "0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75  caddy.tar.gz" | sha512sum -c
+          tar xzf caddy.tar.gz caddy
+          echo "NEOBOX_CADDY=$PWD/caddy" >> "$GITHUB_ENV"
       - name: End-to-end tests
         working-directory: client
         env:

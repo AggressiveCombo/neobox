@@ -4,7 +4,7 @@
 // restarted on the same port from that copy. Raw-socket cases assert the wire; the browser case asserts what the player
 // sees and the reload.
 
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DIST_DIR, button, distBuildId, matchWithGuest, menuName, navTo, sleep, startServer, uniqueName } from "./lib.mjs";
@@ -29,26 +29,35 @@ function walk(dir) {
   });
 }
 
+/** The files whose name holds a hash of their content. */
+export const HASHED_FILE = /-[0-9a-z]{8,16}\.(js|css|svg|png|webmanifest|wasm)(\.\w+)?$/;
+
 /**
  * A client build as a later deploy would ship it: a copy of the dist client whose build id is changed everywhere it
- * appears (same length, so binary assets keep their layout). With no id in the dist, the copy only gets a build-id.txt.
+ * appears (same length, so binary assets keep their layout), and with it the names of the bundles that hold it. With no
+ * id in the dist, the copy only gets a build-id.txt.
  */
-function deployCopy(current) {
+export function deployCopy(current) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "neobox-deploy-"));
   cpSync(path.join(DIST_DIR, "client"), dir, { recursive: true });
   if (current === null) {
     writeFileSync(path.join(dir, "build-id.txt"), "e2e-next-build\n");
     return dir;
   }
-  const next = (current[0] === "0" ? "1" : "0") + current.slice(1);
+  const changed = (hash) => (hash[0] === "0" ? "1" : "0") + hash.slice(1);
+  const bundles = readdirSync(dir).flatMap((name) => /^chunk-(\w+)\.(?:js|css)$/.exec(name)?.[1] ?? []);
+  const renames = [[current, changed(current)], ...new Map(bundles.map((hash) => [`chunk-${hash}`, `chunk-${changed(hash)}`]))];
+  const renamed = (text) => renames.reduce((t, [from, to]) => t.replaceAll(from, to), text);
   for (const file of walk(dir)) {
     if (/\.(br|gz)$/.test(file)) continue;
-    const bytes = readFileSync(file);
-    if (bytes.includes(current)) {
-      writeFileSync(file, Buffer.from(bytes.toString("latin1").split(current).join(next), "latin1"));
-      // the compressed copies the build made still hold the old id
-      for (const ext of [".br", ".gz"]) rmSync(file + ext, { force: true });
-    }
+    const text = readFileSync(file, "latin1");
+    const next = renamed(text);
+    const name = path.join(path.dirname(file), renamed(path.basename(file)));
+    if (next === text && name === file) continue;
+    writeFileSync(file, next, "latin1");
+    if (name !== file) renameSync(file, name);
+    // the compressed copies the build made still hold the old id
+    for (const ext of [".br", ".gz"]) rmSync(file + ext, { force: true });
   }
   return dir;
 }
@@ -162,8 +171,9 @@ async function versionReload(s) {
 }
 
 /**
- * A player in a match when the server deploys a new build: the match ends, the reconnect is refused, and the player
- * lands on the menu under the prompt, where the page reloads itself onto the new build.
+ * A player in a match when the server stops and starts again with a new build (a release that keeps the old version
+ * running is update.mjs): the match is gone, the reconnect is refused, and the new build's page opens at once and says
+ * that the room is no more.
  */
 async function versionMatch(s) {
   const { host, guest } = await matchWithGuest(s);
@@ -171,22 +181,20 @@ async function versionMatch(s) {
   host.reloading = true;
   guest.reloading = true;
   const { page } = host;
-  const reloaded = page.waitForEvent("load", { timeout: RELOAD_MS });
+  let loads = 0;
+  page.on("load", () => loads++);
   await deploy(s, deployCopy(distBuildId()));
-  const prompt = page.locator("#update-ready");
-  await prompt.waitFor({ state: "visible", timeout: RELOAD_MS }).catch(() => {
-    throw new Error("the player in the match was not told a new version is out (no prompt)");
-  });
-  const text = await prompt.textContent();
-  check(text?.includes(NEW_VERSION), `prompt text "${text}" (want "${NEW_VERSION}")`);
-  await reloaded.catch(() => {
-    throw new Error("the match player did not reload onto the new build");
-  });
-  await menuName(page).waitFor();
+  await page
+    .getByText("The server restarted, so that room is gone.")
+    .waitFor({ timeout: RELOAD_MS })
+    .catch(() => {
+      throw new Error("the player was not told that the room is gone");
+    });
   check((await page.locator(".hud-leave").count()) === 0, "the match is still on screen after the server restarted");
   await sleep(3_000);
-  check((await page.locator("#update-ready").count()) === 0, "the page on the new build shows the prompt again");
-  return "match ended, prompt shown, page reloaded to the new build on the menu";
+  check(loads === 1, `the page loaded ${loads} times (want once, onto the new build)`);
+  check((await page.locator("#update-ready").count()) === 0, "the page on the new build shows the prompt");
+  return "match ended, the new build's page says that the room is gone";
 }
 
 /**

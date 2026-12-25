@@ -1374,7 +1374,7 @@ async function matchEditorTestPlayPending(s) {
     release = resolve;
   });
   let first = true;
-  await page.route("**/neobox.wasm*", async (route) => {
+  await page.route("**/neobox*.wasm", async (route) => {
     if (!first) return route.continue();
     first = false;
     await gate;
@@ -1403,7 +1403,7 @@ async function matchEditorTestPlayPending(s) {
   check((await page.locator(".engine-status").count()) === 0, "the engine strip stayed up in the game");
   await button(page.locator(".offline-top"), "Edit").click();
   // The aborted download is this scenario's own doing: the browser logs the failed wasm request as a console error.
-  h.problems.splice(0, h.problems.length, ...h.problems.filter((p) => !/console error: .*neobox\.wasm/.test(p)));
+  h.problems.splice(0, h.problems.length, ...h.problems.filter((p) => !/console error: .*neobox-\w+\.wasm/.test(p)));
   await page.locator("canvas.editor-canvas").waitFor({ state: "visible" });
   return "Test play is busy while the engine downloads; a failed download offers Try again, which starts the game";
 }

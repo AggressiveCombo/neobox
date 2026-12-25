@@ -380,15 +380,18 @@ const isLoopbackBind = (v) => v === undefined || v === "off" || /^(127\.|\[?::1\
 /**
  * Starts the built server (on `port`, or a free one) with a fresh database and `extraEnv` on top; stopped and cleaned at exit.
  * `staticDir` serves another client build (default: the dist's own client), whose `build-id.txt` sets the server's build.
+ * `behind`: the base URL of the proxy the server is reached through instead of a port of its own, and `sharedData`: a
+ * directory it shares with others, which stays (update.mjs).
  */
-export async function startServer({ port: wantPort, extraEnv = {}, staticDir = path.join(DIST_DIR, "client") } = {}) {
+export async function startServer({ port: wantPort, extraEnv = {}, staticDir = path.join(DIST_DIR, "client"), behind, sharedData } = {}) {
   const distExe = path.join(DIST_DIR, process.platform === "win32" ? "neobox-server.exe" : "neobox-server");
   if (!existsSync(distExe) || !existsSync(path.join(DIST_DIR, "client", "index.html"))) {
     throw new Error(`no server build in ${DIST_DIR}: run \`bash deploy/build.sh\` first (or set NEOBOX_DIST)`);
   }
   const exe = isLoopbackBind(extraEnv.NEOBOX_RTC_BIND) && isLoopbackBind(extraEnv.NEOBOX_BIND) ? distExe : lanExe(distExe);
-  const dataDir = mkdtempSync(path.join(os.tmpdir(), "neobox-e2e-"));
+  const dataDir = sharedData ?? mkdtempSync(path.join(os.tmpdir(), "neobox-e2e-"));
   const port = wantPort ?? (await freePort());
+  const build = behind === undefined ? null : readFileSync(path.join(staticDir, "build-id.txt"), "utf8").trim();
   const env = {
     ...process.env,
     NEOBOX_BIND: `127.0.0.1:${port}`,
@@ -414,24 +417,25 @@ export async function startServer({ port: wantPort, extraEnv = {}, staticDir = p
       proc.kill();
       await exited;
     }
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    if (sharedData === undefined) rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
   onCleanup(stop);
 
-  const base = `http://127.0.0.1:${port}`;
+  const base = behind ?? `http://127.0.0.1:${port}`;
   const deadline = Date.now() + 20_000;
   for (;;) {
     if (proc.exitCode !== null) throw new Error(`server exited with ${proc.exitCode}:\n${output}`);
     try {
-      const res = await fetch(`${base}/healthz`);
-      if (res.ok) break;
+      // behind a proxy another version may answer until this one has taken over
+      const res = await fetch(`${base}${behind === undefined ? "/healthz" : "/build-id.txt"}`);
+      if (res.ok && (build === null || (await res.text()).trim() === build)) break;
     } catch {
       // not listening yet
     }
     if (Date.now() > deadline) throw new Error(`server did not answer /healthz:\n${output}`);
     await sleep(100);
   }
-  return { base, port, output: () => output, stop };
+  return { base, port, build, exited, output: () => output, stop };
 }
 
 /** Built-in maps from the server: [{ name, code }]. */
