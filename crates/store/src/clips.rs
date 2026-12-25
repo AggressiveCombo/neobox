@@ -2,6 +2,7 @@
 //! The newest [`MAX_CLIPS`] are kept; older ones are dropped on upload.
 
 use crate::notifications::notify_decision;
+use crate::reports::DELETED;
 use crate::sanctions::reason_text;
 use crate::{Error, Result, Store, now};
 use neobox_net::Replay;
@@ -25,8 +26,8 @@ pub struct ClipSummary {
 }
 
 /// Replace the name of everyone in the recording but the recorder with
-/// "Player N": a published clip names only the person who shared it.
-pub fn anonymise_replay(replay: &mut Replay, recorder: &str) {
+/// "Player N". Uploads were stored like this until they kept the names.
+fn anonymise_replay(replay: &mut Replay, recorder: &str) {
     for (i, (_, name)) in replay.names.iter_mut().enumerate() {
         if name != recorder {
             *name = format!("Player {}", i + 1);
@@ -55,7 +56,7 @@ fn rewrite_replays(db: &Connection, ids: Vec<i64>, mut edit: impl FnMut(&mut Rep
     Ok(())
 }
 
-/// Migration: clean the clips stored before uploads were anonymised.
+/// Migration of that time: the clips stored before it, in the same form.
 pub(crate) fn anonymise_stored_clips(db: &Connection) -> Result<()> {
     let ids = db
         .prepare("SELECT id FROM clips")?
@@ -64,13 +65,26 @@ pub(crate) fn anonymise_stored_clips(db: &Connection) -> Result<()> {
     rewrite_replays(db, ids, anonymise_replay)
 }
 
-/// Give a renamed account's clips its new name, in the list and in their
-/// recordings, which the menu shows while it plays them.
-pub(crate) fn rename_recorder(db: &Connection, account: i64, old: &str, new: &str) -> Result<()> {
+/// Give a renamed account its new name in the list of clips and in every
+/// recording it plays in: the menu shows the names while it plays them.
+pub(crate) fn rename_player(db: &Connection, account: i64, old: &str, new: &str) -> Result<()> {
     db.execute("UPDATE clips SET recorder = ?1 WHERE account_id = ?2", params![new, account])?;
+    replace_name(db, old, new)
+}
+
+/// Before an account is deleted: its clips go, and its name goes from the clips others recorded.
+pub(crate) fn forget_player(db: &Connection, account: i64) -> Result<()> {
+    db.execute("DELETE FROM clips WHERE account_id = ?1", [account])?;
+    let name: Option<String> = db.query_row("SELECT name FROM accounts WHERE id = ?1", [account], |r| r.get(0)).optional()?;
+    name.map_or(Ok(()), |name| replace_name(db, &name, DELETED))
+}
+
+/// Nobody else can play under an account's name, so the name alone finds its player in a recording.
+fn replace_name(db: &Connection, old: &str, new: &str) -> Result<()> {
+    // only the clips that hold the name are decoded; names need no JSON escapes
     let ids = db
-        .prepare("SELECT id FROM clips WHERE account_id = ?1")?
-        .query_map([account], |r| r.get::<_, i64>(0))?
+        .prepare("SELECT id FROM clips WHERE instr(data, ?1) > 0")?
+        .query_map([format!("\"{old}\"").into_bytes()], |r| r.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rewrite_replays(db, ids, |replay, _| {
         for (_, name) in replay.names.iter_mut().filter(|(_, name)| name == old) {
@@ -216,22 +230,23 @@ mod tests {
     }
 
     #[test]
-    fn a_published_replay_names_only_its_recorder() {
-        let mut replay = recording(&[(0, "Ann"), (4, "Me"), (9, "me")]);
-        anonymise_replay(&mut replay, "Me");
-        assert_eq!(replay.names, [(0, "Player 1".to_owned()), (4, "Me".to_owned()), (9, "Player 3".to_owned())]);
-    }
-
-    #[test]
-    fn a_rename_reaches_the_accounts_clips() {
+    fn a_rename_and_a_deletion_reach_every_clip_the_account_plays_in() {
         let s = store();
         let a = raw_account(&s, "Rude");
-        let data = recording(&[(0, "Player 1"), (1, "Rude")]).to_json().into_bytes();
-        let id = s.add_clip(Some(a), "Rude", "Arena", &data).unwrap();
+        let data = recording(&[(0, "Ann"), (1, "Rude"), (2, "Rude2")]).to_json().into_bytes();
+        let own = s.add_clip(Some(a), "Rude", "Arena", &data).unwrap();
+        let other = s.add_clip(None, "Ann", "Arena", &data).unwrap();
+        let names = |id: i64| -> Vec<String> {
+            Replay::from_json(&s.clip_data(id).unwrap()).unwrap().names.into_iter().map(|(_, name)| name).collect()
+        };
         s.admin_rename_account(a, "Polite", "Offensive name", false).unwrap();
-        assert_eq!(s.clips(None, 1).unwrap()[0].recorder, "Polite");
-        let replay = Replay::from_json(&s.clip_data(id).unwrap()).unwrap();
-        assert_eq!(replay.names, [(0, "Player 1".to_owned()), (1, "Polite".to_owned())]);
+        let recorders: Vec<String> = s.clips(None, 2).unwrap().into_iter().map(|c| c.recorder).collect();
+        assert_eq!(recorders, ["Ann", "Polite"]);
+        assert_eq!(names(own), ["Ann", "Polite", "Rude2"]);
+        assert_eq!(names(other), ["Ann", "Polite", "Rude2"]);
+        s.admin_delete_account(a).unwrap();
+        assert!(matches!(s.clip_data(own), Err(Error::NotFound)));
+        assert_eq!(names(other), ["Ann", "Deleted player", "Rude2"]);
     }
 
     #[test]

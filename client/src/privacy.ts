@@ -11,7 +11,7 @@ export interface LegalSection {
 
 /** The controller: the operator, a private individual. */
 export const OPERATOR_NAME = "aggressivecombo";
-export const PRIVACY_UPDATED = "2026-12-24";
+export const PRIVACY_UPDATED = "2026-12-25";
 // The operator's mailbox: GDPR contact and the Digital Services Act single point of contact.
 export const PRIVACY_CONTACT = "neobox@aggressivecombo.com";
 
@@ -42,7 +42,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
     paragraphs: [
       "An account stores its name, a password hash (argon2id; your password is never stored), the creation date, your XP and level, your totals (games, wins, rounds won, kills, deaths, time played), a role badge if you have one, your settings (including accessibility choices), friends, favourites, votes and maps, messages we send you in the game, and any suspension with its reason. The game never asks for an email address or real name.",
       "For each of your maps, up to 10 earlier versions are kept, so you can get them back.",
-      "Your profile is public: name, role, level, XP, join date, totals, colour, number of friends, published maps and records. Your fastest times are public with their dates. Clips are public and show the recorder's name; other players in a clip appear as Player 1, Player 2 and so on.",
+      "Your profile is public: name, role, level, XP, join date, totals, colour, number of friends, published maps and records. Your fastest times are public with their dates. Clips are public and show the names of the player who recorded them and of everyone who plays in them.",
       "Friends you have accepted can also see whether you are online and which room you are in, with its name and code.",
     ],
   },
@@ -104,7 +104,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
     heading: "Retention and deletion",
     paragraphs: [
       "Account data is kept until you delete it. Under Delete account, enter your password to remove your account, its sessions, friendships, votes, favourites, settings, your maps with their votes and plays, your clips, your fastest times and your XP grants.",
-      "When you delete your account, your name, IP address and account link are cleared from the feedback you wrote and the reports you filed, so only the text stays. Reports about you are kept until the limits below.",
+      "When you delete your account, your name, IP address and account link are cleared from the feedback you wrote and the reports you filed, so only the text stays. In clips that other players recorded, your name is replaced with \"Deleted player\". Reports about you are kept until the limits below.",
       "Retention limits: server logs 14 days; reports and feedback 180 days after creation, with their IP addresses cleared after 30 days; expired suspensions and IP bans 180 days after they end; database backups 14 days on the server and the newest 30 copies on the operator's own computer. Chat and live IP addresses exist only in memory and are lost on restart.",
       "A permanent suspension is kept while it is in force. IP bans last at most one year. Deleted data can remain in backups until they are replaced by newer ones.",
       "The server keeps only the newest 500 clips.",

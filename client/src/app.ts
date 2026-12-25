@@ -272,6 +272,8 @@ export function start(): Store<AppState> {
   const PENDING_FRAMES_MAX = 600;
   let namesRoom: RoomState | null = null;
   let namesMap = new Map<number, string>();
+  /** See AppCtx.matchNames. */
+  const matchNames = new Map<number, string>();
 
   const toast = (text: string, kind: "info" | "error" = "info"): void => showToast(toastHost, text, kind);
 
@@ -450,6 +452,7 @@ export function start(): Store<AppState> {
     engine: () => engineLoader.get(),
     present,
     holdView,
+    matchNames: () => [...matchNames],
     send: (msg) => {
       if (msg.t === "join_room") noteJoin(msg.room, msg.password);
       net.send(msg);
@@ -1308,6 +1311,8 @@ export function start(): Store<AppState> {
           screen: keep ? store.state.screen : "room",
         });
         if (mapChange !== null && msg.room.map?.id === mapChange.library) mapChange.settle(null);
+        if (!sameRoom) matchNames.clear();
+        for (const p of msg.room.players) matchNames.set(p.id, p.name);
         return;
       }
       case "left":
@@ -1375,6 +1380,8 @@ export function start(): Store<AppState> {
         else if (mapChange.limited !== null) mapChange.settle(mapChange.limited);
         return;
       case "match_start":
+        matchNames.clear();
+        for (const [id, name] of names()) matchNames.set(id, name);
         startMatch(msg.start, msg.you, null);
         return;
       case "snapshot":

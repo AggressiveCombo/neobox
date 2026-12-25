@@ -32,6 +32,8 @@ export interface AppCtx {
   readonly wasm: WasmTools;
   /** The game engine (resolves once loaded; replays, local games, editor). */
   engine(): Promise<Engine>;
+  /** [player id, name] of everyone in the room since the match began: its recording also shows the players who left. */
+  matchNames(): [number, string][];
   /** Draw whatever frame the engine built last. Screens with a game view call it every animation frame. */
   readonly present: Present;
   /** Keep the game view shown while the last frame is held without drawing (a paused menu clip). Without it the view hides after VIEW_IDLE_MS and the clip blanks. */

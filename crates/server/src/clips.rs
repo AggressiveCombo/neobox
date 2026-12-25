@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use neobox_net::{valid_name, verify_clip, Replay, ReplayError};
-use neobox_store::{anonymise_replay, limit_key, Error, MAX_CLIP_BYTES, MAX_MAP_NAME_CHARS};
+use neobox_store::{limit_key, Error, MAX_CLIP_BYTES, MAX_MAP_NAME_CHARS};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, LazyLock};
@@ -98,7 +98,8 @@ async fn upload(
     Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response())
 }
 
-/// The clip to store for upload `text` by `recorder`: checked to play, with everyone else's name removed.
+/// The clip to store for upload `text` by `recorder`: checked to play, naming its players and the recorder. Someone who
+/// only watched the match is not named.
 fn check(text: &str, recorder: &str) -> Result<Vec<u8>, &'static str> {
     let mut replay = Replay::from_json(text.as_bytes()).map_err(|e| match e {
         ReplayError::Version(_) => "Unknown replay version",
@@ -109,11 +110,11 @@ fn check(text: &str, recorder: &str) -> Result<Vec<u8>, &'static str> {
         return Err("Clip is too long");
     }
     let deadline = Instant::now() + CHECK_TIME;
-    verify_clip(&replay, || Instant::now() < deadline).map_err(|e| {
+    let played = verify_clip(&replay, || Instant::now() < deadline).map_err(|e| {
         tracing::info!("clip refused: {e}");
         "Bad replay"
     })?;
-    anonymise_replay(&mut replay, recorder);
+    replay.names.retain(|(id, name)| played.contains(id) || name == recorder);
     Ok(replay.to_json().into_bytes())
 }
 
@@ -145,4 +146,20 @@ async fn list(State(hub): State<Arc<Hub>>, Query(q): Query<ListQuery>) -> Result
 async fn get_clip(State(hub): State<Arc<Hub>>, Path(id): Path<i64>) -> Result<Response, Fail> {
     let data = db(&hub, move |s| s.clip_data(id)).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], data).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_clip_names_its_players_and_its_recorder_only() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../client/public/clips/demo.json");
+        let mut clip = Replay::from_json(&std::fs::read(path).unwrap()).unwrap();
+        let players = clip.names.clone();
+        clip.names.extend([(20, "Recorder".to_owned()), (21, "Watcher".to_owned())]);
+        let stored = Replay::from_json(&check(&clip.to_json(), "Recorder").unwrap()).unwrap();
+        assert_eq!(stored.names[..players.len()], players);
+        assert_eq!(stored.names[players.len()..], [(20, "Recorder".to_owned())]);
+    }
 }

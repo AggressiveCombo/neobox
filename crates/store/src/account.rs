@@ -193,11 +193,11 @@ impl Store {
     /// Delete the account and its clips. Cascades remove its sessions, friendships, votes,
     /// favourites, preferences, maps, suspensions and notifications. Feedback it wrote and
     /// reports it filed keep their text, but lose the name, IP and account link; its name in
-    /// those reports' chat lines and room name is replaced.
+    /// those reports' chat lines and room name, and in clips others recorded, is replaced.
     fn remove_account(&self, id: i64) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        tx.execute("DELETE FROM clips WHERE account_id = ?1", [id])?;
+        crate::clips::forget_player(&tx, id)?;
         tx.execute("UPDATE feedback SET author_account = NULL, author_name = '', author_ip = '' WHERE author_account = ?1", [id])?;
         crate::reports::forget_reporter(&tx, id)?;
         tx.execute(
@@ -231,7 +231,7 @@ impl Store {
             )?;
         tx.execute("UPDATE accounts SET name = ?1, name_key = ?2 WHERE id = ?3", params![name, name_key(name), id])
             .map_err(|e| if is_constraint(&e) { Error::Conflict("That name is taken") } else { e.into() })?;
-        crate::clips::rename_recorder(&tx, id, &old, name)?;
+        crate::clips::rename_player(&tx, id, &old, name)?;
         let what = format!("Your name was changed from \"{old}\" to \"{name}\". Sign in with the new name.");
         notify_decision(&tx, id, &what, reason, reported)?;
         tx.commit()?;

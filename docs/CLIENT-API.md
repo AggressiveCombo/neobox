@@ -271,7 +271,9 @@ len, max_secs, min_secs)` cuts the last `max_secs` of the recording the same
 way; it returns null when less than `min_secs` of play is recorded. Before it
 stores an uploaded clip the server plays it through: settings, player ids, maps,
 snapshot and every tick must be within limits and finish in time. It stores the
-clip with every name but the recorder's replaced by `Player N`.
+clip with the names of the recorder and of those who play in it; the names of
+others who only watched are dropped. Renaming an account changes its name in
+every clip, and deleting it leaves `Deleted player` there.
 
 `nb_replay_load(json, len)` parses replay JSON (rejects unknown versions),
 `nb_replay_frame(tick, follow)` builds the frame buffer for a tick and

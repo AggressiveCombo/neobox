@@ -925,10 +925,10 @@ async function news(s) {
   return "players online, news dialog";
 }
 
-/** /record in a match saves a clip that reaches the tick on screen when it was typed, and plays behind the main menu. */
+/** /record in a match saves a clip that reaches the tick on screen when it was typed, names its players and plays behind the main menu. */
 async function clips(s) {
   const m = await matchWithGuest(s, { clipboard: false });
-  const { host } = m;
+  const { host, hostName, guestName } = m;
   await waitForPixels(host, "match canvas");
   await sleep(7000);
   await host.page.keyboard.press("Enter");
@@ -944,7 +944,10 @@ async function clips(s) {
   await host.page.getByText("Clip saved", { exact: false }).first().waitFor({ timeout: 15_000 });
   const shown = await host.page.evaluate(() => globalThis.__shownAtRecord);
   const [saved] = await (await fetch(`${s.base}/api/clips`)).json();
-  const end = clipEnd(await (await fetch(`${s.base}/api/clips/${saved.id}`)).json());
+  const clip = await (await fetch(`${s.base}/api/clips/${saved.id}`)).json();
+  const named = clip.names.map(([, name]) => name).sort().join(", ");
+  check(named === [hostName, guestName].sort().join(", "), `the clip names ${named}, not ${hostName} and ${guestName}`);
+  const end = clipEnd(clip);
   check(shown > 0 && end >= shown, `the clip ends at tick ${end}, and /record was typed at tick ${shown}`);
   const viewer = await s.open("clip-viewer", { name: uniqueName("cv") });
   await viewer.page.goto(s.base);
@@ -1446,8 +1449,11 @@ async function matchSounds(s) {
 
 async function replay(s) {
   const m = await matchWithGuest(s, { clipboard: false });
-  const { host } = m;
+  const { host, guest, guestName } = m;
   await waitForPixels(host, "match canvas");
+  // the replay shows the guest too, who is gone by the time it is saved
+  await guest.page.locator(".hud-leave").click();
+  await host.page.waitForFunction((name) => !document.querySelector(".hud")?.textContent.includes(name), guestName);
     await host.page.locator(".hud-end").click();
     // a closed dialog stays in the DOM while it animates out, so only an open one counts
     const endDialog = host.page.getByRole("alertdialog", { name: "End the match?", exact: true }).and(host.page.locator("dialog[open]"));
@@ -1472,13 +1478,14 @@ async function replay(s) {
   await host.page.locator("input[type=file]").first().setInputFiles(file);
   await host.page.locator(".offline.playing").waitFor();
   await waitForPixels(host, "replay canvas");
+  await host.page.getByLabel("Follow player", { exact: true }).selectOption({ label: `Follow ${guestName}` }, { timeout: 5000 });
   await button(host.page, "Play").click();
   await button(host.page, "Pause").waitFor();
   await button(host.page, "Pause").click();
   const seek = host.page.getByLabel("Seek", { exact: true });
   await seek.fill(String(await seek.getAttribute("min")));
   await waitQuiet(host.page, 500, 8000).catch(() => {});
-  return "saved, reopened, rendered, play/pause/seek";
+  return "saved after the guest left, reopened with the guest's name, rendered, play/pause/seek";
 }
 
 async function practice(s) {

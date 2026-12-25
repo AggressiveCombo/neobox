@@ -10,7 +10,7 @@ pub const MAX_REASON_CHARS: usize = 500;
 /// Chat lines kept as evidence with a report.
 pub const MAX_REPORT_CHAT: usize = 30;
 /// What stands for the name of a deleted account.
-const DELETED: &str = "Deleted player";
+pub(crate) const DELETED: &str = "Deleted player";
 
 /// Take an account's name out of the reports it filed, before it is deleted:
 /// the chat lines it wrote and a room called after it. It may have filed them

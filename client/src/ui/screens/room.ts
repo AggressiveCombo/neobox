@@ -832,7 +832,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     const room = st.room;
     if (room === null) return;
     const eng = await ctx.engine();
-    const json = eng.replayExport(room.players.map((p): [number, string] => [p.id, p.name]));
+    const json = eng.replayExport(ctx.matchNames());
     if (json === null) {
       ctx.toast("Nothing has been recorded to save", "error");
       return;

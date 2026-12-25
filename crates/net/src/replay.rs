@@ -10,7 +10,7 @@ use base64::Engine;
 use neobox_sim::map::{MAX_MAP_SHAPES, MAX_MAP_VERTICES};
 use neobox_sim::{advance, match_start, GameSettings, MapData, Sim, State};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// 2: map bodies carry the race fields (snapshots of version 1 no longer
 /// decode; version-1 recordings from a match start still play).
@@ -517,7 +517,8 @@ impl ReplayPlayer {
 /// Checks a recording someone uploaded, which other players' engines then run: settings, player ids, names, maps and
 /// snapshot within limits, and every tick simulated. `on_time` is asked between steps; `false` ends the check.
 /// A recording crafted to crash the simulation panics here, so call it where a panic is caught.
-pub fn verify_clip(replay: &Replay, mut on_time: impl FnMut() -> bool) -> Result<(), ReplayError> {
+/// Returns the ids of those who play in it: everyone who started the match and everyone the recording shows.
+pub fn verify_clip(replay: &Replay, mut on_time: impl FnMut() -> bool) -> Result<BTreeSet<u32>, ReplayError> {
     let bad = |what: &str| Err(ReplayError::Format(what.into()));
     let slow = || ReplayError::Format("takes too long to play".into());
     let start = &replay.start;
@@ -574,6 +575,7 @@ pub fn verify_clip(replay: &Replay, mut on_time: impl FnMut() -> bool) -> Result
         }
     }
     let mut player = ReplayPlayer::with_maps(replay.clone(), maps)?;
+    let mut played: BTreeSet<u32> = start.players.iter().map(|p| p.0).chain(player.states().1.players.ids()).collect();
     while player.step() {
         if player.sim.overloaded() {
             return bad("the map is too complex to simulate");
@@ -581,8 +583,9 @@ pub fn verify_clip(replay: &Replay, mut on_time: impl FnMut() -> bool) -> Result
         if !on_time() {
             return Err(slow());
         }
+        played.extend(player.states().1.players.ids());
     }
-    Ok(())
+    Ok(played)
 }
 
 /// The last `max_ticks` ticks of `source` as a recording that starts from a

@@ -23,7 +23,7 @@ mod stats;
 mod xp;
 
 pub use account::{Account, AccountRole, AccountSummary, MAX_PREFS_BYTES, MAX_ROLE_CHARS};
-pub use clips::{anonymise_replay, ClipSummary, MAX_CLIPS, MAX_CLIP_BYTES};
+pub use clips::{ClipSummary, MAX_CLIPS, MAX_CLIP_BYTES};
 pub use feedback::{Feedback, FeedbackKind, FeedbackStatus, NewFeedback, MAX_CONTEXT_CHARS, MAX_FEEDBACK_CHARS};
 pub use notifications::{Notification, MAX_NOTIFICATION_CHARS};
 pub use friends::{Friend, FriendState, MAX_FRIENDS, MAX_INCOMING_REQUESTS, MAX_OUTGOING_REQUESTS};

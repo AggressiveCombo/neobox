@@ -36,7 +36,7 @@ async function clipRequest(path: string, init?: RequestInit): Promise<Response> 
 export async function recordClip(ctx: AppCtx): Promise<string> {
   try {
     const eng = await ctx.engine();
-    const names = (ctx.store.state.room?.players ?? []).map((p): [number, string] => [p.id, p.name]);
+    const names = ctx.matchNames();
     // The screen runs a few ticks ahead of the server, and the recording holds only what the server has confirmed.
     const shown = eng.shownTick();
     const deadline = performance.now() + CONFIRM_WAIT_MS;
