@@ -14,6 +14,10 @@ use std::collections::{BTreeMap, VecDeque};
 /// Longest client prediction ahead of the last confirmed tick (ticks).
 pub const MAX_PREDICTION: u32 = 45;
 
+/// Most input changes the server takes from one player in a tick. Each goes to every other player as a message of its
+/// own; a hand makes one or two.
+const MAX_CHANGES_PER_TICK: u8 = 6;
+
 /// Most ticks predicted past the server's confirmed tick. A feed stall stops
 /// prediction here, so a rollback after it is at most this deep.
 pub const PREDICTION_CAP: u32 = 12;
@@ -185,6 +189,8 @@ pub struct ServerMatch {
     current: TickData,
     /// newest input change processed, per player: its sequence number and the tick the client asked for
     input_seqs: Vec<(u32, u32)>,
+    /// changes taken since the last step, per player (see [`MAX_CHANGES_PER_TICK`])
+    taken: Vec<u8>,
     masks: Vec<u8>,
     pub last_outcome: Outcome,
 }
@@ -219,6 +225,7 @@ impl ServerMatch {
             state,
             inputs: InputLog::default(),
             input_seqs: Vec::new(),
+            taken: Vec::new(),
             masks: Vec::new(),
             last_outcome: Outcome::Running,
         }
@@ -231,10 +238,13 @@ impl ServerMatch {
     /// together, so a quick tap is never lost. Only a change for the same tick
     /// as the one before it (the other key of a switch) replaces that one, as
     /// it did in the client's own prediction, unless the tick was played.
+    /// Changes past [`MAX_CHANGES_PER_TICK`] are left unacknowledged, so the
+    /// client sends them again.
     pub fn submit(&mut self, player: u32, frame: &InputFrame) -> InputReceipt {
         let p = player as usize;
         if self.input_seqs.len() <= p {
             self.input_seqs.resize(p + 1, (0, 0));
+            self.taken.resize(p + 1, 0);
         }
         // inputs stamped further ahead than any client predicts are clamped
         let horizon = self.tick + MAX_PREDICTION * 2;
@@ -244,14 +254,20 @@ impl ServerMatch {
             if seq <= newest {
                 continue;
             }
-            self.input_seqs[p] = (seq, tick);
             let mask = sanitize_input(mask);
             let latest = self.inputs.latest(player);
             if latest.map_or(0, |l| l.1) == mask {
+                self.input_seqs[p] = (seq, tick);
                 continue;
             }
+            if self.taken[p] == MAX_CHANGES_PER_TICK {
+                break;
+            }
+            self.taken[p] += 1;
+            self.input_seqs[p] = (seq, tick);
             let free = latest.map_or(0, |l| if tick == asked { l.0 } else { l.0 + 1 });
-            let at = tick.min(horizon).max(self.tick).max(free);
+            // the horizon comes last: past it, changes replace each other instead of piling up ever further ahead
+            let at = tick.max(self.tick).max(free).min(horizon);
             self.inputs.record(player, at, mask);
             taken.push((at, mask));
         }
@@ -308,6 +324,7 @@ impl ServerMatch {
         self.state = next;
         self.last_outcome = outcome;
         self.tick += 1;
+        self.taken.fill(0);
         self.current = TickData { tick: self.tick, ..TickData::default() };
         if self.tick % 64 == 0 {
             self.inputs.prune(self.tick.saturating_sub(1));
@@ -1269,6 +1286,28 @@ mod tests {
             intro: false,
             rotation: false,
         }
+    }
+
+    /// A script that sends as many changes as fit a frame gets a few of them taken in a tick and its log stays short,
+    /// while a client that resends what was not acknowledged ends on its newest key.
+    #[test]
+    fn a_flood_of_changes_is_taken_a_few_at_a_time() {
+        let mut server = ServerMatch::new(start()).unwrap();
+        // alternating ticks, so that no change replaces the one before it
+        let changes: Vec<(u32, u32, u8)> = (1..=640).map(|seq| (seq, seq % 2, if seq % 2 == 0 { RIGHT } else { LEFT })).collect();
+        let mut ticks = 0;
+        while server.input_ack(0) < 640 {
+            let acked = server.input_ack(0) as usize;
+            for resent in changes[acked..].chunks(64).take(10) {
+                server.submit(0, &InputFrame { ack: 0, now: 0, frame: 0, changes: resent.to_vec() });
+            }
+            assert!(server.input_ack(0) as usize - acked <= MAX_CHANGES_PER_TICK as usize);
+            assert!(server.inputs.latest(0).unwrap().0 <= server.tick + MAX_PREDICTION * 2);
+            server.step();
+            ticks += 1;
+            assert!(ticks < 200, "the changes left are never taken");
+        }
+        assert_eq!(server.inputs.latest(0).unwrap().1, RIGHT);
     }
 
     /// Batches that arrive late, twice, or overlapping (the unreliable path
