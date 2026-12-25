@@ -23,14 +23,15 @@ table inet neobox {
 	}
 
 	# Game packets skip connection tracking: a flood with forged sender addresses would fill its table (65,536 entries)
-	# and lock everybody out of the whole server. A player sends about 150 packets a second.
+	# and lock everybody out of the whole server. A player sends about 150 packets a second. Eight ports: each version of
+	# the server that still has rooms after an update holds one (NEOBOX_RTC_BIND).
 	chain game_in {
 		type filter hook prerouting priority raw; policy accept;
-		udp dport 3478 update @game4 { ip saddr limit rate over 10000/second burst 10000 packets } counter drop
-		udp dport 3478 notrack
+		udp dport 3478-3485 update @game4 { ip saddr limit rate over 10000/second burst 10000 packets } counter drop
+		udp dport 3478-3485 notrack
 	}
 	chain game_out {
 		type filter hook output priority raw; policy accept;
-		udp sport 3478 notrack
+		udp sport 3478-3485 notrack
 	}
 }

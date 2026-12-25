@@ -1,0 +1,9 @@
+# What all versions of the game server may use together: copy to /etc/systemd/system/neobox.slice
+[Unit]
+Description=neobox game server, all versions
+
+[Slice]
+# if memory runs away, the kernel ends a version (which restarts), not Caddy or ssh on the 2 GB host
+MemoryMax=1500M
+# when Caddy or another service is busy too, the matches get most of the processor
+CPUWeight=400

@@ -6,8 +6,9 @@ set -eu
 # an update that keeps asking must not restart the machine over and over
 [ "$(cut -d. -f1 /proc/uptime)" -gt 21600 ] || exit 0
 
+# the current version counts the players and rooms of the ones before it too
 empty() {
-    curl -fsS -m 5 http://127.0.0.1:8080/api/status | jq -e '.status == "operational" and .online == 0 and .players_in_rooms == 0' >/dev/null
+    curl -fsS -m 5 --unix-socket /run/neobox/current.sock http://neobox/api/status | jq -e '.status == "operational" and .online == 0 and .players_in_rooms == 0' >/dev/null
 }
 
 for wait in 60 60 0; do

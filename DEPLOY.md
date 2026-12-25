@@ -9,8 +9,9 @@ given. Expect about an hour the first time.
 ```mermaid
 flowchart LR
   B[Browser] -- "HTTPS + WebSocket (TCP 443)" --> C[Caddy]
-  C -- "HTTP (127.0.0.1:8080)" --> S[neobox-server]
-  B -- "WebRTC game data (UDP 3478)" --> S
+  C -- "HTTP (/run/neobox/current.sock)" --> S[neobox-server]
+  C -. "rooms of the version before an update" .-> O[older neobox-server]
+  B -- "WebRTC game data (UDP 3478-3485)" --> S
 ```
 
 * **One program, `neobox-server`**, does everything: it serves the web page,
@@ -20,6 +21,9 @@ flowchart LR
   file (no database server to run).
 * **Caddy** sits in front of it and handles HTTPS. It obtains and renews the
   certificate from Let's Encrypt automatically.
+* **Updates interrupt nobody.** The new version starts next to the old one and
+  takes every new visitor and every new room; the old one keeps its rooms and
+  ends by itself after the last (see [Updating](#updating)).
 * **Game traffic** uses a WebRTC data channel over UDP when possible
   (lowest latency: a lost packet never holds up the next one) and falls back
   to the WebSocket automatically when UDP is blocked (some office or school
@@ -41,7 +45,7 @@ need, but WebSocket fallback keeps the game reachable everywhere.
 | OS | Debian 12 or Ubuntu 24.04 (64-bit) | Commands below assume one of these. |
 | Public IPv4 | 1 | Included with every VPS. |
 | Domain | `neobox.aggressivecombo.com` | You need access to the DNS settings of `aggressivecombo.com`. |
-| Open ports | TCP 22, TCP 80, TCP 443, UDP 3478 | 22 = SSH (your access), 80/443 = web, 3478 = game data. |
+| Open ports | TCP 22, TCP 80, TCP 443, UDP 3478-3485 | 22 = SSH (your access), 80/443 = web, 3478-3485 = game data (one port for each version that still has rooms). |
 | Bandwidth | ~5 KB/s per player | 1 TB/month (typical included traffic) is plenty. |
 
 ## 1. Create the server
@@ -50,7 +54,7 @@ need, but WebSocket fallback keeps the game reachable everywhere.
    key when asked (or note the root password).
 2. Note its **public IPv4 address**, below written `203.0.113.10`.
 3. If the provider has a cloud firewall, allow inbound TCP 22, 80, 443 and
-   UDP 3478.
+   UDP 3478-3485.
 
 ## 2. Point the domain at it
 
@@ -73,7 +77,7 @@ apt update && apt upgrade -y
 apt install -y curl git unzip gnupg build-essential ufw sqlite3 debian-keyring debian-archive-keyring apt-transport-https
 
 # firewall
-ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 3478/udp
+ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 3478:3485/udp
 ufw --force enable
 
 # a user without privileges for the game server
@@ -138,16 +142,19 @@ copy, set `NEOBOX_SOURCE_URL` to where your source is published.
 
 ```sh
 cd ~/neobox
-cp -r dist-server/* /opt/neobox/
-chown -R root:root /opt/neobox      # the game server only reads it, so a break-in cannot change the game
-
 cp deploy/neobox.env.example /etc/neobox.env
 chmod 600 /etc/neobox.env
 nano /etc/neobox.env      # set NEOBOX_ADMIN_PASSWORD (long and random); Ctrl+O, Enter, Ctrl+X
 
-cp deploy/neobox.service /etc/systemd/system/neobox.service
+# the page Caddy shows while the game server is down
+install -D -m 644 deploy/maintenance.html /opt/neobox/maint/maintenance.html
+
+# the game server: one service for each version, and the directory of their sockets
+cp deploy/neobox@.service deploy/neobox.slice /etc/systemd/system/
+cp deploy/neobox-tmpfiles.conf /etc/tmpfiles.d/neobox.conf
+systemd-tmpfiles --create neobox.conf
 systemctl daemon-reload
-systemctl enable --now neobox
+sh deploy/release.sh dist-server    # copies the build to /opt/neobox/releases and starts it
 
 # room list distances and flags: DB-IP's free city database, checked daily
 cp deploy/neobox-geoip.service deploy/neobox-geoip.timer /etc/systemd/system/
@@ -179,9 +186,9 @@ systemctl daemon-reload
 systemctl enable --now neobox-reboot.timer
 ```
 
-After a change to `deploy/Caddyfile`, `systemctl reload caddy` is enough. `nft list table inet neobox`
-shows how many packets the limits have dropped. If you change `NEOBOX_RTC_BIND`, change port 3478 in
-`neobox-guard.nft` too.
+After a change to `deploy/Caddyfile`, `systemctl reload caddy` is enough, and the players' connections stay open.
+`nft list table inet neobox` shows how many packets the limits have dropped. If you change `NEOBOX_RTC_BIND`, change
+the ports in `neobox-guard.nft` too.
 
 Set `NEOBOX_LOCATION` in `/etc/neobox.env` to the server's latitude and
 longitude (your provider's data centre city is close enough, e.g.
@@ -191,11 +198,11 @@ Caddy appends each client's address to `X-Forwarded-For`, and the server believe
 that entry only from a proxy on this host. Keep `NEOBOX_TRUST_PROXY=true` in
 `/etc/neobox.env` (the example file sets it), or every player shares Caddy's
 address for the connection and login limits. Forwarded headers from any other
-address are ignored, so a client that reaches port 8080 directly cannot spoof one.
+address are ignored, so nobody can spoof one.
 
 ## 6. Check
 
-* `systemctl status neobox` shows `active (running)`; the log line
+* `systemctl status 'neobox@*'` shows `active (running)`; the log line
   `WebRTC transport listening (UDP)` confirms UDP is enabled and shows the
   address it advertises to players (`public=`), and
   `geolocation database loaded` (within a minute of the first download)
@@ -206,35 +213,38 @@ address are ignored, so a client that reaches port 8080 directly cannot spoof on
   live; the player's ping column shows `udp` when WebRTC works, `ws` when it
   fell back to the WebSocket.
 
-If players always show `ws`: check that UDP 3478 is open (both `ufw` and
+If players always show `ws`: check that UDP 3478-3485 is open (both `ufw` and
 the provider's firewall). The advertised address in that log line must be the
 server's **public** IPv4: some providers put a private address on the network
 interface, and the server then advertises that. In that case set
 `NEOBOX_RTC_PUBLIC=<public IPv4>:3478` in `/etc/neobox.env` (the port is
-required; a value without it is ignored), then `systemctl restart neobox`.
+required; a value without it is ignored), then restart (see
+[Everyday operations](#everyday-operations)).
 
 ## Updating
 
 ```sh
-cd ~/neobox && git pull && bash deploy/build.sh
-systemctl stop neobox
-cp dist-server/neobox-server dist-server/geoip-update.sh /opt/neobox/
-rm -rf /opt/neobox/client && cp -r dist-server/client /opt/neobox/
-cp dist-server/maps/*.json /opt/neobox/maps/
-chown -R root:root /opt/neobox
-systemctl start neobox
+cd ~/neobox && git pull && bash deploy/build.sh && sh deploy/release.sh dist-server
 ```
 
-Stopping ends running matches; players reconnect from the menu. Accounts,
-friends and the map library are kept (they live in `/var/lib/neobox`, which
-updates never touch).
+This can be done at any time: nobody's match is interrupted.
 
-Each build writes its id to `build-id.txt` in the client files, and the server reads it from the same folder. `client/build.ts` takes that id once per run and writes it to the bundle, the service worker and `build-id.txt`, so a `deploy/build.sh` run pairs its server with its own client: only a hand-mixed copy refuses players. A player still on the old build is refused at the next connect (`outdated`) and sees "A new version of neobox is out. Reload to play.": an open tab, or an installed copy, reloads itself once it is on the menu (a match or the editor is never interrupted). A match in progress ends when the server stops. So always copy `neobox-server` and `client/` from the same build, as above: a mismatched pair refuses every player.
+* Every build has an id (`client/build-id.txt`), and each version runs from its own directory
+  `/opt/neobox/releases/<id>` as the service `neobox@<id>`. `/opt/neobox/current` names the one that is live.
+* The new version takes the place of the old one in a moment: every new visitor, room and quick-play search is on it.
+* The old version keeps the rooms it has. They stay in the room list, friends can still join them, and the admin page
+  reaches them; a page that joins one loads the old version's client (`/CODE?b=<id>`). Whoever leaves such a room gets
+  the new version. After its last room the old version ends: `systemctl list-units 'neobox@*'` shows what still runs.
+* A player on an old page outside a room sees "A new version of neobox is out. Reload to play."; the page reloads itself
+  once it is on the menu, never in a match or the editor.
+* If the new version does not answer within a minute, the old one simply stays live. If it turns out to be bad later,
+  `sh deploy/release.sh --back` brings the version before it back. The three newest versions are kept on the disk.
+* Accounts, friends and the map library are in `/var/lib/neobox`, which all versions share. An update that changes the
+  database adds to it in a way the version before can live with. One that cannot do that has to end the old rooms: run
+  `systemctl stop 'neobox@*'` just before `release.sh`, when few people play. `--back` does not undo a change of the
+  database: a version from before it does not start, so restore the backup from before the update instead.
 
-`/opt/neobox/maps/rotation/maps2.json` (the fixed quick-play rotation) is
-never overwritten, so your edits survive. When a release changes it, compare
-with `diff ~/neobox/dist-server/maps/rotation/maps2.json /opt/neobox/maps/rotation/maps2.json`
-and merge by hand.
+The built-in maps and the quick-play rotation belong to the build: change them in `maps/` of your checkout.
 
 ## Backups
 
@@ -260,9 +270,10 @@ backup is a full copy of the database: keep an eye on the free space as it grows
 The PC that deploys keeps an off-server copy: the scheduled task `neobox-backup-pull`
 (`tools/ops/backup-pull.ps1` in the operator's scratch tools) copies the database and mail
 backups every 6 hours and keeps the newest 30 of each.
-To restore: `systemctl stop neobox`, copy a backup to
+To restore: `systemctl stop 'neobox@*'`, copy a backup to
 `/var/lib/neobox/neobox.db`, delete `neobox.db-wal` and `neobox.db-shm` next to
-it, `chown neobox:neobox /var/lib/neobox/neobox.db`, `systemctl start neobox`.
+it, `chown neobox:neobox /var/lib/neobox/neobox.db`, then
+`systemctl start neobox@$(basename $(readlink /opt/neobox/current))`.
 
 ## Log retention
 
@@ -298,7 +309,7 @@ NEOBOX_PUBLIC_URL=https://neobox.aggressivecombo.com
 NEOBOX_CLUSTER_SECRET=<a long random secret: openssl rand -hex 32>
 ```
 
-then `systemctl restart neobox`.
+then restart (see [Everyday operations](#everyday-operations)).
 
 For **each node**: a second small VPS in the other region, with its own DNS
 name (for example an `A` record `us.neobox` → the node's IP). On it, follow
@@ -311,9 +322,9 @@ no data.
 
 Within a few seconds the main server logs the node joining, and its admin
 page lists the node's rooms with their region. A node that stops sending
-drops out of the room list after 10 seconds. Restarting a node ends its
-matches like restarting the main server does: its players return to the
-main server's room list, so update nodes when few people play.
+drops out of the room list after 10 seconds. A node runs one version at a
+time: updating or restarting it ends its matches, and its players return to
+the main server's room list, so update nodes when few people play.
 
 ## Everyday operations
 
@@ -322,10 +333,10 @@ main server's room list, so update nodes when few people play.
 | Live rooms, players, tick rate, latency, bandwidth, logs, kick/ban, close rooms | `https://neobox.aggressivecombo.com/admin` |
 | Approve or reject new public maps and updates to them; find and delete any map (rejections and deletions need a reason, see docs/MODERATION.md) | `https://neobox.aggressivecombo.com/admin`, "Map approvals" and "Map library" |
 | Review player and map reports (open, resolve, dismiss, delete), search accounts and set a new password | `https://neobox.aggressivecombo.com/admin`, "Reports" and "Accounts" |
-| Server log | `journalctl -u neobox -f` |
-| Restart | `systemctl restart neobox` |
-| Add built-in maps | put map files in `/opt/neobox/maps/` (`.txt` with a Hitbox map code, or `.json` compact map JSON), then restart |
-| Change quick play | edit `/opt/neobox/maps/rotation/maps2.json` (hitbox.io's `rotationmaps/maps2.json` format: `meta.qp_1`..`qp_10` are the modes with `title`, `description`, `maxPlayers`, `teams`, `gameMode`, `limit`; `meta.custom` sets the game mode and limit of new custom rooms; each map lists its `modes`, and the first `custom` map is a new custom room's map), then restart. The main server adds the four best-rated public library maps of the past week to every mode without teams; regional nodes use the main server's rotation |
+| Server log | `journalctl -u 'neobox@*' -f` |
+| Restart (ends running matches) | `systemctl restart 'neobox@*'` |
+| Add built-in maps | put map files in `maps/` of your checkout (`.txt` with a Hitbox map code, or `.json` compact map JSON), then update |
+| Change quick play | edit `maps/rotation/maps2.json` in your checkout (hitbox.io's `rotationmaps/maps2.json` format: `meta.qp_1`..`qp_10` are the modes with `title`, `description`, `maxPlayers`, `teams`, `gameMode`, `limit`; `meta.custom` sets the game mode and limit of new custom rooms; each map lists its `modes`, and the first `custom` map is a new custom room's map), then update. The main server adds the four best-rated public library maps of the past week to every mode without teams; regional nodes use the main server's rotation |
 | Change limits | edit `/etc/neobox.env` (see comments there), then restart |
 
 ## Configuration reference
@@ -335,11 +346,13 @@ All settings are environment variables (in `/etc/neobox.env`).
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `NEOBOX_ADMIN_PASSWORD` | (empty: admin page disabled) | Admin page password, 12 characters or more. A shorter one, or the example one, leaves the admin page off. |
-| `NEOBOX_BIND` | `127.0.0.1:8080` | HTTP address (Caddy forwards to it). |
+| `NEOBOX_BIND` | `127.0.0.1:8080` | HTTP address. Not used with `NEOBOX_RUN_DIR`. |
+| `NEOBOX_RUN_DIR` | (empty; the service sets `/run/neobox`) | Linux, main server only: the directory of sockets in which versions of the server run side by side. Caddy forwards to `current.sock` in it. Leave it empty on a game node. |
+| `NEOBOX_CURRENT` | (empty; the service sets `/opt/neobox/current`) | The directory of the version that is live. A server of another version does not start: one that crashed after an update stays down. |
 | `NEOBOX_STATIC` | `client` | Web client directory. |
 | `NEOBOX_MAPS` | `maps` | Built-in maps directory. |
 | `NEOBOX_DATA` | `data/neobox.db` (the service sets `/var/lib/neobox/neobox.db`) | SQLite database: accounts, friends, map library. Created on first start. |
-| `NEOBOX_RTC_BIND` | `0.0.0.0:3478` | UDP address for WebRTC game data; `off` disables WebRTC. |
+| `NEOBOX_RTC_BIND` | `0.0.0.0:3478` | UDP address for WebRTC game data, or a range of ports (`0.0.0.0:3478-3485`), of which each version takes the first free one; `off` disables WebRTC. |
 | `NEOBOX_RTC_PUBLIC` | auto-detected | Public `IP:port` browsers use to reach the UDP port. |
 | `NEOBOX_MAX_ROOMS` | `200` | Room limit. |
 | `NEOBOX_MAX_PLAYERS` | `32` | Players per room limit (rooms choose 1..this). |

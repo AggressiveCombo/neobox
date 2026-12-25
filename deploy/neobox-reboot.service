@@ -1,7 +1,6 @@
 # Finishes kernel and library updates with a restart while nobody is playing. See DEPLOY.md, step 5.
 [Unit]
 Description=Restart for updates while neobox is empty
-After=neobox.service
 
 [Service]
 Type=oneshot

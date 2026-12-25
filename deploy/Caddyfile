@@ -15,7 +15,29 @@
 neobox.aggressivecombo.com {
 	encode zstd gzip
 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
-	reverse_proxy 127.0.0.1:8080
+	# After an update the version before it goes on until its last room closes. A page of it says so in its address
+	# (?b=<build>), and goes there while that version runs (it keeps a file <build>.up); everything else goes to the
+	# version that runs now. Without keepalive: a connection kept open would still lead to the version before. A reload of
+	# this file leaves the players' open connections alone (stream_close_delay).
+	@version {
+		vars_regexp build {http.request.uri.query.b} ^[0-9a-f]{16}$
+		file {
+			root /run/neobox
+			try_files /{query.b}.up
+		}
+	}
+	reverse_proxy @version unix//run/neobox/{re.build.0}.sock {
+		stream_close_delay 6h
+		transport http {
+			keepalive off
+		}
+	}
+	reverse_proxy unix//run/neobox/current.sock {
+		stream_close_delay 6h
+		transport http {
+			keepalive off
+		}
+	}
 	# While the game server restarts or is down, show a page that reloads itself instead of a blank 502.
 	# Install: copy deploy/maintenance.html to /opt/neobox/maint/maintenance.html.
 	handle_errors 502 503 504 {

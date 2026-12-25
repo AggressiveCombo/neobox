@@ -1,17 +1,19 @@
-# systemd unit: copy to /etc/systemd/system/neobox.service
+# systemd unit of one version of the game server: copy to /etc/systemd/system/neobox@.service. The part after the @ is
+# the version's build id, the name of its directory in /opt/neobox/releases; deploy/release.sh starts and enables it.
 [Unit]
-Description=neobox game server
+Description=neobox game server, version %i
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=neobox
-WorkingDirectory=/opt/neobox
-ExecStart=/opt/neobox/neobox-server
-EnvironmentFile=/etc/neobox.env
-Environment=NEOBOX_BIND=127.0.0.1:8080
-Environment=NEOBOX_STATIC=/opt/neobox/client
-Environment=NEOBOX_MAPS=/opt/neobox/maps
+WorkingDirectory=/opt/neobox/releases/%i
+ExecStart=/opt/neobox/releases/%i/neobox-server
+# where the versions that run side by side meet (deploy/neobox-tmpfiles.conf), and the one that is to run after a crash
+Environment=NEOBOX_RUN_DIR=/run/neobox
+Environment=NEOBOX_CURRENT=/opt/neobox/current
+Environment=NEOBOX_STATIC=/opt/neobox/releases/%i/client
+Environment=NEOBOX_MAPS=/opt/neobox/releases/%i/maps
 # accounts, friends and the map library (SQLite); systemd creates the directory
 # owned by the neobox user and closed to every other, and it stays writable under
 # ProtectSystem=strict (neobox-geoip.service sets the same mode on it)
@@ -21,18 +23,20 @@ Environment=NEOBOX_DATA=/var/lib/neobox/neobox.db
 # room list distances and flags, kept current by neobox-geoip.timer
 Environment=NEOBOX_GEOIP=/var/lib/neobox/dbip-city-lite.mmdb
 Environment=RUST_LOG=info
-Restart=always
+# overrides the lines above
+EnvironmentFile=/etc/neobox.env
+# a version that has been replaced ends by itself after its last room, and stays down
+Restart=on-failure
 RestartSec=2
 LimitNOFILE=65536
-# if memory runs away, the kernel ends this service (which restarts), not Caddy or ssh on the 2 GB host
-MemoryMax=1500M
-# when Caddy or another service is busy too, the matches get most of the processor
-CPUWeight=400
-# hardening: a hole in the game server must not reach the rest of the host. It may write its own data directory,
-# talk over the network and nothing else; the provider's metadata address (link-local) is out of reach.
+# the limits all versions share
+Slice=neobox.slice
+# hardening: a hole in the game server must not reach the rest of the host. It may write its own data directory and
+# its sockets, talk over the network and nothing else; the provider's metadata address (link-local) is out of reach.
 NoNewPrivileges=true
 CapabilityBoundingSet=
 ProtectSystem=strict
+ReadWritePaths=/run/neobox
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
