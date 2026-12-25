@@ -10,7 +10,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use neobox_net::{valid_name, verify_clip, Replay, ReplayError};
+use neobox_net::{clean_label, valid_name, verify_clip, Replay, ReplayError};
 use neobox_store::{limit_key, Error, MAX_CLIP_BYTES, MAX_MAP_NAME_CHARS};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
@@ -31,6 +31,8 @@ static CHECK: Semaphore = Semaphore::const_new(1);
 static CHECK_QUEUE: Semaphore = Semaphore::const_new(4);
 /// Clip uploads per address per hour.
 static UPLOADS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(5, Duration::from_secs(3600)));
+/// Clips of guests per hour over all addresses: they need no account.
+static GUEST_UPLOADS: LazyLock<Limiter<()>> = LazyLock::new(|| Limiter::new(60, Duration::from_secs(3600)));
 
 /// Prunes the clip upload rate limiter so it never grows without bound.
 pub fn prune_limiters() {
@@ -60,9 +62,9 @@ async fn upload(
     headers: HeaderMap,
     Json(b): Json<UploadBody>,
 ) -> Result<Response, Response> {
+    let too_many = || Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many clips, try again later").into_response();
     if !UPLOADS.allow(limit_key(client_ip(&hub, &headers, peer))) {
-        let body = serde_json::json!({ "error": "Too many clips, try again later" });
-        return Err((StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response());
+        return Err(too_many());
     }
     let (recorder, account) = match socket_account(&hub, &headers).await {
         Some(a) => (a.name, Some(a.id)),
@@ -78,7 +80,11 @@ async fn upload(
             (name, None)
         }
     };
-    let map_name = b.map_name.trim().to_string();
+    // before the costly check; counted further down, only for a clip that is stored
+    if account.is_none() && GUEST_UPLOADS.full(&()) {
+        return Err(too_many());
+    }
+    let map_name = clean_label(&b.map_name).trim().to_string();
     if map_name.is_empty() || map_name.chars().count() > MAX_MAP_NAME_CHARS {
         return Err(Fail::from(Error::Invalid("Map name is missing or too long")).into_response());
     }
@@ -98,6 +104,9 @@ async fn upload(
     .await
     .unwrap_or(Err("Bad replay"));
     let data = checked.map_err(|message| Fail::from(Error::Invalid(message)).into_response())?;
+    if account.is_none() && !GUEST_UPLOADS.allow(()) {
+        return Err(too_many());
+    }
     let id = db(&hub, move |s| s.add_clip(account, &recorder, &map_name, &data)).await.map_err(IntoResponse::into_response)?;
     Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response())
 }
@@ -155,6 +164,21 @@ async fn get_clip(State(hub): State<Arc<Hub>>, Path(id): Path<i64>) -> Result<Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hub::Config;
+    use crate::rotation::Rotation;
+
+    #[tokio::test]
+    async fn guests_past_their_share_are_refused_before_their_clip_is_checked() {
+        let store = neobox_store::Store::open_in_memory().unwrap();
+        let hub = Hub::new(Config::from_env(), Vec::new(), Rotation::default(), None, Some(store));
+        for _ in 0..60 {
+            GUEST_UPLOADS.allow(());
+        }
+        let body = UploadBody { replay: String::new(), map_name: "Arena".into(), name: Some("Guest".into()) };
+        let peer = ConnectInfo(SocketAddr::from(([192, 0, 2, 1], 1)));
+        let refused = upload(State(hub), peer, HeaderMap::new(), Json(body)).await.unwrap_err();
+        assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+    }
 
     #[test]
     fn a_stored_clip_names_its_players_and_its_recorder_only() {

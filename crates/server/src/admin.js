@@ -923,9 +923,9 @@ function renderScores(r) {
       cells: [
         c(`<span class="name">${esc(name)}</span>`, "full"),
         c(esc(teamNames[p.team] ?? p.team), "t" + p.team),
-        c(p.kills, "num"),
-        c(p.wins, "num"),
-        c(p.lives, "num"),
+        c(esc(p.kills), "num"),
+        c(esc(p.wins), "num"),
+        c(esc(p.lives), "num"),
         c(p.alive ? "Yes" : "No"),
       ],
     };

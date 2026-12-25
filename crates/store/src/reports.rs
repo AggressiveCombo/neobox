@@ -9,6 +9,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 pub const MAX_REASON_CHARS: usize = 500;
 /// Chat lines kept as evidence with a report.
 pub const MAX_REPORT_CHAT: usize = 30;
+/// "Illegal content" reports of one address without an account that are listed ahead of the rest,
+/// so that nobody can bury the other reports under their own.
+const GUEST_ILLEGAL_FIRST: i64 = 3;
 /// What stands for the name of a deleted account.
 pub(crate) const DELETED: &str = "Deleted player";
 
@@ -255,7 +258,9 @@ fn report_row(r: &Row<'_>) -> rusqlite::Result<Report> {
 
 impl Store {
     /// File a report and return its id. The reason is 1 to 500 characters once
-    /// trimmed; a player report needs the player and a map report the map.
+    /// trimmed; a player report needs the player and a map report the map. While
+    /// a report of the same reporter about the same target is open, this adds to
+    /// it instead of filing another.
     pub fn create_report(&self, report: &NewReport) -> Result<i64> {
         let reason = report.reason.trim();
         if !(1..=MAX_REASON_CHARS).contains(&reason.chars().count()) {
@@ -268,8 +273,8 @@ impl Store {
         if !named {
             return Err(Error::Invalid("The report does not name what it reports"));
         }
-        let chat_json = serde_json::to_string(&report.chat.iter().rev().take(MAX_REPORT_CHAT).rev().collect::<Vec<_>>())
-            .map_err(|e| Error::Internal(e.to_string()))?;
+        let chat: Vec<&ReportChat> = report.chat.iter().rev().take(MAX_REPORT_CHAT).rev().collect();
+        let json = |chat: &[&ReportChat]| serde_json::to_string(chat).map_err(|e| Error::Internal(e.to_string()));
         let (player_id, player_name, player_account, player_ip) = match &report.player {
             Some(p) => (Some(p.id), Some(p.name.as_str()), p.account, Some(p.ip.as_str())),
             None => (None, None, None, None),
@@ -279,6 +284,50 @@ impl Store {
             None => (None, None, None),
         };
         let db = self.db();
+        // without an account the reporter is their address, and so is a reported guest beside their name
+        let open: Option<(i64, String)> = db
+            .query_row(
+                "SELECT id, chat FROM reports WHERE status = 'open' AND kind = ?1 \
+                 AND reporter_account IS ?2 AND (?2 IS NOT NULL OR reporter_ip = ?3) \
+                 AND CASE kind WHEN 'player' THEN player_account IS ?4 AND (?4 IS NOT NULL OR (player_name IS ?5 AND player_ip IS ?6)) \
+                     ELSE map_id IS ?7 AND (?7 IS NOT NULL OR (map_name IS ?8 AND map_author IS ?9)) END \
+                 ORDER BY id DESC LIMIT 1",
+                params![
+                    report.kind.as_str(),
+                    report.reporter.account,
+                    report.reporter.ip,
+                    player_account,
+                    player_name,
+                    player_ip,
+                    map_id,
+                    map_name,
+                    map_author,
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((id, kept)) = open {
+            // what was captured before stays; lines said since are added
+            let kept: Vec<ReportChat> = serde_json::from_str(&kept).map_err(|e| Error::Internal(e.to_string()))?;
+            let mut all: Vec<&ReportChat> = kept.iter().collect();
+            all.extend(chat.into_iter().filter(|line| !kept.contains(line)));
+            all.truncate(2 * MAX_REPORT_CHAT);
+            db.execute(
+                "UPDATE reports SET chat = ?1, category = CASE category WHEN 'illegal' THEN category ELSE ?2 END, \
+                 reason = CASE WHEN instr(reason, ?3) = 0 AND length(reason) + length(?3) < ?4 \
+                     THEN reason || char(10) || ?3 ELSE reason END WHERE id = ?5",
+                params![json(&all)?, report.category.as_str(), reason, 2 * MAX_REASON_CHARS as i64, id],
+            )?;
+            // where the reporter is now, if they report from a room
+            if !report.room_code.is_empty() {
+                db.execute(
+                    "UPDATE reports SET room_code = ?1, room_name = ?2, player_id = ?3, player_name = ?4, player_ip = ?5 \
+                     WHERE id = ?6",
+                    params![report.room_code, report.room_name, player_id, player_name, player_ip, id],
+                )?;
+            }
+            return Ok(id);
+        }
         db.execute(
             "INSERT INTO reports (kind, status, reason, reporter_account, reporter_name, reporter_ip, room_code, room_name, \
              player_id, player_name, player_account, player_ip, map_id, map_name, map_author, chat, created, resolved, category) \
@@ -298,7 +347,7 @@ impl Store {
                 map_id,
                 map_name,
                 map_author,
-                chat_json,
+                json(&chat)?,
                 now(),
                 report.category.as_str(),
             ],
@@ -307,15 +356,20 @@ impl Store {
     }
 
     /// One page of reports, optionally only those with `status`. Illegal
-    /// content comes first, then newest first.
+    /// content comes first (of one address without an account only the first
+    /// [`GUEST_ILLEGAL_FIRST`]), then newest first.
     pub fn reports(&self, status: Option<ReportStatus>, offset: usize, limit: usize) -> Result<Vec<Report>> {
         let db = self.db();
+        // an address cleared by retention no longer says whose a report was, so each stands for itself
         let mut stmt = db.prepare(&format!(
-            "SELECT {COLUMNS} FROM reports WHERE (?1 IS NULL OR status = ?1) \
-             ORDER BY CASE WHEN category = 'illegal' THEN 0 ELSE 1 END, id DESC LIMIT ?2 OFFSET ?3"
+            "SELECT {COLUMNS} FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY reporter_account, status, category, \
+                 CASE reporter_ip WHEN '' THEN id ELSE reporter_ip END ORDER BY id) AS nth \
+             FROM reports WHERE (?1 IS NULL OR status = ?1)) \
+             ORDER BY CASE WHEN category = 'illegal' AND (reporter_account IS NOT NULL OR nth <= ?4) THEN 0 ELSE 1 END, \
+                 id DESC LIMIT ?2 OFFSET ?3"
         ))?;
         let rows = stmt.query_map(
-            params![status.map(ReportStatus::as_str), limit as i64, offset as i64],
+            params![status.map(ReportStatus::as_str), limit as i64, offset as i64, GUEST_ILLEGAL_FIRST],
             report_row,
         )?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -363,6 +417,13 @@ mod tests {
             map: None,
             chat: vec![ReportChat { name: "cheat".into(), text: "hi".into(), at: 5 }],
         }
+    }
+
+    /// A report about another player, so that it is filed beside the others.
+    fn about(account: i64, reason: &str) -> NewReport {
+        let mut r = player_report(reason);
+        r.player.as_mut().unwrap().account = Some(account);
+        r
     }
 
     #[test]
@@ -419,7 +480,7 @@ mod tests {
     #[test]
     fn listing_filters_pages_and_newest_first() {
         let s = store();
-        let ids: Vec<i64> = (0..4).map(|_| s.create_report(&player_report("x")).unwrap()).collect();
+        let ids: Vec<i64> = (0..4).map(|i| s.create_report(&about(i, "x")).unwrap()).collect();
         s.set_report_status(ids[1], ReportStatus::Dismissed).unwrap();
         let open = s.reports(Some(ReportStatus::Open), 0, 10).unwrap();
         assert_eq!(open.iter().map(|r| r.id).collect::<Vec<_>>(), vec![ids[3], ids[2], ids[0]]);
@@ -432,8 +493,8 @@ mod tests {
     #[test]
     fn status_and_delete_change_only_the_named_report() {
         let s = store();
-        let id = s.create_report(&player_report("x")).unwrap();
-        let other = s.create_report(&player_report("y")).unwrap();
+        let id = s.create_report(&about(1, "x")).unwrap();
+        let other = s.create_report(&about(2, "y")).unwrap();
         s.set_report_status(id, ReportStatus::Resolved).unwrap();
         s.set_report_status(id, ReportStatus::Open).unwrap();
         assert_eq!(s.report(id).unwrap().unwrap().status, ReportStatus::Open);
@@ -448,14 +509,43 @@ mod tests {
     #[test]
     fn illegal_content_is_listed_first() {
         let s = store();
-        let plain = s.create_report(&player_report("x")).unwrap();
-        let illegal = s.create_report(&NewReport { category: ReportCategory::Illegal, ..player_report("y") }).unwrap();
-        let newest = s.create_report(&player_report("z")).unwrap();
+        let plain = s.create_report(&about(1, "x")).unwrap();
+        let illegal = s.create_report(&NewReport { category: ReportCategory::Illegal, ..about(2, "y") }).unwrap();
+        let newest = s.create_report(&about(3, "z")).unwrap();
         let ids: Vec<i64> = s.reports(None, 0, 10).unwrap().iter().map(|r| r.id).collect();
         assert_eq!(ids, vec![illegal, newest, plain]);
         assert_eq!(s.report(illegal).unwrap().unwrap().category, ReportCategory::Illegal);
         assert_eq!(ReportCategory::parse("spam"), Some(ReportCategory::Spam));
         assert_eq!(ReportCategory::parse("ILLEGAL"), None);
+    }
+
+    #[test]
+    fn a_repeated_report_adds_to_the_open_one() {
+        let s = store();
+        let id = s.create_report(&player_report("spam")).unwrap();
+        let mut again = player_report("still at it");
+        again.category = ReportCategory::Harassment;
+        again.chat.push(ReportChat { name: "cheat".into(), text: "again".into(), at: 9 });
+        assert_eq!(s.create_report(&again).unwrap(), id);
+        let r = s.report(id).unwrap().unwrap();
+        assert_eq!((r.reason.as_str(), r.category), ("spam\nstill at it", ReportCategory::Harassment));
+        assert_eq!(r.chat.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["hi", "again"]);
+        let mut elsewhere = player_report("x");
+        elsewhere.reporter.ip = "10.0.0.9".into();
+        assert_ne!(s.create_report(&elsewhere).unwrap(), id, "someone else's report stands on its own");
+        s.set_report_status(id, ReportStatus::Resolved).unwrap();
+        assert_ne!(s.create_report(&player_report("spam")).unwrap(), id, "a handled report is not reopened");
+    }
+
+    #[test]
+    fn one_guest_address_cannot_bury_other_reports_as_illegal() {
+        let s = store();
+        let waiting = s.create_report(&about(100, "x")).unwrap();
+        let flood: Vec<i64> = (0..5)
+            .map(|i| s.create_report(&NewReport { category: ReportCategory::Illegal, ..about(i, "y") }).unwrap())
+            .collect();
+        let ids: Vec<i64> = s.reports(None, 0, 10).unwrap().iter().map(|r| r.id).collect();
+        assert_eq!(ids, [flood[2], flood[1], flood[0], flood[4], flood[3], waiting]);
     }
 
     #[test]

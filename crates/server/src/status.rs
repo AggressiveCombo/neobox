@@ -2,7 +2,7 @@
 //! (`/api/status`). Read-only and unauthenticated: exposes only aggregate
 //! operational health, never player names, room codes or IP addresses.
 
-use crate::api::db;
+use crate::api::{db, Kept};
 use crate::cluster;
 use crate::hub::Hub;
 use axum::extract::State;
@@ -13,6 +13,7 @@ use axum::{Json, Router};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub fn router() -> Router<Arc<Hub>> {
     Router::new()
@@ -30,14 +31,14 @@ async fn script() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], include_str!("status.js"))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct ServiceStatus {
     name: &'static str,
     status: &'static str,
     detail: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct NodeStatus {
     name: String,
     region: String,
@@ -48,7 +49,7 @@ struct NodeStatus {
     status: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct StatusJson {
     ok: bool,
     status: &'static str,
@@ -63,6 +64,11 @@ struct StatusJson {
 }
 
 async fn api_status(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
+    // it copies every room and asks the database: once a second is enough for however many look
+    static KEPT: Kept<StatusJson> = Kept::new();
+    if let Some(body) = KEPT.get(Duration::from_secs(1)) {
+        return ([(header::CACHE_CONTROL, "no-store")], Json(body));
+    }
     let local_rooms = hub.summaries();
     let local_online = hub.conns.load(Ordering::Relaxed);
     let local_matches = local_rooms.iter().filter(|r| r.in_match).count();
@@ -143,6 +149,7 @@ async fn api_status(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
         services,
         nodes,
     };
+    KEPT.put(body.clone());
     ([(header::CACHE_CONTROL, "no-store")], Json(body))
 }
 

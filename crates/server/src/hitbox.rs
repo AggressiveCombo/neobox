@@ -6,11 +6,13 @@
 //! Hitbox response fields (`authorname`, `leveldata`, `vu`, `vd`,
 //! `publisheddate`) are translated at this boundary into descriptive names.
 
+use crate::hub::Limiter;
 use neobox_store::MAX_CODE_BYTES;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+use tokio::sync::{OnceCell, Semaphore};
 
 /// Hitbox returns 32 maps per page across search and browse endpoints.
 pub const PAGE_SIZE: usize = 32;
@@ -24,13 +26,28 @@ const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 const CACHE_TTL: Duration = Duration::from_secs(120);
 /// Maximum cached pages kept in memory.
 const CACHE_CAP: usize = 64;
+/// Most the cached pages may take, by the bytes Hitbox sent.
+const CACHE_BYTES: usize = 32 * 1024 * 1024;
+/// Longest a search waits for its turn to ask Hitbox.
+const TURN_TIME: Duration = Duration::from_secs(10);
 
 /// Names this server and how to reach its operator, so hitbox.io can tell who asks.
 const USER_AGENT: &str = concat!("neobox/", env!("CARGO_PKG_VERSION"), " (neobox@aggressivecombo.com)");
 
+/// Calls to Hitbox in flight, and per minute, for everyone together: each may take 16 MB, and a crowd of
+/// addresses must not turn this server against hitbox.io.
+static AT_ONCE: Semaphore = Semaphore::const_new(4);
+static CALLS: LazyLock<Limiter<()>> = LazyLock::new(|| Limiter::new(120, Duration::from_secs(60)));
+
+/// The searches being asked right now: the same one asked again shares the call.
+type Pending = Arc<OnceCell<Result<HitboxPage, HitboxError>>>;
+static PENDING: LazyLock<Mutex<HashMap<CacheKey, Pending>>> = LazyLock::new(Default::default);
+
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        // the answer comes from the configured host or not at all
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()
         .expect("HTTP client with rustls")
@@ -48,12 +65,13 @@ struct CacheKey {
 struct CachedPage {
     at: Instant,
     page: HitboxPage,
+    bytes: usize,
 }
 
 static CACHE: LazyLock<Mutex<HashMap<CacheKey, CachedPage>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn lock_cache() -> MutexGuard<'static, HashMap<CacheKey, CachedPage>> {
-    CACHE.lock().unwrap_or_else(PoisonError::into_inner)
+fn lock<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
+    map.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
@@ -107,10 +125,12 @@ pub struct HitboxPage {
     pub next_offset: Option<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum HitboxError {
     Disabled,
     Upstream(String),
+    /// Too many searches are waiting for Hitbox.
+    Busy,
 }
 
 impl std::fmt::Display for HitboxError {
@@ -118,6 +138,7 @@ impl std::fmt::Display for HitboxError {
         match self {
             HitboxError::Disabled => write!(f, "Hitbox.io search is disabled on this server"),
             HitboxError::Upstream(msg) => write!(f, "{msg}"),
+            HitboxError::Busy => write!(f, "Too many searches, try again in a moment"),
         }
     }
 }
@@ -130,7 +151,8 @@ pub async fn fetch_maps(base_url: &str, params: &HitboxQuery) -> Result<HitboxPa
     }
 
     let query: String = params.q.trim().chars().take(MAX_QUERY_CHARS).collect();
-    let offset = params.offset.min(MAX_OFFSET);
+    // whole pages only, so that no offset in between is a new search
+    let offset = params.offset.min(MAX_OFFSET) / PAGE_SIZE * PAGE_SIZE;
     let sort = if !query.is_empty() {
         match params.sort {
             HitboxSort::New => HitboxSort::New,
@@ -149,9 +171,35 @@ pub async fn fetch_maps(base_url: &str, params: &HitboxQuery) -> Result<HitboxPa
         return Ok(HitboxPage { maps: Vec::new(), more: false, next_offset: None });
     }
 
-    let key = CacheKey { base: base.to_string(), query: query.clone(), sort, by, offset };
+    let key = CacheKey { base: base.to_string(), query, sort, by, offset };
     if let Some(hit) = cached_get(&key) {
         return Ok(hit);
+    }
+    let cell = lock(&PENDING).entry(key.clone()).or_default().clone();
+    let page = cell
+        .get_or_init(|| async {
+            // another call may have filled the cache since it was looked at
+            match cached_get(&key) {
+                Some(hit) => Ok(hit),
+                None => ask(&key).await,
+            }
+        })
+        .await
+        .clone();
+    let mut pending = lock(&PENDING);
+    if pending.get(&key).is_some_and(|waiting| Arc::ptr_eq(waiting, &cell)) {
+        pending.remove(&key);
+    }
+    page
+}
+
+/// Asks Hitbox for the page of `key` and keeps it.
+async fn ask(key: &CacheKey) -> Result<HitboxPage, HitboxError> {
+    let CacheKey { base, query, sort, by, offset } = key;
+    let (sort, by, offset) = (*sort, *by, *offset);
+    let _turn = tokio::time::timeout(TURN_TIME, AT_ONCE.acquire()).await.map_err(|_| HitboxError::Busy)?;
+    if !CALLS.allow(()) {
+        return Err(HitboxError::Busy);
     }
 
     let response = if !query.is_empty() {
@@ -205,7 +253,7 @@ pub async fn fetch_maps(base_url: &str, params: &HitboxQuery) -> Result<HitboxPa
     }
 
     let page = parse_response(&body, offset, sort == HitboxSort::Picks && query.is_empty())?;
-    cached_put(key, page.clone());
+    cached_put(key.clone(), page.clone(), body.len());
     Ok(page)
 }
 
@@ -279,7 +327,7 @@ fn value_bool(v: Option<&serde_json::Value>) -> bool {
 }
 
 fn cached_get(key: &CacheKey) -> Option<HitboxPage> {
-    let mut cache = lock_cache();
+    let mut cache = lock(&CACHE);
     if let Some(entry) = cache.get(key) {
         if entry.at.elapsed() < CACHE_TTL {
             return Some(entry.page.clone());
@@ -289,18 +337,20 @@ fn cached_get(key: &CacheKey) -> Option<HitboxPage> {
     None
 }
 
-fn cached_put(key: CacheKey, page: HitboxPage) {
-    let mut cache = lock_cache();
-    let now = Instant::now();
-    if cache.len() >= CACHE_CAP {
-        cache.retain(|_, v| now.duration_since(v.at) < CACHE_TTL);
+fn cached_put(key: CacheKey, page: HitboxPage, bytes: usize) {
+    let mut cache = lock(&CACHE);
+    make_room(&mut cache, bytes);
+    cache.insert(key, CachedPage { at: Instant::now(), page, bytes });
+}
+
+/// Drops expired pages, then the oldest, until a page of `bytes` fits.
+fn make_room(cache: &mut HashMap<CacheKey, CachedPage>, bytes: usize) {
+    cache.retain(|_, v| v.at.elapsed() < CACHE_TTL);
+    let mut held: usize = cache.values().map(|v| v.bytes).sum();
+    while cache.len() >= CACHE_CAP || held + bytes > CACHE_BYTES {
+        let Some(oldest) = cache.iter().min_by_key(|(_, v)| v.at).map(|(k, _)| k.clone()) else { break };
+        held -= cache.remove(&oldest).map_or(0, |v| v.bytes);
     }
-    if cache.len() >= CACHE_CAP {
-        if let Some(oldest) = cache.iter().min_by_key(|(_, v)| v.at).map(|(k, _)| k.clone()) {
-            cache.remove(&oldest);
-        }
-    }
-    cache.insert(key, CachedPage { at: now, page });
 }
 
 #[cfg(test)]
@@ -394,6 +444,64 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
         (format!("http://{addr}"), hits)
+    }
+
+    fn browse(offset: usize) -> HitboxQuery {
+        HitboxQuery { q: String::new(), sort: HitboxSort::Hot, by: HitboxSearchBy::Both, offset }
+    }
+
+    #[tokio::test]
+    async fn offsets_of_one_page_are_one_search() {
+        let (base, hits) = mock_hitbox().await;
+        fetch_maps(&base, &browse(1)).await.unwrap();
+        fetch_maps(&base, &browse(2)).await.unwrap();
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn the_same_search_asked_at_once_is_one_call_and_redirects_are_not_followed() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let followed = Arc::new(AtomicUsize::new(0));
+        let (counted, moved) = (hits.clone(), followed.clone());
+        let app = Router::new()
+            .route(
+                "/scripts/hotmaps/hotcache_4_0.json",
+                get(move || async move {
+                    counted.fetch_add(1, Ordering::Relaxed);
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    Json(serde_json::json!({ "r": "success", "maps": [] }))
+                }),
+            )
+            .route("/scripts/hotmaps/hotcache_4_32.json", get(|| async { axum::response::Redirect::temporary("/elsewhere") }))
+            .route(
+                "/elsewhere",
+                get(move || async move {
+                    moved.fetch_add(1, Ordering::Relaxed);
+                    Json(serde_json::json!({ "r": "success", "maps": [] }))
+                }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let first = browse(0);
+        let (a, b) = tokio::join!(fetch_maps(&base, &first), fetch_maps(&base, &first));
+        assert!(a.is_ok() && b.is_ok());
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        assert!(fetch_maps(&base, &browse(32)).await.is_err());
+        assert_eq!(followed.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn cached_pages_stay_within_their_bytes() {
+        let mut cache = HashMap::new();
+        for offset in 0..3 {
+            let key = CacheKey { base: String::new(), query: String::new(), sort: HitboxSort::Hot, by: HitboxSearchBy::Both, offset };
+            let page = HitboxPage { maps: Vec::new(), more: false, next_offset: None };
+            make_room(&mut cache, CACHE_BYTES / 2);
+            cache.insert(key, CachedPage { at: Instant::now(), page, bytes: CACHE_BYTES / 2 });
+        }
+        assert_eq!(cache.len(), 2);
     }
 
     #[tokio::test]

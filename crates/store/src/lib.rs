@@ -22,7 +22,7 @@ mod session;
 mod stats;
 mod xp;
 
-pub use account::{Account, AccountRole, AccountSummary, MAX_PREFS_BYTES, MAX_ROLE_CHARS};
+pub use account::{reserved_name, Account, AccountRole, AccountSummary, MAX_PREFS_BYTES, MAX_ROLE_CHARS};
 pub use clips::{ClipSummary, MAX_CLIPS, MAX_CLIP_BYTES};
 pub use feedback::{Feedback, FeedbackKind, FeedbackStatus, NewFeedback, MAX_CONTEXT_CHARS, MAX_FEEDBACK_CHARS};
 pub use notifications::{Notification, MAX_NOTIFICATION_CHARS};
@@ -31,7 +31,7 @@ pub use library::{
     Listing, MapDetail, MapSummary, MapVersion, RoomMap, Sort, Status, Update, Verdict, Visibility, MAX_CODE_BYTES,
     MAX_FAVOURITES, MAX_MAPS_PER_ACCOUNT, MAX_MAP_NAME_CHARS,
 };
-pub use session::{ADMIN_SESSION_TTL, MAX_SESSIONS_PER_ACCOUNT, SESSION_TTL};
+pub use session::{ADMIN_SESSION_TTL, KNOWN_BROWSER_TTL, MAX_SESSIONS_PER_ACCOUNT, SESSION_TTL};
 pub use xp::{XP_PER_DAY, XP_PER_HOUR, XpGrant, XpLimit};
 pub use records::{code_digest, Record, MAX_RECORDS};
 pub use reports::{
@@ -389,6 +389,16 @@ ALTER TABLE maps ADD COLUMN pending_description TEXT;
 -- Whether a sanction followed a report, which its statement of reasons says.
 ALTER TABLE suspensions ADD COLUMN reported INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE ip_bans ADD COLUMN reported INTEGER NOT NULL DEFAULT 0;
+"#), Migration::Sql(r#"
+-- The browsers each account signed in from lately, by the digest of their `nb_known` cookie. While someone
+-- is guessing an account's password, only these may still try it.
+CREATE TABLE sign_ins (
+    account_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    token_digest BLOB NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, token_digest)
+);
+CREATE INDEX sign_ins_at ON sign_ins (at);
 "#)];
 
 /// High-level database counts for the admin insights dashboard.

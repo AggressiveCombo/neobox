@@ -27,7 +27,7 @@ import { roomScreen } from "./ui/screens/room";
 import { practiceScreen } from "./ui/screens/practice";
 import { settingsScreen } from "./ui/screens/settings";
 import { replayScreen } from "./ui/screens/replay";
-import { startAccountSync } from "./account";
+import { ownPasswordKick, startAccountSync } from "./account";
 import { accountScreen } from "./ui/screens/account";
 import { friendsScreen } from "./ui/screens/friends";
 import { libraryScreen } from "./ui/screens/library";
@@ -1320,6 +1320,11 @@ export function start(): Store<AppState> {
         if (roomCode !== null) leaveRoom();
         return;
       case "kicked":
+        // This tab's own password change: drop the link without a notice, changePassword connects again.
+        if (ownPasswordKick(msg.reason, store.state.inMatch)) {
+          disconnect(store.state.screen === "account" ? "account" : "menu");
+          return;
+        }
         // Leaves the room in place: a history.back() here would land after any navigation the player started
         // since the kick, and its popstate moves the screen on past the lobby.
         leavingInPlace = true;
@@ -1613,7 +1618,11 @@ export function start(): Store<AppState> {
     pendingJoin = null;
     matching = null;
     store.set({ pending: null });
+    // Staying on `screen`, the close must not pass through the main menu first (it would also enter the history).
+    linkSeq++;
+    switching = screen !== "menu";
     net.close();
+    switching = false;
     // The player chose to leave, so the room editor goes with the room (its draft keeps the work).
     resetToMenu(screen, null, false);
   }

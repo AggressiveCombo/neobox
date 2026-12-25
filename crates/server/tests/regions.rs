@@ -19,7 +19,7 @@ use tokio_tungstenite::tungstenite::Message;
 /// How long to wait for an expected server message.
 const WAIT: Duration = Duration::from_secs(30);
 const STARTUP: Duration = Duration::from_secs(30);
-const SECRET: &str = "test-cluster-secret";
+const SECRET: &str = "test-cluster-secret-0123456789abcdef";
 
 /// Viewer and host addresses in the fixture database.
 const FRANKFURT_IP: &str = "198.51.100.7";

@@ -2,13 +2,13 @@
 //! cookie; the database stores only its SHA-256, so a copied database cannot
 //! be replayed.
 
-use crate::account::account_row;
+use crate::account::{account_row, name_key};
 use crate::sanctions::active_suspension;
-use crate::{Account, Error, Result, Store, is_constraint, now};
+use crate::{Account, DAY, Error, Result, Store, is_constraint, now};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::Rng;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
 /// How long a session lasts without use. Each use in the last half of this
@@ -22,6 +22,10 @@ pub const MAX_SESSIONS_PER_ACCOUNT: i64 = 20;
 const MAX_ADMIN_SESSIONS: i64 = 20;
 /// Longest token accepted. Real tokens are 43 characters.
 const MAX_TOKEN_LEN: usize = 128;
+/// How long a browser stays known to an account after it last signed in there.
+pub const KNOWN_BROWSER_TTL: i64 = 180 * DAY;
+/// Known browsers kept per account.
+const MAX_KNOWN_BROWSERS: i64 = 10;
 
 fn digest(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
@@ -37,26 +41,80 @@ fn admin_digest(token: &str, password: &str) -> Vec<u8> {
     h.finalize().to_vec()
 }
 
+/// 32 random bytes for a cookie.
+fn new_token() -> String {
+    let mut raw = [0u8; 32];
+    rand::rng().fill_bytes(&mut raw);
+    URL_SAFE_NO_PAD.encode(raw)
+}
+
+/// Whether a cookie's value has the shape of [`new_token`]'s.
+fn looks_like_token(t: &str) -> bool {
+    t.len() == 43 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Forget every browser known to the account: after a password change one of them may be a thief's.
+pub(crate) fn forget_browsers(tx: &Connection, account_id: i64) -> Result<()> {
+    tx.execute("DELETE FROM sign_ins WHERE account_id = ?1", [account_id])?;
+    Ok(())
+}
+
+/// Add a session for the account, inside the caller's transaction, and return its token.
+pub(crate) fn insert_session(tx: &Connection, account_id: i64) -> Result<String> {
+    let token = new_token();
+    tx.execute(
+        "INSERT INTO sessions (token_digest, account_id, expires) VALUES (?1, ?2, ?3)",
+        params![digest(&token), account_id, now() + SESSION_TTL],
+    )
+    .map_err(|e| if is_constraint(&e) { Error::NotFound } else { e.into() })?;
+    tx.execute(
+        "DELETE FROM sessions WHERE account_id = ?1 AND rowid NOT IN \
+         (SELECT rowid FROM sessions WHERE account_id = ?1 ORDER BY expires DESC, rowid DESC LIMIT ?2)",
+        params![account_id, MAX_SESSIONS_PER_ACCOUNT],
+    )?;
+    Ok(token)
+}
+
 impl Store {
     /// Start a session for the account and return its token, for the cookie.
     pub fn create_session(&self, account_id: i64) -> Result<String> {
-        let mut raw = [0u8; 32];
-        rand::rng().fill_bytes(&mut raw);
-        let token = URL_SAFE_NO_PAD.encode(raw);
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let token = insert_session(&tx, account_id)?;
+        tx.commit()?;
+        Ok(token)
+    }
+
+    /// Note that a browser signed in to the account, for [`Store::knows_browser`]. `token` is what its cookie holds;
+    /// returns what the cookie should hold: the same one if it looks like ours, so that the browser stays known to
+    /// the other accounts used on it.
+    pub fn remember_browser(&self, account_id: i64, token: Option<&str>) -> Result<String> {
+        let token = token.filter(|t| looks_like_token(t)).map_or_else(new_token, str::to_owned);
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute(
-            "INSERT INTO sessions (token_digest, account_id, expires) VALUES (?1, ?2, ?3)",
-            params![digest(&token), account_id, now() + SESSION_TTL],
+            "INSERT INTO sign_ins (account_id, token_digest, at) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (account_id, token_digest) DO UPDATE SET at = excluded.at",
+            params![account_id, digest(&token), now()],
         )
         .map_err(|e| if is_constraint(&e) { Error::NotFound } else { e.into() })?;
         tx.execute(
-            "DELETE FROM sessions WHERE account_id = ?1 AND rowid NOT IN \
-             (SELECT rowid FROM sessions WHERE account_id = ?1 ORDER BY expires DESC, rowid DESC LIMIT ?2)",
-            params![account_id, MAX_SESSIONS_PER_ACCOUNT],
+            "DELETE FROM sign_ins WHERE account_id = ?1 AND rowid NOT IN \
+             (SELECT rowid FROM sign_ins WHERE account_id = ?1 ORDER BY at DESC, rowid DESC LIMIT ?2)",
+            params![account_id, MAX_KNOWN_BROWSERS],
         )?;
         tx.commit()?;
         Ok(token)
+    }
+
+    /// Whether the browser holding `token` signed in to the account with this name lately.
+    pub fn knows_browser(&self, name: &str, token: &str) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS (SELECT 1 FROM sign_ins s JOIN accounts a ON a.id = s.account_id \
+             WHERE a.name_key = ?1 AND s.token_digest = ?2 AND s.at >= ?3)",
+            params![name_key(name), digest(token), now() - KNOWN_BROWSER_TTL],
+            |r| r.get(0),
+        )?)
     }
 
     /// The account a token belongs to, if the session is live.
@@ -111,9 +169,7 @@ impl Store {
 
     /// Create a persistent admin session bound to `password` and return its opaque cookie token.
     pub fn create_admin_session(&self, password: &str) -> Result<String> {
-        let mut raw = [0u8; 32];
-        rand::rng().fill_bytes(&mut raw);
-        let token = URL_SAFE_NO_PAD.encode(raw);
+        let token = new_token();
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute(
@@ -269,5 +325,43 @@ mod tests {
     fn sessions_need_an_account() {
         let s = store();
         assert_eq!(s.create_session(12345), Err(Error::NotFound));
+    }
+
+    #[test]
+    fn a_browser_is_known_to_the_accounts_it_signed_in_to_until_that_is_old() {
+        let s = store();
+        let ann = raw_account(&s, "Ann");
+        let bo = raw_account(&s, "Bo");
+        let browser = s.remember_browser(ann, None).unwrap();
+        assert!(s.knows_browser("aNN", &browser).unwrap());
+        assert!(!s.knows_browser("Bo", &browser).unwrap(), "known to that account only");
+        assert_eq!(s.remember_browser(bo, Some(&browser)).unwrap(), browser, "a shared browser keeps its cookie");
+        assert!(s.knows_browser("Ann", &browser).unwrap() && s.knows_browser("Bo", &browser).unwrap());
+        assert_ne!(s.remember_browser(bo, Some("chosen by someone")).unwrap(), "chosen by someone");
+        s.db().execute("UPDATE sign_ins SET at = ?1", [now() - KNOWN_BROWSER_TTL - 60]).unwrap();
+        assert!(!s.knows_browser("Ann", &browser).unwrap());
+    }
+
+    #[test]
+    fn a_new_password_forgets_the_browsers_known_so_far() {
+        let s = store();
+        let id = s.register("Ann", "correct horse").unwrap().id;
+        let thief = s.remember_browser(id, None).unwrap();
+        s.change_password(id, "correct horse", "another horse").unwrap();
+        assert!(!s.knows_browser("Ann", &thief).unwrap());
+        let thief = s.remember_browser(id, None).unwrap();
+        s.admin_set_password(id, "reset by admin").unwrap();
+        assert!(!s.knows_browser("Ann", &thief).unwrap());
+    }
+
+    #[test]
+    fn an_account_keeps_its_newest_known_browsers() {
+        let s = store();
+        let id = raw_account(&s, "Ann");
+        let first = s.remember_browser(id, None).unwrap();
+        s.db().execute("UPDATE sign_ins SET at = at - 60", []).unwrap();
+        let rest: Vec<String> = (0..10).map(|_| s.remember_browser(id, None).unwrap()).collect();
+        assert!(!s.knows_browser("Ann", &first).unwrap());
+        assert!(rest.iter().all(|t| s.knows_browser("Ann", t).unwrap()));
     }
 }

@@ -101,6 +101,7 @@ impl Store {
                 "SELECT id, recorder, map_name, length(data) AS bytes, created FROM clips WHERE account_id = ?1",
                 id,
             )?,
+            "sign_ins": rows(&db, "SELECT at FROM sign_ins WHERE account_id = ?1 ORDER BY at", id)?,
             "suspensions": rows(
                 &db,
                 "SELECT id, reason, created, until, reported FROM suspensions WHERE account_id = ?1 ORDER BY id",
@@ -151,6 +152,7 @@ mod tests {
         s.db().execute("INSERT INTO xp_grants (account_id, amount, at) VALUES (?1, 3, 1)", params![me]).unwrap();
         s.db().execute("INSERT INTO clips (account_id, recorder, map_name, data, created) VALUES (?1, 'Me', 'M', x'0102', 1)", [me]).unwrap();
         s.db().execute("INSERT INTO suspensions (account_id, reason, created, until) VALUES (?1, 'spam', 1, 2)", [me]).unwrap();
+        s.db().execute("INSERT INTO sign_ins (account_id, token_digest, at) VALUES (?1, x'00', 1)", [me]).unwrap();
         s.create_feedback(&NewFeedback {
             kind: FeedbackKind::Suggestion,
             message: "more maps".into(),
@@ -180,6 +182,7 @@ mod tests {
         assert_eq!((v["account"]["role"].as_str(), v["account"]["role_color"].as_str()), (Some("Mapper"), Some("#5cc8ff")));
         assert_eq!(v["map_versions"][0]["code"], "old");
         assert_eq!(v["prefs"]["sound"], 1);
+        assert_eq!(v["sign_ins"], serde_json::json!([{ "at": 1 }]));
         assert_eq!(v["friends"][0]["name"], "Other");
         assert_eq!(v["friends"][0]["direction"], "sent");
         assert_eq!(v["votes"][0]["value"], 1);

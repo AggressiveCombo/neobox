@@ -1,9 +1,10 @@
 //! Retention: reports and feedback are deleted 180 days after they were made,
-//! their IP addresses are cleared after 30 days, and expired sanctions are
-//! deleted 180 days after they ended. The clock is a parameter so the limits
-//! can be tested at their edges.
+//! their IP addresses are cleared after 30 days, known browsers are forgotten
+//! 180 days after their last sign-in, and expired sanctions are deleted 180 days
+//! after they ended. The clock is a parameter so the limits can be tested at
+//! their edges.
 
-use crate::{DAY, Result, Store};
+use crate::{DAY, KNOWN_BROWSER_TTL, Result, Store};
 
 /// How long reports and feedback are kept, and how long ended sanctions are kept.
 pub const KEEP_DAYS: i64 = 180;
@@ -37,6 +38,7 @@ impl Store {
              WHERE created < ?1 AND (reporter_ip <> '' OR player_ip IS NOT NULL)",
             [ip_from],
         )? + tx.execute("UPDATE feedback SET author_ip = '' WHERE created < ?1 AND author_ip <> ''", [ip_from])?;
+        tx.execute("DELETE FROM sign_ins WHERE at < ?1", [now - KNOWN_BROWSER_TTL])?;
         let sanctions = tx.execute("DELETE FROM suspensions WHERE until <= ?1", [keep_from])?
             + tx.execute("DELETE FROM ip_bans WHERE until <= ?1", [keep_from])?;
         tx.commit()?;
@@ -49,7 +51,7 @@ mod tests {
     use crate::test_support::{raw_account, store};
     use crate::{NewReport, ReportCategory, ReportChat, ReportKind, Reporter, Store};
     use crate::retention::KEEP_DAYS;
-    use crate::DAY;
+    use crate::{DAY, KNOWN_BROWSER_TTL};
     use rusqlite::params;
 
     const NOW: i64 = 2_000_000_000;
@@ -63,7 +65,8 @@ mod tests {
                 reporter: Reporter { account: None, name: "g".into(), ip: ip.into() },
                 room_code: String::new(),
                 room_name: String::new(),
-                player: Some(crate::ReportedPlayer { id: 1, name: "p".into(), account: None, ip: ip.into() }),
+                // a player of its own each time, or the reports of one address would be one
+                player: Some(crate::ReportedPlayer { id: 1, name: format!("p{created}"), account: None, ip: ip.into() }),
                 map: None,
                 chat: vec![ReportChat { name: "p".into(), text: "t".into(), at: 0 }],
             })
@@ -120,6 +123,20 @@ mod tests {
         let fb = s.list_feedback(None, None, None, 10).unwrap();
         assert_eq!(fb.iter().find(|f| f.id == fb_old).unwrap().author_ip, "");
         assert_eq!(s.purge(NOW).unwrap().ips_cleared, 0, "clearing is idempotent");
+    }
+
+    #[test]
+    fn known_browsers_are_forgotten_after_180_days() {
+        let s = store();
+        let acc = raw_account(&s, "Home");
+        let insert = |n: u8, at: i64| {
+            s.db().execute("INSERT INTO sign_ins (account_id, token_digest, at) VALUES (?1, ?2, ?3)", params![acc, [n], at]).unwrap();
+        };
+        insert(1, NOW - KNOWN_BROWSER_TTL);
+        insert(2, NOW - KNOWN_BROWSER_TTL - 1);
+        s.purge(NOW).unwrap();
+        let kept: i64 = s.db().query_row("SELECT at FROM sign_ins", [], |r| r.get(0)).unwrap();
+        assert_eq!(kept, NOW - KNOWN_BROWSER_TTL);
     }
 
     #[test]

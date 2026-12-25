@@ -1,5 +1,6 @@
 //! Clips: short replays of recorded matches, played behind the main menu.
-//! The newest [`MAX_CLIPS`] are kept; older ones are dropped on upload.
+//! At most [`MAX_CLIPS`] are kept. When the list is full, an upload drops the oldest
+//! clip of whoever holds the most, all guests counting as one.
 
 use crate::notifications::notify_decision;
 use crate::reports::DELETED;
@@ -10,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 /// Largest accepted clip (bytes of replay JSON).
 pub const MAX_CLIP_BYTES: usize = 256 * 1024;
-/// Clips kept; the oldest go first.
+/// Clips kept.
 pub const MAX_CLIPS: usize = 500;
 
 /// A clip without its data.
@@ -69,22 +70,26 @@ pub(crate) fn anonymise_stored_clips(db: &Connection) -> Result<()> {
 /// recording it plays in: the menu shows the names while it plays them.
 pub(crate) fn rename_player(db: &Connection, account: i64, old: &str, new: &str) -> Result<()> {
     db.execute("UPDATE clips SET recorder = ?1 WHERE account_id = ?2", params![new, account])?;
-    replace_name(db, old, new)
+    let since = db.query_row("SELECT created FROM accounts WHERE id = ?1", [account], |r| r.get(0))?;
+    replace_name(db, old, new, since)
 }
 
 /// Before an account is deleted: its clips go, and its name goes from the clips others recorded.
 pub(crate) fn forget_player(db: &Connection, account: i64) -> Result<()> {
     db.execute("DELETE FROM clips WHERE account_id = ?1", [account])?;
-    let name: Option<String> = db.query_row("SELECT name FROM accounts WHERE id = ?1", [account], |r| r.get(0)).optional()?;
-    name.map_or(Ok(()), |name| replace_name(db, &name, DELETED))
+    let found: Option<(String, i64)> = db
+        .query_row("SELECT name, created FROM accounts WHERE id = ?1", [account], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    found.map_or(Ok(()), |(name, since)| replace_name(db, &name, DELETED, since))
 }
 
-/// Nobody else can play under an account's name, so the name alone finds its player in a recording.
-fn replace_name(db: &Connection, old: &str, new: &str) -> Result<()> {
+/// Nobody else can play under an account's name, so the name alone finds its player in a recording,
+/// but only since the account was made (`since`): before, a guest may have played under it.
+fn replace_name(db: &Connection, old: &str, new: &str, since: i64) -> Result<()> {
     // only the clips that hold the name are decoded; names need no JSON escapes
     let ids = db
-        .prepare("SELECT id FROM clips WHERE instr(data, ?1) > 0")?
-        .query_map([format!("\"{old}\"").into_bytes()], |r| r.get::<_, i64>(0))?
+        .prepare("SELECT id FROM clips WHERE created >= ?2 AND instr(data, ?1) > 0")?
+        .query_map(params![format!("\"{old}\"").into_bytes(), since], |r| r.get::<_, i64>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rewrite_replays(db, ids, |replay, _| {
         for (_, name) in replay.names.iter_mut().filter(|(_, name)| name == old) {
@@ -94,7 +99,7 @@ fn replace_name(db: &Connection, old: &str, new: &str) -> Result<()> {
 }
 
 impl Store {
-    /// Store a clip, dropping the oldest clips beyond [`MAX_CLIPS`]. Returns
+    /// Store a clip, making room for it when [`MAX_CLIPS`] are kept already. Returns
     /// the new clip's id.
     pub fn add_clip(&self, account: Option<i64>, recorder: &str, map_name: &str, data: &[u8]) -> Result<i64> {
         if data.len() > MAX_CLIP_BYTES {
@@ -107,8 +112,11 @@ impl Store {
             params![account, recorder, map_name, data, now()],
         )?;
         let id = tx.last_insert_rowid();
+        // The oldest of whoever holds the most (guests are one group; on a tie, whoever has the oldest), so that
+        // nobody can push out the clips of those who hold fewer.
         tx.execute(
-            "DELETE FROM clips WHERE id NOT IN (SELECT id FROM clips ORDER BY id DESC LIMIT ?1)",
+            "DELETE FROM clips WHERE (SELECT COUNT(*) FROM clips) > ?1 AND id = \
+             (SELECT MIN(id) FROM clips GROUP BY account_id ORDER BY COUNT(*) DESC, MIN(id) LIMIT 1)",
             params![MAX_CLIPS as i64],
         )?;
         tx.commit()?;
@@ -250,6 +258,18 @@ mod tests {
     }
 
     #[test]
+    fn a_clip_from_before_the_account_keeps_the_guests_name() {
+        let s = store();
+        let data = recording(&[(0, "Ann"), (1, "Zed")]).to_json().into_bytes();
+        let old = s.add_clip(None, "Ann", "Arena", &data).unwrap();
+        let zed = raw_account(&s, "Zed");
+        s.db().execute("UPDATE accounts SET created = ?1 WHERE id = ?2", params![now() + 60, zed]).unwrap();
+        s.admin_rename_account(zed, "Polite", "Offensive name", false).unwrap();
+        s.admin_delete_account(zed).unwrap();
+        assert_eq!(s.clip_data(old).unwrap(), data);
+    }
+
+    #[test]
     fn oversized_clips_are_refused() {
         let s = store();
         let big = vec![b'x'; MAX_CLIP_BYTES + 1];
@@ -266,5 +286,42 @@ mod tests {
         }
         assert_eq!(s.clips(None, usize::MAX).unwrap().len(), MAX_CLIPS);
         assert!(matches!(s.clip_data(first), Err(Error::NotFound)));
+    }
+
+    #[test]
+    fn a_flood_of_clips_pushes_out_only_its_own() {
+        let s = store();
+        let add = |account: Option<i64>| s.add_clip(account, "x", "m", b"{}").unwrap();
+        let bo = add(Some(raw_account(&s, "Bo")));
+        let guest = add(None);
+        let flooder = Some(raw_account(&s, "rec"));
+        let first = add(flooder);
+        for _ in 3..MAX_CLIPS {
+            add(flooder);
+        }
+        assert!(s.clip_data(first).is_ok(), "nothing is dropped while there is room");
+        let last = add(flooder);
+        assert!(matches!(s.clip_data(first), Err(Error::NotFound)));
+        assert!(s.clip_data(bo).is_ok() && s.clip_data(guest).is_ok() && s.clip_data(last).is_ok());
+    }
+
+    #[test]
+    fn guests_count_as_one_holder_and_a_tie_costs_the_oldest_clip() {
+        let s = store();
+        let mut accounts = 0;
+        let mut of_a_new_account = || {
+            accounts += 1;
+            s.add_clip(Some(raw_account(&s, &format!("rec{accounts}"))), "rec", "m", b"{}").unwrap()
+        };
+        let oldest = of_a_new_account();
+        let guest = s.add_clip(None, "x", "m", b"{}").unwrap();
+        s.add_clip(None, "y", "m", b"{}").unwrap();
+        for _ in 3..=MAX_CLIPS {
+            of_a_new_account();
+        }
+        assert!(matches!(s.clip_data(guest), Err(Error::NotFound)), "two of guests are more than one of an account");
+        assert!(s.clip_data(oldest).is_ok());
+        of_a_new_account();
+        assert!(matches!(s.clip_data(oldest), Err(Error::NotFound)), "all hold one now");
     }
 }

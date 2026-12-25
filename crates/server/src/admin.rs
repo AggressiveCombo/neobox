@@ -879,12 +879,20 @@ struct PasswordSetBody {
 }
 
 /// Set an account's password without the old one; its sessions are signed out.
-async fn account_password(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, body: Bytes) -> Result<Response, Fail> {
+async fn account_password(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Result<Response, Fail> {
     if !authorized(&hub, &headers).await {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     }
     let b: PasswordSetBody = parse_body(&body)?;
-    hashing(&hub, move |s| s.admin_set_password(id, &b.password)).await?;
+    hashing(&hub, client_ip(&hub, &headers, peer), move |s| s.admin_set_password(id, &b.password)).await?;
+    // a reset is for an account someone else got into, who may be playing on it
+    cluster::evict(&hub, crate::hub::Evict::Account(id), Some("Your password was reset by an administrator. Sign in again."));
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -934,6 +942,9 @@ async fn account_rename(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id
     }
     let b: RenameBody = parse_body(&body)?;
     db(&hub, move |s| s.admin_rename_account(id, &b.name, &b.why.reason, b.why.reported)).await?;
+    // their sockets still play under the old name
+    let notice = "Your name was changed by an administrator. Press Play to join again.";
+    cluster::evict(&hub, crate::hub::Evict::Account(id), Some(notice));
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -1028,6 +1039,42 @@ mod tests {
 
     fn is_proxy(ip: IpAddr) -> bool {
         ip.is_loopback() || ip == "10.0.0.1".parse::<IpAddr>().unwrap()
+    }
+
+    const PASSWORD: &str = "admin-password";
+
+    /// A hub over an empty database, with the admin interface on.
+    fn hub() -> Arc<Hub> {
+        let mut cfg = crate::hub::Config::from_env();
+        cfg.admin_password = PASSWORD.into();
+        let store = neobox_store::Store::open_in_memory().unwrap();
+        Hub::new(cfg, Vec::new(), crate::rotation::Rotation::default(), None, Some(store))
+    }
+
+    fn peer(n: u8) -> ConnectInfo<SocketAddr> {
+        ConnectInfo(SocketAddr::from(([192, 0, 2, n], 1)))
+    }
+
+    #[tokio::test]
+    async fn a_password_reset_and_a_rename_close_the_accounts_sockets() {
+        let hub = hub();
+        let store = hub.store().unwrap();
+        let id = store.register("Taken over", "correct horse").unwrap().id;
+        let token = store.create_admin_session(PASSWORD).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, format!("{COOKIE}={token}").parse().unwrap());
+        let (evict, mut evicted) = tokio::sync::mpsc::unbounded_channel();
+        hub.add_socket(1, "192.0.2.5".parse().unwrap(), Some(id), evict);
+
+        let body = Bytes::from_static(br#"{"password":"another horse"}"#);
+        let reset = account_password(State(hub.clone()), peer(1), headers.clone(), Path(id), body).await;
+        assert_eq!(reset.ok().unwrap().status(), StatusCode::NO_CONTENT);
+        assert!(evicted.try_recv().is_ok());
+
+        let body = Bytes::from_static(br#"{"name":"Given back","reason":"Taken over"}"#);
+        let renamed = account_rename(State(hub.clone()), headers, Path(id), body).await;
+        assert_eq!(renamed.ok().unwrap().status(), StatusCode::NO_CONTENT);
+        assert!(evicted.try_recv().is_ok());
     }
 
     #[test]

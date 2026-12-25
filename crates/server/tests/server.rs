@@ -111,7 +111,8 @@ impl Server {
             let (k, v) = line.split_once(':').unwrap();
             let k = k.to_ascii_lowercase();
             assert!(!(k == "transfer-encoding" && v.contains("chunked")), "chunked bodies are not handled here");
-            if k == "set-cookie" {
+            // the first one is the session's
+            if k == "set-cookie" && set_cookie.is_none() {
                 set_cookie = v.trim().split(';').next().map(str::to_string);
             }
         }
@@ -606,7 +607,8 @@ async fn map_review_keeps_the_public_version_and_tells_the_owner() {
     let admin = Some(admin.as_str());
 
     let code = neobox_sim::MapData::default().to_code();
-    let edited = format!("{code} ");
+    // the same map written another way: the decoder skips blanks inside a code
+    let edited = format!("{} {}", &code[..1], &code[1..]);
     let upload = |name: &str, visibility: &str| json!({ "name": name, "description": "", "code": code, "visibility": visibility });
     let (status, _, made) = server.http("POST", "/api/library", Some(&alice), Some(upload("arena", "public"))).await;
     assert_eq!(status, 201, "{made}");
@@ -625,7 +627,7 @@ async fn map_review_keeps_the_public_version_and_tells_the_owner() {
 
     let (_, _, queue) = server.http("GET", "/admin/api/maps/pending", admin, None).await;
     let seen = queue[0]["rev"].clone();
-    let newer = format!("{code}  ");
+    let newer = format!("{}  {}", &code[..1], &code[1..]);
     server.http("PATCH", &path, Some(&alice), Some(json!({ "code": newer }))).await;
     let (status, _, body) = server.http("POST", &format!("{review}/approve"), admin, Some(json!({ "rev": seen }))).await;
     assert_eq!(status, 409, "{body}");
@@ -661,6 +663,28 @@ async fn map_review_keeps_the_public_version_and_tells_the_owner() {
     }
     let (status, _, body) = server.http("POST", "/api/library/delete", Some(&alice), Some(json!({ "ids": [own[0], map, own[1]] }))).await;
     assert_eq!((status, &body["deleted"]), (200, &json!([own[0], own[1]])), "{body}");
+}
+
+/// A clip's map name is shown to everyone on the menu, so it gets the same cleaning as a room's name.
+#[tokio::test]
+async fn a_clips_map_name_is_cleaned() {
+    let server = Server::start();
+    let demo = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../client/public/clips/demo.json")).unwrap();
+    let upload = json!({ "replay": demo, "map_name": "<Are\u{202e}na>", "name": "Guest" });
+    let (status, _, body) = server.http("POST", "/api/clips", None, Some(upload)).await;
+    assert_eq!(status, 201, "{body}");
+    let (_, _, clips) = server.http("GET", "/api/clips", None, None).await;
+    assert_eq!(clips[0]["map_name"], "Arena");
+}
+
+/// An admin password that can be guessed, or the example one, leaves the admin interface off.
+#[tokio::test]
+async fn weak_admin_passwords_leave_the_admin_page_off() {
+    for password in ["short-one", "change-me-to-a-long-random-password"] {
+        let server = Server::start_with_admin_password(password);
+        let (status, _, _) = server.http("POST", "/admin/api/login", None, Some(json!({ "password": password }))).await;
+        assert_eq!(status, 503, "{password}");
+    }
 }
 
 /// Wrong passwords are limited per name, whichever way they are tried; right ones do not count.

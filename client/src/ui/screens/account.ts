@@ -209,7 +209,7 @@ export const accountScreen: ScreenFactory = (ctx) => {
         setFieldError(newPassword, newPassword.value === "" ? "Enter a new password." : PASSWORD_ERROR);
         return;
       }
-      void act(() => changePassword(oldPassword.value, newPassword.value), "Password changed.").then((done) => {
+      void act(() => changePassword(ctx, oldPassword.value, newPassword.value), "Password changed.").then((done) => {
         if (done) {
           oldPassword.value = "";
           newPassword.value = "";

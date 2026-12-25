@@ -56,7 +56,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.youtube.com https://s.ytimg.com; \
     frame-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline'; \
     img-src 'self' data: blob: https://i.ytimg.com; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; \
-    frame-ancestors 'none'";
+    form-action 'self'; frame-ancestors 'none'";
 
 /// The service worker script and the HTML shell are never cached by the browser: a 304 on a stale
 /// copy would keep an old worker, or an index.html naming old hashed bundles, after a deploy.
@@ -173,9 +173,18 @@ async fn run() {
     let console = tracing_subscriber::fmt::layer().with_ansi(log_colors());
     tracing_subscriber::registry().with(filter).with(console).with(logbuf::RingLayer).init();
 
-    let cfg = Config::from_env();
+    let mut cfg = Config::from_env();
+    // a password that can be guessed opens everything: better no admin page than that
     if cfg.admin_password.is_empty() {
         tracing::warn!("NEOBOX_ADMIN_PASSWORD is not set: the admin interface is disabled");
+    } else if cfg.admin_password.chars().count() < 12 || cfg.admin_password.starts_with("change-me") {
+        tracing::error!("NEOBOX_ADMIN_PASSWORD is shorter than 12 characters or an example: the admin interface is disabled");
+        cfg.admin_password.clear();
+    }
+    // whoever guesses it signs tickets for any account and speaks for a game node
+    if !cfg.cluster_secret.is_empty() && cfg.cluster_secret.len() < 32 {
+        tracing::error!("NEOBOX_CLUSTER_SECRET must be at least 32 characters (openssl rand -hex 32)");
+        std::process::exit(1);
     }
     let maps = maps::load(&cfg.maps_dir);
     let rotation = rotation::Rotation::load(&cfg.maps_dir.join("rotation").join("maps2.json"));
@@ -215,8 +224,7 @@ async fn run() {
             .route("/sitemap.xml", get(share::sitemap))
             .merge(admin::router())
             .merge(status::router())
-            .merge(api::router())
-            .merge(clips::router())
+            .merge(api::routes(&hub))
             .merge(cluster::router(&hub))
             .route("/api/{*rest}", any(api_not_found))
             .fallback_service(files)

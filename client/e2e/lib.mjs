@@ -37,7 +37,7 @@ export function distBuildId() {
   return existsSync(file) ? readFileSync(file, "utf8").trim() : null;
 }
 
-export const ADMIN_PASSWORD = "e2e-admin";
+export const ADMIN_PASSWORD = "e2e-admin-password";
 export const PASSWORD = "e2e-password";
 export const ROOM_CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 export const DESKTOP = { viewport: { width: 1280, height: 800 } };
@@ -603,7 +603,7 @@ export function ipIn(prefix) {
   return `${prefix}.${ipCounter}`;
 }
 
-const CLUSTER_SECRET = "e2e-cluster-secret";
+const CLUSTER_SECRET = "e2e-cluster-secret-0123456789abcdef";
 /** GeoIP fixture: 192.0.2.x is London, 198.51.100.x Frankfurt, 203.0.113.x New York. */
 const GEOIP_FIXTURE = path.resolve(CLIENT_DIR, "..", "crates", "server", "tests", "data", "geo-test.mmdb");
 

@@ -2,7 +2,8 @@
 //! the per-account player preferences.
 
 use crate::notifications::notify_decision;
-use crate::sanctions::reason_text;
+use crate::sanctions::{active_suspension, reason_text};
+use crate::session::{forget_browsers, insert_session};
 use crate::{Error, NEXT_ACCOUNT_ID, Result, Store, is_constraint, now};
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
@@ -16,6 +17,42 @@ pub const MAX_PREFS_BYTES: usize = 16 * 1024;
 pub const MAX_ROLE_CHARS: usize = 24;
 const PASSWORD_MIN_CHARS: usize = 8;
 const PASSWORD_MAX_CHARS: usize = 128;
+
+/// Names that would pass for the people running the server, or for a deleted account.
+/// Compared ignoring case, spaces and underscores.
+const RESERVED_NAMES: &[&str] = &[
+    "admin", "administrator", "moderator", "mod", "neobox", "server", "system", "official", "support", "staff", "host",
+    "deletedplayer",
+];
+
+/// The most common passwords that are long enough to be allowed: the first ones a guesser tries.
+#[rustfmt::skip]
+const COMMON_PASSWORDS: &[&str] = &[
+    "password", "12345678", "123456789", "1234567890", "1q2w3e4r", "sunshine", "iloveyou", "princess", "football",
+    "1qaz2wsx", "qwerty123", "password1", "trustno1", "superman", "asdfghjk", "baseball", "welcome1", "computer", "michelle",
+    "jennifer", "11111111", "00000000", "88888888", "987654321", "123123123", "1q2w3e4r5t", "q1w2e3r4", "qwertyuiop",
+    "1234qwer", "abcd1234", "password123", "passw0rd", "p@ssw0rd", "starwars", "whatever", "1234abcd", "corvette",
+    "mercedes", "samantha", "victoria", "123qwe123", "asdfasdf", "asdf1234", "zxcvbnm1", "12341234", "123456789a",
+    "a1234567", "a12345678", "12345678a", "abc123456", "123456abc", "qwerty12", "qwerty1234", "iloveyou1", "football1",
+    "baseball1", "liverpool", "liverpool1", "chocolate", "elephant", "internet", "midnight", "butterfly", "jordan23",
+    "michael1", "charlie1", "anthony1", "sunshine1", "princess1", "superman1", "monkey123", "dragon123", "shadow123",
+    "master123", "welcome123", "letmein1", "letmein123", "changeme", "changeme1", "admin123", "admin1234", "administrator",
+    "minecraft", "minecraft1", "pokemon1", "pokemon123", "fortnite", "fortnite1", "roblox123", "gamer123", "playstation",
+    "nintendo", "12121212", "11223344", "1122334455", "55555555", "66666666", "77777777", "99999999", "22222222", "33333333",
+    "44444444", "12344321", "87654321", "0987654321", "147258369", "159753456", "123654789", "741852963", "789456123",
+    "456789123", "qazwsxedc", "qazwsx123", "1qazxsw2", "zaq12wsx", "!qaz2wsx", "q1w2e3r4t5", "1a2b3c4d", "aaaaaaaa",
+    "abcdefgh", "abcdefg1", "abc12345", "123abc456", "qwertyui", "qweasdzxc", "asdfghjkl", "zxcvbnm123", "alexander",
+    "alexandra", "jonathan", "christian", "elizabeth", "nicholas", "benjamin", "danielle", "patricia", "jessica1",
+    "matthew1", "jasmine1", "arsenal1", "barcelona", "chelsea1", "manchester", "juventus", "realmadrid", "ronaldo7",
+    "cristiano", "metallica", "slipknot", "nirvana1", "eminem123", "blink182", "greenday", "snickers", "cocacola",
+    "chocolate1", "strawberry", "pineapple", "banana123", "cheese123", "computer1", "internet1", "samsung1", "samsung123",
+    "iphone123", "google123", "facebook", "facebook1", "linkedin", "myspace1", "hello123", "hellohello", "killer123",
+    "ninja123", "swordfish", "maverick", "midnight1", "scorpion", "dolphins", "tigger123", "buster123", "ginger123",
+    "hunter12", "hunter123", "batman123", "spiderman", "starwars1", "matrix123", "thunder1", "freedom1", "whatever1",
+    "qwert123", "qwerty123456", "1234567891", "123456789q", "123456789123", "12345qwert", "passpass", "password12",
+    "password!", "password1!", "secret123", "test1234", "testtest", "guest123", "root1234", "default1", "login123",
+    "access14", "mustang1",
+];
 
 /// Optional admin-assigned role badge shown on a player's public profile.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -75,13 +112,35 @@ fn check_name(name: &str) -> Result<()> {
     }
 }
 
+/// Whether `name` would pass for one of the people running the server, or for a deleted account.
+pub fn reserved_name(name: &str) -> bool {
+    let letters = || name.chars().filter(|c| !matches!(c, ' ' | '_')).map(|c| c.to_ascii_lowercase());
+    RESERVED_NAMES.iter().any(|reserved| letters().eq(reserved.chars()))
+}
+
+/// A new account's name, beyond the format rule.
+fn check_new_name(name: &str) -> Result<()> {
+    check_name(name)?;
+    // the page shows a run of spaces as one, so such a name looks like another
+    if name.contains("  ") {
+        return Err(Error::Invalid("Use one space at a time in your name"));
+    }
+    if reserved_name(name) {
+        return Err(Error::Invalid("That name is reserved. Choose another one"));
+    }
+    Ok(())
+}
+
+/// A new password. Ones already in use are never checked against this, so nobody is locked out.
 fn check_password(password: &str) -> Result<()> {
     let n = password.chars().count();
-    if (PASSWORD_MIN_CHARS..=PASSWORD_MAX_CHARS).contains(&n) {
-        Ok(())
-    } else {
-        Err(Error::Invalid("Passwords are 8 to 128 characters"))
+    if !(PASSWORD_MIN_CHARS..=PASSWORD_MAX_CHARS).contains(&n) {
+        return Err(Error::Invalid("Passwords are 8 to 128 characters"));
     }
+    if COMMON_PASSWORDS.iter().any(|common| common.eq_ignore_ascii_case(password)) {
+        return Err(Error::Invalid("That password is too common. Choose another one"));
+    }
+    Ok(())
 }
 
 fn hash_password(password: &str) -> Result<String> {
@@ -103,7 +162,7 @@ impl Store {
     /// Create an account. Hashing runs outside the lock: argon2 takes tens of
     /// milliseconds and must not stall other requests.
     pub fn register(&self, name: &str, password: &str) -> Result<Account> {
-        check_name(name)?;
+        check_new_name(name)?;
         check_password(password)?;
         let hash = hash_password(password)?;
         let db = self.db();
@@ -117,9 +176,16 @@ impl Store {
         }
     }
 
-    /// Check a name and password. An unknown name takes the same time and gets
-    /// the same error as a wrong password, so the name cannot be probed.
-    pub fn login(&self, name: &str, password: &str) -> Result<Account> {
+    /// Check a name and password and start a session, returning its token for the cookie.
+    pub fn login(&self, name: &str, password: &str) -> Result<(Account, String)> {
+        let (account, hash) = self.verify_login(name, password)?;
+        let token = self.start_session(account.id, &hash)?;
+        Ok((account, token))
+    }
+
+    /// The account and its password hash, if the password fits. An unknown name takes the same
+    /// time and gets the same error as a wrong password, so the name cannot be probed.
+    fn verify_login(&self, name: &str, password: &str) -> Result<(Account, String)> {
         let row = self
             .db()
             .query_row(
@@ -129,18 +195,32 @@ impl Store {
             )
             .optional()?;
         match row {
-            Some((account, hash)) if verify(&hash, password) => {
-                match self.active_suspension(account.id)? {
-                    Some(sanction) => Err(Error::Suspended(sanction)),
-                    None => Ok(account),
-                }
-            }
+            Some((account, hash)) if verify(&hash, password) => Ok((account, hash)),
             Some(_) => Err(Error::BadLogin),
             None => {
                 verify(&DUMMY_HASH, password);
                 Err(Error::BadLogin)
             }
         }
+    }
+
+    /// The session for a password that fit `hash`. Argon2 takes a while and runs outside the lock,
+    /// so the password may have been changed or reset, or the account suspended, since: look again
+    /// in the transaction that writes the session.
+    fn start_session(&self, id: i64, hash: &str) -> Result<String> {
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        let current: Option<String> =
+            tx.query_row("SELECT password_hash FROM accounts WHERE id = ?1", [id], |r| r.get(0)).optional()?;
+        if current.as_deref() != Some(hash) {
+            return Err(Error::BadLogin);
+        }
+        if let Some(sanction) = active_suspension(&tx, id, now())? {
+            return Err(Error::Suspended(sanction));
+        }
+        let token = insert_session(&tx, id)?;
+        tx.commit()?;
+        Ok(token)
     }
 
     /// The account with this name (ignoring case), if any.
@@ -152,8 +232,8 @@ impl Store {
     }
 
     /// Set a new password, checked against the old one. Every session of the
-    /// account is signed out, so the caller must start a new one.
-    pub fn change_password(&self, id: i64, old: &str, new: &str) -> Result<()> {
+    /// account is signed out; returns the token of the one new session.
+    pub fn change_password(&self, id: i64, old: &str, new: &str) -> Result<String> {
         check_password(new)?;
         let current = self.password_hash_of(id)?;
         if !verify(&current, old) {
@@ -171,8 +251,11 @@ impl Store {
             return Err(Error::Conflict("The password changed; try again"));
         }
         tx.execute("DELETE FROM sessions WHERE account_id = ?1", params![id])?;
+        forget_browsers(&tx, id)?;
+        // made here, so that an admin's reset which follows signs this one out as well
+        let token = insert_session(&tx, id)?;
         tx.commit()?;
-        Ok(())
+        Ok(token)
     }
 
     /// Delete the account and everything it owns. Needs the password, so a
@@ -292,6 +375,7 @@ impl Store {
             return Err(Error::NotFound);
         }
         tx.execute("DELETE FROM sessions WHERE account_id = ?1", params![id])?;
+        forget_browsers(&tx, id)?;
         tx.commit()?;
         Ok(())
     }
@@ -387,7 +471,7 @@ mod tests {
             ": harassment. This followed our own check. To appeal, write to neobox@aggressivecombo.com; you can also go to court."
         ));
         s.lift_suspension(id).unwrap();
-        assert_eq!(s.login("Fay", PASSWORD).unwrap().id, id);
+        assert_eq!(s.login("Fay", PASSWORD).unwrap().0.id, id);
     }
 
     #[test]
@@ -397,7 +481,7 @@ mod tests {
         s.db()
             .execute("INSERT INTO suspensions (account_id, reason, created, until) VALUES (?1, 'old', 0, ?2)", params![id, now() - 1])
             .unwrap();
-        assert_eq!(s.login("Gus", PASSWORD).unwrap().id, id);
+        assert_eq!(s.login("Gus", PASSWORD).unwrap().0.id, id);
     }
 
     #[test]
@@ -417,7 +501,7 @@ mod tests {
     fn password_length_counts_characters() {
         let s = store();
         assert!(matches!(s.register("a1", "1234567"), Err(Error::Invalid(_))));
-        s.register("ok1", "12345678").unwrap();
+        s.register("ok1", "k7#mQ2xv").unwrap();
         s.register("ok2", &"é".repeat(8)).unwrap(); // 8 characters, 16 bytes
         assert!(matches!(s.register("ok3", &"é".repeat(7)), Err(Error::Invalid(_))));
         s.register("ok4", &"x".repeat(128)).unwrap();
@@ -459,8 +543,34 @@ mod tests {
         assert!(matches!(s.change_password(a.id, PASSWORD, "short"), Err(Error::Invalid(_))));
         s.change_password(a.id, PASSWORD, "new password").unwrap();
         assert_eq!(s.login("Eve", PASSWORD), Err(Error::BadLogin));
-        assert_eq!(s.login("Eve", "new password").unwrap(), a);
+        assert_eq!(s.login("Eve", "new password").unwrap().0, a);
         assert_eq!(s.session_account(&token).unwrap(), None);
+    }
+
+    #[test]
+    fn a_new_session_needs_the_password_and_standing_of_that_moment() {
+        let s = store();
+        let id = s.register("Eve", PASSWORD).unwrap().id;
+        let (_, hash) = s.verify_login("Eve", PASSWORD).unwrap();
+        s.admin_set_password(id, "reset by admin").unwrap();
+        assert_eq!(s.start_session(id, &hash), Err(Error::BadLogin), "reset while the old password was checked");
+        let (_, hash) = s.verify_login("Eve", "reset by admin").unwrap();
+        s.suspend(id, None, "cheating", false).unwrap();
+        assert!(matches!(s.start_session(id, &hash), Err(Error::Suspended(_))));
+        let sessions: i64 = s.db().query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0)).unwrap();
+        assert_eq!(sessions, 0);
+    }
+
+    #[test]
+    fn common_passwords_and_reserved_names_are_refused_for_new_accounts() {
+        let s = store();
+        assert!(matches!(s.register("Ann", "PassWord123"), Err(Error::Invalid(_))));
+        let a = s.register("Ann", PASSWORD).unwrap();
+        assert!(matches!(s.change_password(a.id, PASSWORD, "qwertyuiop"), Err(Error::Invalid(_))));
+        for name in ["Admin", "a d_min", "Deleted player", "Neo  Fan"] {
+            assert!(matches!(s.register(name, PASSWORD), Err(Error::Invalid(_))), "{name}");
+        }
+        s.register("Modest", PASSWORD).unwrap();
     }
 
     #[test]
@@ -534,7 +644,7 @@ mod tests {
             reporter: Reporter { account: Some(a.id), name: "Ivy".into(), ip: "203.0.113.5".into() },
             room_code: "ABCD".into(),
             room_name: "Ivy's game".into(),
-            player: Some(ReportedPlayer { id: 3, name: "loud".into(), account: None, ip: String::new() }),
+            player: Some(ReportedPlayer { id: 4, name: "shouty".into(), account: None, ip: String::new() }),
             map: None,
             chat: vec![line("Ivy"), line("loud")],
         })

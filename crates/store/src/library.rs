@@ -25,6 +25,8 @@ pub const MAX_MAPS_PER_ACCOUNT: i64 = 100;
 const MAX_ACCOUNT_CODE_BYTES: i64 = 64 * 1024 * 1024;
 /// Favourites per account.
 pub const MAX_FAVOURITES: i64 = 500;
+/// New public maps of one account that may wait for review at once, so one account cannot fill the queue.
+const MAX_PENDING_MAPS: i64 = 20;
 /// Earlier codes kept per map.
 const MAX_MAP_VERSIONS: i64 = 10;
 /// Bytes of earlier codes kept per map.
@@ -40,6 +42,9 @@ const DAY: i64 = 24 * 60 * 60;
 const ACTIVITY_WINDOW: i64 = 7 * DAY;
 /// Play log rows older than this are pruned as new plays arrive.
 const PLAY_LOG_KEEP: i64 = 30 * DAY;
+/// How old an account must be for its votes to count for the quick-play rotation, so that accounts made
+/// for the purpose do not decide what everyone plays.
+const ROTATION_VOTER_AGE: i64 = 3 * DAY;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Visibility {
@@ -77,7 +82,7 @@ pub enum Status {
     Pending,
     Approved,
     /// Hidden from everyone but the owner. Stays rejected until the owner
-    /// makes it public again with a new edit, which sends it back to review.
+    /// makes it public with a new edit, which sends it back to review.
     Rejected,
 }
 
@@ -388,28 +393,44 @@ fn keep_version(db: &Connection, map: i64, code: &str, saved: i64) -> Result<()>
     Ok(())
 }
 
+/// Invisible characters, which reorder or hide text so that one name passes for another, are dropped.
 fn check_map_name(name: &str) -> Result<String> {
+    if name.trim().chars().any(char::is_control) {
+        return Err(Error::Invalid("Map names cannot contain control characters"));
+    }
+    let name = neobox_net::clean_text(name);
     let name = name.trim();
     let n = name.chars().count();
     if n == 0 || n > MAX_MAP_NAME_CHARS {
         return Err(Error::Invalid("Map names are 1 to 40 characters"));
-    }
-    if name.chars().any(char::is_control) {
-        return Err(Error::Invalid("Map names cannot contain control characters"));
     }
     Ok(name.to_owned())
 }
 
 /// Descriptions may be empty and are kept to one line.
 fn check_description(text: &str) -> Result<String> {
+    if text.trim().chars().any(char::is_control) {
+        return Err(Error::Invalid("Descriptions cannot contain control characters"));
+    }
+    let text = neobox_net::clean_text(text);
     let text = text.trim();
     if text.chars().count() > MAX_DESCRIPTION_CHARS {
         return Err(Error::Invalid("Descriptions are at most 300 characters"));
     }
-    if text.chars().any(char::is_control) {
-        return Err(Error::Invalid("Descriptions cannot contain control characters"));
-    }
     Ok(text.to_owned())
+}
+
+/// Refuses one more new public map while the owner has too many waiting.
+fn check_pending(db: &Connection, owner: i64) -> Result<()> {
+    let waiting: i64 = db.query_row(
+        "SELECT COUNT(*) FROM maps WHERE owner_id = ?1 AND status = 'pending' AND visibility = 'public'",
+        [owner],
+        |r| r.get(0),
+    )?;
+    if waiting >= MAX_PENDING_MAPS {
+        return Err(Error::Limit("You have 20 maps waiting for review. Publish more once some are reviewed"));
+    }
+    Ok(())
 }
 
 fn check_code(code: &str) -> Result<()> {
@@ -417,7 +438,7 @@ fn check_code(code: &str) -> Result<()> {
         Err(Error::Invalid("The map is empty"))
     } else if code.len() > MAX_CODE_BYTES {
         Err(Error::Invalid("The map is too large"))
-    } else if neobox_sim::MapData::from_code(code.trim()).is_err() {
+    } else if neobox_sim::MapData::from_code(code).is_err() {
         Err(Error::Invalid("That is not a valid map code"))
     } else {
         Ok(())
@@ -471,6 +492,8 @@ impl Store {
     pub fn upload(&self, owner: i64, name: &str, code: &str, visibility: Visibility, description: &str) -> Result<i64> {
         let name = check_map_name(name)?;
         let description = check_description(description)?;
+        // blanks around a code mean nothing, and would count against the quota
+        let code = code.trim();
         check_code(code)?;
         let status = if visibility == Visibility::Public { Status::Pending } else { Status::Approved };
         let now = now();
@@ -479,6 +502,9 @@ impl Store {
         let count: i64 = tx.query_row("SELECT COUNT(*) FROM maps WHERE owner_id = ?1", [owner], |r| r.get(0))?;
         if count >= MAX_MAPS_PER_ACCOUNT {
             return Err(Error::Limit("You have too many maps; delete one first"));
+        }
+        if status == Status::Pending {
+            check_pending(&tx, owner)?;
         }
         let before = code_bytes(&tx, owner)?;
         tx.execute(
@@ -589,18 +615,21 @@ impl Store {
 
     /// The best-rated public maps created at or after `since` (unix seconds),
     /// up to `limit`: highest vote score first, newer first on a tie. Only
-    /// maps with a positive score qualify. The quick-play rotation adds them.
+    /// votes of accounts some days old count, and only maps with a positive
+    /// score qualify. The quick-play rotation adds them.
     pub fn rotation_picks(&self, since: i64, limit: usize) -> Result<Vec<RoomMap>> {
+        let score = "(SELECT COALESCE(SUM(v.value), 0) FROM map_votes v JOIN accounts va ON va.id = v.account_id \
+             WHERE v.map_id = m.id AND va.created <= ?3)";
         let db = self.db();
         let mut stmt = db.prepare_cached(&format!(
             "SELECT m.id, m.name, a.name, m.description, m.created, m.code, \
              (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = 1), \
              (SELECT COUNT(*) FROM map_votes v WHERE v.map_id = m.id AND v.value = -1) \
-             FROM {MAP_FROM} WHERE {LISTED} AND m.created >= ?1 AND {SCORE} > 0 \
-             ORDER BY {SCORE} DESC, m.created DESC, m.id DESC LIMIT ?2"
+             FROM {MAP_FROM} WHERE {LISTED} AND m.created >= ?1 AND {score} > 0 \
+             ORDER BY {score} DESC, m.created DESC, m.id DESC LIMIT ?2"
         ))?;
         let maps = stmt
-            .query_map(params![since, limit as i64], |r| {
+            .query_map(params![since, limit as i64, now() - ROTATION_VOTER_AGE], |r| {
                 Ok(RoomMap {
                     id: r.get(0)?,
                     name: r.get(1)?,
@@ -651,6 +680,7 @@ impl Store {
     ) -> Result<MapSummary> {
         let name = check_map_name(name)?;
         let description = check_description(description)?;
+        let code = code.map(str::trim);
         if let Some(code) = code {
             check_code(code)?;
         }
@@ -658,8 +688,9 @@ impl Store {
         let tx = db.transaction()?;
         let (current_owner, status, old_visibility) = meta(&tx, id)?;
         check_manage(current_owner, status, old_visibility, owner, false)?;
-        let (live_name, live_code, live_description, pending_name, pending_code, pending_description, saved, rev) = tx.query_row(
-            "SELECT name, code, description, pending_name, pending_code, pending_description, updated, rev FROM maps WHERE id = ?1",
+        let (live_name, live_code, live_description, pending_name, pending_code, pending_description, saved, rev, reason) = tx.query_row(
+            "SELECT name, code, description, pending_name, pending_code, pending_description, updated, rev, reject_reason \
+             FROM maps WHERE id = ?1",
             [id],
             |r| {
                 Ok((
@@ -671,6 +702,7 @@ impl Store {
                     r.get::<_, Option<String>>(5)?,
                     r.get::<_, i64>(6)?,
                     r.get::<_, i64>(7)?,
+                    r.get::<_, String>(8)?,
                 ))
             },
         )?;
@@ -680,7 +712,8 @@ impl Store {
         let latest_name = pending_name.as_deref().unwrap_or(&live_name);
         let latest_code = pending_code.as_deref().unwrap_or(&live_code);
         let latest_description = pending_description.as_deref().unwrap_or(&live_description);
-        let code = code.unwrap_or(latest_code);
+        // a code stored before codes were trimmed is the same code
+        let code = code.filter(|&code| code != latest_code.trim()).unwrap_or(latest_code);
         let touched = name != latest_name || code != latest_code || description != latest_description;
         let before = code_bytes(&tx, owner)?;
         if code != latest_code {
@@ -701,13 +734,19 @@ impl Store {
                 ],
             )?;
         } else {
-            let status = if public {
+            // rejected and not edited since (an edit clears the reason): switching the visibility is no new work
+            let refused = status == Status::Rejected && !touched && !reason.is_empty();
+            let waiting = status == Status::Pending && old_visibility == Visibility::Public;
+            let status = if public && !refused {
                 if touched || visibility != old_visibility { Status::Pending } else { status }
             } else if status == Status::Rejected {
                 Status::Rejected
             } else {
                 Status::Approved
             };
+            if status == Status::Pending && !waiting {
+                check_pending(&tx, owner)?;
+            }
             if code != live_code {
                 tx.execute("DELETE FROM records WHERE map_id = ?1", [id])?;
             }
@@ -715,7 +754,7 @@ impl Store {
             tx.execute(
                 "UPDATE maps SET name = ?1, code = ?2, size = ?3, pending_name = NULL, pending_code = NULL, \
                  visibility = ?4, status = ?5, updated = ?6, description = ?7, pending_description = NULL, rev = rev + ?8, \
-                 reject_reason = CASE WHEN ?5 = 'rejected' THEN reject_reason ELSE '' END WHERE id = ?9",
+                 reject_reason = CASE WHEN ?5 = 'rejected' AND NOT ?8 THEN reject_reason ELSE '' END WHERE id = ?9",
                 params![name, code, code.len() as i64, visibility.as_str(), status.as_str(), now(), description, touched, id],
             )?;
         }
@@ -1022,9 +1061,14 @@ mod tests {
         neobox_sim::MapData::default().to_code()
     }
 
-    /// A different code string for the same map; the trailing space makes an edit count as changed.
+    /// A different code for the same map, so that saving it counts as a change: the decoder skips blanks inside a code.
+    fn padded(blanks: usize) -> String {
+        let code = valid_code();
+        format!("{}{}{}", &code[..1], " ".repeat(blanks), &code[1..])
+    }
+
     fn edited_code() -> String {
-        format!("{} ", valid_code())
+        padded(1)
     }
 
     /// The admin's decision on the map as it is now.
@@ -1112,6 +1156,13 @@ mod tests {
         s.db().execute("UPDATE maps SET created = 10 WHERE id = ?1", [old]).unwrap();
         let unlisted = s.upload(o, "Unlisted", &valid_code(), Visibility::Unlisted, "").unwrap();
         vote(unlisted, 3, 1);
+        // votes of accounts made just now do not count
+        let fresh = live_public(&s, o, "Fresh voters");
+        for i in 0..3 {
+            let id = raw_account(&s, &format!("New{i}"));
+            s.db().execute("UPDATE accounts SET created = ?1 WHERE id = ?2", params![now(), id]).unwrap();
+            s.vote(id, fresh, 1).unwrap();
+        }
 
         let picks: Vec<i64> = s.rotation_picks(100, 4).unwrap().iter().map(|m| m.id).collect();
         assert_eq!(picks, [best, good], "best first; no old, unlisted, unrated or disliked maps");
@@ -1412,7 +1463,7 @@ mod tests {
 
         // a save after the admin looked must not be approved unseen
         let seen = updated.rev;
-        let newer = format!("{} ", edited_code());
+        let newer = padded(2);
         s.update(o, m, "Renamed", Some(newer.as_str()), Visibility::Public, "").unwrap();
         assert!(matches!(s.moderate(m, seen, Verdict::Approve), Err(Error::Conflict(_))));
         assert_eq!(s.get(m, None, false).unwrap().code, valid_code());
@@ -1497,7 +1548,7 @@ mod tests {
     fn an_account_cannot_fill_the_disk_with_codes() {
         let s = store();
         let o = raw_account(&s, "Owner");
-        let big = format!("{}{}", valid_code(), " ".repeat(MAX_CODE_BYTES - valid_code().len()));
+        let big = padded(MAX_CODE_BYTES - valid_code().len());
         let ids: Vec<i64> = (0..MAX_ACCOUNT_CODE_BYTES as usize / MAX_CODE_BYTES)
             .map(|i| s.upload(o, &format!("Map {i}"), &big, Visibility::Private, "").unwrap())
             .collect();
@@ -1540,7 +1591,6 @@ mod tests {
         let s = store();
         let o = raw_account(&s, "Owner");
         let other = raw_account(&s, "Other");
-        let padded = |spaces: usize| format!("{}{}", valid_code(), " ".repeat(spaces));
         let m = s.upload(o, "Map", &padded(0), Visibility::Private, "").unwrap();
         for i in 1..=12 {
             s.update(o, m, "Map", Some(padded(i).as_str()), Visibility::Private, "").unwrap();
@@ -1614,6 +1664,43 @@ mod tests {
     }
 
     #[test]
+    fn codes_are_stored_without_the_blanks_around_them() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let m = s.upload(o, "Map", &format!("  {}\n", valid_code()), Visibility::Private, "").unwrap();
+        assert_eq!(s.get(m, Some(o), false).unwrap().code, valid_code());
+        s.update(o, m, "Map", Some(format!("{}  ", valid_code()).as_str()), Visibility::Private, "").unwrap();
+        assert!(s.versions(o, m).unwrap().is_empty(), "the same code with blanks is no new version");
+    }
+
+    #[test]
+    fn invisible_characters_are_dropped_from_names_and_descriptions() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let m = s.upload(o, "Ma\u{202e}p\u{200b}", &valid_code(), Visibility::Private, "a \u{2067}race").unwrap();
+        let map = s.get(m, Some(o), false).unwrap().map;
+        assert_eq!((map.name.as_str(), map.description.as_str()), ("Map", "a race"));
+        assert!(matches!(s.upload(o, "\u{200b}\u{200b}", &valid_code(), Visibility::Private, ""), Err(Error::Invalid(_))));
+    }
+
+    #[test]
+    fn one_account_cannot_fill_the_review_queue() {
+        let s = store();
+        let o = raw_account(&s, "Owner");
+        let public = || s.upload(o, "Map", &valid_code(), Visibility::Public, "");
+        let first = public().unwrap();
+        for _ in 1..MAX_PENDING_MAPS {
+            public().unwrap();
+        }
+        assert!(matches!(public(), Err(Error::Limit(_))));
+        let hidden = s.upload(o, "Map", &valid_code(), Visibility::Private, "").unwrap();
+        assert!(matches!(s.update(o, hidden, "Map", None, Visibility::Public, ""), Err(Error::Limit(_))));
+        s.update(o, first, "Renamed", None, Visibility::Public, "").unwrap(); // already waiting
+        decide(&s, first, Verdict::Approve).unwrap();
+        public().unwrap();
+    }
+
+    #[test]
     fn rejected_maps_stay_rejected_until_they_go_public_again() {
         let s = store();
         let o = raw_account(&s, "Owner");
@@ -1621,6 +1708,9 @@ mod tests {
         decide(&s, m, reject("Off-topic")).unwrap();
         s.update(o, m, "Map", None, Visibility::Public, "").unwrap();
         assert_eq!(status_of(&s, m), Status::Rejected);
+        s.update(o, m, "Map", None, Visibility::Private, "").unwrap();
+        s.update(o, m, "Map", None, Visibility::Public, "").unwrap();
+        assert_eq!(status_of(&s, m), Status::Rejected, "hiding it and showing it again is no new edit");
         s.update(o, m, "Map", Some(edited_code().as_str()), Visibility::Unlisted, "").unwrap();
         assert_eq!(status_of(&s, m), Status::Rejected, "hiding it and editing does not clear the rejection");
         assert!(matches!(s.get(m, None, false), Err(Error::NotFound)));

@@ -50,6 +50,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
     heading: "Sessions and cookies",
     paragraphs: [
       "Signing in sets a session cookie, nb_session. It is HttpOnly and SameSite=Lax and is used only to keep you signed in. With Stay signed in ticked it lasts 30 days; otherwise it ends when you close the browser. The server extends a session that you use in its last 15 days, but the cookie is set only at sign-in, so with Stay signed in ticked you sign in again after 30 days.",
+      "Signing in, creating an account or changing your password also sets nb_known, a random value by which your account knows this browser again: while someone is guessing your password, only such a browser may still try to sign in. It lasts 180 days, is HttpOnly and SameSite=Lax, and is sent only to the account pages of the server's API. With your account the server stores its SHA-256 digest and the time, for the 10 latest browsers, and forgets the other browsers when your password changes.",
       "The server stores only a SHA-256 digest of each session token and keeps at most 20 sessions per account. Operators who use the admin page get a separate admin cookie, neobox_admin, which is HttpOnly, SameSite=Strict and limited to the /admin path. No other cookies are set.",
     ],
   },
@@ -103,11 +104,11 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     heading: "Retention and deletion",
     paragraphs: [
-      "Account data is kept until you delete it. Under Delete account, enter your password to remove your account, its sessions, friendships, votes, favourites, settings, your maps with their votes and plays, your clips, your fastest times and your XP grants.",
+      "Account data is kept until you delete it. Under Delete account, enter your password to remove your account, its sessions, friendships, votes, favourites, settings, your maps with their votes and plays, your clips, your fastest times, your XP grants and the record of the browsers you signed in with.",
       "When you delete your account, your name, IP address and account link are cleared from the feedback you wrote and the reports you filed, so only the text stays. In clips that other players recorded, your name is replaced with \"Deleted player\". Reports about you are kept until the limits below.",
-      "Retention limits: server logs 14 days; reports and feedback 180 days after creation, with their IP addresses cleared after 30 days; expired suspensions and IP bans 180 days after they end; database backups 14 days on the server and the newest 30 copies on the operator's own computer. Chat and live IP addresses exist only in memory and are lost on restart.",
+      "Retention limits: server logs 14 days; reports and feedback 180 days after creation, with their IP addresses cleared after 30 days; the record of a browser you signed in with 180 days after you last signed in there; expired suspensions and IP bans 180 days after they end; database backups 14 days on the server and the newest 30 copies on the operator's own computer. Chat and live IP addresses exist only in memory and are lost on restart.",
       "A permanent suspension is kept while it is in force. IP bans last at most one year. Deleted data can remain in backups until they are replaced by newer ones.",
-      "The server keeps only the newest 500 clips.",
+      "The server keeps at most 500 clips. When it is full, a new clip takes the place of the oldest clip of whoever has the most, all guests counting as one.",
     ],
   },
   {

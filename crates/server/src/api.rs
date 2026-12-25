@@ -2,33 +2,38 @@
 //! blocking threads: the store holds a mutex and hashes passwords.
 
 use crate::admin::client_ip;
+use crate::clips;
 use crate::cluster;
 use crate::hitbox::{self, HitboxError, HitboxQuery};
-use crate::hub::{decode_turn, AccountRef, Hub, Limiter, BUSY};
+use crate::hub::{decode_turn, AccountRef, Evict, Hub, Limiter, BUSY};
 use crate::room::Voter;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes, HttpBody};
 use axum::handler::Handler;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, Path, Query, Request, State};
-use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{AppendHeaders, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use neobox_net::level_of;
 use neobox_store::{
     limit_key, Account, Error, FeedbackKind, FriendState, MapDetail, MapSummary, MapVersion, MatchStats, NewFeedback, NewReport, Notification,
     Profile, ProfileMap, Record,
-    ReportCategory, ReportKind, ReportedMap, Reporter, Sort, Status, Store, Update, Visibility, MAX_CODE_BYTES, SESSION_TTL,
+    ReportCategory, ReportKind, ReportedMap, Reporter, Sort, Status, Store, Update, Visibility, MAX_CODE_BYTES, KNOWN_BROWSER_TTL, SESSION_TTL,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, LazyLock};
-use std::time::Duration;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, Semaphore, SemaphorePermit};
+use tower_http::set_header::SetResponseHeaderLayer;
 use tracing::error;
 
 const COOKIE: &str = "nb_session";
+/// The cookie that names a browser to the accounts it signed in to (see `Store::knows_browser`).
+const KNOWN_COOKIE: &str = "nb_known";
 /// Maps per library page.
 const PAGE_SIZE: usize = 24;
 /// Player profile lookups per address per minute.
@@ -39,6 +44,34 @@ static HITBOX_LOOKUPS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new
 static ROOM_LOOKUPS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(60, Duration::from_secs(60)));
 /// Wrong passwords per address and name per minute; `Hub::account_login` caps the address alone.
 static PASSWORD_GUESSES: LazyLock<Limiter<(IpAddr, String)>> = LazyLock::new(|| Limiter::new(5, Duration::from_secs(60)));
+/// Wrong sign-ins per name per hour over all addresses. Past it someone is guessing, and only a browser the account
+/// signed in from before may go on trying.
+static WRONG_BY_NAME: LazyLock<Limiter<String>> = LazyLock::new(|| Limiter::new(30, Duration::from_secs(3600)));
+/// Library listings, top makers and fastest times per address per minute, all together.
+static LIBRARY_LISTS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(240, Duration::from_secs(60)));
+/// Single library maps per address per minute.
+static LIBRARY_MAPS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(1200, Duration::from_secs(60)));
+/// Friend requests per account per hour.
+static FRIEND_REQUESTS: LazyLock<Limiter<i64>> = LazyLock::new(|| Limiter::new(40, Duration::from_secs(3600)));
+/// Data downloads per account per hour.
+static EXPORTS: LazyLock<Limiter<i64>> = LazyLock::new(|| Limiter::new(3, Duration::from_secs(3600)));
+/// One data download is built and sent at a time: an account's data can be tens of megabytes.
+static EXPORTING: Semaphore = Semaphore::const_new(1);
+/// Longest a download may take to be read.
+const SEND_TIME: Duration = Duration::from_secs(120);
+/// Answers larger than this count against [`SENDING`] until they are read.
+const LARGE_ANSWER: u64 = 256 * 1024;
+/// KiB of large answers being sent at once, 128 MiB in all and 16 of one address: readers that take nothing must
+/// not fill the memory with them, nor keep everyone else from a large map.
+static SENDING: Shares = Shares::new(128 * 1024, 16 * 1024);
+/// Reports, and feedback, per hour over all addresses, so that many addresses cannot fill the disk or bury the rest.
+static REPORTS: LazyLock<ServerWide> = LazyLock::new(ServerWide::new);
+static FEEDBACK: LazyLock<ServerWide> = LazyLock::new(ServerWide::new);
+/// How long the top makers, and the first page of each listing for guests, are answered from memory.
+const LIST_KEPT: Duration = Duration::from_secs(30);
+static FIRST_PAGES: [Kept<Arc<Vec<MapSummary>>>; 5] = [const { Kept::new() }; 5];
+static MAKERS: Kept<Vec<(String, i64)>> = Kept::new();
+static STATS: Kept<StatsJson> = Kept::new();
 /// New accounts per address per day: every account can vote and upload.
 static REGISTRATIONS: LazyLock<Limiter<IpAddr>> = LazyLock::new(|| Limiter::new(10, Duration::from_secs(86_400)));
 /// New maps per address per hour, whatever the account.
@@ -56,6 +89,9 @@ const RECEIVE_TIME: Duration = Duration::from_secs(30);
 const MAX_BODY: usize = 32 * 1024;
 /// argon2 takes 19 MB and a core for tens of milliseconds, so only this many run at once.
 static HASHING: Semaphore = Semaphore::const_new(2);
+/// Password hashes running or waiting: 18 in all, 8 of one address (a class signing in at once). A full queue
+/// answers at once, so nobody waits for minutes behind a crowd of guesses.
+static HASH_QUEUE: Shares = Shares::new(18, 8);
 
 /// Prunes module-level rate limiters so they never grow without bound.
 pub fn prune_limiters() {
@@ -63,6 +99,11 @@ pub fn prune_limiters() {
     HITBOX_LOOKUPS.prune();
     ROOM_LOOKUPS.prune();
     PASSWORD_GUESSES.prune();
+    WRONG_BY_NAME.prune();
+    LIBRARY_LISTS.prune();
+    LIBRARY_MAPS.prune();
+    FRIEND_REQUESTS.prune();
+    EXPORTS.prune();
     REGISTRATIONS.prune();
     UPLOADS_BY_IP.prune();
     SAVES.prune();
@@ -70,7 +111,17 @@ pub fn prune_limiters() {
     EDITS.prune();
 }
 
-pub fn router() -> Router<Arc<Hub>> {
+/// Every `/api` route, with what they share: a banned address changes nothing, and no browser keeps an answer
+/// unless its route says it may.
+pub fn routes(hub: &Arc<Hub>) -> Router<Arc<Hub>> {
+    router()
+        .merge(clips::router())
+        .route_layer(middleware::from_fn_with_state(hub.clone(), bound_large_answers))
+        .route_layer(middleware::from_fn_with_state(hub.clone(), refuse_banned_writes))
+        .route_layer(SetResponseHeaderLayer::if_not_present(header::CACHE_CONTROL, HeaderValue::from_static("no-store")))
+}
+
+fn router() -> Router<Arc<Hub>> {
     let map_body = || DefaultBodyLimit::max(MAX_CODE_BYTES + 64 * 1024);
     Router::new()
         .route("/api/stats", get(stats))
@@ -169,27 +220,40 @@ fn unauthorized() -> Fail {
     Fail::new(StatusCode::UNAUTHORIZED, "Sign in first")
 }
 
-fn session_token(headers: &HeaderMap) -> Option<String> {
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     let raw = headers.get(header::COOKIE)?.to_str().ok()?;
-    raw.split(';').map(str::trim).find_map(|c| c.strip_prefix(&format!("{COOKIE}="))).map(str::to_string)
+    raw.split(';').map(str::trim).find_map(|c| c.strip_prefix(name)?.strip_prefix('=')).map(str::to_string)
+}
+
+fn session_token(headers: &HeaderMap) -> Option<String> {
+    cookie_value(headers, COOKIE)
 }
 
 fn secure_request(hub: &Hub, headers: &HeaderMap) -> bool {
     hub.cfg.trust_proxy && headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()) == Some("https")
 }
 
-/// `max_age`: seconds the browser keeps the cookie; `None` keeps it only until
+/// A cookie no script can read. `max_age`: seconds the browser keeps it; `None` keeps it only until
 /// the browser closes (a sign-in without "Stay signed in").
-fn session_cookie(hub: &Hub, headers: &HeaderMap, value: &str, max_age: Option<i64>) -> String {
+fn cookie(hub: &Hub, headers: &HeaderMap, name: &str, value: &str, path: &str, max_age: Option<i64>) -> String {
     let secure = if secure_request(hub, headers) { "; Secure" } else { "" };
     let max_age = max_age.map(|s| format!("; Max-Age={s}")).unwrap_or_default();
-    format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Lax{max_age}{secure}")
+    format!("{name}={value}; Path={path}; HttpOnly; SameSite=Lax{max_age}{secure}")
 }
 
-/// The account of the request's session cookie; 401 for guests.
+fn session_cookie(hub: &Hub, headers: &HeaderMap, value: &str, max_age: Option<i64>) -> String {
+    cookie(hub, headers, COOKIE, value, "/", max_age)
+}
+
+/// The account of the request's session cookie; `None` for guests. A suspended account is an error.
+async fn session_of(hub: &Hub, headers: &HeaderMap) -> Result<Option<Account>, Fail> {
+    let Some(token) = session_token(headers) else { return Ok(None) };
+    db(hub, move |s| s.session_account(&token)).await
+}
+
+/// `session_of`, with 401 for guests.
 async fn signed_in(hub: &Hub, headers: &HeaderMap) -> Result<Account, Fail> {
-    let token = session_token(headers).ok_or_else(unauthorized)?;
-    db(hub, move |s| s.session_account(&token)).await?.ok_or_else(unauthorized)
+    session_of(hub, headers).await?.ok_or_else(unauthorized)
 }
 
 /// The id of the request's signed-in account, if any.
@@ -218,19 +282,104 @@ async fn refuse_banned(hub: &Hub, ip: IpAddr) -> Result<(), Fail> {
     }
 }
 
+/// Holds large answers (big maps, Hitbox pages) to a share of memory until their readers have taken them.
+async fn bound_large_answers(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let ip = limit_key(client_ip(&hub, req.headers(), peer));
+    let res = next.run(req).await;
+    let Some(size) = res.body().size_hint().exact().filter(|&size| size > LARGE_ANSWER) else { return res };
+    let Some(place) = SENDING.take(ip, (size / 1024) as u32) else {
+        return Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY).into_response();
+    };
+    let (mut head, body) = res.into_parts();
+    let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
+        return Fail::new(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong").into_response();
+    };
+    head.headers.insert(header::CONTENT_LENGTH, HeaderValue::from(body.len()));
+    Response::from_parts(head, send_slowly(body, place))
+}
+
+/// A banned address may not change anything. It may still sign out, delete its account, mark its notices read and
+/// report (`report` refuses all but notices of illegal content). Reading, the data download included, stays open.
+async fn refuse_banned_writes(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Result<Response, Fail> {
+    const OPEN: [&str; 4] = ["/api/account/logout", "/api/account/delete", "/api/notifications/read", "/api/report"];
+    if !matches!(*req.method(), Method::GET | Method::HEAD) && !OPEN.contains(&req.uri().path()) {
+        let ip = client_ip(&hub, req.headers(), peer);
+        refuse_banned(&hub, ip).await?;
+    }
+    Ok(next.run(req).await)
+}
+
 fn too_many_attempts() -> Fail {
     Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many attempts, wait a minute")
 }
 
-/// `db` for a call that hashes a password. The permit moves to the blocking
+/// Places in all, and how many of them one address may hold.
+struct Shares {
+    places: Semaphore,
+    per_ip: u32,
+    by_ip: Mutex<BTreeMap<IpAddr, u32>>,
+}
+
+/// The places one request holds, given back when dropped.
+struct Held<'a> {
+    shares: &'a Shares,
+    ip: IpAddr,
+    n: u32,
+    _places: SemaphorePermit<'a>,
+}
+
+impl Shares {
+    const fn new(places: usize, per_ip: u32) -> Shares {
+        Shares { places: Semaphore::const_new(places), per_ip, by_ip: Mutex::new(BTreeMap::new()) }
+    }
+
+    /// `n` places for `ip`; `None` when it, or everyone together, holds too many already. An address that holds
+    /// nothing may take more than its share at once, or an answer that large would never go out.
+    fn take(&self, ip: IpAddr, n: u32) -> Option<Held<'_>> {
+        let places = self.places.try_acquire_many(n).ok()?;
+        let mut by_ip = self.by_ip.lock().unwrap();
+        let held = by_ip.get(&ip).copied().unwrap_or(0);
+        if held > 0 && held + n > self.per_ip {
+            return None;
+        }
+        by_ip.insert(ip, held + n);
+        Some(Held { shares: self, ip, n, _places: places })
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let mut by_ip = self.shares.by_ip.lock().unwrap();
+        if let Some(held) = by_ip.get_mut(&self.ip) {
+            *held -= self.n;
+            if *held == 0 {
+                by_ip.remove(&self.ip);
+            }
+        }
+    }
+}
+
+/// `db` for a call that hashes a password for `ip`. The permit moves to the blocking
 /// thread, so a dropped request does not let the next hash start early.
 pub(crate) async fn hashing<T: Send + 'static>(
     hub: &Hub,
+    ip: IpAddr,
     f: impl FnOnce(&Store) -> neobox_store::Result<T> + Send + 'static,
 ) -> Result<T, Fail> {
+    let place = HASH_QUEUE.take(limit_key(ip), 1).ok_or_else(|| Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY))?;
     let permit = HASHING.acquire().await.map_err(|e| Error::Internal(e.to_string()))?;
     db(hub, move |s| {
-        let _permit = permit;
+        let _held = (place, permit);
         f(s)
     })
     .await
@@ -239,15 +388,20 @@ pub(crate) async fn hashing<T: Send + 'static>(
 /// A store call that checks the password of the account `name`. Only a wrong one
 /// counts against the address and the name. Attempts still running count too,
 /// so parallel guesses cannot slip past.
+///
+/// `sign_in`: the headers of a sign-in, where anyone may send any name, so the name has a limit of its own.
+/// `None` for a request with the account's own session: the name's limit neither stops it nor counts it.
 async fn password_check<T: Send + 'static>(
     hub: &Hub,
     ip: IpAddr,
     name: &str,
+    sign_in: Option<&HeaderMap>,
     f: impl FnOnce(&Store) -> neobox_store::Result<T> + Send + 'static,
 ) -> Result<T, Fail> {
     let ip = limit_key(ip);
     // names are at most 15 characters: cutting keeps the key small without merging real ones
-    let key = (ip, name.chars().take(16).collect::<String>().to_ascii_lowercase());
+    let name = name.chars().take(16).collect::<String>().to_ascii_lowercase();
+    let key = (ip, name.clone());
     if !hub.account_login.allow(ip) {
         return Err(too_many_attempts());
     }
@@ -255,22 +409,49 @@ async fn password_check<T: Send + 'static>(
         hub.account_login.forgive(&ip);
         return Err(too_many_attempts());
     }
-    let result = hashing(hub, move |s| Ok(f(s))).await?;
-    if !matches!(result, Err(Error::BadLogin | Error::Forbidden(_))) {
+    let counted = sign_in.is_some() && WRONG_BY_NAME.allow(name.clone());
+    let refund = || {
         hub.account_login.forgive(&ip);
         PASSWORD_GUESSES.forgive(&key);
+        if counted {
+            WRONG_BY_NAME.forgive(&name);
+        }
+    };
+    if let Some(headers) = sign_in.filter(|_| !counted) {
+        let known = match cookie_value(headers, KNOWN_COOKIE) {
+            Some(browser) => {
+                let asked = name.clone();
+                db(hub, move |s| s.knows_browser(&asked, &browser)).await?
+            }
+            None => false,
+        };
+        if !known {
+            refund();
+            return Err(Fail::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many wrong passwords for this name. Try again in an hour, or use a browser you signed in with before",
+            ));
+        }
     }
-    Ok(result?)
+    let result = hashing(hub, ip, move |s| Ok(f(s))).await;
+    if !matches!(result, Ok(Err(Error::BadLogin | Error::Forbidden(_)))) {
+        refund();
+    }
+    Ok(result??)
 }
 
-/// Start a session for `acc`; answers with its cookie and the account.
-/// `remember`: the cookie outlives the browser session.
-async fn sign_in(hub: &Hub, headers: &HeaderMap, acc: Account, remember: bool) -> Result<Response, Fail> {
+/// Answers with the cookie of the new session `token` and its account, and marks the browser as known to it.
+/// `remember`: the session cookie outlives the browser session.
+async fn sign_in(hub: &Hub, headers: &HeaderMap, acc: Account, token: String, remember: bool) -> Result<Response, Fail> {
     let id = acc.id;
-    let token = db(hub, move |s| s.create_session(id)).await?;
-    let xp = db(hub, move |s| s.account_xp(id)).await?;
-    let cookie = session_cookie(hub, headers, &token, remember.then_some(SESSION_TTL));
-    Ok(([(header::SET_COOKIE, cookie)], Json(AccountJson::new(acc, xp))).into_response())
+    let browser = cookie_value(headers, KNOWN_COOKIE);
+    let (browser, xp) = db(hub, move |s| Ok((s.remember_browser(id, browser.as_deref())?, s.account_xp(id)?))).await?;
+    let cookies = AppendHeaders([
+        (header::SET_COOKIE, session_cookie(hub, headers, &token, remember.then_some(SESSION_TTL))),
+        // only the account requests ask for it, so only they are sent it
+        (header::SET_COOKIE, cookie(hub, headers, KNOWN_COOKIE, &browser, "/api/account", Some(KNOWN_BROWSER_TTL))),
+    ]);
+    Ok((cookies, Json(AccountJson::new(acc, xp))).into_response())
 }
 
 /// Clear the session cookie.
@@ -294,7 +475,7 @@ impl AccountJson {
 
 // Server
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct StatsJson {
     online: usize,
     rooms: usize,
@@ -306,6 +487,10 @@ struct StatsJson {
 
 /// Connections, rooms and players per kind of room, for the menus.
 async fn stats(State(hub): State<Arc<Hub>>) -> Json<StatsJson> {
+    // it copies every room: once a second is enough for a crowd of menus
+    if let Some(stats) = STATS.get(Duration::from_secs(1)) {
+        return Json(stats);
+    }
     let mut rooms = hub.summaries();
     let mut online = hub.conns.load(Ordering::Relaxed);
     for node in cluster::live_nodes(&hub) {
@@ -324,7 +509,9 @@ async fn stats(State(hub): State<Arc<Hub>>) -> Json<StatsJson> {
         }
         *counts.entry("total".into()).or_default() += players;
     }
-    Json(StatsJson { online, rooms: rooms.len(), counts })
+    let stats = StatsJson { online, rooms: rooms.len(), counts };
+    STATS.put(stats.clone());
+    Json(stats)
 }
 
 /// The quick-play modes and their map rotation, in the format of the
@@ -339,8 +526,7 @@ async fn rotation(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
 /// The signed-in account, or `null` for guests: every page load asks, and a
 /// guest is not an error.
 async fn me(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json<Option<AccountJson>>, Fail> {
-    let Some(token) = session_token(&headers) else { return Ok(Json(None)) };
-    let Some(account) = db(&hub, move |s| s.session_account(&token)).await? else { return Ok(Json(None)) };
+    let Some(account) = session_of(&hub, &headers).await? else { return Ok(Json(None)) };
     let id = account.id;
     let xp = db(&hub, move |s| s.account_xp(id)).await?;
     Ok(Json(Some(AccountJson::new(account, xp))))
@@ -375,20 +561,26 @@ async fn register(
     Json(b): Json<Credentials>,
 ) -> Result<Response, Fail> {
     let ip = client_ip(&hub, &headers, peer);
-    refuse_banned(&hub, ip).await?;
-    let ip = limit_key(ip);
+    let key = limit_key(ip);
     // every try counts here: a taken name is only found after its password is hashed
-    if !hub.account_login.allow(ip) {
+    if !hub.account_login.allow(key) {
         return Err(too_many_attempts());
     }
-    if !REGISTRATIONS.allow(ip) {
+    if !REGISTRATIONS.allow(key) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many new accounts from this network, try again tomorrow"));
     }
-    let made = hashing(&hub, move |s| s.register(&b.name, &b.password)).await;
+    let remember = b.remember;
+    let made = hashing(&hub, ip, move |s| {
+        let acc = s.register(&b.name, &b.password)?;
+        let token = s.create_session(acc.id)?;
+        Ok((acc, token))
+    })
+    .await;
     if made.is_err() {
-        REGISTRATIONS.forgive(&ip);
+        REGISTRATIONS.forgive(&key);
     }
-    sign_in(&hub, &headers, made?, b.remember).await
+    let (acc, token) = made?;
+    sign_in(&hub, &headers, acc, token, remember).await
 }
 
 async fn login(
@@ -398,10 +590,9 @@ async fn login(
     Json(b): Json<Credentials>,
 ) -> Result<Response, Fail> {
     let ip = client_ip(&hub, &headers, peer);
-    refuse_banned(&hub, ip).await?;
-    let name = b.name.clone();
-    let acc = password_check(&hub, ip, &name, move |s| s.login(&b.name, &b.password)).await?;
-    sign_in(&hub, &headers, acc, b.remember).await
+    let (name, remember) = (b.name.clone(), b.remember);
+    let (acc, token) = password_check(&hub, ip, &name, Some(&headers), move |s| s.login(&b.name, &b.password)).await?;
+    sign_in(&hub, &headers, acc, token, remember).await
 }
 
 async fn logout(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Response, Fail> {
@@ -430,8 +621,11 @@ async fn change_password(
     let acc = signed_in(&hub, &headers).await?;
     let id = acc.id;
     let ip = client_ip(&hub, &headers, peer);
-    password_check(&hub, ip, &acc.name, move |s| s.change_password(id, &b.old, &b.new)).await?;
-    sign_in(&hub, &headers, acc, b.remember).await
+    let remember = b.remember;
+    let token = password_check(&hub, ip, &acc.name, None, move |s| s.change_password(id, &b.old, &b.new)).await?;
+    // whoever else holds the account would play on through the sockets they have open
+    cluster::evict(&hub, Evict::Account(id), Some("Your password was changed. Press Play to join again."));
+    sign_in(&hub, &headers, acc, token, remember).await
 }
 
 #[derive(Deserialize)]
@@ -448,8 +642,8 @@ async fn delete_account(
     let acc = signed_in(&hub, &headers).await?;
     let id = acc.id;
     let ip = client_ip(&hub, &headers, peer);
-    password_check(&hub, ip, &acc.name, move |s| s.delete_account(id, &b.password)).await?;
-    cluster::evict(&hub, crate::hub::Evict::Account(id), None);
+    password_check(&hub, ip, &acc.name, None, move |s| s.delete_account(id, &b.password)).await?;
+    cluster::evict(&hub, Evict::Account(id), None);
     Ok(signed_out(&hub, &headers))
 }
 
@@ -470,9 +664,49 @@ async fn put_prefs(State(hub): State<Arc<Hub>>, headers: HeaderMap, body: Bytes)
 /// Everything stored about the signed-in account, as a JSON download.
 async fn export_account(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Response, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    let doc = db(&hub, move |s| s.export_account(me)).await?;
-    let disposition = [(header::CONTENT_DISPOSITION, "attachment; filename=\"neobox-export.json\"")];
-    Ok((disposition, Json(doc)).into_response())
+    let place = EXPORTING.try_acquire().map_err(|_| Fail::new(StatusCode::SERVICE_UNAVAILABLE, BUSY))?;
+    if !EXPORTS.allow(me) {
+        return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "You downloaded your data a few times just now. Try again in an hour"));
+    }
+    let doc = db(&hub, move |s| {
+        let doc = s.export_account(me)?;
+        serde_json::to_vec(&doc).map_err(|e| Error::Internal(e.to_string()))
+    })
+    .await?;
+    let headers = [
+        (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
+        (header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment; filename=\"neobox-export.json\"")),
+        (header::CONTENT_LENGTH, HeaderValue::from(doc.len())),
+    ];
+    Ok((headers, send_slowly(Bytes::from(doc), place)).into_response())
+}
+
+/// `doc` as a body that keeps `place` until the reader has taken nearly all of it, or for [`SEND_TIME`] at most.
+fn send_slowly(mut doc: Bytes, place: impl Send + 'static) -> Body {
+    let len = doc.len();
+    let (tx, rx) = mpsc::channel(1);
+    tokio::spawn(async move {
+        let _place = place;
+        let send = async {
+            while !doc.is_empty() {
+                if tx.send(doc.split_to(doc.len().min(64 * 1024))).await.is_err() {
+                    break;
+                }
+            }
+        };
+        let _ = tokio::time::timeout(SEND_TIME, send).await;
+    });
+    Body::from_stream(futures_util::stream::unfold((rx, len), |(mut rx, left)| async move {
+        match rx.recv().await {
+            Some(piece) => {
+                let left = left - piece.len();
+                Some((Ok(piece), (rx, left)))
+            }
+            // given up on: an error, so that nobody takes half the data for all of it
+            None if left > 0 => Some((Err(std::io::Error::from(std::io::ErrorKind::TimedOut)), (rx, 0))),
+            None => None,
+        }
+    }))
 }
 
 // Friends
@@ -532,6 +766,9 @@ struct NameBody {
 
 async fn friend_request(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<StatusCode, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
+    if !FRIEND_REQUESTS.allow(me) {
+        return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "You sent many friend requests. Try again in an hour"));
+    }
     db(&hub, move |s| s.request(me, &b.name)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -739,13 +976,56 @@ struct ListQuery {
     page: Option<u32>,
 }
 
-async fn library_list(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Query<ListQuery>) -> Result<Json<Vec<MapJson>>, Fail> {
+/// An answer kept for a moment, so that a crowd asking the same costs one query.
+pub(crate) struct Kept<T>(Mutex<Option<(Instant, T)>>);
+
+impl<T: Clone> Kept<T> {
+    pub(crate) const fn new() -> Kept<T> {
+        Kept(Mutex::new(None))
+    }
+
+    /// The answer, if it is younger than `ttl`.
+    pub(crate) fn get(&self, ttl: Duration) -> Option<T> {
+        self.0.lock().unwrap().as_ref().filter(|(at, _)| at.elapsed() < ttl).map(|(_, kept)| kept.clone())
+    }
+
+    pub(crate) fn put(&self, answer: T) {
+        *self.0.lock().unwrap() = Some((Instant::now(), answer));
+    }
+}
+
+/// Refuses an address past its share of a kind of library read.
+fn read_allowed(hub: &Hub, headers: &HeaderMap, peer: SocketAddr, limit: &Limiter<IpAddr>) -> Result<(), Fail> {
+    if !limit.allow(limit_key(client_ip(hub, headers, peer))) {
+        return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many requests, wait a minute"));
+    }
+    Ok(())
+}
+
+async fn library_list(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<Vec<MapJson>>, Fail> {
+    read_allowed(&hub, &headers, peer, &LIBRARY_LISTS)?;
     let sort = parse_sort(q.sort.as_deref())?;
     let search = q.q.unwrap_or_default();
     let page = q.page.unwrap_or(0);
-    let listing = db(&hub, move |s| s.list(sort, &search, page, PAGE_SIZE)).await?;
     let me = viewer(&hub, &headers).await;
-    Ok(Json(maps_json(&hub, me, &listing.maps).await?))
+    // guests share a kept first page; a signed-in player sees their own changes at once
+    let kept = (me.is_none() && page == 0 && search.is_empty()).then(|| &FIRST_PAGES[sort as usize]);
+    let maps = match kept.and_then(|kept| kept.get(LIST_KEPT)) {
+        Some(maps) => maps,
+        None => {
+            let maps = Arc::new(db(&hub, move |s| s.list(sort, &search, page, PAGE_SIZE)).await?.maps);
+            if let Some(kept) = kept {
+                kept.put(maps.clone());
+            }
+            maps
+        }
+    };
+    Ok(Json(maps_json(&hub, me, &maps).await?))
 }
 
 async fn library_mine(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json<Vec<MapJson>>, Fail> {
@@ -761,8 +1041,20 @@ struct MakerJson {
 }
 
 /// The makers with the most upvotes and plays this week.
-async fn library_makers(State(hub): State<Arc<Hub>>) -> Result<Json<Vec<MakerJson>>, Fail> {
-    let makers = db(&hub, |s| s.top_makers(Store::activity_since(), 5)).await?;
+async fn library_makers(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<MakerJson>>, Fail> {
+    read_allowed(&hub, &headers, peer, &LIBRARY_LISTS)?;
+    let makers = match MAKERS.get(LIST_KEPT) {
+        Some(makers) => makers,
+        None => {
+            let makers = db(&hub, |s| s.top_makers(Store::activity_since(), 5)).await?;
+            MAKERS.put(makers.clone());
+            makers
+        }
+    };
     Ok(Json(makers.into_iter().map(|(name, score)| MakerJson { name, score }).collect()))
 }
 
@@ -803,14 +1095,26 @@ async fn library_upload(
     Ok((StatusCode::CREATED, Json(own_json(&hub, me, vec![map]).await?.remove(0))).into_response())
 }
 
-async fn library_get(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Json<MapDetailJson>, Fail> {
+async fn library_get(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Json<MapDetailJson>, Fail> {
+    read_allowed(&hub, &headers, peer, &LIBRARY_MAPS)?;
     let me = viewer(&hub, &headers).await;
     let d = db(&hub, move |s| s.get(id, me, false)).await?;
     Ok(Json(MapDetailJson::of(d, me)))
 }
 
 /// Fastest Times: a library map's best time per player, fastest first.
-async fn library_records(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>) -> Result<Json<Vec<Record>>, Fail> {
+async fn library_records(
+    State(hub): State<Arc<Hub>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<Record>>, Fail> {
+    read_allowed(&hub, &headers, peer, &LIBRARY_LISTS)?;
     let me = viewer(&hub, &headers).await;
     let rows = db(&hub, move |s| s.records(id, me, false)).await?;
     Ok(Json(rows))
@@ -991,7 +1295,7 @@ async fn room_exists(
     headers: HeaderMap,
     Path(code): Path<String>,
 ) -> Result<StatusCode, Fail> {
-    if !ROOM_LOOKUPS.allow(client_ip(&hub, &headers, peer)) {
+    if !ROOM_LOOKUPS.allow(limit_key(client_ip(&hub, &headers, peer))) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many lookups, try again later"));
     }
     match crate::share::find_room(&hub, &code) {
@@ -1042,6 +1346,39 @@ impl ReportBody {
     }
 }
 
+/// An hour's cap on what all addresses together send, a third of it kept for signed-in players.
+struct ServerWide {
+    all: Limiter<()>,
+    guests: Limiter<()>,
+}
+
+impl ServerWide {
+    fn new() -> ServerWide {
+        let hour = Duration::from_secs(3600);
+        ServerWide { all: Limiter::new(300, hour), guests: Limiter::new(200, hour) }
+    }
+
+    /// Counts one. False when it is one too many.
+    fn take(&self, guest: bool) -> bool {
+        if guest && !self.guests.allow(()) {
+            return false;
+        }
+        let room = self.all.allow(());
+        if !room && guest {
+            self.guests.forgive(&());
+        }
+        room
+    }
+
+    /// Takes back a count: nothing was stored.
+    fn forgive(&self, guest: bool) {
+        self.all.forgive(&());
+        if guest {
+            self.guests.forgive(&());
+        }
+    }
+}
+
 /// File a report on a player or a map, with the evidence the room's server keeps
 /// or the library's record of the map. Guests may report; each address is limited
 /// in how many it files.
@@ -1061,11 +1398,17 @@ async fn report(
     if !(1..=neobox_store::MAX_REASON_CHARS).contains(&raw_reason.chars().count()) {
         return Err(Error::Invalid("Reasons are 1 to 500 characters").into());
     }
+    let category = ReportCategory::parse(b.category().unwrap_or("")).unwrap_or(ReportCategory::Other);
+    // a banned address may still give notice of illegal content, and nothing else
+    if category != ReportCategory::Illegal {
+        refuse_banned(&hub, ip).await?;
+    }
     let reporter = match signed_in(&hub, &headers).await {
         Ok(acc) => Reporter { account: Some(acc.id), name: acc.name, ip: ip.to_string() },
-        Err(_) => Reporter { account: None, name: "Guest".to_string(), ip: ip.to_string() },
+        // without an account the address is who they are: one household, one reporter
+        Err(_) => Reporter { account: None, name: "Guest".to_string(), ip: limit_key(ip).to_string() },
     };
-    let category = ReportCategory::parse(b.category().unwrap_or("")).unwrap_or(ReportCategory::Other);
+    let guest = reporter.account.is_none();
     let report = match b {
         ReportBody::Player { room, player, reason, .. } => room_report(&hub, &room, Some(player), reason, reporter, category).await?,
         ReportBody::Map { room: Some(room), map: None, reason, .. } => room_report(&hub, &room, None, reason, reporter, category).await?,
@@ -1074,7 +1417,16 @@ async fn report(
             return Err(Fail::new(StatusCode::BAD_REQUEST, "A map report names either a room or a library map"));
         }
     };
-    db(&hub, move |s| s.create_report(&report)).await?;
+    if !REPORTS.take(guest) {
+        return Err(Fail::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many reports are coming in. Try again later, or write to neobox@aggressivecombo.com",
+        ));
+    }
+    if let Err(fail) = db(&hub, move |s| s.create_report(&report)).await {
+        REPORTS.forgive(guest);
+        return Err(fail);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1153,6 +1505,7 @@ async fn submit_feedback(
             (None, if clean.is_empty() { "Guest".to_string() } else { clean.chars().take(32).collect() })
         }
     };
+    let guest = author_account.is_none();
     let entry = NewFeedback {
         kind: b.kind,
         message: b.message,
@@ -1162,7 +1515,13 @@ async fn submit_feedback(
         author_name,
         author_ip: ip.to_string(),
     };
-    db(&hub, move |s| s.create_feedback(&entry)).await?;
+    if !FEEDBACK.take(guest) {
+        return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too much feedback is coming in. Please try again later"));
+    }
+    if let Err(fail) = db(&hub, move |s| s.create_feedback(&entry)).await {
+        FEEDBACK.forgive(guest);
+        return Err(fail);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1200,5 +1559,218 @@ async fn hitbox_maps(
         Ok(page) => Ok(Json(page)),
         Err(HitboxError::Disabled) => Err(Fail::new(StatusCode::SERVICE_UNAVAILABLE, "Hitbox.io search is disabled on this server")),
         Err(HitboxError::Upstream(msg)) => Err(Fail::new(StatusCode::BAD_GATEWAY, &msg)),
+        Err(HitboxError::Busy) => Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many searches, try again in a moment")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hub::Config;
+    use crate::rotation::Rotation;
+    use serde_json::{json, Value};
+
+    const PASSWORD: &str = "correct horse";
+
+    /// A hub over an empty database, and its `/api` served with the client address taken from `X-Forwarded-For`.
+    async fn serve() -> (Arc<Hub>, String) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let mut cfg = Config::from_env();
+        cfg.trust_proxy = true;
+        let hub = Hub::new(cfg, Vec::new(), Rotation::default(), None, Some(Store::open_in_memory().unwrap()));
+        let app = routes(&hub).with_state(hub.clone());
+        tokio::spawn(async move {
+            axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+        });
+        (hub, base)
+    }
+
+    /// One request from `ip`: its status, headers and JSON body (or `Null`).
+    async fn call(method: Method, url: String, ip: &str, cookie: &str, body: Value) -> (StatusCode, HeaderMap, Value) {
+        static HTTP: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
+        let mut request = HTTP.request(method, url).header("x-forwarded-for", ip).header(header::COOKIE, cookie);
+        if !body.is_null() {
+            request = request.header(header::CONTENT_TYPE, "application/json").body(body.to_string());
+        }
+        let res = request.send().await.unwrap();
+        let (status, headers) = (res.status(), res.headers().clone());
+        let body = serde_json::from_slice(&res.bytes().await.unwrap()).unwrap_or(Value::Null);
+        (status, headers, body)
+    }
+
+    /// An account, and the cookie of a session of it.
+    fn account(hub: &Hub, name: &str) -> (i64, String) {
+        let store = hub.store().unwrap();
+        let id = store.register(name, PASSWORD).unwrap().id;
+        (id, format!("{COOKIE}={}", store.create_session(id).unwrap()))
+    }
+
+    #[tokio::test]
+    async fn a_banned_address_changes_nothing_but_may_give_notice_of_illegal_content() {
+        let (hub, base) = serve().await;
+        let (id, cookie) = account(&hub, "Banned");
+        let store = hub.store().unwrap();
+        let code = neobox_sim::MapData::default().to_code();
+        let map = store.upload(id, "Map", &code, Visibility::Unlisted, "").unwrap();
+        let ip = "203.0.113.9";
+        store.ban_ip(ip, 1, "spam", false).unwrap();
+        let post = |path: &str, body: Value| call(Method::POST, format!("{base}{path}"), ip, &cookie, body);
+        for (path, body) in [
+            ("/api/feedback", json!({ "kind": "bug", "message": "hello" })),
+            ("/api/friends/request", json!({ "name": "Banned" })),
+            ("/api/clips", json!({ "replay": "", "map_name": "m" })),
+            ("/api/report", json!({ "kind": "map", "map": map, "reason": "x", "category": "spam" })),
+        ] {
+            assert_eq!(post(path, body).await.0, StatusCode::FORBIDDEN, "{path}");
+        }
+        let notice = json!({ "kind": "map", "map": map, "reason": "x", "category": "illegal" });
+        assert_eq!(post("/api/report", notice).await.0, StatusCode::NO_CONTENT);
+        let (status, headers, me) = call(Method::GET, format!("{base}/api/account/me"), ip, &cookie, Value::Null).await;
+        assert_eq!((status, me["name"].as_str()), (StatusCode::OK, Some("Banned")));
+        assert_eq!(headers[header::CACHE_CONTROL], "no-store", "an account's answers are not kept by the browser");
+        assert_eq!(post("/api/account/logout", Value::Null).await.0, StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn large_answers_are_held_to_their_share_of_memory() {
+        let (hub, base) = serve().await;
+        let (id, cookie) = account(&hub, "Painter");
+        // a valid code grown large: the decoder skips blanks inside it
+        let code = neobox_sim::MapData::default().to_code();
+        let code = format!("{}{}{}", &code[..1], " ".repeat(300 * 1024), &code[1..]);
+        let map = hub.store().unwrap().upload(id, "Big", &code, Visibility::Private, "").unwrap();
+        let get = |ip: &'static str| call(Method::GET, format!("{base}/api/library/{map}"), ip, &cookie, Value::Null);
+        let taken = SENDING.places.try_acquire_many(SENDING.places.available_permits() as u32).unwrap();
+        assert_eq!(get("198.51.100.40").await.0, StatusCode::SERVICE_UNAVAILABLE);
+        drop(taken);
+        // readers at one address hold all of its share: it gets no more, another address still does
+        let share = SENDING.take("198.51.100.40".parse().unwrap(), 16 * 1024).unwrap();
+        assert_eq!(get("198.51.100.40").await.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(get("198.51.100.41").await.0, StatusCode::OK);
+        drop(share);
+        let (status, headers, body) = get("198.51.100.40").await;
+        assert_eq!((status, body["code"].as_str()), (StatusCode::OK, Some(code.as_str())));
+        assert!(headers.contains_key(header::CONTENT_LENGTH));
+    }
+
+    #[tokio::test]
+    async fn requests_past_an_addresses_or_accounts_share_are_refused() {
+        let (hub, base) = serve().await;
+        let (_, cookie) = account(&hub, "Eager");
+        let ip = "198.51.100.20";
+        let list = || call(Method::GET, format!("{base}/api/library"), ip, "", Value::Null);
+        for _ in 0..240 {
+            assert_eq!(list().await.0, StatusCode::OK);
+        }
+        assert_eq!(list().await.0, StatusCode::TOO_MANY_REQUESTS);
+        let (status, ..) = call(Method::GET, format!("{base}/api/library/1"), ip, "", Value::Null).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "single maps have a share of their own");
+        let ask = || call(Method::POST, format!("{base}/api/friends/request"), ip, &cookie, json!({ "name": "Nobody" }));
+        for _ in 0..40 {
+            assert_eq!(ask().await.0, StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(ask().await.0, StatusCode::TOO_MANY_REQUESTS);
+        // room codes: one IPv6 /64 is one household
+        let look = |i: u32| {
+            let (url, ip) = (format!("{base}/api/rooms/ABCDEF"), format!("2001:db8:7::{i:x}"));
+            async move { call(Method::GET, url, &ip, "", Value::Null).await.0 }
+        };
+        for i in 0..60 {
+            assert_eq!(look(i).await, StatusCode::NOT_FOUND);
+        }
+        assert_eq!(look(60).await, StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[tokio::test]
+    async fn a_name_under_guessing_opens_only_to_the_browsers_it_signed_in_from() {
+        let (hub, base) = serve().await;
+        let (_, session) = account(&hub, "Guessed");
+        let login = |ip: String, cookie: String, password: &str| {
+            let body = json!({ "name": "Guessed", "password": password });
+            let url = format!("{base}/api/account/login");
+            async move { call(Method::POST, url, &ip, &cookie, body).await }
+        };
+        let change = |ip: &'static str, old: &str| {
+            let body = json!({ "old": old, "new": "another horse" });
+            call(Method::POST, format!("{base}/api/account/password"), ip, &session, body)
+        };
+        let home = "198.51.100.30".to_owned();
+        let (status, headers, _) = login(home.clone(), String::new(), PASSWORD).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut cookies = headers.get_all(header::SET_COOKIE).iter().map(|c| c.to_str().unwrap());
+        let known = cookies.find(|c| c.starts_with("nb_known=")).unwrap();
+        assert!(known.ends_with("; Path=/api/account; HttpOnly; SameSite=Lax; Max-Age=15552000"), "{known}");
+        let known = known.split(';').next().unwrap().to_owned();
+        // a wrong old password with the account's own session does not count against the name
+        assert_eq!(change("192.0.2.100", "wrong password").await.0, StatusCode::FORBIDDEN);
+        for i in 0..30 {
+            assert_eq!(login(format!("192.0.2.{i}"), String::new(), "wrong password").await.0, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(login(home, String::new(), PASSWORD).await.0, StatusCode::TOO_MANY_REQUESTS, "another browser");
+        assert_eq!(login("192.0.2.200".into(), known, PASSWORD).await.0, StatusCode::OK, "the browser, at a new address");
+        assert_eq!(change("192.0.2.101", PASSWORD).await.0, StatusCode::OK, "the name's limit does not stop a session");
+    }
+
+    #[tokio::test]
+    async fn a_password_change_closes_the_accounts_sockets() {
+        let (hub, base) = serve().await;
+        let (id, cookie) = account(&hub, "Changer");
+        let (evict, mut evicted) = mpsc::unbounded_channel();
+        hub.add_socket(1, "192.0.2.5".parse().unwrap(), Some(id), evict);
+        let body = json!({ "old": PASSWORD, "new": "another horse" });
+        let (status, ..) = call(Method::POST, format!("{base}/api/account/password"), "192.0.2.6", &cookie, body).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(evicted.try_recv().is_ok(), "whoever holds the old password plays no longer");
+    }
+
+    #[tokio::test]
+    async fn one_data_download_is_sent_at_a_time_and_a_few_an_hour() {
+        let (hub, _) = serve().await;
+        let (id, cookie) = account(&hub, "Exporter");
+        // more than one piece, so that a reader who takes nothing holds the download open
+        for _ in 0..200 {
+            hub.store().unwrap().create_notification(id, &"x".repeat(1000)).unwrap();
+        }
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, cookie.parse().unwrap());
+        let export = || export_account(State(hub.clone()), headers.clone());
+        let status = |res: Result<Response, Fail>| res.unwrap_or_else(IntoResponse::into_response).status();
+        let read = |res: Result<Response, Fail>| async move {
+            let res = res.unwrap_or_else(IntoResponse::into_response);
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            serde_json::from_slice::<Value>(&body).unwrap()
+        };
+        let first = export().await;
+        assert_eq!(status(export().await), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(read(first).await["notifications"].as_array().unwrap().len(), 200);
+        for _ in 0..2 {
+            read(export().await).await;
+        }
+        assert_eq!(status(export().await), StatusCode::TOO_MANY_REQUESTS);
+    }
+
+    #[test]
+    fn shares_hold_so_many_of_one_address_and_so_many_in_all() {
+        let shares = Shares::new(5, 3);
+        let ip = |n: u8| IpAddr::from([192, 0, 2, n]);
+        let first = shares.take(ip(1), 2).unwrap();
+        let _second = shares.take(ip(1), 1).unwrap();
+        assert!(shares.take(ip(1), 1).is_none(), "one address has its share");
+        let _other = shares.take(ip(2), 2).unwrap();
+        assert!(shares.take(ip(3), 1).is_none(), "all places are taken");
+        drop(first);
+        assert!(shares.take(ip(1), 2).is_some());
+        assert!(Shares::new(5, 3).take(ip(1), 4).is_some(), "one large thing still goes out");
+    }
+
+    #[test]
+    fn guests_cannot_use_up_the_room_kept_for_signed_in_players() {
+        let room = ServerWide::new();
+        let taken = |guest: bool| (0..400).take_while(|_| room.take(guest)).count();
+        assert_eq!(taken(true), 200);
+        assert_eq!(taken(false), 100);
+        room.forgive(false);
+        assert!(room.take(false));
     }
 }

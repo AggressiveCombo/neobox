@@ -81,8 +81,38 @@ export const register = (name: string, password: string, remember: boolean): Pro
 export const login = (name: string, password: string, remember: boolean): Promise<Account> =>
   startSession("/api/account/login", name, password, remember);
 
-export const changePassword = (old: string, next: string): Promise<void> =>
-  request<void>("POST", "/api/account/password", { old, new: next, remember: local.getItem(REMEMBER_KEY) === "1" });
+/** The server's reason when a password change closes every connection of the account (api.rs change_password). */
+const PASSWORD_CHANGED = "Your password was changed. Press Play to join again.";
+
+/**
+ * This tab's password change in flight, and whether the server has closed the tab's connection for it: quietly, to be
+ * connected again, or with its text, in a match.
+ */
+let passwordChange: { closed: "no" | "quietly" | "told" } | null = null;
+
+/**
+ * Whether `reason` closes this tab's connection for its own password change, to be connected again without a notice.
+ * In a match the server's text says why it ended, and nothing is connected again.
+ */
+export function ownPasswordKick(reason: string, inMatch: boolean): boolean {
+  if (passwordChange === null || reason !== PASSWORD_CHANGED) return false;
+  passwordChange.closed = inMatch ? "told" : "quietly";
+  return !inMatch;
+}
+
+export async function changePassword(ctx: AppCtx, old: string, next: string): Promise<void> {
+  const change: NonNullable<typeof passwordChange> = { closed: "no" };
+  passwordChange = change;
+  try {
+    await request<void>("POST", "/api/account/password", { old, new: next, remember: local.getItem(REMEMBER_KEY) === "1" });
+    // The answer came before the server's close: replace the connection now. A match is told by the close instead.
+    if (change.closed === "no" && !ctx.store.state.inMatch) applyAccount(ctx, ctx.store.state.account);
+  } finally {
+    passwordChange = null;
+    // The close came first: connect again, with the new cookie (also when the answer was lost on the way).
+    if (change.closed === "quietly") reconnect(ctx);
+  }
+}
 
 export const deleteAccount = (password: string): Promise<void> =>
   request<void>("POST", "/api/account/delete", { password });
@@ -441,16 +471,21 @@ function setAccountState(ctx: AppCtx, account: Account | null): void {
  */
 export function applyAccount(ctx: AppCtx, account: Account | null): void {
   setAccountState(ctx, account);
-  const { connection, inMatch, name } = ctx.store.state;
+  const { connection, inMatch } = ctx.store.state;
   if (connection === "closed") return;
   if (inMatch) {
     ctx.toast("This takes effect the next time you connect.", "info");
     return;
   }
-  const prevScreen = ctx.store.state.screen;
+  reconnect(ctx);
+}
+
+/** Open a new connection, on which the server reads the session cookie as it is now. */
+function reconnect(ctx: AppCtx): void {
+  const { screen, name } = ctx.store.state;
   const saved = name || readStoredName();
   // Account stays open through the reconnect: disconnect keeps the screen in one change, so no menu entry lands in history.
-  ctx.disconnect(prevScreen === "account" ? "account" : "menu");
+  ctx.disconnect(screen === "account" ? "account" : "menu");
   if (NAME_RE.test(saved)) ctx.play(saved);
   else ctx.toast("Press Play to reconnect.", "info");
 }

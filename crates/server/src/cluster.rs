@@ -7,6 +7,7 @@ use crate::backend::{Backend, MapCommandBody, RecordBody, StatsBody, XpBody};
 use crate::geo::distance_km;
 use crate::hub::{Evict, Hub};
 use crate::room::{gather_evidence, AdminCmd, Evidence, RoomCmd, RoomSummary, Voter};
+use crate::ticket;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
@@ -66,6 +67,8 @@ struct ViewerQuery {
 struct EvictBody {
     who: Evict,
     reason: Option<String>,
+    /// When the main server did it: a node refuses the account's tickets from before.
+    at: u64,
 }
 
 /// Where a new room runs: this server or a live node.
@@ -251,6 +254,9 @@ async fn admin(State(hub): State<Arc<Hub>>, Json(b): Json<AdminBody>) -> Respons
 }
 
 async fn eviction(State(hub): State<Arc<Hub>>, Json(b): Json<EvictBody>) -> Response {
+    if let Evict::Account(id) = b.who {
+        ticket::revoke(id, b.at);
+    }
     hub.evict(b.who, b.reason.as_deref());
     done()
 }
@@ -258,8 +264,12 @@ async fn eviction(State(hub): State<Arc<Hub>>, Json(b): Json<EvictBody>) -> Resp
 /// Evicts `who` here and on every live game node: a suspended, deleted or banned player must not play on. The nodes
 /// are told in the background, so a hung one does not hold up the caller.
 pub fn evict(hub: &Hub, who: Evict, reason: Option<&str>) {
+    let at = ticket::now();
+    if let Evict::Account(id) = who {
+        ticket::revoke(id, at);
+    }
     hub.evict(who, reason);
-    let body = serde_json::to_vec(&EvictBody { who, reason: reason.map(str::to_string) }).unwrap_or_default();
+    let body = serde_json::to_vec(&EvictBody { who, reason: reason.map(str::to_string), at }).unwrap_or_default();
     for node in live_nodes(hub) {
         let request = node_http()
             .post(format!("{}/internal/evict", node.url))
