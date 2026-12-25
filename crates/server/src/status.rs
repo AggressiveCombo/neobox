@@ -97,6 +97,13 @@ async fn api_status(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
         rooms += node.rooms.len();
         matches += node_matches;
         players_in_rooms += node_in_rooms;
+        if node.build.is_some() {
+            // an older version is this server too, not a region of its own
+            nodes[0].online += node.conns;
+            nodes[0].rooms += node.rooms.len();
+            nodes[0].matches += node_matches;
+            continue;
+        }
         nodes.push(NodeStatus {
             name: if node.region.is_empty() { "Regional node".into() } else { node.region.clone() },
             region: node.region,

@@ -244,6 +244,27 @@ impl Session {
         self.send(&ServerMsg::Error { code: code.into(), message: message.into() });
     }
 
+    /// The client has to load the version that runs now: it is told so and disconnected.
+    fn outdated(&self) {
+        self.error("outdated", NEW_VERSION);
+        self.stats.send(&self.out, Out::Close(close::OUTDATED));
+    }
+
+    /// How the connection ends when this server does: the client tries again, unless a newer version has taken over and
+    /// nothing here is left to come back to.
+    fn stopping(&self) -> Close {
+        if !self.stranded() {
+            return close::SHUTDOWN;
+        }
+        self.error("outdated", NEW_VERSION);
+        close::OUTDATED
+    }
+
+    /// On a retired version (see [`crate::handover`]) without a room, so with nothing left to do here.
+    fn stranded(&self) -> bool {
+        self.hub.is_retired() && self.room.as_ref().is_none_or(|(r, _)| r.tx.is_closed())
+    }
+
     fn leave_room(&mut self) {
         if let Some((r, id)) = self.room.take() {
             let _ = r.tx.send(RoomCmd::Leave { player: id, out: self.out.clone() });
@@ -273,8 +294,22 @@ impl Session {
         }
     }
 
-    /// See [`room_for`].
+    /// The room runs on the older version `node`: the player goes to that version's page, if the room would take them in.
+    async fn move_to(&self, node: &cluster::NodeInfo, room: String, password: Option<String>, resume: Option<String>) {
+        let (Some(info), Some(build)) = (&self.info, node.build.clone()) else { return };
+        let ask = cluster::Ask { room, who: info.into(), password, resume };
+        match cluster::ask(&self.hub, node, &ask).await {
+            Ok(()) => self.send(&ServerMsg::Moved { build, room: ask.room }),
+            Err((code, message)) => self.error(&code, &message),
+        }
+    }
+
+    /// See [`room_for`]. A retired version opens no room: asked under the room table's lock, so none slips in once
+    /// `handover::emptied` has seen the last one go.
     fn place_for(&self, rooms: &HashMap<String, RoomHandle>, quick: bool) -> Result<Option<String>, (&'static str, &'static str)> {
+        if self.hub.is_retired() {
+            return Err(("outdated", NEW_VERSION));
+        }
         room_for(rooms, self.hub.cfg.max_rooms, limit_key(self.ip), quick, Instant::now())
     }
 
@@ -366,7 +401,8 @@ impl Session {
         // each room with the node that runs it (`None`: this server)
         let mut rooms: Vec<(crate::room::RoomSummary, Option<cluster::NodeInfo>)> =
             self.hub.summaries().into_iter().map(|r| (r, None)).collect();
-        for node in cluster::live_nodes(&self.hub) {
+        // the rooms of an older version fill up no more
+        for node in cluster::live_nodes(&self.hub).into_iter().filter(|n| n.build.is_none()) {
             rooms.extend(node.rooms.iter().map(|r| (r.clone(), Some(node.clone()))));
         }
         let best = rooms
@@ -421,14 +457,17 @@ impl Session {
         if !self.budget.spend(cost(&msg), Instant::now()) {
             return self.error("rate_limited", "You're doing that too much!");
         }
+        let for_a_room = matches!(
+            msg,
+            ClientMsg::Hello { .. } | ClientMsg::JoinRoom { .. } | ClientMsg::RtcOffer { .. } | ClientMsg::LeaveRoom
+        );
+        if !for_a_room && self.stranded() {
+            return self.outdated();
+        }
         match msg {
             ClientMsg::Hello { version, name, color, ticket, build, key } => {
-                if let Some(id) = &self.hub.cfg.build_id {
-                    if build.as_deref() != Some(id.as_str()) {
-                        self.error("outdated", "A new version of neobox is out. Reload to play.");
-                        self.stats.send(&self.out, Out::Close(close::OUTDATED));
-                        return;
-                    }
+                if self.hub.cfg.build_id.as_ref().is_some_and(|id| build.as_ref() != Some(id)) {
+                    return self.outdated();
                 }
                 let (account, xp) = match self.hello_account(ticket.as_deref()).await {
                     Ok(found) => found,
@@ -540,7 +579,10 @@ impl Session {
             ClientMsg::JoinRoom { room, password, resume } => match self.hub.room(&room) {
                 // the room counts this join, unless it gives a held seat back
                 Some(r) => self.enter(r, password, resume).await,
+                // the version that runs now knows every room there is
+                None if self.hub.is_retired() => self.outdated(),
                 None => match cluster::node_with_room(&self.hub, &room) {
+                    Some(node) if node.build.is_some() => self.move_to(&node, room, password, resume).await,
                     Some(node) => {
                         let then = ClientMsg::JoinRoom { room, password, resume };
                         self.send(&ServerMsg::Redirect { url: node.url, then: Box::new(then) });
@@ -639,8 +681,15 @@ impl Session {
     }
 }
 
+/// Told to a client of another version than this server's.
+const NEW_VERSION: &str = "A new version of neobox is out. Reload to play.";
+
 /// A client that sends nothing for this long, not even a pong to our ping, is dropped: its network is gone or it is frozen.
 const SILENT_AFTER: Duration = Duration::from_secs(10);
+
+/// How many checks in a row, one every 2 s, find a socket stranded before it is closed: a client that has just come back
+/// gets the time to ask for its seat.
+const STRANDED_CHECKS: u32 = 5;
 
 /// Minimum gap between WebRTC offers from one connection; a legitimate client retries after 15 s.
 const RTC_OFFER_GAP: Duration = Duration::from_secs(3);
@@ -724,11 +773,12 @@ async fn run(hub: &Arc<Hub>, socket: Socket, ip: IpAddr, conn_id: u64, account: 
     let mut window = Instant::now();
     let mut last_seen = Instant::now();
     let mut idle = tokio::time::interval(Duration::from_secs(2));
+    let mut stranded = 0;
     let mut count = 0u32;
     let mut stop = hub.shutdown.subscribe();
     // why the server closes this socket, if it does: sent as the close frame. subscribe() marks the current value as
     // seen, so a shutdown that began before this socket subscribed is read here, not awaited by changed().
-    let mut closing: Option<Close> = if *stop.borrow_and_update() { Some(close::SHUTDOWN) } else { None };
+    let mut closing: Option<Close> = if *stop.borrow_and_update() { Some(s.stopping()) } else { None };
     // a ban or suspension made while the request was being checked and upgraded found no socket to close
     if let Some(reason) = hub.evicted_since(arrived, ip, account_id) {
         if let Some(reason) = reason {
@@ -775,13 +825,17 @@ async fn run(hub: &Arc<Hub>, socket: Socket, ip: IpAddr, conn_id: u64, account: 
                 break;
             }
             _ = stop.changed() => {
-                closing = Some(close::SHUTDOWN);
+                closing = Some(s.stopping());
                 break;
             }
             _ = idle.tick() => {
                 if last_seen.elapsed() >= SILENT_AFTER {
                     closing = Some(close::SILENT);
                     break;
+                }
+                stranded = if s.stranded() { stranded + 1 } else { 0 };
+                if stranded == STRANDED_CHECKS {
+                    s.outdated();
                 }
                 continue;
             }
@@ -924,6 +978,16 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn an_idle_socket_of_a_version_that_ends_is_sent_to_the_new_one() {
+        let (hub, url) = start().await;
+        let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        hub.retired.send_replace(Some("bbbbbbbbbbbbbbbb".into()));
+        hub.shutdown.send_replace(true);
+        assert_eq!(read_close(&mut ws).await, Some((close::OUTDATED.code, close::OUTDATED.reason.to_string())));
+    }
+
+    #[tokio::test]
     async fn evicted_socket_is_told_why_and_closed() {
         let (hub, url) = start().await;
         let (mut ws, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
@@ -970,6 +1034,154 @@ pub(crate) mod tests {
             budget: Budget::new(),
         };
         (s, out_rx)
+    }
+
+    /// A guest who has said hello to `hub`, with the client it wants.
+    async fn guest(hub: &Arc<Hub>, name: &str) -> (Session, mpsc::UnboundedReceiver<Out>) {
+        let (mut s, mut rx) = session(hub.clone(), None);
+        let (build, key) = (hub.cfg.build_id.clone(), Some("0123456789abcdef0123456789abcdef".into()));
+        s.text(&json(&neobox_net::ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.into(), color: None, ticket: None, build, key })).await;
+        assert_eq!(told(&mut rx), ["welcome"]);
+        (s, rx)
+    }
+
+    /// What a session was told since the last look: the kinds of message, the code of an error, the version of a move.
+    fn told(rx: &mut mpsc::UnboundedReceiver<Out>) -> Vec<String> {
+        let mut all = Vec::new();
+        while let Ok(out) = rx.try_recv() {
+            match out {
+                Out::Text(text) => {
+                    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    let more = v["code"].as_str().or(v["build"].as_str()).map(|m| format!(" {m}")).unwrap_or_default();
+                    all.push(format!("{}{more}", v["t"].as_str().unwrap()));
+                }
+                Out::Close(why) => all.push(format!("closed {}", why.reason)),
+                _ => {}
+            }
+        }
+        all
+    }
+
+    fn create(password: Option<&str>) -> String {
+        json(&neobox_net::ClientMsg::CreateRoom { name: "Room".into(), password: password.map(Into::into), max_players: 8, public: true })
+    }
+
+    fn join(room: &str, password: Option<&str>) -> String {
+        json(&neobox_net::ClientMsg::JoinRoom { room: room.into(), password: password.map(Into::into), resume: None })
+    }
+
+    fn only_room(hub: &Hub) -> String {
+        let rooms = hub.rooms.lock().unwrap();
+        assert_eq!(rooms.len(), 1);
+        rooms.keys().next().unwrap().clone()
+    }
+
+    const OUTDATED: [&str; 2] = ["error outdated", "closed outdated"];
+
+    #[tokio::test]
+    async fn a_retired_version_serves_its_rooms_and_nobody_else() {
+        let (hub, _) = start().await;
+        let (mut host, mut host_rx) = guest(&hub, "Ann").await;
+        host.text(&create(None)).await;
+        let room = only_room(&hub);
+        let (mut waiting, mut waiting_rx) = guest(&hub, "Bob").await;
+        hub.retired.send_replace(Some("bbbbbbbbbbbbbbbb".into()));
+
+        let list = json(&neobox_net::ClientMsg::ListRooms);
+        told(&mut host_rx);
+        host.text(&list).await;
+        assert!(!told(&mut host_rx).iter().any(|t| t.contains("outdated")), "a player in a room stays");
+        waiting.text(&list).await;
+        assert_eq!(told(&mut waiting_rx), OUTDATED);
+        let (mut late, mut late_rx) = guest(&hub, "Cy").await;
+        late.text(&join(&room, None)).await;
+        assert!(told(&mut late_rx).iter().any(|t| t == "joined"), "its rooms take players in");
+        let (mut lost, mut lost_rx) = guest(&hub, "Dee").await;
+        lost.text(&join("ZZZZZZ", None)).await;
+        assert_eq!(told(&mut lost_rx), OUTDATED);
+        let (mut maker, mut maker_rx) = guest(&hub, "Eve").await;
+        maker.text(&create(None)).await;
+        assert_eq!(told(&mut maker_rx), OUTDATED);
+        assert_eq!(only_room(&hub), room);
+    }
+
+    /// The version `build` of a server whose versions meet in `dir`, as main.rs runs it, and its end.
+    #[cfg(unix)]
+    fn version(dir: &std::path::Path, build: &str) -> (Arc<Hub>, tokio::task::JoinHandle<std::io::Result<()>>) {
+        let mut cfg = Config::from_env();
+        cfg.data = dir.join("neobox.db");
+        cfg.build_id = Some(build.into());
+        cfg.run_dir = Some(dir.into());
+        let store = crate::open_store(&cfg.data);
+        let hub = Hub::new(cfg, Vec::new(), crate::rotation::Rotation::default(), None, Some(store));
+        let stop = {
+            let hub = hub.clone();
+            async move { crate::handover::emptied(&hub).await }
+        };
+        let served = crate::handover::serve(hub.clone(), axum::Router::new(), dir.into(), build.into(), stop);
+        (hub, tokio::spawn(served))
+    }
+
+    #[cfg(unix)]
+    async fn until(what: &str, ok: impl Fn() -> bool) {
+        let waited = tokio::time::timeout(Duration::from_secs(15), async {
+            while !ok() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        assert!(waited.await.is_ok(), "{what}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_older_version_goes_on_until_its_last_room_has_closed() {
+        const OLD: &str = "aaaaaaaaaaaaaaaa";
+        const NEW: &str = "bbbbbbbbbbbbbbbb";
+        const CRASHED: &str = "cccccccccccccccc";
+        let dir = std::env::temp_dir().join(format!("neobox-versions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let has = |build: &str| ["up", "sock", "ctl"].map(|kind| dir.join(format!("{build}.{kind}")).exists());
+        for kind in ["up", "sock", "ctl"] {
+            std::fs::write(dir.join(format!("{CRASHED}.{kind}")), "").unwrap();
+        }
+
+        let (old, ended) = version(&dir, OLD);
+        until("the first version runs", || has(OLD) == [true; 3]).await;
+        // Caddy reaches the first two through its group, and must not reach the third
+        let mode = |kind: &str| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(dir.join(format!("{OLD}.{kind}"))).unwrap().permissions().mode() & 0o777
+        };
+        until("the marker can be read", || mode("up") == 0o640).await;
+        assert_eq!([mode("sock"), mode("ctl")], [0o660, 0o600]);
+        until("a crashed version is cleared away", || has(CRASHED) == [false; 3]).await;
+        let (mut host, _host_rx) = guest(&old, "Ann").await;
+        host.text(&create(Some("sesame"))).await;
+        let room = only_room(&old);
+
+        let (new, _running) = version(&dir, NEW);
+        until("the new version knows the room", || cluster::node_with_room(&new, &room).is_some()).await;
+        assert!(old.is_retired() && !new.is_retired());
+        // the room says who gets in, before anybody leaves the new version's page
+        let (mut late, mut late_rx) = guest(&new, "Cy").await;
+        late.text(&join(&room, Some("guess"))).await;
+        assert_eq!(told(&mut late_rx), ["error wrong_password"]);
+        late.text(&join(&room, Some("sesame"))).await;
+        assert_eq!(told(&mut late_rx), [format!("moved {OLD}")]);
+        let (mut late, mut late_rx) = guest(&old, "Cy").await;
+        late.text(&join(&room, Some("sesame"))).await;
+        assert!(told(&mut late_rx).iter().any(|t| t == "joined"));
+
+        host.leave_room();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(!ended.is_finished(), "it ended under a player");
+        late.leave_room();
+        tokio::time::timeout(Duration::from_secs(15), ended).await.expect("it ends by itself").unwrap().unwrap();
+        assert_eq!(has(OLD), [false; 3]);
+        assert_eq!(has(NEW), [true; 3]);
+        assert!(dir.join("current.sock").exists(), "the old version took the new one's place with it");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

@@ -377,6 +377,9 @@ pub enum ServerMsg {
     /// (its base URL; the socket is `<url>/ws`), say hello (with a ticket
     /// when signed in), then send `then`.
     Redirect { url: String, then: Box<ClientMsg> },
+    /// The room `room` runs on an older version of this server, the build `build`: open its page
+    /// (`/<room>?b=<build>`), which is that version's client, and join there.
+    Moved { build: String, room: String },
     Room { room: RoomState },
     Left,
     Chat { from: Option<u32>, name: String, text: String },

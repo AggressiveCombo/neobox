@@ -2,11 +2,17 @@
 //! beat at it; a node reports every [`BEAT_EVERY`] (and at once when a room
 //! is created or closes). Both sides talk over the `/internal` API, which
 //! checks the cluster secret (bearer token).
+//!
+//! An older version of the main server that still has rooms (see
+//! [`crate::handover`]) reports the same way, over a socket on this machine,
+//! and is a node with a `build`: its rooms are listed and moderated like any
+//! other, but nobody is sent there except by a room's code.
 
 use crate::backend::{Backend, ClipBody, MapCommandBody, RecordBody, StatsBody, XpBody, MAP_KEY_HEADER};
 use crate::geo::distance_km;
+use crate::handover;
 use crate::hub::{Evict, Hub};
-use crate::room::{gather_evidence, AdminCmd, Evidence, RoomCmd, RoomSummary, Voter};
+use crate::room::{gather_evidence, AdminCmd, Caller, Evidence, Refusal, RoomCmd, RoomSummary, Voter};
 use crate::ticket;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
@@ -25,7 +31,7 @@ use tracing::{debug, info, warn};
 /// A node that has not beaten for this long is forgotten.
 const NODE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often a node reports to the main server.
-const BEAT_EVERY: Duration = Duration::from_secs(2);
+pub const BEAT_EVERY: Duration = Duration::from_secs(2);
 
 /// What a game node last reported to the main server.
 #[derive(Clone, Debug)]
@@ -37,6 +43,10 @@ pub struct NodeInfo {
     pub conns: usize,
     pub rooms: Vec<RoomSummary>,
     pub online: Vec<i64>,
+    /// Set for an older version of this server: the build it runs.
+    pub build: Option<String>,
+    /// Microseconds its matches have computed since it started.
+    pub busy_us: u64,
     pub seen: Instant,
 }
 
@@ -51,6 +61,17 @@ pub struct Beat {
     pub conns: usize,
     pub rooms: Vec<RoomSummary>,
     pub online: Vec<i64>,
+    #[serde(default)]
+    pub build: Option<String>,
+    #[serde(default)]
+    pub busy_us: u64,
+}
+
+/// The answer to a heartbeat.
+#[derive(Serialize, Deserialize)]
+pub struct Beaten {
+    /// Microseconds this server's matches have computed since it started.
+    pub busy_us: u64,
 }
 
 #[derive(Deserialize)]
@@ -105,7 +126,7 @@ pub fn node_with_room(hub: &Hub, code: &str) -> Option<NodeInfo> {
 pub fn nearest_site(hub: &Hub, viewer: Option<(f64, f64)>) -> Site {
     let (Some(v), Some(here)) = (viewer, hub.cfg.location) else { return Site::Local };
     let mut best = (distance_km(v, here), Site::Local);
-    for node in live_nodes(hub) {
+    for node in live_nodes(hub).into_iter().filter(|n| n.build.is_none()) {
         let Some(loc) = node.location else { continue };
         let d = distance_km(v, loc);
         if d < best.0 {
@@ -144,6 +165,11 @@ fn done() -> Response {
 
 /// The `/internal` API, served by the main server and by game nodes.
 pub fn router(hub: &Arc<Hub>) -> Router<Arc<Hub>> {
+    routes().route_layer(middleware::from_fn_with_state(hub.clone(), members_only))
+}
+
+/// The same for whoever may open the socket it is served on (see [`crate::handover`]): it asks for no secret.
+pub fn routes() -> Router<Arc<Hub>> {
     Router::new()
         .route("/internal/heartbeat", post(heartbeat))
         .route("/internal/xp", post(xp))
@@ -156,9 +182,9 @@ pub fn router(hub: &Arc<Hub>) -> Router<Arc<Hub>> {
         .route("/internal/admin", post(admin))
         .route("/internal/evict", post(eviction))
         .route("/internal/evidence", post(evidence))
+        .route("/internal/ask", post(asked))
         .route("/internal/ip-ban", get(ip_ban))
         .route("/internal/name-taken", get(name_taken))
-        .route_layer(middleware::from_fn_with_state(hub.clone(), members_only))
 }
 
 /// The ban message for an address, or `null` when it may connect. Game nodes ask the main server.
@@ -187,6 +213,9 @@ struct NameQuery {
 }
 
 async fn heartbeat(State(hub): State<Arc<Hub>>, Json(b): Json<Beat>) -> Response {
+    if b.build.as_deref().is_some_and(|build| !handover::is_build(build)) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     let country = b.country.or_else(|| crate::geo::region_country(&b.region));
     let info = NodeInfo {
         region: b.region,
@@ -195,15 +224,22 @@ async fn heartbeat(State(hub): State<Arc<Hub>>, Json(b): Json<Beat>) -> Response
         conns: b.conns,
         rooms: b.rooms,
         online: b.online,
+        build: b.build.clone(),
+        busy_us: b.busy_us,
         seen: Instant::now(),
         url: b.url.clone(),
     };
-    let (url, region) = (b.url, info.region.clone());
-    let old = hub.nodes.lock().unwrap().insert(url.clone(), info);
-    if old.is_none_or(|o| o.seen.elapsed() >= NODE_TIMEOUT) {
-        info!(node = %url, region = %region, "game node joined");
+    // versions of this server share its public URL
+    let (name, region) = (b.build.unwrap_or(b.url), info.region.clone());
+    let (busy, same_cores) = (info.busy_us, info.build.is_some());
+    let old = hub.nodes.lock().unwrap().insert(name.clone(), info);
+    if same_cores {
+        hub.add_load(old.as_ref().map(|o| o.busy_us), busy);
     }
-    done()
+    if old.is_none_or(|o| o.seen.elapsed() >= NODE_TIMEOUT) {
+        info!(node = %name, region = %region, "game node joined");
+    }
+    Json(Beaten { busy_us: hub.busy_us.load(Ordering::Relaxed) }).into_response()
 }
 
 async fn xp(State(hub): State<Arc<Hub>>, Json(b): Json<XpBody>) -> Response {
@@ -288,11 +324,7 @@ pub fn evict(hub: &Hub, who: Evict, reason: Option<&str>) {
     hub.evict(who, reason);
     let body = serde_json::to_vec(&EvictBody { who, reason: reason.map(str::to_string), at }).unwrap_or_default();
     for node in live_nodes(hub) {
-        let request = node_http()
-            .post(format!("{}/internal/evict", node.url))
-            .bearer_auth(&hub.cfg.cluster_secret)
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(body.clone());
+        let request = call(hub, &node, "/internal/evict", body.clone());
         tokio::spawn(async move {
             match request.send().await.and_then(reqwest::Response::error_for_status) {
                 Ok(_) => {}
@@ -302,11 +334,16 @@ pub fn evict(hub: &Hub, who: Evict, reason: Option<&str>) {
     }
 }
 
-/// The HTTP client for calls to game nodes.
-fn node_http() -> &'static reqwest::Client {
+/// A POST of the JSON `body` to `path` on `node`: with the cluster secret to a game node, over its own socket to an older
+/// version on this machine.
+fn call(hub: &Hub, node: &NodeInfo, path: &str, body: Vec<u8>) -> reqwest::RequestBuilder {
     static HTTP: std::sync::LazyLock<reqwest::Client> =
         std::sync::LazyLock::new(|| reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap_or_default());
-    &HTTP
+    let request = match (&node.build, &hub.cfg.run_dir) {
+        (Some(build), Some(dir)) => handover::client(dir, build).post(format!("http://neobox{path}")),
+        _ => HTTP.post(format!("{}{path}", node.url)).bearer_auth(&hub.cfg.cluster_secret),
+    };
+    request.header(header::CONTENT_TYPE, "application/json").body(body)
 }
 
 /// The evidence of `room` for a report: from this server's room, or from the
@@ -320,14 +357,7 @@ pub async fn room_evidence(hub: &Hub, room: &str, player: Option<u32>, reporter:
         return Ok(None);
     };
     let body = serde_json::to_vec(&serde_json::json!({ "room": room, "player": player, "reporter": reporter })).unwrap_or_default();
-    let resp = node_http()
-        .post(format!("{}/internal/evidence", node.url))
-        .bearer_auth(&hub.cfg.cluster_secret)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(body)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let resp = call(hub, &node, "/internal/evidence", body).send().await.map_err(|e| e.to_string())?;
     match resp.status() {
         StatusCode::NOT_FOUND => Ok(None),
         s if s.is_success() => {
@@ -356,21 +386,57 @@ async fn evidence(State(hub): State<Arc<Hub>>, Json(b): Json<EvidenceBody>) -> R
     }
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct Ask {
+    pub room: String,
+    pub who: Caller,
+    pub password: Option<String>,
+    pub resume: Option<String>,
+}
+
+fn no_room() -> Refusal {
+    ("room_not_found".into(), "Room not found".into())
+}
+
+/// Whether a room of the older version `node` would take somebody in: whoever is sent there leaves this version's page.
+pub async fn ask(hub: &Hub, node: &NodeInfo, ask: &Ask) -> Result<(), Refusal> {
+    let body = serde_json::to_vec(ask).unwrap_or_default();
+    let answer = async { call(hub, node, "/internal/ask", body).send().await?.error_for_status()?.bytes().await }.await;
+    // no answer: that version has just ended, and the room with it
+    answer.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| Err(no_room()))
+}
+
+async fn asked(State(hub): State<Arc<Hub>>, Json(b): Json<Ask>) -> Json<Result<(), Refusal>> {
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    if let Some(room) = hub.room(&b.room) {
+        let _ = room.tx.send(RoomCmd::Ask { who: b.who, password: b.password, resume: b.resume, reply });
+    }
+    Json(answer.await.unwrap_or_else(|_| Err(no_room())))
+}
+
 /// Send an admin command to the node that runs `room`, with the cluster secret.
 pub async fn forward_admin(hub: &Hub, node: &NodeInfo, room: &str, cmd: AdminCmd) -> Result<(), String> {
     let body = serde_json::to_vec(&serde_json::json!({ "room": room, "cmd": cmd })).unwrap_or_default();
-    let resp = node_http()
-        .post(format!("{}/internal/admin", node.url))
-        .bearer_auth(&hub.cfg.cluster_secret)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(body)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
+    let resp = call(hub, node, "/internal/admin", body).send().await.map_err(|e| e.to_string())?;
     if resp.status().is_success() {
         Ok(())
     } else {
         Err(format!("node answered {}", resp.status()))
+    }
+}
+
+/// What this server reports to the main one.
+pub fn beat(hub: &Hub) -> Beat {
+    Beat {
+        region: hub.cfg.region.clone(),
+        country: hub.server_country(),
+        url: hub.cfg.public_url.clone(),
+        location: hub.cfg.location.map(|(lat, lon)| [lat, lon]),
+        conns: hub.conns.load(Ordering::Relaxed),
+        rooms: hub.summaries(),
+        online: hub.online.lock().unwrap().iter().filter(|(_, n)| **n > 0).map(|(id, _)| *id).collect(),
+        build: hub.cfg.run_dir.as_ref().and(hub.cfg.build_id.clone()),
+        busy_us: hub.busy_us.load(Ordering::Relaxed),
     }
 }
 
@@ -388,20 +454,11 @@ pub fn spawn_heartbeat(hub: Arc<Hub>) {
                 _ = tick.tick() => {}
                 _ = hub.beat.notified() => {}
             }
-            let beat = Beat {
-                region: hub.cfg.region.clone(),
-                country: hub.server_country(),
-                url: hub.cfg.public_url.clone(),
-                location: hub.cfg.location.map(|(lat, lon)| [lat, lon]),
-                conns: hub.conns.load(Ordering::Relaxed),
-                rooms: hub.summaries(),
-                online: hub.online.lock().unwrap().iter().filter(|(_, n)| **n > 0).map(|(id, _)| *id).collect(),
-            };
             let sent = http
                 .post(&url)
                 .bearer_auth(&secret)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(serde_json::to_vec(&beat).unwrap_or_default())
+                .body(serde_json::to_vec(&beat(&hub)).unwrap_or_default())
                 .send()
                 .await;
             match sent {

@@ -117,8 +117,25 @@ const MODE_NAMES: [&str; 7] = ["kills", "lives", "rounds", "teamrounds", "endles
 /// Longest `/set` key or value (bytes); every real one is far shorter.
 const MAX_SETTING_LEN: usize = 64;
 
-/// (player id, resume token) on success, or (code, message).
-type JoinReply = Result<(u32, String), (String, String)>;
+/// Why somebody stays out of a room: the error's code and its text.
+pub type Refusal = (String, String);
+/// (player id, resume token) on success.
+type JoinReply = Result<(u32, String), Refusal>;
+
+/// Whoever wants to enter a room, as its rules of entry see them.
+#[derive(Serialize, Deserialize)]
+pub struct Caller {
+    name: String,
+    ip: IpAddr,
+    account: Option<AccountRef>,
+    browser: Option<BrowserKey>,
+}
+
+impl From<&ConnInfo> for Caller {
+    fn from(conn: &ConnInfo) -> Caller {
+        Caller { name: conn.name.clone(), ip: conn.ip, account: conn.account.clone(), browser: conn.browser }
+    }
+}
 
 /// Whether `ip` holds every seat one address may hold in a quick-play room with seats at `seats`.
 pub fn quick_seats_taken(seats: impl Iterator<Item = IpAddr>, ip: IpAddr) -> bool {
@@ -128,6 +145,8 @@ pub fn quick_seats_taken(seats: impl Iterator<Item = IpAddr>, ip: IpAddr) -> boo
 pub enum RoomCmd {
     /// `resume`: the token of an earlier slot, which gives that slot back.
     Join { conn: ConnInfo, password: Option<String>, resume: Option<String>, reply: oneshot::Sender<JoinReply> },
+    /// Whether `who` would get in, joining like that. Nobody enters by it.
+    Ask { who: Caller, password: Option<String>, resume: Option<String>, reply: oneshot::Sender<Result<(), Refusal>> },
     /// The connection left on purpose. `out` identifies the connection, so a
     /// stale command from a replaced connection changes nothing.
     Leave { player: u32, out: mpsc::UnboundedSender<Out> },
@@ -1034,6 +1053,10 @@ impl Room {
                 let r = self.join(conn, password, resume);
                 let _ = reply.send(r);
             }
+            RoomCmd::Ask { who, password, resume, reply } => {
+                let r = self.admit(&who, password.as_deref(), resume.as_deref(), false);
+                let _ = reply.send(r.map(|_| ()));
+            }
             RoomCmd::Leave { player, out } => {
                 if self.is_live_as(player, &out) {
                     self.remove(player, "left");
@@ -1333,47 +1356,58 @@ impl Room {
         }
     }
 
-    fn join(&mut self, conn: ConnInfo, password: Option<String>, resume: Option<String>) -> JoinReply {
-        let account = conn.account.as_ref().map(|a| a.id);
+    /// The rules of entry: the place in `players` of the seat `who` gets back, `None` for a new seat, or why they stay
+    /// out. `joining`: they enter now, which counts as a join.
+    fn admit(&mut self, who: &Caller, password: Option<&str>, resume: Option<&str>, joining: bool) -> Result<Option<usize>, Refusal> {
+        let account = who.account.as_ref().map(|a| a.id);
         // a token gives back the seat it was issued for, and only to who held it: the same account, or a guest a guest's
         if let Some(t) = resume {
             let mine = |p: &RPlayer| p.token == t && p.account.as_ref().map(|a| a.id) == account;
             if let Some(i) = self.players.iter().position(mine) {
-                return Ok(self.resume(i, conn));
+                return Ok(Some(i));
             }
         }
-        let keys = conn_keys(&conn.ip, conn.account.as_ref(), conn.browser);
+        let keys = conn_keys(&who.ip, who.account.as_ref(), who.browser);
         if self.bans.iter().any(|b| b.keys.iter().any(|k| keys.contains(k))) {
             return Err(("banned".into(), "You are banned from this room".into()));
         }
         // coming and going costs everyone in the room; the join that creates it is not counted
-        if !self.players.is_empty() && !self.hub.joins.allow(limit_key(conn.ip)) {
+        if joining && !self.players.is_empty() && !self.hub.joins.allow(limit_key(who.ip)) {
             return Err(("rate_limited".into(), TOO_MANY_JOINS.into()));
         }
         // one seat per signed-in account: another connection of the same account takes the seat over
         if account.is_some() {
             if let Some(i) = self.players.iter().position(|p| p.account.as_ref().map(|a| a.id) == account) {
-                return Ok(self.resume(i, conn));
+                return Ok(Some(i));
             }
         }
-        self.check_password(conn.ip, password.as_deref())?;
+        self.check_password(who.ip, password)?;
         // a guest whose connection died before it learned its token (or whose tab closed) comes back without one: the
         // same name from the same browser takes the held seat, or the room would show the player twice until it
         // expires. The address is no proof: a school or a family shares one, and a phone changes its own.
         if account.is_none() {
-            let held = |p: &RPlayer| p.live().is_none() && p.is_guest_of(conn.browser, &conn.name);
+            let held = |p: &RPlayer| p.live().is_none() && p.is_guest_of(who.browser, &who.name);
             if let Some(i) = self.players.iter().position(held) {
-                return Ok(self.resume(i, conn));
+                return Ok(Some(i));
             }
         }
         // quick play has no host to remove anyone, so one network cannot take a whole room
-        if self.quick.is_some() && quick_seats_taken(self.players.iter().map(|p| p.ip), conn.ip) {
+        if self.quick.is_some() && quick_seats_taken(self.players.iter().map(|p| p.ip), who.ip) {
             let message = format!("Your network already has {QUICK_SEATS_PER_IP} players in this room. Join another room.");
             return Err(("room_full".into(), message));
         }
         if self.players.len() >= self.max_players as usize {
             return Err(("room_full".into(), "The room is full".into()));
         }
+        Ok(None)
+    }
+
+    fn join(&mut self, conn: ConnInfo, password: Option<String>, resume: Option<String>) -> JoinReply {
+        if let Some(i) = self.admit(&Caller::from(&conn), password.as_deref(), resume.as_deref(), true)? {
+            return Ok(self.resume(i, conn));
+        }
+        let account = conn.account.as_ref().map(|a| a.id);
+        let keys = conn_keys(&conn.ip, conn.account.as_ref(), conn.browser);
         // a guest's name is free to take, so a second one gets a number; an account's name is its own
         let name = if account.is_some() { conn.name.clone() } else { self.free_name(&conn.name) };
         let asked = (name != conn.name).then(|| conn.name.clone());

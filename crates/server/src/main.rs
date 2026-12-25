@@ -14,6 +14,7 @@ mod award;
 mod conn;
 mod emoji;
 mod geo;
+mod handover;
 mod hitbox;
 mod hub;
 mod logbuf;
@@ -75,13 +76,11 @@ async fn no_store_entry(req: Request, next: middleware::Next) -> Response {
     res
 }
 
-/// Cache headers of the static files. A content-hashed name never changes its bytes, so the browser keeps the bundles,
-/// and the engine asked for by its own hash, for a year. `Vary` tells caches that the precompressed copies differ.
-async fn static_headers(State(hub): State<Arc<Hub>>, req: Request, next: middleware::Next) -> Response {
-    let uri = req.uri();
-    let asked = uri.query().and_then(|q| q.strip_prefix("v="));
-    let hashed = uri.path().starts_with("/chunk-")
-        || (uri.path() == "/neobox.wasm" && asked.is_some() && asked == hub.cfg.wasm_version.as_deref());
+/// Cache headers of the static files. A content-hashed name never changes its bytes, so the browser keeps the bundles
+/// and the engine for a year. `Vary` tells caches that the precompressed copies differ.
+async fn static_headers(req: Request, next: middleware::Next) -> Response {
+    let path = req.uri().path();
+    let hashed = path.starts_with("/chunk-") || (path.starts_with("/neobox-") && path.ends_with(".wasm"));
     let cacheable = matches!(*req.method(), Method::GET | Method::HEAD);
     let mut res = next.run(req).await;
     res.headers_mut().insert(header::VARY, HeaderValue::from_static("accept-encoding"));
@@ -213,6 +212,20 @@ async fn run() {
         tracing::error!("NEOBOX_CLUSTER_SECRET must be at least 32 characters (openssl rand -hex 32)");
         std::process::exit(1);
     }
+    if cfg.run_dir.is_some() {
+        let versioned = cfg.build_id.as_deref().is_some_and(handover::is_build);
+        if !cfg!(unix) || cfg.main_url.is_some() || !versioned {
+            tracing::error!("NEOBOX_RUN_DIR works on Linux, on the main server, with a built client (its build-id.txt)");
+            std::process::exit(1);
+        }
+        // Before the database is touched: an older version that crashed and is started again has lost its rooms, and
+        // must not take the place of the one that runs now.
+        let current = cfg.current.as_ref().and_then(|dir| hub::read_build_id(&dir.join("client")));
+        if current.is_some() && current != cfg.build_id {
+            info!("another version is the current one: this one does not start");
+            return;
+        }
+    }
     let maps = maps::load(&cfg.maps_dir);
     let rotation = rotation::Rotation::load(&cfg.maps_dir.join("rotation").join("maps2.json"));
     let static_dir = cfg.static_dir.clone();
@@ -234,7 +247,7 @@ async fn run() {
     let spa = Router::new().fallback(move |uri: Uri| spa_fallback(uri, index.clone()));
     // the build writes `.br` and `.gz` copies, so large files are not compressed again for every request
     let files = ServeDir::new(&static_dir).precompressed_br().precompressed_gzip().fallback(spa);
-    let files = Router::new().fallback_service(files).layer(middleware::from_fn_with_state(hub.clone(), static_headers));
+    let files = Router::new().fallback_service(files).layer(middleware::from_fn(static_headers));
     // A regional node serves the game, `/healthz` and `/internal`; everything else goes to the main server.
     let routes = if hub.cfg.main_url.is_some() {
         Router::new()
@@ -257,7 +270,7 @@ async fn run() {
             .fallback_service(files)
             .layer(middleware::from_fn_with_state(hub.clone(), share::preview))
     };
-    let shutdown_hub = hub.clone();
+    let running = hub.clone();
     let app = routes
         .layer(middleware::from_fn(bound_bodies))
         .layer(SetResponseHeaderLayer::if_not_present(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
@@ -272,6 +285,21 @@ async fn run() {
         .layer(middleware::from_fn_with_state(hub.clone(), origin::guard))
         .with_state(hub);
 
+    let stop_hub = running.clone();
+    let stop = async move {
+        tokio::select! {
+            _ = stop_signal() => info!("shutting down"),
+            _ = handover::emptied(&stop_hub) => {}
+        }
+        // open sockets send their close frame first; the listener stops after a moment
+        stop_hub.shutdown.send_replace(true);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    #[cfg(unix)]
+    if let (Some(dir), Some(build)) = (running.cfg.run_dir.clone(), running.cfg.build_id.clone()) {
+        return handover::serve(running, app, dir, build, stop).await.expect("server error");
+    }
+
     // Every message goes out at once: by default the kernel holds a small one back until the one before it is confirmed.
     let listener = tokio::net::TcpListener::bind(&bind).await.unwrap_or_else(|e| panic!("cannot listen on {bind}: {e}")).tap_io(|socket| {
         if let Err(e) = socket.set_nodelay(true) {
@@ -280,13 +308,7 @@ async fn run() {
     });
     info!(%bind, static_dir = %static_dir.display(), "neobox server listening");
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async move {
-            stop_signal().await;
-            info!("shutting down");
-            // open sockets send their close frame first; the listener stops after a moment
-            shutdown_hub.shutdown.send_replace(true);
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        })
+        .with_graceful_shutdown(stop)
         .await
         .expect("server error");
 }
@@ -306,28 +328,31 @@ async fn stop_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-/// The WebRTC transport, unless disabled or the UDP port is unavailable
+/// The WebRTC transport, unless disabled or no UDP port is available
 /// (clients then use the WebSocket only).
 async fn start_rtc(cfg: &Config) -> Option<rtc::RtcHub> {
-    let bind = cfg.rtc_bind?;
+    let first = cfg.rtc_bind.first()?;
     let public = cfg.rtc_public.or_else(|| {
         // the address of the interface used for outgoing traffic (no packet
         // is sent); on a typical VPS that is the public address
         let probe = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
         probe.connect("1.1.1.1:80").ok()?;
-        Some(SocketAddr::new(probe.local_addr().ok()?.ip(), bind.port()))
+        Some(SocketAddr::new(probe.local_addr().ok()?.ip(), first.port()))
     });
     let Some(public) = public else {
         tracing::warn!("cannot determine the public address: set NEOBOX_RTC_PUBLIC; WebRTC disabled");
         return None;
     };
-    match rtc::RtcHub::start(bind, public).await {
-        Ok(h) => Some(h),
-        Err(e) => {
-            tracing::warn!(%bind, "cannot open the WebRTC UDP port ({e}); WebRTC disabled");
-            None
+    for bind in &cfg.rtc_bind {
+        // browsers are told the port of a range that was free: older versions of this server still use the others
+        let public = if cfg.rtc_bind.len() > 1 { SocketAddr::new(public.ip(), bind.port()) } else { public };
+        match rtc::RtcHub::start(*bind, public).await {
+            Ok(h) => return Some(h),
+            Err(e) => info!(%bind, "cannot open this WebRTC UDP port: {e}"),
         }
     }
+    tracing::warn!("no WebRTC UDP port is available; WebRTC disabled");
+    None
 }
 
 /// Open the account database, creating its directory first. Without it the

@@ -39,8 +39,8 @@ pub struct Config {
     /// loopback (`NEOBOX_TRUSTED_PROXIES`, comma separated IPs).
     pub trusted_proxies: Vec<IpAddr>,
     pub default_tick_hz: f64,
-    /// UDP address for WebRTC data channels; `None` disables them.
-    pub rtc_bind: Option<SocketAddr>,
+    /// UDP addresses for WebRTC data channels, of which the server takes the first free one; none disables them.
+    pub rtc_bind: Vec<SocketAddr>,
     /// Address browsers reach `rtc_bind` at (the server's public IP).
     pub rtc_public: Option<SocketAddr>,
     /// MaxMind-format city database for distances and flags (`NEOBOX_GEOIP`); `None`: off.
@@ -67,8 +67,21 @@ pub struct Config {
     pub build_id: Option<String>,
     /// Base URL for the Hitbox.io map search proxy (`NEOBOX_HITBOX_URL`; defaults to `https://hitbox.io`, empty disables).
     pub hitbox_url: String,
-    /// The hash naming the static dir's `neobox.wasm`, as the client asks for it (`?v=`).
-    pub wasm_version: Option<String>,
+    /// Where the versions of this server that run side by side keep their sockets (`NEOBOX_RUN_DIR`; see
+    /// [`crate::handover`]); `None`: one version on the TCP address `bind`.
+    pub run_dir: Option<PathBuf>,
+    /// The directory of the version that is to run (`NEOBOX_CURRENT`): a server of another build does not start.
+    pub current: Option<PathBuf>,
+}
+
+/// The addresses `NEOBOX_RTC_BIND` stands for: `ip:port`, or `ip:first-last` for a range of ports.
+fn rtc_addresses(text: &str) -> Option<Vec<SocketAddr>> {
+    let (first, last) = match text.rsplit_once('-') {
+        Some((first, last)) => (first.parse::<SocketAddr>().ok()?, last.parse().ok()?),
+        None => text.parse().map(|a: SocketAddr| (a, a.port())).ok()?,
+    };
+    let all: Vec<SocketAddr> = (first.port()..=last).map(|port| SocketAddr::new(first.ip(), port)).collect();
+    (!all.is_empty()).then_some(all)
 }
 
 /// Origins that may open the game socket and post to this server: the
@@ -96,14 +109,8 @@ fn trusted_proxies(list: &str) -> Vec<IpAddr> {
         .collect()
 }
 
-/// The hash `client/build.ts` puts in the engine's URL: the first 16 hex digits of the file's SHA-256.
-fn read_wasm_version(static_dir: &std::path::Path) -> Option<String> {
-    let wasm = std::fs::read(static_dir.join("neobox.wasm")).ok()?;
-    Some(Sha256::digest(wasm)[..8].iter().map(|b| format!("{b:02x}")).collect())
-}
-
 /// The build id the client build in `static_dir` was made with (its `build-id.txt`). `None` when the file is absent.
-fn read_build_id(static_dir: &std::path::Path) -> Option<String> {
+pub fn read_build_id(static_dir: &std::path::Path) -> Option<String> {
     let id = std::fs::read_to_string(static_dir.join("build-id.txt")).ok()?;
     let id = id.trim().to_string();
     (!id.is_empty()).then_some(id)
@@ -113,11 +120,11 @@ impl Config {
     pub fn from_env() -> Config {
         let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
         let public_url = var("NEOBOX_PUBLIC_URL", "").trim().trim_end_matches('/').to_string();
+        let dir = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
         let main_url = std::env::var("NEOBOX_MAIN").ok().map(|v| v.trim().trim_end_matches('/').to_string()).filter(|v| !v.is_empty());
         let allowed_origins = allowed_origins(&var("NEOBOX_ALLOWED_ORIGINS", ""), &public_url, main_url.as_deref());
         let static_dir = PathBuf::from(var("NEOBOX_STATIC", "client"));
         let build_id = read_build_id(&static_dir);
-        let wasm_version = read_wasm_version(&static_dir);
         Config {
             bind: var("NEOBOX_BIND", "127.0.0.1:8080"),
             static_dir,
@@ -132,14 +139,11 @@ impl Config {
             trusted_proxies: trusted_proxies(&var("NEOBOX_TRUSTED_PROXIES", "")),
             default_tick_hz: 30.0,
             rtc_bind: match var("NEOBOX_RTC_BIND", "0.0.0.0:3478").as_str() {
-                "off" | "" => None,
-                v => match v.parse() {
-                    Ok(addr) => Some(addr),
-                    Err(_) => {
-                        tracing::warn!("NEOBOX_RTC_BIND={v} is not ip:port; WebRTC is off");
-                        None
-                    }
-                },
+                "off" | "" => Vec::new(),
+                v => rtc_addresses(v).unwrap_or_else(|| {
+                    tracing::warn!("NEOBOX_RTC_BIND={v} is not ip:port or ip:first-last; WebRTC is off");
+                    Vec::new()
+                }),
             },
             rtc_public: std::env::var("NEOBOX_RTC_PUBLIC").ok().and_then(|v| match v.parse() {
                 Ok(addr) => Some(addr),
@@ -161,7 +165,8 @@ impl Config {
             allowed_origins,
             build_id,
             hitbox_url: var("NEOBOX_HITBOX_URL", "https://hitbox.io").trim().trim_end_matches('/').to_string(),
-            wasm_version,
+            run_dir: dir("NEOBOX_RUN_DIR"),
+            current: dir("NEOBOX_CURRENT"),
         }
     }
 }
@@ -324,7 +329,7 @@ pub fn browser_key(key: &str) -> Option<BrowserKey> {
 }
 
 /// A signed-in account as rooms see it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AccountRef {
     pub id: i64,
     /// Account name (also the player name while signed in).
@@ -470,6 +475,13 @@ impl Load {
         over
     }
 
+    /// Adds what another process on this machine computed. It fills the bucket at most to its brim: whether that is too
+    /// much shows at the next tick here, which is the one that can stop a match.
+    fn add_foreign(&mut self, us: f64, now: Instant, share: f64) {
+        self.us = (self.left(now, share) + us).min(LOAD_LIMIT_US);
+        self.at = now;
+    }
+
     fn left(&self, now: Instant, share: f64) -> f64 {
         (self.us - now.saturating_duration_since(self.at).as_secs_f64() * 1e6 * share).max(0.0)
     }
@@ -574,6 +586,8 @@ pub struct Hub {
     /// [`Load`]).
     loads: Mutex<HashMap<(bool, IpAddr), Arc<Mutex<Load>>>>,
     all_load: Mutex<Load>,
+    /// Microseconds all matches here have computed since the start.
+    pub busy_us: AtomicU64,
     /// What each custom room computed lately (see [`Meter`]).
     heats: Mutex<Vec<Weak<Mutex<Heat>>>>,
     cores: f64,
@@ -585,8 +599,10 @@ pub struct Hub {
     pub counts: Mutex<Option<(Instant, neobox_store::AdminCounts)>>,
     /// Signed-in accounts with an open WebSocket, with the number of sockets.
     pub online: Mutex<HashMap<i64, usize>>,
-    /// Regional game nodes that beat at this (main) server, by public URL.
+    /// Regional game nodes that beat at this (main) server, by public URL, and older versions of it, by build.
     pub nodes: Mutex<HashMap<String, crate::cluster::NodeInfo>>,
+    /// The build of the version that took over from this one, once there is one (see [`crate::handover`]).
+    pub retired: tokio::sync::watch::Sender<Option<String>>,
     /// Wakes the heartbeat early: a room was created or closed.
     pub beat: tokio::sync::Notify,
     pub backend: Backend,
@@ -634,6 +650,7 @@ impl Hub {
             joins: Limiter::new(60, Duration::from_secs(60)),
             loads: Mutex::new(HashMap::new()),
             all_load: Mutex::new(Load::new()),
+            busy_us: AtomicU64::new(0),
             heats: Mutex::new(Vec::new()),
             cores: std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64),
             sockets: Mutex::new(HashMap::new()),
@@ -641,6 +658,7 @@ impl Hub {
             counts: Mutex::new(None),
             online: Mutex::new(HashMap::new()),
             nodes: Mutex::new(HashMap::new()),
+            retired: tokio::sync::watch::channel(None).0,
             beat: tokio::sync::Notify::new(),
             backend,
             rtc,
@@ -657,6 +675,18 @@ impl Hub {
 
     pub fn store(&self) -> Option<&Arc<Store>> {
         self.backend.store()
+    }
+
+    /// Whether a newer version has taken over: this one only sees its rooms to their end.
+    pub fn is_retired(&self) -> bool {
+        self.retired.borrow().is_some()
+    }
+
+    /// Another version on this machine has computed `now` microseconds in all, `before` when it last said so.
+    pub fn add_load(&self, before: Option<u64>, now: u64) {
+        // the first word covers its whole life, and a smaller number a new process
+        let Some(us) = before.and_then(|b| now.checked_sub(b)) else { return };
+        self.all_load.lock().unwrap().add_foreign(us as f64, Instant::now(), ALL_SHARE * self.cores);
     }
 
     /// Lists socket `conn_id` for eviction; `evict` receives the reason. `forget_socket` removes it.
@@ -739,6 +769,7 @@ impl Hub {
 
     /// Counts a tick that took `us` microseconds and ended at `now`; `Some` when its match has to stop.
     pub fn too_heavy(&self, meter: &Meter, us: f64, now: Instant) -> Option<Stop> {
+        self.busy_us.fetch_add(us as u64, Ordering::Relaxed);
         if let Some(heat) = &meter.heat {
             heat.lock().unwrap().add(us, now);
         }
@@ -928,6 +959,17 @@ impl IpLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn webrtc_takes_one_port_or_a_range() {
+        let ports = |text: &str| rtc_addresses(text).map(|all| all.iter().map(|a| a.port()).collect::<Vec<_>>());
+        assert_eq!(ports("0.0.0.0:3478"), Some(vec![3478]));
+        assert_eq!(ports("0.0.0.0:3478-3481"), Some(vec![3478, 3479, 3480, 3481]));
+        assert_eq!(ports("[::]:3478-3479"), Some(vec![3478, 3479]));
+        for wrong in ["3478", "0.0.0.0", "0.0.0.0:3480-3478", "0.0.0.0:3478-", "0.0.0.0:3478-x"] {
+            assert_eq!(ports(wrong), None, "{wrong}");
+        }
+    }
 
     /// Whether ticks of `us[i % len]` microseconds at 30 a second stop the match within a minute.
     fn stopped(us: &[f64]) -> bool {
