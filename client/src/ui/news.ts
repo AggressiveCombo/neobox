@@ -22,7 +22,14 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-25",
     items: [
-      "Online matches: other players no longer jump when they make small movements. They glide to their new place instead.",
+      "Online matches: when another player steps left and right, you see the steps they made. Until now they ran too far each time and were pulled back. For this, a player who changes direction is shown a moment late, usually less than their own width behind.",
+      "When you switch quickly between left and right, your own player no longer flickers to the side for an instant.",
+    ],
+  },
+  {
+    date: "2026-12-25",
+    items: [
+      "Online matches: when another player makes a small movement, the jump to their new place is spread over a tenth of a second. (This line used to say that they no longer jump. That was wrong.)",
       "When your network drops out for a second, the match goes on about 0.2 seconds sooner, and you keep the fast connection. It used to be given up, often for up to a minute.",
       "When you watch a match, the players are drawn closer to where they really are, as exactly as for those who play.",
       "Clips and saved replays show the names of everyone who plays in them. In a clip, the others used to be called Player 1, Player 2 and so on, and in a saved replay, someone who had left the room had no name. Clips and replays saved before stay as they are.",

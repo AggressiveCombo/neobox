@@ -624,7 +624,7 @@ pub extern "C" fn nb_frame(now_ms: f64, mask: u32) -> u32 {
         s.drain_confirmed(|tick, prev, cur| a.feed.add_confirmed(tick, prev, cur));
         s.drain_predicted(|tick, prev, cur| a.feed.add_predicted(tick, prev, cur));
         a.feed.forget_before(s.base);
-        a.frame.ease.frame(tick_f, dt);
+        a.frame.ease.frame(s, tick_f, dt);
         let (prev, cur, alpha) = s.pair_at(tick_f);
         // others' keys as last confirmed; the page draws the local player's from its own input
         if cur.round.intro > -1.0 && s.known > 0 {

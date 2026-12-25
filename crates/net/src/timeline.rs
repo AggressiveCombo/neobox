@@ -414,6 +414,8 @@ pub struct ClientSession {
     remote_dirty: bool,
     /// depth of the latest rollback, in ticks
     pub last_depth: u32,
+    /// the latest rollback left the states up to this tick as they were
+    pub rolled_to: u32,
     /// per remote rollback: the local player's largest displacement over the rewritten ticks
     corr_hist: [u64; CORR_BINS + 1],
     corr_max: f64,
@@ -518,6 +520,7 @@ impl ClientSession {
             outage_cap,
             remote_dirty: false,
             last_depth: 0,
+            rolled_to: 0,
             corr_hist: [0; CORR_BINS + 1],
             corr_max: 0.0,
             corr_buf: Vec::new(),
@@ -927,6 +930,7 @@ impl ClientSession {
         }
         self.rollbacks += 1;
         self.last_depth = head - d;
+        self.rolled_to = d;
         self.depth_hist[((head - d) as usize).min(DEPTH_BINS)] += 1;
         if let Some(c) = self.feed.as_mut() {
             c.predicted = c.predicted.min(d);
