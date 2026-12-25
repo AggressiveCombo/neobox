@@ -95,7 +95,7 @@ impl Store {
             "maps": rows(
                 &db,
                 "SELECT id, name, code, pending_name, pending_code, description, pending_description, visibility, status, \
-                 reject_reason, plays, created, updated FROM maps WHERE owner_id = ?1 ORDER BY id",
+                 reject_reason, share_key, plays, created, updated FROM maps WHERE owner_id = ?1 ORDER BY id",
                 id,
             )?,
             "map_versions": rows(

@@ -2,8 +2,8 @@
 //! ranked list a map's window shows. Only the best time is kept; a slower or
 //! equal finish leaves the stored row alone.
 
-use crate::library::{meta, viewable};
-use crate::{Error, Result, Store, is_constraint, now};
+use crate::library::open;
+use crate::{Error, Pass, Result, Store, is_constraint, now};
 use rusqlite::{params, OptionalExtension};
 use sha2::{Digest, Sha256};
 
@@ -62,12 +62,9 @@ impl Store {
 
     /// The top [`MAX_RECORDS`] times on a map, fastest first, with equal times
     /// ordered by who got there first. `NotFound` if the viewer may not open the map.
-    pub fn records(&self, map: i64, viewer: Option<i64>, admin: bool) -> Result<Vec<Record>> {
+    pub fn records(&self, map: i64, viewer: Option<i64>, admin: bool, pass: Pass) -> Result<Vec<Record>> {
         let db = self.db();
-        let (owner, status, visibility) = meta(&db, map)?;
-        if !viewable(owner, status, visibility, viewer, admin) {
-            return Err(Error::NotFound);
-        }
+        open(&db, map, viewer, admin, &pass)?;
         let mut stmt = db.prepare_cached(
             "SELECT a.name, r.ticks, r.at FROM records r JOIN accounts a ON a.id = r.account_id
              WHERE r.map_id = ?1 ORDER BY r.ticks ASC, r.at ASC, r.account_id ASC LIMIT ?2",
@@ -106,7 +103,7 @@ mod tests {
         let m = live_public(&s, raw_account(&s, "Owner"), "race");
         let a = raw_account(&s, "alice");
         assert!(!s.record_time(a, m, &code_digest("an older code"), 100).unwrap());
-        assert!(s.records(m, None, false).unwrap().is_empty());
+        assert!(s.records(m, None, false, Pass::Id).unwrap().is_empty());
         assert!(matches!(s.record_time(a, m + 1, &code(), 100), Err(Error::NotFound)));
     }
 
@@ -119,7 +116,7 @@ mod tests {
         assert!(s.record_time_at(a, m, &code(), 200, 2000).unwrap());
         assert!(!s.record_time_at(a, m, &code(), 400, 3000).unwrap(), "a slower time is not");
         assert!(!s.record_time_at(a, m, &code(), 200, 4000).unwrap(), "an equal time is not");
-        let list = s.records(m, None, true).unwrap();
+        let list = s.records(m, None, true, Pass::Id).unwrap();
         assert_eq!(list, vec![Record { rank: 1, name: "alice".into(), ticks: 200, date: 2000 }]);
     }
 
@@ -134,7 +131,7 @@ mod tests {
         s.record_time_at(c, m, &code(), 900, 20).unwrap();
         s.record_time_at(a, m, &code(), 100, 30).unwrap();
         let names: Vec<(u32, String, i64)> =
-            s.records(m, None, true).unwrap().into_iter().map(|r| (r.rank, r.name, r.ticks)).collect();
+            s.records(m, None, true, Pass::Id).unwrap().into_iter().map(|r| (r.rank, r.name, r.ticks)).collect();
         assert_eq!(
             names,
             vec![(1, "alice".into(), 100), (2, "bob".into(), 250), (3, "carol".into(), 900)]
@@ -149,7 +146,7 @@ mod tests {
         let early = raw_account(&s, "early");
         s.record_time_at(late, m, &code(), 150, 500).unwrap();
         s.record_time_at(early, m, &code(), 150, 400).unwrap();
-        let list = s.records(m, None, true).unwrap();
+        let list = s.records(m, None, true, Pass::Id).unwrap();
         assert_eq!(list[0].name, "early");
         assert_eq!(list[1].name, "late");
     }
@@ -162,7 +159,7 @@ mod tests {
             let a = raw_account(&s, &format!("racer{i}"));
             s.record_time_at(a, m, &code(), 100 + i, i).unwrap();
         }
-        let list = s.records(m, None, true).unwrap();
+        let list = s.records(m, None, true, Pass::Id).unwrap();
         assert_eq!(list.len(), MAX_RECORDS);
         assert_eq!(list.last().unwrap().rank, MAX_RECORDS as u32);
     }
@@ -174,7 +171,7 @@ mod tests {
         let a = raw_account(&s, "alice");
         assert!(matches!(s.record_time(a, m, &code(), 0), Err(Error::Invalid(_))));
         assert!(matches!(s.record_time(a, m, &code(), -5), Err(Error::Invalid(_))));
-        assert!(s.records(m, None, true).unwrap().is_empty());
+        assert!(s.records(m, None, true, Pass::Id).unwrap().is_empty());
     }
 
     #[test]
@@ -183,9 +180,9 @@ mod tests {
         let owner = raw_account(&s, "Owner");
         let m = s.upload(owner, "secret", &neobox_sim::MapData::default().to_code(), Visibility::Private, "").unwrap();
         let stranger = raw_account(&s, "stranger");
-        assert!(matches!(s.records(m, Some(stranger), false), Err(Error::NotFound)));
-        assert!(matches!(s.records(m, None, false), Err(Error::NotFound)));
-        assert!(s.records(m, Some(owner), false).unwrap().is_empty());
-        assert!(s.records(m, Some(stranger), true).unwrap().is_empty());
+        assert!(matches!(s.records(m, Some(stranger), false, Pass::Id), Err(Error::NotFound)));
+        assert!(matches!(s.records(m, None, false, Pass::Id), Err(Error::NotFound)));
+        assert!(s.records(m, Some(owner), false, Pass::Id).unwrap().is_empty());
+        assert!(s.records(m, Some(stranger), true, Pass::Id).unwrap().is_empty());
     }
 }

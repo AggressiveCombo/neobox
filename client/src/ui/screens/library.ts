@@ -2,7 +2,7 @@
 // maps (upload, search, rename, replace, delete one or many) and favourites. A map opens in a
 // dialog with its Fastest Times, where it can be voted on, starred, copied, reported, opened
 // in the editor, or played in a room. Browsing works signed out; the other tabs and voting need
-// an account.
+// an account. The owner of an unlisted map copies its link here; the link opens the map's dialog for anyone.
 
 import {
   ApiError,
@@ -14,6 +14,7 @@ import {
   LIBRARY_PAGE_SIZE,
   listMakers,
   listRecords,
+  mapLink,
   returnScreen,
   updateMap,
   uploadMap,
@@ -36,9 +37,11 @@ import {
   HITBOX_SEARCH_SORTS,
   SORT_LABELS,
   VISIBILITY_LABELS,
+  VISIBILITY_NOTE,
   hitboxMapCard,
   UPDATE_PENDING_NOTE,
   descriptionInput,
+  keepCode,
   loadTab,
   mapCard,
   mapCode,
@@ -110,6 +113,13 @@ function recordsTable(rows: MapRecord[]): HTMLElement {
 function roomName(mapName: string): string {
   const clean = mapName.replace(/[^A-Za-z0-9 _]/g, "").trim().slice(0, 15).trim();
   return clean === "" ? "Library room" : clean;
+}
+
+/** The map of a share link (see `mapLink`), for the library to open the next time it mounts. */
+let queuedLink: { id: number; key: string } | null = null;
+
+export function queueLibraryMap(link: { id: number; key: string }): void {
+  queuedLink = link;
 }
 
 export const libraryScreen: ScreenFactory = (ctx) => {
@@ -542,7 +552,20 @@ export const libraryScreen: ScreenFactory = (ctx) => {
 
   /** Reload one map's counts and flags. On the favourites tab an un-starred map leaves the list. */
   async function refresh(id: number): Promise<void> {
-    const fresh = await getMap(id);
+    const key = detail?.id === id ? detail.map.key : undefined;
+    let fresh: LibraryMap;
+    try {
+      fresh = await getMap(id, key);
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 404)) throw err;
+      // An unlisted map opened through the star alone closes with it.
+      forget([id]);
+      if (detail?.id === id) detail.close();
+      ctx.toast("You can't open that map again without its link.");
+      return;
+    }
+    // the key of a followed link stays with the map
+    fresh.key ??= key;
     const keep = tab !== "favourites" || fresh.favourite === true;
     maps = maps.flatMap((m) => (m.id !== id ? [m] : keep ? [fresh] : []));
     paintList();
@@ -567,32 +590,33 @@ export const libraryScreen: ScreenFactory = (ctx) => {
   async function vote(map: LibraryMap, v: 1 | -1): Promise<void> {
     if (needAccount("vote")) return;
     const next = map.my_vote === v ? 0 : v;
-    await act(() => voteMap(map.id, next), map.id);
+    await act(() => voteMap(map.id, next, map.key), map.id);
   }
 
   async function toggleFavourite(map: LibraryMap): Promise<void> {
     if (needAccount("star maps")) return;
-    await act(() => favouriteMap(map.id, map.favourite !== true), map.id);
+    await act(() => favouriteMap(map.id, map.favourite !== true, map.key), map.id);
   }
 
-  async function copyCode(map: LibraryMap): Promise<void> {
+  /** Puts what `text` gives on the clipboard and says `done`. */
+  async function copy(text: () => string | Promise<string>, done: string): Promise<void> {
     try {
-      const code = await mapCode(map);
+      const value = await text();
       if (!navigator.clipboard) throw new Error("Copying needs a secure connection.");
-      await navigator.clipboard.writeText(code);
-      ctx.toast("Map code copied.");
+      await navigator.clipboard.writeText(value);
+      ctx.toast(done);
     } catch (err) {
       ctx.toast(errorText(err), "error");
     }
   }
 
   /** The Fastest Times of a library map: the table, or how to set the first one. */
-  function recordsSection(id: number): HTMLElement {
+  function recordsSection({ id, key }: LibraryMap): HTMLElement {
     const text = h("p", { class: "status", role: "status", "aria-live": "polite" }, "Fetching…");
     const body = h("div");
     // It scrolls sideways when the table is wider (large text, phones): focusable and named, so the keyboard can scroll it.
     const section = h("section", { class: "map-records", tabindex: "0", "aria-label": "Fastest Times" }, h("h3", null, icon("timer", 20), "Fastest Times"), text, body);
-    listRecords(id).then(
+    listRecords(id, key).then(
       (rows) => {
         if (!section.isConnected) return;
         if (rows.length === 0) {
@@ -626,7 +650,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
    */
   async function roomMapMessage(map: LibraryMap): Promise<ClientMsg> {
     // A refused update leaves no newer save waiting: by id the room collects the map's votes and records.
-    if (map.update !== "pending") return { t: "set_library_map", id: map.id };
+    if (map.update !== "pending") return { t: "set_library_map", id: map.id, key: map.key };
     const latest = await getMap(map.id);
     return { t: "set_map", code: latest.code, name: latest.name };
   }
@@ -793,7 +817,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
         }),
       );
     }
-    body.push(recordsSection(map.id));
+    body.push(recordsSection(map));
     const modal = openModal({
       title: map.name,
       body,
@@ -805,6 +829,28 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     modal.dialog.classList.add("map-dialog");
     detail = { id: map.id, map, info, close: modal.close };
     paintInfo();
+  }
+
+  /** The dialog of the map a share link names. */
+  async function openLinked({ id, key }: { id: number; key: string }): Promise<void> {
+    try {
+      const map = await getMap(id, key);
+      // left the library, or opened another map, while it loaded
+      if (!el.isConnected || detail !== null) return;
+      map.key ??= key;
+      keepCode(map);
+      openDetail(map);
+    } catch (err) {
+      if (!el.isConnected) return;
+      if (!(err instanceof ApiError && err.status === 404)) {
+        ctx.toast(errorText(err), "error");
+        return;
+      }
+      openModal({
+        title: "Map not found",
+        body: [h("p", null, "This link does not open a map. Its author may have made the map private or deleted it, or the link may have a typo.")],
+      });
+    }
   }
 
   /** Open one of your maps in the editor, linked, so Save updates it. */
@@ -865,7 +911,10 @@ export const libraryScreen: ScreenFactory = (ctx) => {
           icon("star", 18),
           starred ? "Starred" : "Star",
         ),
-        h("button", { type: "button", onclick: () => void copyCode(map) }, icon("copy", 18), "Copy code"),
+        h("button", { type: "button", onclick: () => void copy(() => mapCode(map), "Map code copied.") }, icon("copy", 18), "Copy code"),
+        own && map.visibility === "unlisted" && map.status === "approved" && map.key !== undefined
+          ? h("button", { type: "button", onclick: () => void copy(() => mapLink(map.id, map.key!), "Link copied.") }, icon("link", 18), "Copy link")
+          : null,
         own ? h("button", { type: "button", onclick: () => void openInEditor(map) }, icon("pencil-ruler", 18), "Open in editor") : null,
       ),
     );
@@ -969,7 +1018,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
         field("Name", name),
         field("Description", desc),
         h("div", { class: "field" }, h("span", { class: "field-label" }, "Visibility"), visSeg.el),
-        h("p", { class: "field-hint" }, "Public maps show in Browse once an admin approves them."),
+        h("p", { class: "field-hint" }, VISIBILITY_NOTE),
         ...replacement.nodes,
         h(
           "div",
@@ -1010,7 +1059,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
           try {
             const category = MAP_REPORT_REASONS.find((r) => r.label === reason)?.category ?? "other";
             const text = extra === "" ? reason : `${reason}: ${extra}`;
-            await sendReport({ kind: "map", map: map.id, category, reason: text });
+            await sendReport({ kind: "map", map: map.id, category, reason: text }, map.key);
             modal?.close();
             ctx.toast("Thanks. An admin will look at this map.");
           } catch (err) {
@@ -1099,7 +1148,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       field("Description", descInput),
       ...codes.nodes,
       h("div", { class: "field" }, h("span", { class: "field-label" }, "Visibility"), visibilitySeg.el),
-      h("p", { class: "field-hint" }, "Public maps show in Browse once an admin approves them."),
+      h("p", { class: "field-hint" }, VISIBILITY_NOTE),
       formError,
     );
     const upload = openModal({
@@ -1136,6 +1185,10 @@ export const libraryScreen: ScreenFactory = (ctx) => {
   paintChrome();
   reload();
   void loadMakers();
+  if (queuedLink !== null) {
+    void openLinked(queuedLink);
+    queuedLink = null;
+  }
 
   return {
     el,

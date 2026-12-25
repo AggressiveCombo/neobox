@@ -338,6 +338,56 @@ async function library(s) {
   return `approved ${name}, voted, starred, picked in room`;
 }
 
+/** An unlisted map's copied link opens its dialog for a guest, who can play it; private ends the link. */
+async function mapLink(s) {
+  const owner = await signedIn(s, "maker", uniqueName("maker"), { clipboard: true });
+  const { page } = owner;
+  const [map] = await builtinMaps(s.base);
+  const name = uniqueName("link");
+  await navTo(page, "Library");
+  await page.getByRole("tab", { name: "Mine", exact: true }).click();
+  await button(page, "Upload a map").click();
+  await page.getByPlaceholder("Map name", { exact: true }).fill(name);
+  await page.getByLabel("map code", { exact: true }).fill(map.code);
+  await page.getByRole("radiogroup", { name: "Visibility", exact: true }).getByRole("radio", { name: "Unlisted", exact: true }).click();
+  await button(page, "Upload map").click();
+  await page.locator("ul[aria-label=maps] li").filter({ hasText: name }).locator(".map-card").click();
+  const own = page.getByRole("dialog", { name, exact: true });
+  await button(own, "Copy link").click();
+  await page.getByText("Link copied.").waitFor();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+
+  const visitor = await s.open("visitor");
+  const dialog = visitor.page.getByRole("dialog", { name, exact: true });
+  const missing = visitor.page.getByRole("dialog", { name: "Map not found", exact: true });
+  await gotoApp(visitor.page, link);
+  await dialog.getByText("No times yet.").waitFor();
+  check(visitor.page.url() === `${s.base}/`, `the key stays in the address: ${visitor.page.url()}`);
+  check((await dialog.getByRole("button", { name: "Copy link", exact: true }).count()) === 0, "a visitor can copy the link");
+  await button(dialog, "Play in a new room").click();
+  await visitor.page.locator(".room-map-name").filter({ hasText: name }).waitFor();
+
+  // a link pasted into an open tab changes only what follows the #, which loads no page
+  await gotoApp(visitor.page, s.base);
+  await visitor.page.evaluate((hash) => (location.hash = hash), new URL(link).hash);
+  await dialog.waitFor();
+  await visitor.page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await visitor.page.evaluate((hash) => (location.hash = hash), new URL(link).hash.replace(/key=.*/, `key=${"0".repeat(32)}`));
+  await missing.waitFor();
+
+  await own.locator("summary").click();
+  await own.getByRole("radiogroup", { name: "Visibility", exact: true }).getByRole("radio", { name: "Private", exact: true }).click();
+  await button(own, "Save changes").click();
+  await button(own, "Copy link").waitFor({ state: "detached" });
+  await gotoApp(visitor.page, "about:blank");
+  await visitor.page.goto(link);
+  await missing.waitFor();
+  // Chromium logs the two refusals as console errors
+  visitor.problems = visitor.problems.filter((p) => !p.includes("status of 404"));
+  return "copied, opened as a guest, played, pasted into an open tab; private ends it";
+}
+
 async function roomMatch(s) {
   const m = await matchWithGuest(s, { clipboard: true });
   const { host, guest } = m;
@@ -2901,6 +2951,7 @@ export const scenarios = [
   { name: "accounts", run: accounts },
   { name: "friends", run: friends },
   { name: "library", run: library },
+  { name: "map link", run: mapLink },
   { name: "room lobby", run: roomLobby },
   { name: "room match", run: roomMatch },
   { name: "match menu", run: matchMenu },

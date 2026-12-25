@@ -2,11 +2,12 @@
 //! blocking threads: the store holds a mutex and hashes passwords.
 
 use crate::admin::client_ip;
+use crate::backend::MAP_KEY_HEADER;
 use crate::clips;
 use crate::cluster;
 use crate::hitbox::{self, HitboxError, HitboxQuery};
 use crate::hub::{decode_turn, AccountRef, Evict, Hub, Limiter, BUSY};
-use crate::room::Voter;
+use crate::room::{RoomSummary, Voter};
 use axum::body::{Body, Bytes, HttpBody};
 use axum::handler::Handler;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, Path, Query, Request, State};
@@ -18,7 +19,7 @@ use axum::{Json, Router};
 use neobox_net::level_of;
 use neobox_store::{
     limit_key, Account, Error, FeedbackKind, FriendState, MapDetail, MapSummary, MapVersion, MatchStats, NewFeedback, NewReport, Notification,
-    Profile, ProfileMap, Record,
+    Pass, Profile, ProfileMap, Record,
     ReportCategory, ReportKind, ReportedMap, Reporter, Sort, Status, Store, Update, Visibility, MAX_CODE_BYTES, KNOWN_BROWSER_TTL, SESSION_TTL,
 };
 use serde::{Deserialize, Serialize};
@@ -839,6 +840,9 @@ pub struct MapJson {
     /// what others see. Set for the author only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update: Option<&'static str>,
+    /// The key of the share link of an unlisted map, which opens it to anyone. Set for the author only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 impl MapJson {
@@ -862,6 +866,7 @@ impl MapJson {
             favourite: None,
             reject_reason: None,
             update: None,
+            key: None,
         }
     }
 }
@@ -886,7 +891,7 @@ impl MapDetailJson {
         if viewer == Some(d.map.author.id) {
             show_latest(&mut map, &d.map);
         }
-        show_review(&mut map, &d.map, viewer);
+        show_to_author(&mut map, &d.map, viewer);
         MapDetailJson { map, code: d.code }
     }
 }
@@ -898,12 +903,15 @@ pub(crate) fn update_name(u: Update) -> &'static str {
     }
 }
 
-/// The reason for a refusal (the statement of reasons) and the state of an
-/// update go to the map's author only.
-fn show_review(j: &mut MapJson, m: &MapSummary, viewer: Option<i64>) {
+/// The reason for a refusal (the statement of reasons), the state of an update and the key of the share link go to the
+/// map's author only.
+fn show_to_author(j: &mut MapJson, m: &MapSummary, viewer: Option<i64>) {
     if viewer == Some(m.author.id) {
         j.update = m.update().map(update_name);
         j.reject_reason = (!m.reject_reason.is_empty()).then(|| m.reject_reason.clone());
+        // a link opens an unlisted map only while it is approved
+        let linked = m.visibility == Visibility::Unlisted && m.status == Status::Approved;
+        j.key = m.share_key.clone().filter(|_| linked);
     }
 }
 
@@ -935,7 +943,7 @@ async fn maps_json(hub: &Hub, viewer: Option<i64>, maps: &[MapSummary]) -> Resul
         }
     }
     for (j, m) in out.iter_mut().zip(maps) {
-        show_review(j, m, viewer);
+        show_to_author(j, m, viewer);
     }
     Ok(out)
 }
@@ -1122,7 +1130,7 @@ async fn library_upload(
     let map = db(&hub, move |s| {
         let _held = (place, turn);
         let id = s.upload(me, &b.name, &b.code, visibility, &b.description)?;
-        Ok(s.get(id, Some(me), false)?.map)
+        Ok(s.get(id, Some(me), false, Pass::Id)?.map)
     })
     .await?;
     Ok((StatusCode::CREATED, Json(own_json(&hub, me, vec![map]).await?.remove(0))).into_response())
@@ -1136,8 +1144,20 @@ async fn library_get(
 ) -> Result<Json<MapDetailJson>, Fail> {
     read_allowed(&hub, &headers, peer, &LIBRARY_MAPS)?;
     let me = viewer(&hub, &headers).await;
-    let d = db(&hub, move |s| s.get(id, me, false)).await?;
+    let pass = link_pass(&headers);
+    let d = db(&hub, move |s| s.get(id, me, false, pass)).await?;
     Ok(Json(MapDetailJson::of(d, me)))
+}
+
+/// What the request shows to open an unlisted map: the key of its share link, if it sends one.
+fn link_pass(headers: &HeaderMap) -> Pass {
+    Pass::from(headers.get(MAP_KEY_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned))
+}
+
+/// Whether `account` has a seat in a room, here or on a game node, that plays library map `map`.
+fn plays_map(hub: &Hub, account: i64, map: i64) -> bool {
+    let plays = |r: &RoomSummary| r.map_id == Some(map) && r.players.iter().any(|p| p.account == Some(account));
+    hub.summaries().iter().any(plays) || cluster::live_nodes(hub).iter().any(|n| n.rooms.iter().any(plays))
 }
 
 /// Fastest Times: a library map's best time per player, fastest first.
@@ -1149,7 +1169,8 @@ async fn library_records(
 ) -> Result<Json<Vec<Record>>, Fail> {
     read_allowed(&hub, &headers, peer, &LIBRARY_LISTS)?;
     let me = viewer(&hub, &headers).await;
-    let rows = db(&hub, move |s| s.records(id, me, false)).await?;
+    let pass = link_pass(&headers);
+    let rows = db(&hub, move |s| s.records(id, me, false, pass)).await?;
     Ok(Json(rows))
 }
 
@@ -1186,7 +1207,7 @@ async fn library_update(
     };
     let map = db(&hub, move |s| {
         let _held = (place, turn);
-        let cur = s.get(id, Some(me), false)?.map;
+        let cur = s.get(id, Some(me), false, Pass::Id)?.map;
         let name = b.name.as_deref().unwrap_or(cur.latest_name());
         let description = b.description.as_deref().unwrap_or(cur.latest_description());
         s.update_from(b.rev, me, id, name, b.code.as_deref(), visibility.unwrap_or(cur.visibility), description)
@@ -1260,7 +1281,9 @@ struct VoteBody {
 
 async fn library_vote(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, Json(b): Json<VoteBody>) -> Result<StatusCode, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    db(&hub, move |s| s.vote(me, id, b.v)).await?;
+    // the vote offered at the end of a match comes this way, without a key
+    let pass = if plays_map(&hub, me, id) { Pass::Room } else { link_pass(&headers) };
+    db(&hub, move |s| s.vote(me, id, b.v, pass)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1276,7 +1299,8 @@ async fn library_favourite(
     Json(b): Json<FavouriteBody>,
 ) -> Result<StatusCode, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    db(&hub, move |s| s.favourite(me, id, b.on)).await?;
+    let pass = link_pass(&headers);
+    db(&hub, move |s| s.favourite(me, id, b.on, pass)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1457,7 +1481,9 @@ async fn report(
     let report = match b {
         ReportBody::Player { room, player, reason, .. } => room_report(&hub, &room, Some(player), reason, reporter, category).await?,
         ReportBody::Map { room: Some(room), map: None, reason, .. } => room_report(&hub, &room, None, reason, reporter, category).await?,
-        ReportBody::Map { room: None, map: Some(map), reason, .. } => library_map_report(&hub, map, reason, reporter, category).await?,
+        ReportBody::Map { room: None, map: Some(map), reason, .. } => {
+            library_map_report(&hub, map, link_pass(&headers), reason, reporter, category).await?
+        }
         ReportBody::Map { .. } => {
             return Err(Fail::new(StatusCode::BAD_REQUEST, "A map report names either a room or a library map"));
         }
@@ -1503,9 +1529,16 @@ async fn room_report(
 }
 
 /// A report on a library map, made from outside any room. The map is named as the library has it.
-async fn library_map_report(hub: &Hub, id: i64, reason: String, reporter: Reporter, category: ReportCategory) -> Result<NewReport, Fail> {
+async fn library_map_report(
+    hub: &Hub,
+    id: i64,
+    pass: Pass,
+    reason: String,
+    reporter: Reporter,
+    category: ReportCategory,
+) -> Result<NewReport, Fail> {
     let viewer = reporter.account;
-    let map = db(hub, move |s| s.map_meta(id, viewer)).await?;
+    let map = db(hub, move |s| s.map_meta(id, viewer, pass)).await?;
     Ok(NewReport {
         kind: ReportKind::Map,
         category,

@@ -39,9 +39,13 @@ function errorMessage(text: string, status: number): string {
   return plain !== "" && plain.length <= 200 ? plain : new HttpError(status).message;
 }
 
-/** One JSON request. Empty success bodies resolve to undefined; non-JSON bodies to their text. */
-export async function request<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
+/**
+ * One JSON request. Empty success bodies resolve to undefined; non-JSON bodies to their text. `mapKey` opens an unlisted
+ * library map; it goes as a header, so that no address or log holds it.
+ */
+export async function request<T>(method: string, path: string, body?: unknown, keepalive = false, mapKey?: string): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json" };
+  if (mapKey !== undefined) headers["x-neobox-map-key"] = mapKey;
   let payload: string | undefined;
   if (body !== undefined) {
     headers["content-type"] = "application/json";
@@ -178,6 +182,26 @@ export interface LibraryMap {
    * approved version; the author gets the latest name and code. Sent to the author only.
    */
   update?: "pending" | "rejected";
+  /**
+   * The key of an unlisted map's share link. The server sends it to the author only; anyone else has it from the link
+   * they opened the map with.
+   */
+  key?: string;
+}
+
+/**
+ * The link that opens a map's window in the library, for anyone. The key stays behind the `#`, which no server and no
+ * referrer gets to see.
+ */
+export const mapLink = (id: number, key: string): string => `${location.origin}/#map=${id}&key=${key}`;
+
+/** The map a page address's `#…` names (see `mapLink`), or null. A broken link names map 0, which does not exist. */
+export function mapLinkFrom(hash: string): { id: number; key: string } | null {
+  if (!hash.startsWith("#map=")) return null;
+  const params = new URLSearchParams(hash.slice(1));
+  const id = params.get("map") ?? "";
+  const key = params.get("key") ?? "";
+  return { id: /^\d{1,15}$/.test(id) ? Number(id) : 0, key: /^[0-9a-f]{32}$/.test(key) ? key : "" };
 }
 
 /** GET /api/library/{id}: the list entry plus the map code. */
@@ -214,7 +238,8 @@ export interface MakerScore {
 
 export const listMakers = (): Promise<MakerScore[]> => request<MakerScore[]>("GET", "/api/library/makers");
 
-export const getMap = (id: number): Promise<LibraryDetail> => request<LibraryDetail>("GET", `/api/library/${id}`);
+export const getMap = (id: number, key?: string): Promise<LibraryDetail> =>
+  request<LibraryDetail>("GET", `/api/library/${id}`, undefined, false, key);
 
 export const uploadMap = (body: {
   name: string;
@@ -261,10 +286,11 @@ export const listVersions = (map: number): Promise<MapVersion[]> => request<MapV
 export const getVersion = (map: number, version: number): Promise<MapVersion & { code: string }> =>
   request<MapVersion & { code: string }>("GET", `/api/library/${map}/versions/${version}`);
 
-export const voteMap = (id: number, v: -1 | 0 | 1): Promise<void> => request<void>("POST", `/api/library/${id}/vote`, { v });
+export const voteMap = (id: number, v: -1 | 0 | 1, key?: string): Promise<void> =>
+  request<void>("POST", `/api/library/${id}/vote`, { v }, false, key);
 
-export const favouriteMap = (id: number, on: boolean): Promise<void> =>
-  request<void>("POST", `/api/library/${id}/favourite`, { on });
+export const favouriteMap = (id: number, on: boolean, key?: string): Promise<void> =>
+  request<void>("POST", `/api/library/${id}/favourite`, { on }, false, key);
 
 /** One row of a library map's Fastest Times: a player's best time, in ticks at 30 per second. */
 export interface MapRecord {
@@ -275,7 +301,8 @@ export interface MapRecord {
   date: number;
 }
 
-export const listRecords = (id: number): Promise<MapRecord[]> => request<MapRecord[]>("GET", `/api/library/${id}/records`);
+export const listRecords = (id: number, key?: string): Promise<MapRecord[]> =>
+  request<MapRecord[]>("GET", `/api/library/${id}/records`, undefined, false, key);
 
 // Players
 

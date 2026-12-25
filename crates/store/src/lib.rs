@@ -28,8 +28,8 @@ pub use feedback::{Feedback, FeedbackKind, FeedbackStatus, NewFeedback, MAX_CONT
 pub use notifications::{Notification, MAX_NOTIFICATION_CHARS};
 pub use friends::{Friend, FriendState, MAX_BLOCKS, MAX_FRIENDS, MAX_INCOMING_REQUESTS, MAX_OUTGOING_REQUESTS};
 pub use library::{
-    Listing, MapDetail, MapSummary, MapVersion, RoomMap, Sort, Status, Update, Verdict, Visibility, MAX_CODE_BYTES,
-    MAX_FAVOURITES, MAX_MAPS_PER_ACCOUNT, MAX_MAP_NAME_CHARS,
+    Listing, MapDetail, MapSummary, MapVersion, Pass, RoomMap, Sort, Status, Update, Verdict, Visibility, MAX_CODE_BYTES,
+    MAX_FAVOURITES, MAX_LIBRARY_BYTES, MAX_MAPS_PER_ACCOUNT, MAX_MAP_NAME_CHARS,
 };
 pub use session::{ADMIN_SESSION_TTL, KNOWN_BROWSER_TTL, MAX_SESSIONS_PER_ACCOUNT, SESSION_TTL};
 pub use xp::{XP_PER_DAY, XP_PER_HOUR, XpGrant, XpLimit};
@@ -410,6 +410,33 @@ CREATE TABLE blocks (
     CHECK (blocker_id <> blocked_id)
 );
 CREATE INDEX blocks_blocked ON blocks (blocked_id);
+"#), Migration::Sql(r#"
+-- The secret in the link to a map: an unlisted map opens to whoever has it.
+ALTER TABLE maps ADD COLUMN share_key TEXT;
+UPDATE maps SET share_key = lower(hex(randomblob(16)));
+
+-- The bytes of map code in the whole library (maps, waiting updates and earlier versions), kept by the triggers so
+-- that checking the library's ceiling reads no code.
+CREATE TABLE library_size (bytes INTEGER NOT NULL);
+INSERT INTO library_size
+    SELECT COALESCE((SELECT SUM(size + COALESCE(LENGTH(CAST(pending_code AS BLOB)), 0)) FROM maps), 0)
+         + COALESCE((SELECT SUM(size) FROM map_versions), 0);
+CREATE TRIGGER maps_size_added AFTER INSERT ON maps BEGIN
+    UPDATE library_size SET bytes = bytes + NEW.size + COALESCE(LENGTH(CAST(NEW.pending_code AS BLOB)), 0);
+END;
+CREATE TRIGGER maps_size_changed AFTER UPDATE OF size, pending_code ON maps BEGIN
+    UPDATE library_size SET bytes = bytes + NEW.size + COALESCE(LENGTH(CAST(NEW.pending_code AS BLOB)), 0)
+        - OLD.size - COALESCE(LENGTH(CAST(OLD.pending_code AS BLOB)), 0);
+END;
+CREATE TRIGGER maps_size_removed AFTER DELETE ON maps BEGIN
+    UPDATE library_size SET bytes = bytes - OLD.size - COALESCE(LENGTH(CAST(OLD.pending_code AS BLOB)), 0);
+END;
+CREATE TRIGGER map_versions_size_added AFTER INSERT ON map_versions BEGIN
+    UPDATE library_size SET bytes = bytes + NEW.size;
+END;
+CREATE TRIGGER map_versions_size_removed AFTER DELETE ON map_versions BEGIN
+    UPDATE library_size SET bytes = bytes - OLD.size;
+END;
 "#)];
 
 /// High-level database counts for the admin insights dashboard.
@@ -615,10 +642,13 @@ mod tests {
         assert_eq!(s.active_suspension(2).unwrap().unwrap().until, None, "suspensions may stay permanent");
         // ids a report still names are not handed out again
         assert_eq!(s.register("Cy", "correct horse").unwrap().id, 8);
+        // the old rows got a key each, and their code counts towards the library's size
+        let old = s.get(4, None, false, Pass::Id).unwrap();
+        assert_eq!((old.code.as_str(), old.map.rev, old.map.update()), ("code", 0, None));
+        assert!(old.map.share_key.as_ref().is_some_and(|k| k.len() == 32 && k.bytes().all(|b| b.is_ascii_hexdigit())));
+        assert_eq!(s.library_bytes().unwrap(), 4);
         let map = s.upload(1, "N", &neobox_sim::MapData::default().to_code(), Visibility::Private, "").unwrap();
         assert_eq!(map, 10);
-        let old = s.get(4, None, false).unwrap();
-        assert_eq!((old.code.as_str(), old.map.rev, old.map.update()), ("code", 0, None));
     }
 
     #[test]

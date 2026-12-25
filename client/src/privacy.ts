@@ -41,7 +41,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
     heading: "What an account stores",
     paragraphs: [
       "An account stores its name, a password hash (argon2id; your password is never stored), the creation date, your XP and level, your totals (games, wins, rounds won, kills, deaths, time played), a role badge if you have one, your settings (including accessibility choices), friends and friend requests, the players you have blocked, favourites, votes and maps, messages we send you in the game, and any suspension with its reason. The game never asks for an email address or real name.",
-      "For each of your maps, up to 10 earlier versions are kept, so you can get them back.",
+      "For each of your maps, up to 10 earlier versions are kept, so you can get them back. Each map also has a random key: the link to an unlisted map carries it, and whoever has the link can see the map.",
       "Your profile is public: name, role, level, XP, join date, totals, colour, number of friends, published maps and records. Your fastest times are public with their dates. Clips are public and show the names of the player who recorded them and of everyone who plays in them.",
       "Friends you have accepted can also see whether you are online and which room you are in, with its name and code.",
       "You can block a player. Their friend requests then do not reach you, and they are not told. A request they send while blocked is stored until they cancel it, you unblock them or either account is deleted.",

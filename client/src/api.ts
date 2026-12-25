@@ -147,9 +147,12 @@ export type ReportInput =
   | { kind: "map"; room: string; category: ReportCategory; reason: string }
   | { kind: "map"; map: number; category: ReportCategory; reason: string };
 
-/** POST /api/report. Resolves once the server has stored the report; errors carry the server's message. */
-export async function sendReport(input: ReportInput): Promise<void> {
-  await request<void>("POST", "/api/report", input);
+/**
+ * POST /api/report. Resolves once the server has stored the report; errors carry the server's message. `mapKey` is that
+ * of an unlisted library map's share link.
+ */
+export async function sendReport(input: ReportInput, mapKey?: string): Promise<void> {
+  await request<void>("POST", "/api/report", input, false, mapKey);
 }
 
 export type FeedbackKind = "bug" | "suggestion";

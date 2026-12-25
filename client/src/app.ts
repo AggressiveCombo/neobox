@@ -27,10 +27,10 @@ import { roomScreen } from "./ui/screens/room";
 import { practiceScreen } from "./ui/screens/practice";
 import { settingsScreen } from "./ui/screens/settings";
 import { replayScreen } from "./ui/screens/replay";
-import { ownPasswordKick, refreshAccount, startAccountSync } from "./account";
+import { mapLinkFrom, ownPasswordKick, refreshAccount, startAccountSync } from "./account";
 import { accountScreen } from "./ui/screens/account";
 import { friendsScreen } from "./ui/screens/friends";
-import { libraryScreen } from "./ui/screens/library";
+import { libraryScreen, queueLibraryMap } from "./ui/screens/library";
 import { loadEditor, openEditor } from "./ui/screens/editor-entry";
 import { quickScreen } from "./ui/screens/quick";
 import { trainingScreen } from "./ui/screens/training";
@@ -148,9 +148,9 @@ function addressOf(state: AppState): string {
   return isPageScreen(state.screen) ? `/${state.screen}` : "/";
 }
 
-/** What the page address asks for: a room code (`/CODE` or `?room=CODE`), one of the pages above, an address that names
- *  no room, or null for the plain menu. */
-type UrlInvite = { code: string } | { screen: PageScreen } | { error: "malformed" } | null;
+/** What the page address asks for: a room code (`/CODE` or `?room=CODE`), one of the pages above, a shared map
+ *  (`/#map=…`), an address that names no room, or null for the plain menu. */
+type UrlInvite = { code: string } | { screen: PageScreen } | { map: { id: number; key: string } } | { error: "malformed" } | null;
 
 /** The room code the address names, or why it names none. */
 function inviteFromUrl(): UrlInvite {
@@ -165,7 +165,10 @@ function inviteFromUrl(): UrlInvite {
   } catch {
     return { error: "malformed" };
   }
-  if (path === "") return null;
+  if (path === "") {
+    const map = mapLinkFrom(location.hash);
+    return map === null ? null : { map };
+  }
   const name = path.toLowerCase();
   if (isPageScreen(name)) return { screen: name };
   const code = path.toUpperCase();
@@ -541,7 +544,11 @@ export function start(): Store<AppState> {
   // A signed-in player, or a tab that already holds a seat in the room (a reload), joins at once; a guest first gives the name
   // to join under, in the invite prompt.
   const invite = inviteFromUrl();
+  // A map link's key leaves the address at once: nothing that reads the address later gets to see it.
+  if (invite !== null && "map" in invite) history.replaceState(history.state, "", "/");
   startAccountSync(ctx, () => {
+    // after the session, so the library knows whose map it is
+    if (invite !== null && "map" in invite) return openMapLink(invite.map);
     if (invite === null || !("code" in invite)) return;
     if (store.state.account !== null || seat(invite.code) !== null) {
       joinRoom(invite.code);
@@ -642,6 +649,14 @@ export function start(): Store<AppState> {
   /** The screen's own ground covers the window (a page, the lobby), so nothing under it shows once it has faded in. */
   function coversView(el: HTMLElement): boolean {
     return [el, el.firstElementChild].some((n) => n !== null && !/^transparent$|, 0\)$/.test(getComputedStyle(n).backgroundColor));
+  }
+
+  /** Opens the library on the map a share link names. */
+  function openMapLink(link: { id: number; key: string }): void {
+    queueLibraryMap(link);
+    // a library already on screen mounts again to take it
+    if (store.state.screen === "library") mount("library");
+    else store.set({ screen: "library" });
   }
 
   /** Mount a screen factory's output, replacing whatever is shown. */
@@ -1757,6 +1772,14 @@ export function start(): Store<AppState> {
     } finally {
       navigating = false;
     }
+  });
+
+  // A map link pasted into this tab changes only what follows the `#`, which loads no page.
+  window.addEventListener("hashchange", () => {
+    const link = mapLinkFrom(location.hash);
+    if (link === null) return;
+    history.replaceState({ screen: store.state.screen, prev: null }, "", addressOf(store.state));
+    openMapLink(link);
   });
 
   async function confirmLeaveMatch(): Promise<void> {

@@ -6,6 +6,7 @@ import {
   listFavourites,
   listLibrary,
   listMine,
+  type LibraryDetail,
   type LibraryMap,
   type LibraryQuery,
   type LibrarySort,
@@ -62,10 +63,10 @@ export const VISIBILITY_LABELS: Record<Visibility, string> = {
 /** The code of each map at the revision it was fetched, so lists and thumbnails fetch each once. */
 const codes = new Map<number, { rev: number; code: Promise<string> }>();
 
-export function mapCode({ id, rev }: Pick<LibraryMap, "id" | "rev">): Promise<string> {
+export function mapCode({ id, rev, key }: Pick<LibraryMap, "id" | "rev" | "key">): Promise<string> {
   const cached = codes.get(id);
   if (cached?.rev === rev) return cached.code;
-  const code = getMap(id).then(
+  const code = getMap(id, key).then(
     (map) => map.code,
     (err: unknown) => {
       codes.delete(id);
@@ -74,6 +75,11 @@ export function mapCode({ id, rev }: Pick<LibraryMap, "id" | "rev">): Promise<st
   );
   codes.set(id, { rev, code });
   return code;
+}
+
+/** Keeps the code that came with a map fetched whole, so `mapCode` does not fetch it again. */
+export function keepCode({ id, rev, code }: LibraryDetail): void {
+  codes.set(id, { rev, code: Promise.resolve(code) });
 }
 
 export function loadTab(tab: Exclude<LibraryTab, "hitbox">, query: LibraryQuery): Promise<LibraryMap[]> {
@@ -147,6 +153,9 @@ export async function previewCode(ctx: AppCtx, canvas: HTMLCanvasElement, code: 
 
 /** Shown to an author whose public map has a save the public does not see yet. */
 export const UPDATE_PENDING_NOTE = "Live version stays up until the update is approved.";
+
+/** Under the visibility choice of a map. */
+export const VISIBILITY_NOTE = "Public maps show in Browse once an admin approves them. Anyone with the link can see an unlisted map.";
 
 /** Visibility and approval state of one of your own maps, e.g. "Public · Awaiting approval". */
 export function mapState(map: LibraryMap): string {

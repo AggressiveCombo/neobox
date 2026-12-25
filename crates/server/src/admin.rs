@@ -11,7 +11,10 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use neobox_store::{limit_key, Error, FeedbackKind, FeedbackStatus, MapDetail, MapSummary, ReportStatus, Verdict, ADMIN_SESSION_TTL};
+use neobox_store::{
+    limit_key, Error, FeedbackKind, FeedbackStatus, MapDetail, MapSummary, Pass, ReportStatus, Verdict, ADMIN_SESSION_TTL,
+    MAX_LIBRARY_BYTES,
+};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -486,6 +489,9 @@ struct LibraryQuery {
 struct LibraryJson {
     total: i64,
     maps: Vec<ReviewMapJson>,
+    /// Bytes of map code the whole library holds, of at most `limit`.
+    bytes: i64,
+    limit: i64,
 }
 
 /// Every map, any status or visibility, newest first.
@@ -495,8 +501,9 @@ async fn all_maps(State(hub): State<Arc<Hub>>, headers: HeaderMap, Query(q): Que
     }
     let search = q.q.unwrap_or_default();
     let page = q.page.unwrap_or(0);
-    let listing = db(&hub, move |s| s.admin_list(&search, page, ADMIN_PAGE_SIZE)).await?;
-    Ok(Json(LibraryJson { total: listing.total, maps: listing.maps.iter().map(ReviewMapJson::new).collect() }).into_response())
+    let (listing, bytes) = db(&hub, move |s| Ok((s.admin_list(&search, page, ADMIN_PAGE_SIZE)?, s.library_bytes()?))).await?;
+    let maps = listing.maps.iter().map(ReviewMapJson::new).collect();
+    Ok(Json(LibraryJson { total: listing.total, maps, bytes, limit: MAX_LIBRARY_BYTES }).into_response())
 }
 
 /// Which version of a map with a waiting update: the newest, or the public one.
@@ -507,7 +514,7 @@ struct VersionQuery {
 }
 
 async fn review_detail(hub: &Hub, id: i64, live: bool) -> Result<MapDetail, Fail> {
-    db(hub, move |s| if live { s.get_live(id) } else { s.get(id, None, true) }).await
+    db(hub, move |s| if live { s.get_live(id) } else { s.get(id, None, true, Pass::Id) }).await
 }
 
 /// The code of any map, whatever its status or visibility.

@@ -1296,7 +1296,7 @@ async function refreshLibrary() {
     say($("#libmsg"), "Could not load the library. " + e.message, true);
   }
 }
-function renderLibrary({ total, maps }) {
+function renderLibrary({ total, maps, bytes, limit }) {
   if (!maps.length && libPage > 0) { libPage--; refreshLibrary(); return; }
   const tb = $("#library tbody");
   syncRows(tb, maps.map((m) => ({
@@ -1325,7 +1325,8 @@ function renderLibrary({ total, maps }) {
     },
   })));
   const pages = Math.max(1, Math.ceil(total / LIB_PAGE));
-  setText($("#libinfo"), pages > 1 ? `${plural(total, "map")}, page ${libPage + 1} of ${pages}.` : `${plural(total, "map")}.`);
+  const full = `The library holds ${fmtSize(bytes)} of ${limit / 1024 ** 3} GB.`;
+  setText($("#libinfo"), pages > 1 ? `${plural(total, "map")}, page ${libPage + 1} of ${pages}. ${full}` : `${plural(total, "map")}. ${full}`);
   $("#libpager").hidden = pages === 1;
   $("#libprev").disabled = libPage === 0;
   $("#libnext").disabled = libPage + 1 >= pages;

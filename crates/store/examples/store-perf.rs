@@ -4,7 +4,7 @@
 //!
 //! The database is a file, as on the server. The time is the fastest of several rounds.
 
-use neobox_store::{Sort, Store, Visibility};
+use neobox_store::{Pass, Sort, Store, Visibility};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -61,9 +61,9 @@ fn main() {
     bench("library search", &|| drop(black_box(store.list(Sort::New, "map 1", 0, 24))));
     bench("library mine", &|| drop(black_box(store.mine(me))));
     bench("library favourites", &|| drop(black_box(store.favourites(me))));
-    bench("map", &|| drop(black_box(store.get(1, Some(me), false))));
-    bench("map for a room", &|| drop(black_box(store.map_meta(1, Some(me)))));
-    bench("map times", &|| drop(black_box(store.records(1, Some(me), false))));
+    bench("map", &|| drop(black_box(store.get(1, Some(me), false, Pass::Id))));
+    bench("map for a room", &|| drop(black_box(store.map_meta(1, Some(me), Pass::Id))));
+    bench("map times", &|| drop(black_box(store.records(1, Some(me), false, Pass::Id))));
     bench("profile", &|| drop(black_box(store.profile("Player0"))));
     bench("rotation picks", &|| drop(black_box(store.rotation_picks(since, 4))));
     drop(store);

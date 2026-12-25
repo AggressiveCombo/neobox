@@ -84,8 +84,8 @@ impl Server {
         self.http_from(method, path, cookie, None, body).await
     }
 
-    /// `http` with an `Origin` header when `origin` is given, as a page on that site sends.
-    async fn http_from(&self, method: &str, path: &str, cookie: Option<&str>, origin: Option<&str>, body: Option<Value>) -> (u16, Option<String>, Value) {
+    /// `http` with one more request header, such as the `Origin` a page on another site sends.
+    async fn http_from(&self, method: &str, path: &str, cookie: Option<&str>, header: Option<(&str, &str)>, body: Option<Value>) -> (u16, Option<String>, Value) {
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
         let body = body.map(|b| b.to_string()).unwrap_or_default();
         let mut req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
@@ -95,8 +95,8 @@ impl Server {
         if let Some(c) = cookie {
             req.push_str(&format!("Cookie: {c}\r\n"));
         }
-        if let Some(o) = origin {
-            req.push_str(&format!("Origin: {o}\r\n"));
+        if let Some((name, value)) = header {
+            req.push_str(&format!("{name}: {value}\r\n"));
         }
         req.push_str("\r\n");
         req.push_str(&body);
@@ -533,7 +533,7 @@ async fn race_finish_sets_a_fastest_time() {
 
     let mut host = Client::connect_as(&server.ws(), "alice", Some(&alice)).await;
     host.create(None).await.unwrap();
-    host.send(&ClientMsg::SetLibraryMap { id: map }).await;
+    host.send(&ClientMsg::SetLibraryMap { id: map, key: None }).await;
     host.send(&ClientMsg::SetMode { mode: 0 }).await;
     host.chat("/set recordMode true").await;
     host.room_where("race map, kills, record mode", |r| r.map.as_ref().is_some_and(|m| m.id == map) && r.settings.record_mode).await;
@@ -546,11 +546,138 @@ async fn race_finish_sets_a_fastest_time() {
         .await
         .unwrap();
     assert!(line.starts_with("alice set a personal best: ") && line.ends_with('s'), "{line}");
-    let (status, _, rows) = server.http("GET", &format!("/api/library/{map}/records"), None, None).await;
+    let (status, _, rows) = server.http("GET", &format!("/api/library/{map}/records"), Some(&alice), None).await;
     assert_eq!(status, 200, "{rows}");
     assert_eq!(rows.as_array().map(Vec::len), Some(1), "{rows}");
     assert_eq!((rows[0]["rank"].as_i64(), rows[0]["name"].as_str()), (Some(1), Some("alice")), "{rows}");
     assert!(rows[0]["ticks"].as_i64().is_some_and(|t| t > 0), "{rows}");
+}
+
+/// A system line a client got, such as the answer to a command.
+async fn notice(client: &mut Client, text: &str) {
+    client
+        .until(text, |m| matches!(m, ServerMsg::Chat { from: None, text: t, .. } if t == text).then_some(Ok(())))
+        .await
+        .unwrap();
+}
+
+/// Ids count up, so an unlisted map answers a stranger like a map that does not exist, on every route and room command.
+/// Its link's key opens it, a room that plays it knows it, and the key goes to its author alone.
+#[tokio::test]
+async fn an_unlisted_map_opens_only_with_its_link() {
+    let server = Server::start_with_admin_password("admin-secret");
+    let alice = server.register("alice").await;
+    let bob = server.register("bob").await;
+    let carol = server.register("carol").await;
+    let dan = server.register("dan").await;
+    let code = neobox_sim::MapData::default().to_code();
+    let upload = json!({ "name": "hidden", "description": "", "code": code, "visibility": "unlisted" });
+    let (status, _, made) = server.http("POST", "/api/library", Some(&alice), Some(upload)).await;
+    assert_eq!(status, 201, "{made}");
+    let map = made["id"].as_i64().unwrap();
+    let key = made["key"].as_str().expect("the author gets the key").to_owned();
+    assert_eq!(key.len(), 32, "{key}");
+    let path = format!("/api/library/{map}");
+
+    // (method, route below the map or whole path, body); `MAP` stands for the map's id
+    let routes = [
+        ("GET", path.clone(), None),
+        ("GET", format!("{path}/records"), None),
+        ("GET", format!("{path}/versions"), None),
+        ("GET", format!("{path}/versions/1"), None),
+        ("POST", format!("{path}/vote"), Some(json!({ "v": 1 }))),
+        ("POST", format!("{path}/favourite"), Some(json!({ "on": true }))),
+        ("POST", "/api/report".into(), Some(json!({ "kind": "map", "map": map, "reason": "probe" }))),
+        ("PATCH", path.clone(), Some(json!({ "name": "mine now" }))),
+        ("DELETE", path.clone(), None),
+    ];
+    let missing = server.http("GET", "/api/library/999999", Some(&bob), None).await;
+    assert_eq!(missing.0, 404);
+    let wrong = "0".repeat(32);
+    for header in [None, Some(("x-neobox-map-key", wrong.as_str()))] {
+        for (method, route, body) in &routes {
+            let (status, _, answer) = server.http_from(method, route, Some(&bob), header, body.clone()).await;
+            assert_eq!((status, &answer), (404, &missing.2), "{method} {route}");
+        }
+    }
+    for route in [path.clone(), format!("{path}/records")] {
+        assert_eq!(server.http("GET", &route, None, None).await.0, 404, "guest {route}");
+    }
+    let (status, _, body) = server.http("POST", "/api/library/delete", Some(&bob), Some(json!({ "ids": [map] }))).await;
+    assert_eq!((status, &body["deleted"]), (200, &json!([])), "{body}");
+
+    let link = Some(("x-neobox-map-key", key.as_str()));
+    let mut to_strangers = Vec::new();
+    for cookie in [None, Some(bob.as_str())] {
+        for route in [path.clone(), format!("{path}/records")] {
+            let (status, _, answer) = server.http_from("GET", &route, cookie, link, None).await;
+            assert_eq!(status, 200, "{route}: {answer}");
+            to_strangers.push(answer);
+        }
+    }
+    let report = json!({ "kind": "map", "map": map, "reason": "probe" });
+    assert_eq!(server.http_from("POST", "/api/report", None, link, Some(report)).await.0, 204);
+    assert_eq!(server.http_from("POST", &format!("{path}/favourite"), Some(&bob), link, Some(json!({ "on": true }))).await.0, 204);
+    assert_eq!(server.http_from("POST", &format!("{path}/vote"), Some(&bob), link, Some(json!({ "v": 1 }))).await.0, 204);
+    // a favourite opens it without the link
+    for route in [path.clone(), "/api/library/favourites".into(), "/api/account/export".into()] {
+        let (status, _, answer) = server.http("GET", &route, Some(&bob), None).await;
+        assert_eq!(status, 200, "{route}: {answer}");
+        assert!(answer.to_string().contains("hidden") || route == "/api/account/export", "{route}: {answer}");
+        to_strangers.push(answer);
+    }
+    to_strangers.push(server.http("GET", "/api/library", Some(&bob), None).await.2);
+    to_strangers.push(server.http("GET", "/api/players/alice", Some(&bob), None).await.2);
+    for answer in &to_strangers {
+        assert!(!answer.to_string().contains(&key), "{answer}");
+    }
+    let (status, _, own) = server.http("GET", &path, Some(&alice), None).await;
+    assert_eq!((status, own["key"].as_str()), (200, Some(key.as_str())), "{own}");
+    let (_, admin, _) = server.http("POST", "/admin/api/login", None, Some(json!({ "password": "admin-secret" }))).await;
+    let (status, _, body) = server.http("GET", &format!("/admin/api/maps/{map}/code"), admin.as_deref(), None).await;
+    assert_eq!(status, 200, "{body}");
+
+    // rooms: carol has neither the link nor a favourite
+    let url = server.ws();
+    let mut host = Client::connect_as(&url, "carol", Some(&carol)).await;
+    let (room, _) = host.create(None).await.unwrap();
+    host.send(&ClientMsg::SetLibraryMap { id: map, key: None }).await;
+    host.until("refused", |m| matches!(m, ServerMsg::Error { .. }).then_some(Ok(()))).await.unwrap();
+    host.send(&ClientMsg::SuggestMap { id: map }).await;
+    notice(&mut host, "Only public maps can be suggested").await;
+    host.send(&ClientMsg::SetLibraryMap { id: map, key: Some(key.clone()) }).await;
+    let state = host.room_where("the linked map", |r| r.map.as_ref().is_some_and(|m| m.id == map)).await;
+    assert!(!serde_json::to_string(&state).unwrap().contains(&key));
+
+    // the room knows the map: everyone seated may vote for it and keep it
+    let mut joiner = Client::connect_as(&url, "dan", Some(&dan)).await;
+    joiner.join(&room.code, None, None).await.unwrap();
+    joiner.chat("/upvote").await;
+    notice(&mut joiner, "You voted for this map").await;
+    // the vote offered after a match comes over HTTP; the server learns a room's map within a second
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let (status, _, body) = server.http("POST", &format!("{path}/vote"), Some(&carol), Some(json!({ "v": 1 }))).await;
+        if status == 204 {
+            break;
+        }
+        assert!(status == 404 && Instant::now() < deadline, "{status} {body}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    joiner.chat("/fav").await;
+    notice(&mut joiner, "Map added to your favourites").await;
+    assert_eq!(server.http("GET", &path, Some(&dan), None).await.0, 200);
+
+    // private ends the link and what it gave; unlisted again is a new link
+    let (status, _, body) = server.http("PATCH", &path, Some(&alice), Some(json!({ "visibility": "private" }))).await;
+    assert_eq!((status, body.get("key")), (200, None), "{body}");
+    assert_eq!(server.http_from("GET", &path, None, link, None).await.0, 404);
+    assert_eq!(server.http("GET", &path, Some(&bob), None).await.0, 404);
+    let (_, _, body) = server.http("PATCH", &path, Some(&alice), Some(json!({ "visibility": "unlisted" }))).await;
+    let fresh = body["key"].as_str().expect("a new key").to_owned();
+    assert_ne!(fresh, key);
+    assert_eq!(server.http_from("GET", &path, None, link, None).await.0, 404);
+    assert_eq!(server.http_from("GET", &path, None, Some(("x-neobox-map-key", &fresh)), None).await.0, 200);
 }
 
 /// A suggested map reaches everyone once anyone may load it; before that only the suggester hears why not.
@@ -726,11 +853,11 @@ async fn cross_site_requests_are_refused() {
         other => panic!("a foreign origin must be refused with 403, got {:?}", other.map(|_| ())),
     }
 
-    let (status, _, body) = server.http_from("GET", "/api/friends", Some(&alice), Some("https://evil.example"), None).await;
+    let (status, _, body) = server.http_from("GET", "/api/friends", Some(&alice), Some(("Origin", "https://evil.example")), None).await;
     assert_eq!(status, 403, "{body}");
 
     // the test server's Host header is 127.0.0.1, so that is its own origin
-    let (status, _, body) = server.http_from("GET", "/api/friends", Some(&alice), Some("http://127.0.0.1"), None).await;
+    let (status, _, body) = server.http_from("GET", "/api/friends", Some(&alice), Some(("Origin", "http://127.0.0.1")), None).await;
     assert_eq!(status, 200, "{body}");
     let mut req = url.as_str().into_client_request().unwrap();
     req.headers_mut().insert("Origin", format!("http://127.0.0.1:{}", server.port).parse().unwrap());

@@ -436,7 +436,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::test_support::{raw_account, store};
-    use crate::Visibility;
+    use crate::{Pass, Visibility};
 
     const PASSWORD: &str = "correct horse";
 
@@ -580,8 +580,8 @@ mod tests {
         let b = s.register("Gus", PASSWORD).unwrap();
         let token = s.create_session(a.id).unwrap();
         let map = s.upload(a.id, "Mine", &neobox_sim::MapData::default().to_code(), Visibility::Unlisted, "").unwrap();
-        s.vote(b.id, map, 1).unwrap();
-        s.favourite(b.id, map, true).unwrap();
+        s.vote(b.id, map, 1, Pass::Room).unwrap();
+        s.favourite(b.id, map, true, Pass::Room).unwrap();
         s.set_prefs(a.id, "{}").unwrap();
         s.request(a.id, "Gus").unwrap();
         s.register("Hal", PASSWORD).unwrap();
@@ -598,7 +598,7 @@ mod tests {
         s.delete_account(a.id, PASSWORD).unwrap();
         assert_eq!(s.session_account(&token).unwrap(), None);
         assert_eq!(s.login("Fay", PASSWORD), Err(Error::BadLogin));
-        assert!(matches!(s.get(map, Some(b.id), false), Err(Error::NotFound)));
+        assert!(matches!(s.get(map, Some(b.id), false, Pass::Id), Err(Error::NotFound)));
         assert!(s.friends(b.id).unwrap().is_empty());
         assert_eq!(s.delete_account(a.id, PASSWORD), Err(Error::NotFound));
         for table in ["maps", "map_votes", "favourites", "prefs", "sessions", "friendships", "blocks"] {

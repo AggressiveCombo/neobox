@@ -68,8 +68,9 @@ their seats.
 endless 99, the others 5); `/set` changes it afterwards.
 
 `suggest_map {id}` proposes a library map in a hosted room and counts as a chat line. Everyone gets
-`map_suggest {from, name, map, title, author}` if anyone may load the map (approved, not private); otherwise only
-the sender is told. The host loads it with `set_library_map`.
+`map_suggest {from, name, map, title, author}` if anyone may load the map by its id (approved and public);
+otherwise only the sender is told. The host loads it with `set_library_map {id, key?}`; `key` is the key of an
+unlisted map's link.
 
 A player who joins while the teams are locked spectates. Chat lines starting with `/` are commands; `/help` lists
 the player's commands, and the host's on a second line. In a match the client cuts `/record` itself instead of
@@ -306,6 +307,16 @@ signed-in viewers. `rev` changes with every save and every review decision.
 An approved public map stays as it is while a newer name, code or description waits for review.
 Its author alone gets `update` (`"pending"`, or `"rejected"` with `reject_reason`) and sees
 their newest `name` and `description` (and `code`); everyone else, and rooms, get the approved version.
+
+Ids count up, so an unlisted map opens by its id alone only to its author, to accounts that have it as a
+favourite and to rooms that already play it (their players vote, star and set times as on any map). Everyone
+else sends the key of its link in the `x-neobox-map-key` header (`GET`, records, vote, favourite, report) or
+in `set_library_map`; without it the map answers 404, like one that does not exist. The author alone gets `key`
+in a map (unlisted and approved). The link is `https://<site>/#map=<id>&key=<key>`: the key stays behind the `#`, which
+browsers send to no server and in no referrer. Making the map private ends the link; unlisted again is a new key.
+
+The library as a whole holds at most 2 GiB of map codes (maps, earlier versions and updates waiting for
+review). A full library refuses uploads and changes that add to it.
 
 | Endpoint | Body | Answer |
 | --- | --- | --- |

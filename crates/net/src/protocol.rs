@@ -144,8 +144,12 @@ pub enum ClientMsg {
     SetTeam { team: u8 },
     /// Host: load a map (Hitbox map code).
     SetMap { code: String, name: Option<String> },
-    /// Host: load map `id` of the map library.
-    SetLibraryMap { id: i64 },
+    /// Host: load map `id` of the map library. `key`: the key of its share link, for an unlisted map.
+    SetLibraryMap {
+        id: i64,
+        #[serde(default)]
+        key: Option<String>,
+    },
     /// Propose library map `id` to the host; everyone sees it (`map_suggest`).
     SuggestMap { id: i64 },
     /// Propose a map of the player's own (Hitbox map code) to the host; everyone sees it (`map_suggest`).

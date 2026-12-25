@@ -34,7 +34,7 @@ export type ClientMsg =
   | { t: "chat"; text: string }
   | { t: "set_team"; team: number }
   | { t: "set_map"; code: string; name: string | null }
-  | { t: "set_library_map"; id: number }
+  | { t: "set_library_map"; id: number; key?: string }
   | { t: "suggest_map"; id: number }
   | { t: "suggest_code"; code: string; name: string | null }
   | { t: "use_offer"; offer: number }

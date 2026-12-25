@@ -1,7 +1,7 @@
 //! Where accounts, XP and the map library live. The main server owns the
 //! store; a regional game node has none and asks the main server over HTTP.
 
-use neobox_store::{MatchStats, RoomMap, Store, XpGrant};
+use neobox_store::{MatchStats, Pass, RoomMap, Store, XpGrant};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -11,6 +11,9 @@ use std::time::Duration;
 fn json_post<T: Serialize>(http: &reqwest::Client, url: String, body: &T) -> reqwest::RequestBuilder {
     http.post(url).header("content-type", "application/json").body(serde_json::to_vec(body).unwrap_or_default())
 }
+
+/// The request header that carries the key of a map's share link: in a header, no address and so no log holds it.
+pub const MAP_KEY_HEADER: &str = "x-neobox-map-key";
 
 /// A map vote or favourite change, as sent between servers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,13 +79,13 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())?.map_err(store_err)
 }
 
-/// Apply a map vote or favourite change in the store.
+/// Apply a map vote or favourite change from a room that plays the map.
 pub fn apply_map_action(s: &Store, account: i64, map: i64, action: MapAction) -> neobox_store::Result<()> {
     match action {
-        MapAction::Up => s.vote(account, map, 1),
-        MapAction::Down => s.vote(account, map, -1),
-        MapAction::Fav => s.favourite(account, map, true),
-        MapAction::Unfav => s.favourite(account, map, false),
+        MapAction::Up => s.vote(account, map, 1, Pass::Room),
+        MapAction::Down => s.vote(account, map, -1, Pass::Room),
+        MapAction::Fav => s.favourite(account, map, true, Pass::Room),
+        MapAction::Unfav => s.favourite(account, map, false, Pass::Room),
     }
 }
 
@@ -163,18 +166,23 @@ impl Backend {
         }
     }
 
-    pub async fn room_map(&self, map: i64, viewer: Option<i64>) -> Result<RoomMap, String> {
+    pub async fn room_map(&self, map: i64, viewer: Option<i64>, pass: Pass) -> Result<RoomMap, String> {
         match self {
             Backend::Local(s) => {
                 let s = s.clone();
-                blocking(move || s.map_meta(map, viewer)).await
+                blocking(move || s.map_meta(map, viewer, pass)).await
             }
             Backend::Remote(r) => {
-                let mut url = r.url(&format!("/internal/maps/{map}"));
+                let mut request = r.http.get(r.url(&format!("/internal/maps/{map}")));
                 if let Some(v) = viewer {
-                    url.push_str(&format!("?viewer={v}"));
+                    request = request.query(&[("viewer", v)]);
                 }
-                r.send(r.http.get(url)).await
+                match pass {
+                    Pass::Id => {}
+                    Pass::Key(key) => request = request.header(MAP_KEY_HEADER, key),
+                    Pass::Room => request = request.query(&[("seated", true)]),
+                }
+                r.send(request).await
             }
         }
     }

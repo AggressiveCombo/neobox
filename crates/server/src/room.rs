@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{error, info, warn};
 use crate::backend::{MapAction, MapCommandBody, RecordBody};
-use neobox_store::{limit_key, ReportChat, ReportedMap, ReportedPlayer, RoomMap, XpGrant, MAX_REPORT_CHAT};
+use neobox_store::{limit_key, Pass, ReportChat, ReportedMap, ReportedPlayer, RoomMap, XpGrant, MAX_REPORT_CHAT};
 
 /// Longest map code accepted from clients (characters).
 pub const MAX_MAP_CODE: usize = 2 * 1024 * 1024;
@@ -213,6 +213,9 @@ pub struct RoomSummary {
     pub tick: u32,
     pub tick_hz: f64,
     pub map_name: String,
+    /// The current map's id in the library, when it comes from there.
+    #[serde(default)]
+    pub map_id: Option<i64>,
     pub game_mode: i32,
     pub step_avg_us: f64,
     pub step_max_us: f64,
@@ -1885,7 +1888,7 @@ impl Room {
         let hub = self.hub.clone();
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            let result = hub.backend.room_map(id, None).await;
+            let result = hub.backend.room_map(id, None, Pass::Room).await;
             let _ = tx.send(RoomCmd::MapMetaLoaded { result });
         });
     }
@@ -2062,7 +2065,7 @@ impl Room {
                     self.room_changed();
                 }
             }
-            ClientMsg::SetLibraryMap { id: map } => {
+            ClientMsg::SetLibraryMap { id: map, key } => {
                 if !host {
                     return self.error(id, "not_host", "Only the host can change the map");
                 }
@@ -2075,7 +2078,7 @@ impl Room {
                 self.map_pick += 1;
                 let pick = self.map_pick;
                 tokio::spawn(async move {
-                    let result = match hub.backend.room_map(map, viewer).await {
+                    let result = match hub.backend.room_map(map, viewer, Pass::from(key)).await {
                         Ok(mut found) => load_state(std::mem::take(&mut found.code)).await.map(|(code, state)| {
                             found.code = code;
                             (found, state)
@@ -2216,8 +2219,8 @@ impl Room {
                 let Some(name) = self.may_suggest(id, &map.to_string()) else { return };
                 let (hub, tx) = (self.hub.clone(), self.tx.clone());
                 tokio::spawn(async move {
-                    // no viewer: only a map anyone may load, so the host can load it too
-                    let result = hub.backend.room_map(map, None).await;
+                    // no viewer and no key: only a map anyone may load by its id, so the host can load it too
+                    let result = hub.backend.room_map(map, None, Pass::Id).await;
                     let _ = tx.send(RoomCmd::MapSuggested { from: id, name, result });
                 });
             }
@@ -3049,6 +3052,7 @@ impl Room {
         s.in_match = self.game.is_some();
         s.tick_hz = self.tick_hz;
         s.map_name = self.map_name.clone();
+        s.map_id = self.map_meta.as_ref().map(|m| m.id);
         s.game_mode = self.settings.game_mode;
         s.created_ms = self.created;
         s.settings = Some(self.settings.clone());

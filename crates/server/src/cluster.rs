@@ -3,7 +3,7 @@
 //! is created or closes). Both sides talk over the `/internal` API, which
 //! checks the cluster secret (bearer token).
 
-use crate::backend::{Backend, MapCommandBody, RecordBody, StatsBody, XpBody};
+use crate::backend::{Backend, MapCommandBody, RecordBody, StatsBody, XpBody, MAP_KEY_HEADER};
 use crate::geo::distance_km;
 use crate::hub::{Evict, Hub};
 use crate::room::{gather_evidence, AdminCmd, Evidence, RoomCmd, RoomSummary, Voter};
@@ -14,6 +14,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use neobox_store::Pass;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
@@ -61,6 +62,9 @@ struct AdminBody {
 #[derive(Deserialize)]
 struct ViewerQuery {
     viewer: Option<i64>,
+    /// The node's room already plays the map.
+    #[serde(default)]
+    seated: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -229,8 +233,13 @@ async fn map_command(State(hub): State<Arc<Hub>>, Json(b): Json<MapCommandBody>)
     }
 }
 
-async fn room_map(State(hub): State<Arc<Hub>>, Path(id): Path<i64>, Query(q): Query<ViewerQuery>) -> Response {
-    match hub.backend.room_map(id, q.viewer).await {
+async fn room_map(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id): Path<i64>, Query(q): Query<ViewerQuery>) -> Response {
+    let pass = if q.seated {
+        Pass::Room
+    } else {
+        Pass::from(headers.get(MAP_KEY_HEADER).and_then(|v| v.to_str().ok()).map(str::to_owned))
+    };
+    match hub.backend.room_map(id, q.viewer, pass).await {
         Ok(map) => Json(map).into_response(),
         Err(e) => failed(e),
     }

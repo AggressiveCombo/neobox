@@ -254,6 +254,9 @@ EOF
 chmod 755 /etc/cron.daily/neobox-backup
 ```
 
+The map library grows to at most 2 GiB (the admin page shows how full it is), and every
+backup is a full copy of the database: keep an eye on the free space as it grows.
+
 The PC that deploys keeps an off-server copy: the scheduled task `neobox-backup-pull`
 (`tools/ops/backup-pull.ps1` in the operator's scratch tools) copies the database and mail
 backups every 6 hours and keeps the newest 30 of each.

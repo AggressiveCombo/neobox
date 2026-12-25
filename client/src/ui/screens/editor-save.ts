@@ -26,12 +26,11 @@ import type { Obj } from "../../editor/schema";
 import { h, type Child } from "../dom";
 import { icon } from "../icons";
 import { confirmDialog, field, openModal, seg, setFieldError, uid } from "../kit";
-import { UPDATE_PENDING_NOTE, VISIBILITY_LABELS, descriptionInput, lazyThumb, oneLine } from "../map-list";
+import { UPDATE_PENDING_NOTE, VISIBILITY_LABELS, VISIBILITY_NOTE, descriptionInput, lazyThumb, oneLine } from "../map-list";
 
 /** The server's limit on a map name. */
 const NAME_MAX = 40;
 const GONE_NOTE = "That map is not in your library any more. Save it as a new one.";
-const PUBLIC_NOTE = "Public maps show in Browse once an admin approves them.";
 const DEVICE_NOTE =
   "The map stays in this browser, with every change you make to it, until you delete it or the browser's data is cleared. With an account your maps are on all your devices, and you can publish them.";
 
@@ -415,7 +414,7 @@ export function librarySave(
         duplicate,
         field("Description", description),
         visibilityRow.el,
-        h("p", { class: "field-hint" }, PUBLIC_NOTE),
+        h("p", { class: "field-hint" }, VISIBILITY_NOTE),
       ],
       [replace, submit],
       () => upload(undefined),
@@ -456,7 +455,8 @@ export function librarySave(
         visibilityField(visibility, (v) => {
           visibility = v;
         }).el,
-        h("p", { class: "field-hint" }, now.update === "pending" ? UPDATE_PENDING_NOTE : PUBLIC_NOTE),
+        h("p", { class: "field-hint" }, VISIBILITY_NOTE),
+        now.update === "pending" ? h("p", { class: "field-hint" }, UPDATE_PENDING_NOTE) : null,
       ],
       [submit],
       () => {
