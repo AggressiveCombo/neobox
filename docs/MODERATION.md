@@ -28,6 +28,7 @@ Terms screen (`client/src/terms.ts`); what is stored and for how long is the Pri
 | Problem | Action |
 |---|---|
 | One offensive chat line | Mute, kick or ban the player by the host; suspend the account by the admin |
+| A player spoiling a room, also with several seats | The host bans one of the seats: every seat of that account or browser goes, and the address, account and browser stay out until the host lifts the ban or the room closes. Others at the same address keep playing |
 | Offensive name | Rename the account |
 | A map or update that should not be public | Reject it |
 | A map that must go (copied without permission, illegal) | Delete it. Rejecting leaves it, and its history, with the owner |

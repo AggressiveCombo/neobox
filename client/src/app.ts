@@ -11,7 +11,7 @@ import { readScene } from "./frame";
 import { CLASSIC_ASPECT } from "./map-aspect";
 import { MatchLoop, type SnapshotBytes } from "./game";
 import { Input, padButton } from "./input";
-import { Net, type CloseNotice, type NetStatus } from "./net";
+import { browserKey, Net, type CloseNotice, type NetStatus } from "./net";
 import { NAME_RE, PROTOCOL_VERSION, type ClientMsg, type MatchStart, type RoomState, type ServerMsg } from "./protocol";
 import { createRenderer, type Renderer } from "./render/webgl2";
 import { Overlay } from "./render/overlay";
@@ -1142,7 +1142,7 @@ export function start(): Store<AppState> {
     // guests have no account to vouch for: no ticket (asking would only get a 401)
     const ticket = server === null || store.state.account === null ? null : await fetchTicket();
     if (seq !== linkSeq || net.status !== "open") return;
-    net.send({ t: "hello", version: PROTOCOL_VERSION, name, color: prefs.value.color, ticket, build: buildId ?? null });
+    net.send({ t: "hello", version: PROTOCOL_VERSION, name, color: prefs.value.color, ticket, build: buildId ?? null, key: browserKey() });
   }
 
   function handleServer(msg: ServerMsg): void {

@@ -3,6 +3,8 @@
 
 import type { ClientMsg, ServerMsg } from "./protocol";
 import { checkServerMsg } from "./frame-check";
+import { local } from "./storage";
+import { BROWSER_KEY } from "./storage-keys";
 
 export type NetStatus = "connecting" | "open" | "closed";
 /** Active gameplay transport: "udp" = WebRTC data channel, "ws" = WebSocket. */
@@ -15,6 +17,19 @@ export interface CloseNotice {
   reconnect: boolean;
   /** The server refused this client's build (close reason "outdated"): the version prompt says so. */
   outdated?: boolean;
+}
+
+/**
+ * This browser's key for `hello`: 128 random bits as 32 hex digits, made once and kept in localStorage, or for this
+ * page only where storage refuses it. A room knows a guest's seat by it, so it is never shown to other players.
+ */
+export function browserKey(): string {
+  let key = local.getItem(BROWSER_KEY);
+  if (key === null) {
+    key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    local.setItem(BROWSER_KEY, key);
+  }
+  return key;
 }
 
 /** Map the close reason the server sends (see `hub::close`) to a notice. */

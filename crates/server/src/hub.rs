@@ -297,6 +297,20 @@ pub struct ConnInfo {
     pub color: Option<u32>,
     /// The account's XP as the ticket or main server gave it (`None`: guest or unknown).
     pub xp: Option<u64>,
+    /// The browser behind the connection (`None`: its client sent no key).
+    pub browser: Option<BrowserKey>,
+}
+
+/// What a room knows a browser by: the digest of the random key the browser keeps (`hello.key`). The key itself is
+/// not kept, and neither is logged or sent to anyone.
+pub type BrowserKey = u128;
+
+/// The digest of `key`, which the client writes as 32 hex digits (128 random bits); anything else counts as no key.
+pub fn browser_key(key: &str) -> Option<BrowserKey> {
+    if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Sha256::digest(key).first_chunk().map(|head| u128::from_be_bytes(*head))
 }
 
 /// A signed-in account as rooms see it.

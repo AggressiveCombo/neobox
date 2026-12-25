@@ -59,6 +59,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
     heading: "Data kept in your browser",
     paragraphs: [
       `localStorage on your device holds ${describe("local")}. Signed-in settings are also synced to the server.`,
+      "Your browser makes the random key itself. The game sends it to the server when it connects. The server keeps only a digest of it, in memory, with your seat in a room and with a mute or ban from that room. It is not logged, not stored in the database and not shown to anyone.",
       `IndexedDB on your device holds ${describe("indexedDB")}.`,
       `sessionStorage holds ${describe("session")}. Each tab has its own. It is cleared when the tab closes. Clearing site data removes everything listed here.`,
       "The browser also keeps an offline copy of the game's files. It holds no personal data and is replaced with each update.",
@@ -67,7 +68,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     heading: "IP addresses, logs and location",
     paragraphs: [
-      "The server sees the IP address of every connection. It uses IP addresses to limit simultaneous connections, to rate-limit sign-in attempts and uploads, and to enforce bans. An IP ban stores the address and the reason. A suspension stores the account and the reason. A host's ban from a room is kept in memory until the room closes.",
+      "The server sees the IP address of every connection. It uses IP addresses to limit simultaneous connections, to rate-limit sign-in attempts and uploads, and to enforce bans. An IP ban stores the address and the reason. A suspension stores the account and the reason. A host's ban or mute from a room holds your IP address, your account and the digest of your browser's random key. It is kept in memory until the host lifts it or the room closes.",
       "Live IP addresses of players in rooms are kept in server memory only and are lost on restart. The admin view shows them.",
       "Server logs, such as joins, admin logins and message-flood disconnects, include IP addresses. They are kept for 14 days in the server's system journal. The admin log view keeps the latest 4000 lines in memory.",
       "Database backups are kept for 14 days on the server, and the newest 30 copies are kept on the operator's own computer.",

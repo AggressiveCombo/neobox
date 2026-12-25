@@ -10,6 +10,8 @@ export const NAME_STORAGE_KEY = "neobox.name";
 export const ACCOUNT_NAME_KEY = "neobox.account";
 /** sessionStorage: this tab's room seat `{ room, token }`, so a reload resumes it. */
 export const SEAT_STORAGE_KEY = "neobox.seat";
+/** A random key of this browser, sent with `hello` (net.ts `browserKey`): rooms give a guest their seat back and hold their bans by it. */
+export const BROWSER_KEY = "neobox.browserKey";
 export const PREFS_KEY = "neobox.prefs";
 export const GUEST_XP_KEY = "neobox.guestXp";
 export const NEWS_SEEN_KEY = "neobox.newsSeen";
@@ -42,6 +44,7 @@ export const STORAGE_KEYS: readonly StorageKey[] = [
   { key: PREFS_KEY, scope: "local", purpose: "your settings" },
   { key: PREFS_PENDING_KEY, scope: "local", purpose: "a settings change on this device that has not reached your account yet" },
   { key: GUEST_XP_KEY, scope: "local", purpose: "XP you earned as a guest" },
+  { key: BROWSER_KEY, scope: "local", purpose: "a random key that rooms need to give you your seat back and to enforce their bans" },
   { key: NEWS_SEEN_KEY, scope: "local", purpose: "the news items you have read" },
   { key: DRAFT_KEY, scope: "local", purpose: "a map draft saved by an older version, until the editor moves it to IndexedDB" },
   { key: DRAFT_META_KEY, scope: "local", purpose: "the title and library map of that older draft" },

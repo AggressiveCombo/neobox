@@ -162,7 +162,7 @@ impl Client {
         }
         let (ws, _) = tokio_tungstenite::connect_async(req).await.expect("connect");
         let mut c = Client { ws };
-        c.send(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.into(), color: None, ticket: None, build: None }).await;
+        c.send(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.into(), color: None, ticket: None, build: None, key: None }).await;
         c.until("welcome", |m| matches!(m, ServerMsg::Welcome { .. }).then_some(Ok(()))).await.unwrap();
         c
     }
@@ -776,7 +776,7 @@ async fn guests_cannot_take_account_names() {
 
     let (ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.expect("connect");
     let mut guest = Client { ws };
-    guest.send(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: "aLICE".into(), color: None, ticket: None, build: None }).await;
+    guest.send(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: "aLICE".into(), color: None, ticket: None, build: None, key: None }).await;
     let code = guest
         .until("refusal", |m| match m {
             ServerMsg::Error { code, .. } => Some(Ok(code.clone())),

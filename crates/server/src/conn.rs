@@ -3,7 +3,7 @@
 use crate::backend::NAME_TAKEN;
 use crate::geo::distance_km;
 use crate::cluster::{self, Site};
-use crate::hub::{close, AccountRef, Close, ConnInfo, ConnStats, Hub, Out, Presence, RoomHandle, TOO_MANY_JOINS};
+use crate::hub::{browser_key, close, AccountRef, Close, ConnInfo, ConnStats, Hub, Out, Presence, RoomHandle, TOO_MANY_JOINS};
 use crate::room::{json, quick_seats_taken, RoomCmd};
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use futures_util::{SinkExt, StreamExt};
@@ -386,7 +386,7 @@ impl Session {
             return self.error("rate_limited", "You're doing that too much!");
         }
         match msg {
-            ClientMsg::Hello { version, name, color, ticket, build } => {
+            ClientMsg::Hello { version, name, color, ticket, build, key } => {
                 if let Some(id) = &self.hub.cfg.build_id {
                     if build.as_deref() != Some(id.as_str()) {
                         self.error("outdated", "A new version of neobox is out. Reload to play.");
@@ -432,6 +432,7 @@ impl Session {
                     connected: Instant::now(),
                     account: self.account.clone(),
                     color: color.map(|c| c & 0xffffff),
+                    browser: key.as_deref().and_then(browser_key),
                 });
                 debug!(conn = self.conn_id, %name, "hello");
                 self.send(&ServerMsg::Welcome {
@@ -920,10 +921,26 @@ pub(crate) mod tests {
         let account = AccountRef { id: 7, name: "a  b".into() };
         for (account, asked, welcomed) in [(Some(account), "x", "a  b"), (None, " a   b ", "a b")] {
             let (mut s, _rx) = session(hub.clone(), account);
-            let hello = neobox_net::ClientMsg::Hello { version: PROTOCOL_VERSION, name: asked.into(), color: None, ticket: None, build: None };
+            let hello = neobox_net::ClientMsg::Hello { version: PROTOCOL_VERSION, name: asked.into(), color: None, ticket: None, build: None, key: None };
             s.text(&json(&hello)).await;
             assert_eq!(s.info.map(|i| i.name).as_deref(), Some(welcomed));
         }
+    }
+
+    #[tokio::test]
+    async fn hello_knows_a_browser_by_a_well_formed_key_alone() {
+        let (hub, _) = start().await;
+        let mut known = Vec::new();
+        let (key, other) = ("0123456789abcdef0123456789abcdef", "f123456789abcdef0123456789abcdef");
+        for sent in [Some(key), Some(key), Some(other), Some(&key[1..]), Some("g123456789abcdef0123456789abcdef"), None] {
+            let (mut s, _rx) = session(hub.clone(), None);
+            let sent = sent.map(String::from);
+            let hello = neobox_net::ClientMsg::Hello { version: PROTOCOL_VERSION, name: "x".into(), color: None, ticket: None, build: None, key: sent };
+            s.text(&json(&hello)).await;
+            known.push(s.info.expect("welcomed").browser);
+        }
+        assert!(known[0].is_some() && known[0] == known[1] && known[0] != known[2], "{known:?}");
+        assert_eq!(known[3..], [None, None, None]);
     }
 
     /// A room as the table sees it.

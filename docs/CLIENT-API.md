@@ -35,6 +35,12 @@ both ways → `match_end` → back to lobby (`room`).
 
 `hello` carries `build`: the client's build id (the `build-id.txt` written next to its files; `null` in dev runs). A server with a build id (its static dir's `build-id.txt`) refuses a hello whose `build` is missing or differs: it sends `error` with code `outdated` (message "A new version of neobox is out. Reload to play.") and closes the socket with reason `outdated`. Every other message needs a hello first, so no game connection of another build gets in, and a client never shares a room with another build. A server without `build-id.txt` (dev runs, tests) checks nothing.
 
+`hello` carries `key` (optional): 128 random bits as 32 hex digits, which the client makes once per browser and keeps in
+localStorage (for the page only where storage refuses it). A guest who lost the connection and joins again without the
+resume token gets the held seat back with the same `key` and name; the address does not matter. A seat that is still
+connected is never given away this way. Without a `key`, only `resume` gives a seat back. The server ignores any other
+value, keeps a digest of the key in memory only and never sends it to anyone.
+
 A browser cannot read an HTTP refusal of a WebSocket, so a connection that is not let in (a banned address, or one
 already holding its limit of connections) is accepted, sent `kicked` with the reason to show, and closed with reason
 `banned` or `too_many`. The same `kicked` and `banned` close reach a player who is suspended, deleted or banned while
@@ -52,6 +58,11 @@ A host message from anyone else is answered `error` `not_host`. The other refusa
 | `bad_target` | kicking or banning yourself; giving the host role to a player who is reconnecting |
 | `bad_setting` | a refused `set_setting` (the client puts the real value back); `set_setting` keys and values are at most 64 bytes |
 | `muted`, `rate_limited`, `repeat` | chat lines and `suggest_map` |
+
+`kick` with `ban` (the host's, or the admin's) removes every seat of that player's account or browser `key`, held ones
+included, with one chat line per seat; the host's own seat stays when the host did it. Until the host lifts the ban or
+the room closes, the player's address, account and `key` are refused (`banned`). Other players at that address keep
+their seats.
 
 `set_mode` to another mode also sets that mode's usual `objective_limit` (kills 25, rounds 3, lives teams 50,
 endless 99, the others 5); `/set` changes it afterwards.

@@ -1,6 +1,6 @@
 // Run: bun test client/src/net.test.ts
 import { beforeEach, expect, test } from "bun:test";
-import { Net, type NetStatus } from "./net";
+import { browserKey, Net, type NetStatus } from "./net";
 
 /** A socket the test opens and reads by hand. */
 class FakeSocket {
@@ -174,4 +174,10 @@ test("the first ticks of a match, which come over the socket, do not cost the da
   c.tick(61_033, "ws");
   c.tick(61_066, "udp");
   expect(c.net.transport).toBe("udp");
+});
+
+test("the browser key is 128 random bits that stay the same where nothing can be stored", () => {
+  const key = browserKey();
+  expect(key).toMatch(/^[0-9a-f]{32}$/);
+  expect(browserKey()).toBe(key);
 });

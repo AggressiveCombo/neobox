@@ -112,6 +112,10 @@ pub enum ClientMsg {
         /// connection; absent: an old client, refused by a server that has a build id.
         #[serde(default)]
         build: Option<String>,
+        /// A random key the browser keeps (32 hex digits, 128 bits). A room gives a guest's held seat back to it
+        /// without the resume token, and a ban from a room blocks it. Absent: only the token gives the seat back.
+        #[serde(default)]
+        key: Option<String>,
     },
     ListRooms,
     CreateRoom { name: String, password: Option<String>, max_players: u8, public: bool },

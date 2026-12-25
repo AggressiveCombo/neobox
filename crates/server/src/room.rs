@@ -1,7 +1,7 @@
 //! A room: lobby (players, teams, chat, host settings, map) and, while a
 //! match runs, the authoritative input timeline ticking at the room's rate.
 
-use crate::hub::{close, local_address, AccountRef, BuiltinMap, ConnInfo, Evict, Hub, Limiter, Load, Out, RoomHandle, TOO_MANY_JOINS};
+use crate::hub::{close, local_address, AccountRef, BrowserKey, BuiltinMap, ConnInfo, Evict, Hub, Limiter, Load, Out, RoomHandle, TOO_MANY_JOINS};
 use crate::{award, emoji, moderation, qa_events, youtube};
 use base64::Engine;
 use neobox_net::*;
@@ -314,6 +314,8 @@ struct RPlayer {
     /// Account experience (`None` for guests).
     xp: Option<u64>,
     ip: IpAddr,
+    /// The browser that holds the seat, when its client sent a key.
+    browser: Option<BrowserKey>,
     token: String,
     link: Link,
     team: u8,
@@ -367,6 +369,17 @@ impl RPlayer {
     /// The name their page joins with.
     fn asked(&self) -> &str {
         self.asked.as_deref().unwrap_or(&self.name)
+    }
+
+    /// Whether this is a guest's seat of the browser `browser`, taken under `name`: what gives a guest their seat
+    /// back without its token. Without a key there is only the token.
+    fn is_guest_of(&self, browser: Option<BrowserKey>, name: &str) -> bool {
+        self.account.is_none() && browser.is_some() && self.browser == browser && self.asked() == name
+    }
+
+    /// What a ban, a mute and the Lives teams wait know this player by (see [`conn_keys`]).
+    fn keys(&self) -> Vec<String> {
+        conn_keys(&self.ip, self.account.as_ref(), self.browser)
     }
 
     fn live(&self) -> Option<&ConnInfo> {
@@ -791,11 +804,15 @@ fn build(
     (room, rx, handle)
 }
 
-/// Keys a ban matches: the player's address, and their account if signed in.
-fn conn_keys(ip: &IpAddr, account: Option<&AccountRef>) -> Vec<String> {
+/// Keys a ban matches: the player's address, their account if signed in, and their browser if its client sent a key.
+/// Mutes and the wait after leaving a Lives teams match go by the same keys.
+fn conn_keys(ip: &IpAddr, account: Option<&AccountRef>, browser: Option<BrowserKey>) -> Vec<String> {
     let mut keys = vec![format!("ip:{}", limit_key(*ip))];
     if let Some(a) = account {
         keys.push(format!("acct:{}", a.id));
+    }
+    if let Some(b) = browser {
+        keys.push(format!("browser:{b:032x}"));
     }
     keys
 }
@@ -1184,7 +1201,7 @@ impl Room {
     fn set_muted(&mut self, player: u32, muted: bool, until: Option<Instant>) -> Option<String> {
         let p = self.player_mut(player)?;
         p.muted = muted;
-        let keys = conn_keys(&p.ip, p.account.as_ref());
+        let keys = p.keys();
         let name = p.name.clone();
         // a mute from reports leaves the host's own in place
         self.mutes.retain(|(m, end)| (until.is_some() && end.is_none()) || !m.iter().any(|k| keys.contains(k)));
@@ -1210,7 +1227,7 @@ impl Room {
         let free: Vec<u32> = self
             .players
             .iter()
-            .filter(|p| p.muted && !self.muted_keys(&conn_keys(&p.ip, p.account.as_ref())))
+            .filter(|p| p.muted && !self.muted_keys(&p.keys()))
             .map(|p| p.id)
             .collect();
         for id in free {
@@ -1273,7 +1290,7 @@ impl Room {
                 return Ok(self.resume(i, conn));
             }
         }
-        let keys = conn_keys(&conn.ip, conn.account.as_ref());
+        let keys = conn_keys(&conn.ip, conn.account.as_ref(), conn.browser);
         if self.bans.iter().any(|b| b.keys.iter().any(|k| keys.contains(k))) {
             return Err(("banned".into(), "You are banned from this room".into()));
         }
@@ -1289,9 +1306,10 @@ impl Room {
         }
         self.check_password(conn.ip, password.as_deref())?;
         // a guest whose connection died before it learned its token (or whose tab closed) comes back without one: the
-        // same name from the same address takes the held seat, or the room would show the player twice until it expires
+        // same name from the same browser takes the held seat, or the room would show the player twice until it
+        // expires. The address is no proof: a school or a family shares one, and a phone changes its own.
         if account.is_none() {
-            let held = |p: &RPlayer| p.live().is_none() && p.account.is_none() && p.ip == conn.ip && p.asked() == conn.name;
+            let held = |p: &RPlayer| p.live().is_none() && p.is_guest_of(conn.browser, &conn.name);
             if let Some(i) = self.players.iter().position(held) {
                 return Ok(self.resume(i, conn));
             }
@@ -1339,6 +1357,7 @@ impl Room {
             account: conn.account.clone(),
             xp,
             ip,
+            browser: conn.browser,
             token: token.clone(),
             link: Link::Live(conn),
             team,
@@ -1470,6 +1489,7 @@ impl Room {
         }
         let p = &mut self.players[i];
         p.ip = conn.ip;
+        p.browser = conn.browser;
         p.link = Link::Live(conn);
         let (id, token) = (p.id, p.token.clone());
         info!(room = %self.code, player = id, name = %p.name, "resumed");
@@ -1518,7 +1538,7 @@ impl Room {
         // a guest back on a new connection before this one was known dead has a second seat by now: that one (the
         // newer) stays
         let back = self.player(id).filter(|p| p.account.is_none()).and_then(|old| {
-            let same = |p: &&RPlayer| p.id > id && p.live().is_some() && p.account.is_none() && p.ip == old.ip && p.asked() == old.asked();
+            let same = |p: &&RPlayer| p.id > id && p.live().is_some() && p.is_guest_of(old.browser, old.asked());
             self.players.iter().find(same).map(|p| p.id)
         });
         if let Some(new) = back {
@@ -1609,7 +1629,7 @@ impl Room {
         let played = p.in_match || p.team_changed.is_some_and(|at| at.elapsed() < LIVES_TEAM_GAP);
         if played && why != "reconnected" && self.game.is_some() && self.settings.game_mode == mode::LIVES_TEAMS {
             self.left.retain(|(_, at)| at.elapsed() < LIVES_TEAM_GAP);
-            self.left.push((conn_keys(&p.ip, p.account.as_ref()), Instant::now()));
+            self.left.push((p.keys(), Instant::now()));
         }
         if p.in_match {
             if let Some(g) = self.game.as_mut() {
@@ -2120,7 +2140,7 @@ impl Room {
                 if player == id {
                     return self.error(id, "bad_target", "You cannot kick or ban yourself");
                 }
-                self.kick(player, ban);
+                self.kick(player, ban, Some(id));
             }
             ClientMsg::Mute { player, muted } => {
                 if !host {
@@ -2441,18 +2461,29 @@ impl Room {
         Ok(())
     }
 
-    fn kick(&mut self, player: u32, ban: bool) {
-        let Some(p) = self.player(player) else { return };
-        let name = p.name.clone();
-        let keys = conn_keys(&p.ip, p.account.as_ref());
-        let reason = if ban { "You were banned" } else { "You were kicked" };
-        p.send(Out::Text(json(&ServerMsg::Kicked { reason: reason.into() })));
-        p.send(Out::Close(if ban { close::BANNED } else { close::KICKED }));
+    /// Removes `player`'s seat. A ban also blocks their keys (see [`conn_keys`]) and removes every other seat of the
+    /// same browser, held ones included (an account has only one, see `join`); others behind the same address keep
+    /// playing. `by`: the host who did it, whose own seat stays even when it is in that browser.
+    fn kick(&mut self, player: u32, ban: bool, by: Option<u32>) {
+        let Some(target) = self.player(player) else { return };
+        let browser = target.browser;
         if ban {
-            self.bans.push(Ban { name: name.clone(), keys });
+            self.bans.push(Ban { name: target.name.clone(), keys: target.keys() });
         }
-        self.remove(player, if ban { "banned" } else { "kicked" });
-        self.system_chat(&format!("{name} was {}", if ban { "banned" } else { "kicked" }));
+        let theirs = |p: &RPlayer| ban && browser.is_some() && p.browser == browser && Some(p.id) != by;
+        let mut gone: Vec<u32> = self.players.iter().filter(|p| p.id == player || theirs(p)).map(|p| p.id).collect();
+        // the host's last, so that the role does not pass to a seat that goes too
+        gone.sort_by_key(|id| self.host == Some(*id));
+        let (reason, why, close) =
+            if ban { ("You were banned", "banned", close::BANNED) } else { ("You were kicked", "kicked", close::KICKED) };
+        for id in gone {
+            let Some(p) = self.player(id) else { continue };
+            let name = p.name.clone();
+            p.send(Out::Text(json(&ServerMsg::Kicked { reason: reason.into() })));
+            p.send(Out::Close(close));
+            self.remove(id, why);
+            self.system_chat(&format!("{name} was {why}"));
+        }
     }
 
     fn start_match(&mut self) {
@@ -2955,7 +2986,7 @@ impl Room {
                 }
                 self.closed = true;
             }
-            AdminCmd::Kick { player, ban } => self.kick(player, ban),
+            AdminCmd::Kick { player, ban } => self.kick(player, ban, None),
             AdminCmd::EndMatch => self.end_match("ended by an administrator"),
             AdminCmd::SetTickRate { hz } => {
                 if valid_tick_hz(hz) {
@@ -3126,6 +3157,7 @@ mod tests {
             account: None,
             color: None,
             xp: None,
+            browser: None,
         };
         (info, rx)
     }
@@ -3308,29 +3340,38 @@ mod tests {
         assert!((1..=2).contains(&n), "{n} snapshots in half a second");
     }
 
+    /// The connection, from the browser with key `key`.
+    fn from_browser(mut info: ConnInfo, key: u128) -> ConnInfo {
+        info.browser = Some(key);
+        info
+    }
+
     #[tokio::test]
-    async fn returning_guest_takes_the_held_seat_back() {
+    async fn a_guest_seat_and_its_host_role_stay_with_their_browser() {
         let (hub, _) = start().await;
-        let room = new_room(hub.clone());
-        let (host, _host_rx) = conn("Host", "10.0.0.1");
-        join(&room, host).await;
-        let (guest, _rx) = conn("Erol", "10.0.0.2");
-        let out = guest.out.clone();
-        let id = join(&room, guest).await;
-        // while the seat is live, a second guest of that name and address is another player
-        let (second, _rx2) = conn("Erol", "10.0.0.2");
-        let second_out = second.out.clone();
-        let second_id = join(&room, second).await;
-        assert_ne!(second_id, id);
-        let _ = room.tx.send(RoomCmd::Leave { player: second_id, out: second_out });
-        // the socket dies; the player joins again without a token
+        let room = new_room(hub);
+        let (host, _rx) = conn("Erol", "203.0.113.7");
+        let host = from_browser(host, 1);
+        let out = host.out.clone();
+        let id = join(&room, host).await;
+        // a stranger of the same name behind the same address, and the host's browser in a second tab
+        let (stranger, _rx2) = conn("Erol", "203.0.113.7");
+        let stranger = join(&room, from_browser(stranger, 2)).await;
+        let (tab, _rx3) = conn("Erol", "203.0.113.7");
+        let tab = from_browser(tab, 1);
+        let tab_out = tab.out.clone();
+        let tab = join(&room, tab).await;
+        assert!(tab != id && stranger != id, "the key alone never takes a seat that is connected");
+        let _ = room.tx.send(RoomCmd::Leave { player: tab, out: tab_out });
+        // the host's socket dies: the stranger gets neither the role nor the held seat
         let _ = room.tx.send(RoomCmd::Lost { player: id, out, leaving: false });
-        let (other, _rx3) = conn("Erol", "10.0.0.3");
-        assert_ne!(join(&room, other).await, id, "another address must not take the seat");
-        let (back, _rx4) = conn("Erol", "10.0.0.2");
-        assert_eq!(join(&room, back).await, id);
+        for other in [from_browser(conn("Erol", "203.0.113.7").0, 3), conn("Erol", "203.0.113.7").0] {
+            assert_ne!(join(&room, other).await, id);
+        }
         settle(&room).await;
-        assert_eq!(room.summary.lock().unwrap().players.len(), 3);
+        assert_eq!(host_of(&room), Some(id));
+        // the host, on another network and without the token
+        assert_eq!(join(&room, from_browser(conn("Erol", "198.51.100.4").0, 1)).await, id);
     }
 
     #[tokio::test]
@@ -3339,10 +3380,10 @@ mod tests {
         let room = new_room(hub);
         let (guest, _rx) = conn("Erol", "10.0.0.2");
         let out = guest.out.clone();
-        let old = join(&room, guest).await;
+        let old = join(&room, from_browser(guest, 1)).await;
         // the network changed: the new connection joins while the old one still looks alive, then the old one times out
-        let (back, _rx2) = conn("Erol", "10.0.0.2");
-        let new = join(&room, back).await;
+        let (back, _rx2) = conn("Erol", "10.0.0.3");
+        let new = join(&room, from_browser(back, 1)).await;
         let _ = room.tx.send(RoomCmd::Lost { player: old, out, leaving: false });
         settle(&room).await;
         let summary = room.summary.lock().unwrap().clone();
@@ -3375,6 +3416,7 @@ mod tests {
         send(&room, id, &host, ClientMsg::SetMap { code: MapData::default().to_code(), name: None });
         send(&room, id, &host, ClientMsg::Start);
         let (guest, mut rx) = conn("Guest", "10.0.0.2");
+        let guest = from_browser(guest, 1);
         let other = join(&room, guest.clone()).await;
         send(&room, other, &guest, ClientMsg::SetTeam { team: TEAM_SPECTATOR });
         send(&room, other, &guest, ClientMsg::SetTeam { team: TEAM_RED });
@@ -3385,8 +3427,9 @@ mod tests {
         assert!(codes(&room, &mut host_rx).await.is_empty());
 
         let _ = room.tx.send(RoomCmd::Leave { player: other, out: guest.out.clone() });
-        let (back, mut rx) = conn("Guest", "10.0.0.2");
-        let again = join(&room, back).await;
+        // another address does not end the wait of the same browser
+        let (back, mut rx) = conn("Guest", "198.51.100.2");
+        let again = join(&room, from_browser(back, 1)).await;
         assert!(told(&room, &mut rx, "so you are watching. You can join a team in 30 seconds").await);
         let summary = room.summary.lock().unwrap().clone();
         assert!(summary.players.iter().any(|p| p.id == again && p.team == TEAM_SPECTATOR && !p.in_match));
@@ -3564,13 +3607,13 @@ mod tests {
         let host_id = join(&room, host).await;
         let (guest, _guest_rx) = conn("Guest", "10.0.0.2");
         let guest_out = guest.out.clone();
-        let guest_id = join(&room, guest).await;
+        let guest_id = join(&room, from_browser(guest, 1)).await;
         mute(&room, host_id, &host_out, guest_id, true);
         let _ = room.tx.send(RoomCmd::Leave { player: guest_id, out: guest_out });
-        // a rejoin from the same address starts muted
-        let (rejoin, mut rejoin_rx) = conn("Guest", "10.0.0.2");
+        // a rejoin from the same browser starts muted, at another address too
+        let (rejoin, mut rejoin_rx) = conn("Guest", "198.51.100.2");
         let rejoin_out = rejoin.out.clone();
-        let rejoin_id = join(&room, rejoin).await;
+        let rejoin_id = join(&room, from_browser(rejoin, 1)).await;
         say(&room, rejoin_id, &rejoin_out, "first");
         settle(&room).await;
         assert!(texts(&mut rejoin_rx).iter().any(|t| t.contains("The host has muted you")));
@@ -3970,10 +4013,50 @@ mod tests {
         join(&room, conn("abcdefghijklmno", "10.0.0.1").0).await;
         join(&room, conn("ABCDEFGHIJKLMNO", "10.0.0.2").0).await;
         join(&room, conn("Bo", "10.0.0.3").0).await;
-        let numbered = join_and_drop(&room, "bo", "10.0.0.4").await;
+        let (guest, _rx) = conn("bo", "10.0.0.4");
+        let out = guest.out.clone();
+        let numbered = join(&room, from_browser(guest, 1)).await;
+        let _ = room.tx.send(RoomCmd::Lost { player: numbered, out, leaving: false });
+        settle(&room).await;
         assert_eq!(names(&room), ["abcdefghijklmno", "ABCDEFGHIJKLM 2", "Bo", "bo 2"]);
         // their page asks for the name it has, and gets the held seat
-        assert_eq!(join(&room, conn("bo", "10.0.0.4").0).await, numbered);
+        assert_eq!(join(&room, from_browser(conn("bo", "10.0.0.4").0, 1)).await, numbered);
+    }
+
+    #[tokio::test]
+    async fn a_ban_removes_every_seat_of_the_browser_and_no_one_else() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut rx) = conn("Host", "203.0.113.7");
+        let host = from_browser(host, 1);
+        let host_id = join(&room, host.clone()).await;
+        // one browser holds a seat whose connection is gone, a connected one and a signed-in one
+        let (first, _first_rx) = conn("Troll", "203.0.113.7");
+        let first = from_browser(first, 2);
+        let out = first.out.clone();
+        let first_id = join(&room, first).await;
+        let _ = room.tx.send(RoomCmd::Lost { player: first_id, out, leaving: false });
+        let (second, mut second_rx) = conn("Sneak", "198.51.100.4");
+        let second_id = join(&room, from_browser(second, 2)).await;
+        join(&room, signed_in(from_browser(conn("Ann", "203.0.113.7").0, 2), 7)).await;
+        join(&room, from_browser(conn("Sibling", "203.0.113.7").0, 3)).await;
+        msgs(&mut rx);
+        send(&room, host_id, &host, ClientMsg::Kick { player: second_id, ban: true });
+        settle(&room).await;
+        assert_eq!(names(&room), ["Host", "Sibling"]);
+        let lines: Vec<String> = msgs(&mut rx).iter().filter_map(|m| m["text"].as_str().map(String::from)).collect();
+        assert_eq!(lines, ["Troll was banned", "Sneak was banned", "Ann was banned"]);
+        assert!(msgs(&mut second_rx).iter().any(|m| m["t"] == "kicked" && m["reason"] == "You were banned"));
+        // the browser is refused at another address too; another browser there is not
+        let elsewhere = |key| from_browser(conn("New", "192.0.2.9").0, key);
+        assert_eq!(try_join(&room, elsewhere(2), None, None).await, Err("banned".into()));
+        try_join(&room, elsewhere(4), None, None).await.unwrap();
+
+        // the host's own second tab takes nothing of the host's with it
+        let tab = join(&room, from_browser(conn("Tab", "192.0.2.10").0, 1)).await;
+        send(&room, host_id, &host, ClientMsg::Kick { player: tab, ban: true });
+        settle(&room).await;
+        assert_eq!(names(&room), ["Host", "Sibling", "New"]);
     }
 
     fn send(room: &RoomHandle, player: u32, info: &ConnInfo, msg: ClientMsg) {
@@ -4135,6 +4218,7 @@ mod tests {
         let (hub, _) = start().await;
         let room = new_room(hub);
         let (host, _rx) = conn("Host", "10.0.0.1");
+        let host = from_browser(host, 1);
         let host_id = join(&room, host.clone()).await;
         let (first, _first_rx) = conn("First", "10.0.0.2");
         let first_id = join(&room, first).await;
@@ -4147,7 +4231,7 @@ mod tests {
         tokio::time::sleep(HOST_AWAY + Duration::from_millis(1300)).await;
         assert_eq!(host_of(&room), Some(first_id), "the longest-present connected player stands in");
         let (back, _rx3) = conn("Host", "10.0.0.1");
-        assert_eq!(join(&room, back).await, host_id);
+        assert_eq!(join(&room, from_browser(back, 1)).await, host_id);
         settle(&room).await;
         assert_eq!(host_of(&room), Some(host_id));
     }
