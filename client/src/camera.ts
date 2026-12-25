@@ -200,7 +200,7 @@ function liveSprites(scene: Scene): PlayerRec[] {
 /**
  * Centre on one axis for the view length `len`, with the group [lo, hi] inside the view (insets `a` on the
  * low side and `b` on the high side when they fit, else without insets, else the subject `l` alone), the
- * centre weighted halfway to the subject, and the view kept inside the playable bounds [blo, bhi] unless the subject is outside it.
+ * centre weighted halfway to the subject, and the view kept inside the playable bounds [blo, bhi] until the group leaves them.
  */
 function axisCentre(l: number, lo: number, hi: number, len: number, a: number, b: number, blo: number, bhi: number): number {
   const pref = (l + (lo + hi) / 2) / 2;
@@ -214,12 +214,21 @@ function axisCentre(l: number, lo: number, hi: number, len: number, a: number, b
     c0 = l - len / 2 + a;
     c1 = l + len / 2 - b;
   }
-  // The group's range is the last word: a player may stand past the bounds (a blast zone) and must stay in view.
-  // The bounds clamp moves the centre only while the whole group stays inside the view, so an edge group shows with
-  // the view ending at the bounds' edge (no VOID past it); otherwise the centre keeps the group inside its insets.
   const p = Math.min(Math.max(pref, c0), c1);
+  if (hi - lo > len) return p;
+  // While the group is inside the bounds the view ends at their edge (no VOID past it). A player may go past them (a
+  // blast zone): the view then moves on from where the edge held it, so it never jumps, and gains the inset ahead.
   const q = clampAxis(p, len, blo, bhi);
-  return q >= hi - len / 2 && q <= lo + len / 2 ? q : p;
+  const over = hi - (q + len / 2);
+  if (over > 0) return Math.min(q + goAlong(over, b), lo + len / 2);
+  const under = q - len / 2 - lo;
+  if (under > 0) return Math.max(q - goAlong(under, a), hi - len / 2);
+  return q;
+}
+
+/** How far the view moves for a player `d` past its held edge: as fast as the player at first, then up to `room` further. */
+function goAlong(d: number, room: number): number {
+  return d + (room * d * d) / (d * d + room * room);
 }
 
 /**

@@ -64,6 +64,32 @@ test("a ghost is followed like any player", () => {
   expect(centre(frame(200, 1, [ghost, player(2, 60, 30)], [row(1, false), row(2, true)]))).toEqual([35, 25]);
 });
 
+test("leaving the arena and coming back: the view moves on from its edge without a jump and keeps the player in it", () => {
+  const STEP = 0.1;
+  // [start, direction] of a walk from the middle past each edge of the 100 x 60 arena, 25 units out, and back
+  for (const [dx, dy, edge] of [[1, 0, 50], [-1, 0, 50], [0, 1, 30], [0, -1, 30]] as const) {
+    resetCamera(true);
+    const steps = Math.round((edge + 25) / STEP);
+    let last: [number, number] | null = null;
+    for (let i = 0; i <= 2 * steps; i++) {
+      const out = (i <= steps ? i : 2 * steps - i) * STEP;
+      const [x, y] = [50 + dx * out, 30 + dy * out];
+      const cam = look(frame(i, 1, [player(1, x, y)], [row(1, true)]));
+      if (last) expect(Math.hypot(cam.cx - last[0], cam.cy - last[1])).toBeLessThan(2 * STEP);
+      last = [cam.cx, cam.cy];
+      expect(Math.abs(x - cam.cx)).toBeLessThanOrEqual(cam.w / 2 + 1e-9);
+      expect(Math.abs(y - cam.cy)).toBeLessThanOrEqual(cam.h / 2 + 1e-9);
+      // inside the arena the view still ends at its edge
+      if (out <= edge) {
+        expect(cam.cx + cam.w / 2).toBeLessThanOrEqual(100 + 1e-9);
+        expect(cam.cx - cam.w / 2).toBeGreaterThanOrEqual(-1e-9);
+        expect(cam.cy + cam.h / 2).toBeLessThanOrEqual(60 + 1e-9);
+        expect(cam.cy - cam.h / 2).toBeGreaterThanOrEqual(-1e-9);
+      }
+    }
+  }
+});
+
 test("your own body takes the view back at once", () => {
   resetCamera(true);
   const rows = [row(1, false), row(2, true)];
