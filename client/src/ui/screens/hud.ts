@@ -8,7 +8,7 @@ import { cycleSpectate, watchedId } from "../../camera";
 import type { Scene } from "../../frame";
 import { BIT } from "../../input";
 import { filterProfanity } from "../../profanity";
-import { TOUCH_SLOTS, prefs, type TouchAction, type TouchSlot } from "../../prefs";
+import { TOUCH_SLOTS, muteMusic, prefs, type TouchAction, type TouchSlot } from "../../prefs";
 import { MAX_CHAT_LEN, TEAM_BLUE, TEAM_RED, TEAM_SPECTATOR, isTeamMode, type PlayerInfo, type XpAward } from "../../protocol";
 import { cssHex, mixRgb, playerRgb, setPlayerColors } from "../../render/geometry";
 import { objectiveLabel, objectiveProgress } from "../../render/overlay";
@@ -390,7 +390,7 @@ export const hudScreen: HudFactory = (ctx) => {
   );
 
   // Match menu, the original's in-game menu: the lobby (the match keeps
-  // running behind it), fullscreen, volume, menu music, controls, sign out.
+  // running behind it), fullscreen, volume, music, controls, sign out.
   // Leave and End match keep their own buttons.
   const fullscreenLabel = h("span");
   const fullscreenItem = h(
@@ -402,7 +402,7 @@ export const hudScreen: HudFactory = (ctx) => {
   const muteLabel = h("span");
   const muteItem = h(
     "button",
-    { type: "button", onclick: () => prefs.set({ musicMuted: !prefs.value.musicMuted }) },
+    { type: "button", onclick: () => muteMusic(!prefs.value.matchMusicMuted) },
     icon("volume-2", 18),
     muteLabel,
   );
@@ -524,8 +524,9 @@ export const hudScreen: HudFactory = (ctx) => {
     const full = document.fullscreenElement !== null;
     fullscreenLabel.textContent = full ? "Exit fullscreen" : "Fullscreen";
     fullBtn.hidden = full || !isTouchDevice() || !document.fullscreenEnabled;
-    muteLabel.textContent = prefs.value.musicMuted ? "Unmute music" : "Mute music";
-    muteItem.replaceChildren(icon(prefs.value.musicMuted ? "volume-2" : "volume-x", 18), muteLabel);
+    const muted = prefs.value.matchMusicMuted;
+    muteLabel.textContent = muted ? "Unmute music" : "Mute music";
+    muteItem.replaceChildren(icon(muted ? "volume-2" : "volume-x", 18), muteLabel);
     volumeInput.value = String(Math.round(prefs.value.volume * 100));
     jukeboxItem.hidden = ctx.store.state.room === null || ctx.store.state.room.quick !== null;
     signOutItem.hidden = ctx.store.state.account === null;

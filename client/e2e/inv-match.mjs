@@ -46,11 +46,24 @@ async function matchHudMenu(s) {
   await openMenu(page);
   check((await volume.inputValue()) === "40", `volume did not survive a reopen (${await volume.inputValue()})`);
 
-  // hud-menu (Mute music): the label flips and back.
+  // hud-menu (Mute music): the label flips and back, and the match's own track stops and starts again.
+  await page.evaluate(() => {
+    window.__tracks = [];
+    for (const what of ["play", "pause"]) {
+      const real = HTMLMediaElement.prototype[what];
+      HTMLMediaElement.prototype[what] = function () {
+        window.__tracks.push(`${what} ${new URL(this.src).pathname}`);
+        return real.call(this);
+      };
+    }
+  });
+  const track = (what) => page.waitForFunction((want) => window.__tracks.some((t) => t.startsWith(want)), `${what} /music/match-`);
   await menuItem(page, "Mute music").click();
   await menuItem(page, "Unmute music").waitFor({ state: "visible" });
+  await track("pause");
   await menuItem(page, "Unmute music").click();
   await menuItem(page, "Mute music").waitFor({ state: "visible" });
+  await track("play");
 
   // hud-menu (Fullscreen): the item shows where the browser allows fullscreen, and flips to Exit fullscreen.
   const fullscreen = menuItem(page, "Fullscreen");

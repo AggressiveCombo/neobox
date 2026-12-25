@@ -24,6 +24,7 @@ const NEWS: NewsEntry[] = [
     items: [
       "Merry Christmas! Snow falls over the whole game until January 6. You can turn it off with Christmas theme in Settings > Display.",
       "You can block a player: in a friend request, your friends list, a profile or a room's player menu. Their friend requests no longer reach you, and they are not told.",
+      "Mute music in a match now mutes the match music. Until now it only muted the main menu's.",
       "Explosions are easier to see: a white blast with an orange rim, as wide as the blast really is.",
       "The view no longer jumps when a player leaves the arena.",
       "/record now saves the last 15 to 20 seconds as the server saw them. Watchers can use it too.",

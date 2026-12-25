@@ -7,7 +7,7 @@ import { fetchStats } from "../../api";
 import type { ScreenFactory } from "../../ctx";
 import { levelOf } from "../../levels";
 import { MAX_NAME_LEN, NAME_RE } from "../../protocol";
-import { prefs } from "../../prefs";
+import { muteMusic, prefs } from "../../prefs";
 import { type Account, type AppState, type Screen } from "../../state";
 import { local } from "../../storage";
 import { NAME_STORAGE_KEY, TRAINING_SEEN_KEY } from "../../storage-keys";
@@ -210,7 +210,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
 
   const unreadMark = h("span", { class: "home-unread", "aria-hidden": "true", hidden: !hasUnreadNews() });
   const bell = notificationBell(ctx);
-  const muteBtn = toolButton("volume-2", "Mute music", () => prefs.set({ musicMuted: !prefs.value.musicMuted }));
+  const muteBtn = toolButton("volume-2", "Mute music", () => muteMusic(!prefs.value.musicMuted));
   const fullscreenBtn = toolButton("maximize", "Fullscreen", () => toggleFullscreen());
   fullscreenBtn.hidden = !document.fullscreenEnabled;
 

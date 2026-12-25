@@ -118,6 +118,11 @@ export interface Prefs {
   stageMap: boolean;
 }
 
+/** What a Mute music button does: all of the game's own music, wherever it was pressed. Settings has a switch for each. */
+export function muteMusic(off: boolean): void {
+  prefs.set({ musicMuted: off, matchMusicMuted: off });
+}
+
 export const DEFAULT_PREFS: Prefs = {
   keys: DEFAULT_KEYS,
   volume: 0.6,
