@@ -243,7 +243,9 @@ async function editorGuestSave(s) {
   await button(menu, "Delete tower (2)").click();
   await button(page.getByRole("alertdialog"), "Delete map").click();
   await toast(page, "Map deleted.");
-  check((await rows.count()) === 1, "the deleted map is still listed");
+  // the list is read from the browser's storage again after the message
+  await rows.nth(1).waitFor({ state: "detached" });
+  check((await rows.count()) === 1, `${await rows.count()} maps on this device after deleting one of two`);
   await button(menu, "Close").click();
   await state(page, "Not saved yet");
 
@@ -1145,7 +1147,8 @@ async function editorBundleLate(s) {
     await held;
     await route.abort();
   });
-  await page.goto(s.base);
+  // WebKit's load event waits for the held script
+  await page.goto(s.base, { waitUntil: "commit" });
   await navTo(page, "Map editor");
   await page.getByText("Loading the map editor…", { exact: true }).waitFor();
   release();
