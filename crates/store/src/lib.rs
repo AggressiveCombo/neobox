@@ -43,7 +43,7 @@ pub use retention::Purged;
 pub use sanctions::{limit_key, wide_key, IpBanEntry, Sanction, Sanctions, SuspensionEntry, WIDE_ALLOWANCE};
 
 use rusqlite::config::DbConfig;
-use rusqlite::{Connection, ErrorCode};
+use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -492,6 +492,9 @@ impl Store {
         // most of them again for every new value (a LIMIT, an id), in case it asks for another plan, without this setting.
         conn.set_prepared_statement_cache_capacity(64);
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
+        // Two versions of the server may share the file for a while. A transaction that begins by reading and then writes
+        // fails at once when the other one wrote in between; one that asks for the write lock first waits for it.
+        conn.set_transaction_behavior(TransactionBehavior::Immediate);
         migrate(&mut conn)?;
         Ok(Store { conn: Mutex::new(conn) })
     }

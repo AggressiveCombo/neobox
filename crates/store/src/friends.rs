@@ -267,6 +267,28 @@ mod tests {
         s.friends(me).unwrap().into_iter().find(|f| f.account.name == other).map(|f| f.state)
     }
 
+    /// After an update two versions of the server share the file for a while. A block reads first and then writes: a write
+    /// of the other version in between must not make it fail.
+    #[test]
+    fn two_servers_write_to_one_file() {
+        let dir = std::env::temp_dir().join(format!("neobox-two-servers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let servers = [(); 2].map(|_| Store::open(&dir.join("neobox.db")).unwrap());
+        let players = ["Al", "Bea", "Cy"].map(|name| raw_account(&servers[0], name));
+        std::thread::scope(|threads| {
+            for (server, player) in servers.iter().zip(players) {
+                threads.spawn(move || {
+                    for _ in 0..300 {
+                        server.block(player, "Cy").unwrap();
+                        server.unblock(player, "Cy").unwrap();
+                    }
+                });
+            }
+        });
+        drop(servers);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_request_shows_on_both_sides() {
         let s = store();
