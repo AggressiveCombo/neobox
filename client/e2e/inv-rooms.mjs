@@ -672,7 +672,7 @@ async function chatNotices(s) {
   await sendChat(page, "/kick nobody");
   await chatLine(page, "No player with that name").waitFor({ state: "visible" });
   await sendChat(page, "/record");
-  await chatLine(page, "Type /record in a running match to send its last 15 seconds to the main menu").waitFor({ state: "visible" });
+  await chatLine(page, "Type /record in a running match to send its last 15 to 20 seconds to the main menu").waitFor({ state: "visible" });
   return `chat echoes "${name}: hello from host"; the host hint; /help, /nosuch, /strat, /set, /kick nobody, /record answer with their notices in the room chat`;
 }
 
