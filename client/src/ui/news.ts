@@ -23,6 +23,7 @@ const NEWS: NewsEntry[] = [
     date: "2026-12-25",
     items: [
       "Online matches: other players no longer jump when they make small movements. They glide to their new place instead.",
+      "In a room, Enter puts the cursor in the chat.",
       "Jukebox: a song starts again when it is over, until the host stops it. It plays on without a break when a match starts and when you come back to the lobby.",
       "The game is lighter on your device: preparing each picture takes the game's code about half as long as before.",
       "In Chrome and Edge, your graphics card does 15 to 30% less work. In Chrome, the game view is also ready about 0.17 seconds sooner.",

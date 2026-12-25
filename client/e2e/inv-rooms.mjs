@@ -1099,6 +1099,74 @@ async function chatCarries(s) {
   return `the lobby draft opens in the match chat; Up/Down recall the lobby line and return to it; Change mode and Change map are disabled mid-match`;
 }
 
+/**
+ * NEW-room-chat-enter: in the lobby Enter puts the cursor in the chat field when nothing else is chosen; a focused button,
+ * menu item or text field and an open dialog keep their Enter. On a phone it opens the Chat tab.
+ */
+async function chatEnter(s) {
+  const { h, code, roomName } = await openHostRoomNamed(s);
+  const { page } = h;
+  const chat = page.getByLabel("Chat message", { exact: true });
+  const inChat = () => chat.evaluate((el) => el === document.activeElement);
+  const enter = () => page.keyboard.press("Enter");
+  const away = () => page.evaluate(() => document.activeElement?.blur());
+
+  // straight after entering, focus is on the room's title; the draft stays and the cursor stands after it
+  await chat.fill("half");
+  await roomTitle(page).focus();
+  await enter();
+  check(await inChat(), "Enter on the room's title did not go to the chat field");
+  check((await page.locator("div.room-chat-log").getByText("half").count()) === 0, "the Enter that opens the chat sent the draft");
+  await page.keyboard.type(" typed");
+  await enter();
+  await chatLine(page, "half typed").waitFor({ state: "visible" });
+  await away();
+  await enter();
+  check(await inChat(), "Enter with nothing focused did not go to the chat field");
+
+  await button(page, "Edit room").focus();
+  await enter();
+  const dialog = page.locator("dialog[open]");
+  await dialog.waitFor({ state: "visible" });
+  // focus on the dialog itself, on none of its controls
+  await dialog.locator(".modal-body").evaluate((el) => el.focus());
+  await enter();
+  check(!(await inChat()) && (await dialog.count()) === 1, "Enter in an open dialog went to the chat field");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+
+  const { name } = await joinGuest(s, code, roomName);
+  const trigger = page.locator("li.room-player").filter({ hasText: name }).locator('button[aria-haspopup="menu"]');
+  await trigger.focus();
+  await enter();
+  const report = page.getByRole("menuitem", { name: "Report", exact: true });
+  await report.waitFor({ state: "visible" });
+  check(!(await inChat()), "Enter on a player's button went to the chat field");
+  await report.focus();
+  await enter();
+  await dialog.waitFor({ state: "visible" });
+  check(!(await inChat()), "Enter on a menu item went to the chat field");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+
+  await page.evaluate(() => {
+    const field = Object.assign(document.createElement("textarea"), { id: "e2e-field" });
+    document.querySelector(".room-content").append(field);
+    field.focus();
+  });
+  await enter();
+  check(!(await inChat()) && (await page.locator("#e2e-field").inputValue()) === "\n", "Enter in a text field did not stay in it");
+
+  const phone = await s.open("phone", { name: uniqueName("phone"), phone: true });
+  await joinByInvite(phone, s.base, code, roomName);
+  const phoneChat = phone.page.getByLabel("Chat message", { exact: true });
+  check(!(await phoneChat.isVisible()), "the phone lobby opens on the Chat tab");
+  await phone.page.evaluate(() => document.activeElement?.blur());
+  await phone.page.keyboard.press("Enter");
+  check(await phoneChat.evaluate((el) => el === document.activeElement), "Enter on a phone did not open the chat");
+  return "Enter goes to the chat field from the title and the page; Edit room, a player's button, Report, a dialog and a text field keep it; on a phone it opens the Chat tab";
+}
+
 /** hud-scores: Menu > Show scores opens the scoreboard without a keyboard, and a tap on it hides it. */
 async function touchScores(s) {
   const { h, code, roomName } = await openHostRoomNamed(s);
@@ -1335,6 +1403,7 @@ export const roomsInvScenarios = [
   { name: "inv rooms room settings", inv: ["room-settings"], run: roomSettings },
   { name: "inv rooms room score", inv: ["room-score"], run: roomScore },
   { name: "inv rooms chat carries", inv: ["chat-draft", "chat-recall", "match-locked"], run: chatCarries },
+  { name: "inv rooms chat enter", inv: ["NEW-room-chat-enter"], run: chatEnter },
   { name: "inv rooms touch scores", inv: ["hud-scores"], run: touchScores },
   { name: "inv rooms map suggest", inv: ["map-suggest"], run: mapSuggest },
   { name: "inv rooms room appearance", inv: ["room-appearance"], run: roomAppearance },

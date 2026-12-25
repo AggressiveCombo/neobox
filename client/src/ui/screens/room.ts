@@ -1282,6 +1282,20 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const syncChatSend = (reconnecting: boolean): void => {
     chatSend.disabled = reconnecting || chatInput.value.length === 0;
   };
+  /** Enter puts the cursor in the chat field, as in a match. A focused control, an open menu and a dialog keep their Enter. */
+  function onChatKey(e: KeyboardEvent): void {
+    if (e.key !== "Enter" || e.repeat || e.isComposing || e.defaultPrevented) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (st.room === null || menuFor !== null || document.querySelector("dialog[open]") !== null) return;
+    // the page around the lobby, its title (focused on entry) and the log are no controls: Enter does nothing on them
+    const at = e.target;
+    if (!(at instanceof Element) || !(at.contains(root) || at === chatLog || at.matches(".room-title"))) return;
+    e.preventDefault();
+    // on phones the field is on a tab of its own
+    if (!chatInput.checkVisibility()) selectTab("chat");
+    chatInput.focus();
+    chatInput.setSelectionRange(chatInput.value.length, chatInput.value.length);
+  }
   const chatPanel = h(
     "section",
     { class: "panel room-panel room-chat" },
@@ -1614,6 +1628,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   // The roster's action menu closes on an outside press or Escape.
   window.addEventListener("pointerdown", onMenuOutside, true);
   window.addEventListener("keydown", onMenuKey);
+  window.addEventListener("keydown", onChatKey);
   window.addEventListener("resize", placeMenu);
   root.addEventListener("scroll", placeMenu, { capture: true, passive: true });
 
@@ -1650,6 +1665,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
       unsubPrefs();
       window.removeEventListener("pointerdown", onMenuOutside, true);
       window.removeEventListener("keydown", onMenuKey);
+      window.removeEventListener("keydown", onChatKey);
       window.removeEventListener("resize", placeMenu);
       closeRoomForm?.();
       closeLibrary?.();
