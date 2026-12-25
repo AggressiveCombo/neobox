@@ -22,6 +22,14 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-25",
     items: [
+      "The game server is better protected against attacks that slow it down or stop it.",
+      "A map can have at most 64 turrets, 64 capture points, 512 spawns, 256 joints and 1,024 points in one polygon. Of 376 hitbox.io maps tested, none comes close.",
+      "A match on a map that keeps the server too busy is stopped sooner, and the chat says so.",
+    ],
+  },
+  {
+    date: "2026-12-25",
+    items: [
       "Online matches: when another player steps left and right, you see the steps they made. Until now they ran too far each time and were pulled back. For this, a player who changes direction is shown a moment late, usually less than their own width behind.",
       "When you switch quickly between left and right, your own player no longer flickers to the side for an instant.",
     ],
