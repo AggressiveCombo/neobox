@@ -121,9 +121,14 @@ const MARKER_OUTLINE = "#000222";
 /** Christmas: the hat on the left corner of a name box, CSS px. It stays off the body, whose shape and place matter. */
 const HAT_W = 26;
 const HAT_H = 22;
-/** Where the box's corner is in the hat's picture. */
+/** The middle of its brim in the hat's picture. */
 const HAT_X = 16;
 const HAT_Y = 16;
+/** How far the brim's middle is over the box: the stamina bar on the box's top row stays whole, with a gap above it. */
+const HAT_LIFT = 3;
+/** How far the brim reaches in over the box, at most this share of a short name's box. */
+const HAT_REACH = 7;
+const HAT_SHARE = 0.3;
 const HAT_RED = "#e8202f";
 const HAT_BLUE = "#0a7cf0";
 /** Out-of-view bubble of your own player: radius, gap from the view edge, pointer length, square side and name opacity. */
@@ -517,9 +522,13 @@ export class Overlay {
       // The text is centred on the box and blitted at device px so the copy is 1:1.
       const s = this.labelSprite(l.font, l.name, dpr);
       ctx.drawImage(s.canvas, snap(l.x - s.ax), snap((top + bottom) / 2 - s.ay), s.w, s.h);
-      // The local player's status: the stamina bar, one CSS px tall, on the box's top row at the box width.
+      if (hats) {
+        const hat = this.hatSprite(l.player.team === TEAM_BLUE ? HAT_BLUE : HAT_RED, dpr);
+        const x = left - HAT_REACH + Math.min(HAT_REACH, (right - left) * HAT_SHARE);
+        ctx.drawImage(hat, snap(x - HAT_X), snap(top - HAT_LIFT - HAT_Y), HAT_W, HAT_H);
+      }
+      // The player's status: the stamina bar, one CSS px tall, on the box's top row at the box width, over everything else.
       if (hasBar(l)) this.drawStamina(l.player.stamina / scene.maxStamina, left, right - left, top);
-      if (hats) ctx.drawImage(this.hatSprite(l.player.team === TEAM_BLUE ? HAT_BLUE : HAT_RED, dpr), left - HAT_X, top - HAT_Y, HAT_W, HAT_H);
       if (l.marked) {
         const tipY = top - MARKER_GAP;
         const h = MARKER_HEIGHT * l.unit;
