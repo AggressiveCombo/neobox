@@ -167,6 +167,16 @@ cp deploy/neobox-guard.nft /etc/neobox-guard.nft
 cp deploy/neobox-guard.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now neobox-guard
+
+# shorter pauses for players on bad connections
+cp deploy/neobox-sysctl.conf /etc/sysctl.d/60-neobox.conf
+sysctl -p /etc/sysctl.d/60-neobox.conf
+
+# restart for kernel updates by itself, only while nobody is online (needs jq)
+install -m 755 deploy/neobox-reboot.sh /usr/local/sbin/neobox-reboot
+cp deploy/neobox-reboot.service deploy/neobox-reboot.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now neobox-reboot.timer
 ```
 
 After a change to `deploy/Caddyfile`, `systemctl reload caddy` is enough. `nft list table inet neobox`

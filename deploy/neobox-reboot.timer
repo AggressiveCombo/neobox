@@ -1,0 +1,9 @@
+[Unit]
+Description=Look every 20 minutes whether an update waits for a restart
+
+[Timer]
+OnBootSec=20min
+OnUnitActiveSec=20min
+
+[Install]
+WantedBy=timers.target
