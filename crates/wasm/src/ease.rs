@@ -18,12 +18,14 @@ use crate::frame::{lerp, lerp_angle, wrap_angle};
 const FADE_MS: f64 = 40.0;
 /// A player shown late starts to catch up this long after the last correction of their movement, in ms: the next key of
 /// somebody who steps from side to side comes sooner, and finds them late enough to be shown right.
-const HOLD_MS: f64 = 200.0;
+const HOLD_MS: f64 = 250.0;
 /// How much faster than it was made the movement is played to catch up.
 const CATCH_UP: f64 = 0.2;
-/// Farthest a player is drawn behind their simulated place, in metres: a player's width. Somebody who travels faster than
-/// that is worth more where they can be hit, so beyond it the catching up does not wait.
-const BEHIND: f64 = 0.8;
+/// Farthest a player is drawn from their simulated place, in metres across and up; beyond it the catching up does not wait.
+/// Across it has to be wide: until the key of somebody who turned around arrives, their simulated place runs on the wrong
+/// way, and a player held close to it is drawn running there and back. A jump goes on as predicted, so there the place
+/// where they can be hit is worth more.
+const BEHIND: (f64, f64) = (2.0, 0.6);
 /// A gap above this many metres is no late key press but another place (a portal, a respawn): drawn at once.
 const LONGEST: f64 = 4.0;
 /// A gap below this, in metres and radians, is over: less than a tenth of a pixel.
@@ -78,7 +80,7 @@ impl Ease {
         let at = tick_f.min(s.head() as f64);
         let dt = dt.max(0.0);
         self.late.retain_mut(|l| {
-            if l.hold <= 0.0 || l.off.0.hypot(l.off.1) > BEHIND {
+            if l.hold <= 0.0 || too_far(l.off) {
                 l.ticks -= dt * s.start.tick_hz * CATCH_UP;
             }
             l.hold -= dt * 1000.0;
@@ -181,6 +183,11 @@ impl Ease {
     }
 }
 
+/// Whether a player drawn `off` from their simulated place is beyond [`BEHIND`].
+fn too_far(off: Pose) -> bool {
+    (off.0 / BEHIND.0).hypot(off.1 / BEHIND.1) > 1.0
+}
+
 fn add(a: Pose, b: Pose) -> Pose {
     (a.0 + b.0, a.1 + b.1, a.2 + b.2)
 }
@@ -195,8 +202,8 @@ fn pose_at(s: &ClientSession, id: u32, at: f64) -> Option<Pose> {
     cur.players.get(id).map(|p| player_pose(prev.players.get(id), p, t))
 }
 
-/// The moment from tick `from` to `to` at which player `id` was nearest to `place`, the latest of equals, and no farther
-/// than [`BEHIND`] from where it is at `now`.
+/// The moment from tick `from` to `to` at which player `id` was nearest to `place`, the latest of equals, and not
+/// [`too_far`] from where it is at `now`.
 fn nearest(s: &ClientSession, id: u32, from: f64, to: f64, now: f64, place: Pose) -> f64 {
     let Some(here) = pose_at(s, id, now) else { return to };
     let (mut best, mut moment) = (f64::INFINITY, to);
@@ -209,7 +216,7 @@ fn nearest(s: &ClientSession, id: u32, from: f64, to: f64, now: f64, place: Pose
             let k = if len2 > 0.0 { (((place.0 - p.0) * dx + (place.1 - p.1) * dy) / len2).clamp(0.0, 1.0) } else { 1.0 };
             let (x, y) = (p.0 + dx * k, p.1 + dy * k);
             let d = (x - place.0).hypot(y - place.1);
-            if d <= best + OVER && (x - here.0).hypot(y - here.1) <= BEHIND {
+            if d <= best + OVER && !too_far((x - here.0, y - here.1, 0.0)) {
                 (best, moment) = (d.min(best), a + (b - a) * k);
             }
         }
@@ -289,13 +296,17 @@ mod tests {
     /// `keys`: (tick, player, mask), ascending. The client hears of them LATE ticks later, but of player 0's at once.
     /// Returns the players' tracks over `ticks` ticks, `smooth` or with every correction drawn at once.
     fn play(keys: &[(u32, u32, u8)], ticks: u32, smooth: bool) -> [Track; 3] {
+        play_late(LATE, keys, ticks, smooth)
+    }
+
+    fn play_late(late: u32, keys: &[(u32, u32, u8)], ticks: u32, smooth: bool) -> [Track; 3] {
         let mut s = session(3);
         let mut f = FrameBuilder::default();
         let mut tracks = [Vec::new(), Vec::new(), Vec::new()];
         let mut own = 0;
         for tick in 0..ticks {
-            if tick > LATE {
-                let t = tick - LATE - 1;
+            if tick > late {
+                let t = tick - late - 1;
                 let changes = keys.iter().filter(|k| k.0 == t).map(|k| (k.1, k.2)).collect();
                 let batch = [TickData { tick: t, changes, ..TickData::default() }];
                 if smooth { f.ease.apply(&mut s, |s| s.on_ticks(&batch)) } else { s.on_ticks(&batch) }
@@ -351,11 +362,18 @@ mod tests {
         let keys: Vec<_> = (0..12).map(|i| (PRESS + i * 5, 1, sides(PRESS + i * 5))).chain([(PRESS + 60, 1, 0)]).collect();
         // what the player itself saw: its own keys are never late
         let own: Vec<_> = keys.iter().map(|&(t, _, m)| (t, 0, m)).collect();
-        let made: f64 = steps(&play(&own, PRESS + 90, true)[0]).sum();
-        let drawn: f64 = steps(&play(&keys, PRESS + 90, true)[1]).sum();
-        let jumped: f64 = steps(&play(&keys, PRESS + 90, false)[1]).sum();
-        assert!(jumped > 1.5 * made, "nothing to smooth: {jumped} drawn for {made}");
-        assert!((drawn / made - 1.0).abs() < 0.2, "{drawn} drawn for a way of {made}");
+        let own = &play(&own, PRESS + 90, true)[0];
+        let made: f64 = steps(own).sum();
+        // up to about 200 ms, where the simulated place runs on far beyond a player's width
+        for late in [LATE, 5, 6] {
+            let track = &play_late(late, &keys, PRESS + 90, true)[1];
+            let drawn: f64 = steps(track).sum();
+            let jumped: f64 = steps(&play_late(late, &keys, PRESS + 90, false)[1]).sum();
+            assert!(jumped > 1.5 * made, "{late} ticks: nothing to smooth: {jumped} drawn for {made}");
+            assert!((drawn / made - 1.0).abs() < 0.2, "{late} ticks: {drawn} drawn for a way of {made}");
+            let (step, fastest) = (longest_step(track), longest_step(own));
+            assert!(step < 1.3 * fastest, "{late} ticks: a step of {step}, the player's longest was {fastest}");
+        }
     }
 
     #[test]
@@ -391,6 +409,6 @@ mod tests {
         let after = shown(&s, &ease);
         let (moved, _) = shown(&s, &Ease::default());
         assert!(moved - before.0 > 0.1, "the box was not pushed: {} to {moved}", before.0);
-        assert!((after.0 - before.0).abs() < 1e-9 && (after.1 - before.1).abs() < 1e-9, "{before:?} to {after:?} in one moment");
+        assert!((after.0 - before.0).abs() < OVER && (after.1 - before.1).abs() < OVER, "{before:?} to {after:?} in one moment");
     }
 }
