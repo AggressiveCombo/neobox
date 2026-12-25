@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use neobox_net::{clean_label, valid_name, verify_clip, Replay, ReplayError};
-use neobox_store::{limit_key, Error, MAX_CLIP_BYTES, MAX_MAP_NAME_CHARS};
+use neobox_store::{limit_key, reserved_name, Error, MAX_CLIP_BYTES, MAX_MAP_NAME_CHARS};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, LazyLock};
@@ -69,8 +69,9 @@ async fn upload(
     let (recorder, account) = match socket_account(&hub, &headers).await {
         Some(a) => (a.name, Some(a.id)),
         None => {
-            let name = b.name.unwrap_or_default();
-            if !valid_name(&name) {
+            // the name as the game shows it (see `Session::text`)
+            let name = b.name.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+            if !valid_name(&name) || reserved_name(&name) {
                 return Err(Fail::from(Error::Invalid("Pick a valid name to record under")).into_response());
             }
             let asked = name.clone();

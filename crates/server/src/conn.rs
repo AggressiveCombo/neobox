@@ -8,7 +8,7 @@ use crate::room::{json, quick_seats_taken, RoomCmd};
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use neobox_net::*;
-use neobox_store::{limit_key, FriendState};
+use neobox_store::{limit_key, reserved_name, FriendState};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::Ordering;
@@ -75,10 +75,9 @@ fn cost(msg: &ClientMsg) -> f64 {
         | ClientMsg::Unban { .. }
         | ClientMsg::GiveHost { .. }
         | ClientMsg::Jukebox { .. }
-        // everyone is sent the new lobby state, and a resync is answered with the whole state of the match
-        | ClientMsg::SetColor { .. }
-        | ClientMsg::Editing { .. }
+        // answered with the whole state of the match
         | ClientMsg::Resync { .. } => 2.0,
+        // the rest is cheap: a new colour or an opened editor reaches the others with the next paced lobby state
         _ => 0.0,
     }
 }
@@ -415,6 +414,10 @@ impl Session {
                 let fits = if self.account.is_some() { name_shape(&name) } else { valid_name(&name) };
                 if !fits {
                     return self.error("invalid_playername", "Names are 1-15 letters, digits, spaces or underscores");
+                }
+                // nor as the people running the server
+                if self.account.is_none() && reserved_name(&name) {
+                    return self.error("bad_name", "That name is reserved. Choose another one");
                 }
                 // a guest must not pose as an account; when nobody can say, the name is let through
                 if self.account.is_none() && self.hub.backend.name_registered(&name).await == Ok(true) {

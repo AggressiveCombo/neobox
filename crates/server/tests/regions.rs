@@ -312,7 +312,7 @@ async fn node_room_is_listed_and_joined_by_redirect() {
 
     // a public room on the node, hosted from New York
     let mut host = Client::open(&pair.node_ws(), NEW_YORK_IP, None).await;
-    host.hello("host", None).await.unwrap();
+    host.hello("opener", None).await.unwrap();
     let (seat, _) = host.create().await.unwrap();
 
     // a Frankfurt viewer on the main server sees it with its region, distance and host's country

@@ -120,11 +120,11 @@ pub fn reserved_name(name: &str) -> bool {
 
 /// A new account's name, beyond the format rule.
 fn check_new_name(name: &str) -> Result<()> {
-    check_name(name)?;
     // the page shows a run of spaces as one, so such a name looks like another
     if name.contains("  ") {
         return Err(Error::Invalid("Use one space at a time in your name"));
     }
+    check_name(name)?;
     if reserved_name(name) {
         return Err(Error::Invalid("That name is reserved. Choose another one"));
     }

@@ -235,7 +235,7 @@ async fn rooms_reconnect_quick_play_and_host_commands() {
     let server = Server::start();
     let url = server.ws();
 
-    let mut host = Client::connect(&url, "host").await;
+    let mut host = Client::connect(&url, "opener").await;
     let (h, room) = host.create(None).await.unwrap();
     assert_eq!(room.players.len(), 1);
     assert!(room.players[0].host, "the creator hosts the room");
@@ -304,7 +304,7 @@ async fn rooms_reconnect_quick_play_and_host_commands() {
 #[tokio::test]
 async fn commands_share_the_chat_budget() {
     let server = Server::start();
-    let mut host = Client::connect(&server.ws(), "host").await;
+    let mut host = Client::connect(&server.ws(), "opener").await;
     host.create(None).await.unwrap();
     for _ in 0..4 {
         host.chat("/help").await;
@@ -322,7 +322,7 @@ async fn password_rooms() {
     let server = Server::start();
     let url = server.ws();
 
-    let mut host = Client::connect(&url, "host").await;
+    let mut host = Client::connect(&url, "opener").await;
     let long = "x".repeat(65);
     let err = host.create(Some(&long)).await.err().expect("overlong password refused");
     assert!(err.starts_with("bad_password:"), "{err}");
@@ -392,7 +392,7 @@ fn is_chat(m: &ServerMsg, text: &str) -> bool {
 async fn lobby_signals_and_start_countdown() {
     let server = Server::start();
     let url = server.ws();
-    let mut host = Client::connect(&url, "host").await;
+    let mut host = Client::connect(&url, "opener").await;
     let (h, _) = host.create(None).await.unwrap();
     let mut guest = Client::connect(&url, "guest").await;
     let (g, _) = guest.join(&h.code, None, None).await.unwrap();
@@ -565,7 +565,7 @@ async fn map_suggestions_reach_the_room_for_loadable_maps_only() {
     let map = made["id"].as_i64().unwrap();
 
     let url = server.ws();
-    let mut host = Client::connect(&url, "host").await;
+    let mut host = Client::connect(&url, "opener").await;
     let (h, _) = host.create(None).await.unwrap();
     let mut guest = Client::connect(&url, "guest").await;
     guest.join(&h.code, None, None).await.unwrap();
@@ -794,7 +794,7 @@ async fn guests_cannot_take_account_names() {
 #[tokio::test]
 async fn chat_drops_invisible_characters() {
     let server = Server::start();
-    let mut host = Client::connect(&server.ws(), "host").await;
+    let mut host = Client::connect(&server.ws(), "opener").await;
     host.create(None).await.unwrap();
 
     host.chat("\u{200B}\u{202E}\u{FEFF}").await;
