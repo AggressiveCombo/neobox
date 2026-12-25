@@ -401,15 +401,18 @@ struct Game {
 /// A match whose steps stay slower than real time this long is stopped.
 const SLOW_LIMIT_US: f64 = 3e6;
 
-/// The room's jukebox video. The position is kept as a base plus the time
-/// it has been playing since.
+/// The room's jukebox video, which loops until the host stops it. The position
+/// is kept as a base plus the time it has been playing since; the server does
+/// not know the video's length, so it counts on past the end.
 struct Jukebox {
     video: String,
     title: String,
     playing: bool,
-    /// Seconds into the video at `since`.
+    /// Seconds the song has played at `since`.
     base: f64,
     since: Instant,
+    /// `JukeboxState::play`.
+    play: u32,
 }
 
 impl Jukebox {
@@ -418,7 +421,13 @@ impl Jukebox {
     }
 
     fn state(&self) -> JukeboxState {
-        JukeboxState { video: self.video.clone(), title: self.title.clone(), playing: self.playing, position: self.position() }
+        JukeboxState {
+            video: self.video.clone(),
+            title: self.title.clone(),
+            playing: self.playing,
+            position: self.position(),
+            play: self.play,
+        }
     }
 }
 
@@ -463,6 +472,8 @@ pub struct Room {
     /// When the start countdown ends.
     starting: Option<Instant>,
     jukebox: Option<Jukebox>,
+    /// Songs the host started so far (`JukeboxState::play`).
+    jukebox_plays: u32,
     tick_hz: f64,
     /// Tick rate set during a match; applied when the next match starts.
     next_tick_hz: Option<f64>,
@@ -682,6 +693,7 @@ pub fn spawn(
         rotation,
         starting: None,
         jukebox: None,
+        jukebox_plays: 0,
         next_tick_hz: None,
         next_id: 0,
         locked: false,
@@ -2122,8 +2134,15 @@ impl Room {
                 let Some(video) = video.filter(|v| youtube::valid_id(v)) else {
                     return self.error(id, "bad_video", "That is not a YouTube video");
                 };
-                self.jukebox =
-                    Some(Jukebox { video: video.clone(), title: video.clone(), playing: true, base: 0.0, since: Instant::now() });
+                self.jukebox_plays += 1;
+                self.jukebox = Some(Jukebox {
+                    video: video.clone(),
+                    title: video.clone(),
+                    playing: true,
+                    base: 0.0,
+                    since: Instant::now(),
+                    play: self.jukebox_plays,
+                });
                 let tx = self.tx.clone();
                 tokio::spawn(async move {
                     if let Some(title) = youtube::title(&video).await {

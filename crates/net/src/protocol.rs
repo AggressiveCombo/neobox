@@ -214,8 +214,10 @@ pub struct JukeboxState {
     pub video: String,
     pub title: String,
     pub playing: bool,
-    /// Seconds into the video when this was sent.
+    /// Seconds the song has played when this was sent. It loops, so this can be past the video's end.
     pub position: f64,
+    /// Counts the songs the host started: another number is a fresh start, even of the same video.
+    pub play: u32,
 }
 
 /// What the room list shows of a room's jukebox.

@@ -77,8 +77,10 @@ export interface JukeboxState {
   video: string;
   title: string;
   playing: boolean;
-  /** Seconds into the video when the server sent this. */
+  /** Seconds the song had played when the server sent this. It loops, so this can be past the video's end. */
   position: number;
+  /** Counts the songs the host started: another number is a fresh start, even of the same video. */
+  play: number;
 }
 
 export interface RoomInfo {

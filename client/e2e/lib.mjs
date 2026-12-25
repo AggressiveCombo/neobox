@@ -60,22 +60,41 @@ const RELOAD_SOCKET_RE = /(The connection to wss?:\/\/\S+ was interrupted while 
 const YOUTUBE_ORIGIN_RE = /^https:\/\/(www\.)?youtube\.com\//;
 /** A stand-in for YouTube's IFrame API: `YT.Player` replaces its target with an iframe and reports ready on the next
  *  tick. Its state follows its calls, as YouTube's does: loading or playing reports playing (1), pausing paused (2),
- *  cueing cued (5); it starts unstarted (-1). The state is also on the iframe (data-state), which stays readable
- *  while the panel around it is hidden. */
+ *  cueing cued (5); it starts unstarted (-1). A song runs in real time and reports ended (0) after window.__songSeconds
+ *  (213 unless the page sets it); window.__songBehind makes the player that many seconds late, as a stall does. The state
+ *  is also on the iframe (data-state), which stays readable while the panel around it is hidden, and so is every call
+ *  that can be heard (data-calls). */
 const YOUTUBE_API_STUB = `window.YT = { Player: function (el, opts) {
   const noop = () => {};
-  let state = -1;
+  const length = window.__songSeconds ?? 213;
+  let state = -1, at = 0, since = 0, end = 0;
   const frame = document.createElement("iframe");
-  const change = (next) => { state = next; frame.dataset.state = String(next); opts.events.onStateChange({ data: next }); };
+  frame.dataset.calls = "";
+  const call = (name) => { frame.dataset.calls = (frame.dataset.calls + " " + name).trim(); };
+  const time = () => (state === 1 ? Math.min(length, at + (performance.now() - since) / 1000) : at);
+  const move = (to) => {
+    at = Math.min(length, to);
+    since = performance.now();
+    clearTimeout(end);
+    if (state === 1) end = setTimeout(() => change(0, length), (length - at) * 1000);
+  };
+  const change = (next, to = time()) => {
+    state = next;
+    move(to);
+    frame.dataset.state = String(next);
+    opts.events.onStateChange({ data: next });
+  };
   setTimeout(() => {
     frame.width = opts.width;
     frame.height = opts.height;
     el.replaceWith(frame);
     opts.events.onReady();
   }, 0);
-  return { cueVideoById: () => change(5), loadVideoById: () => change(1), playVideo: () => change(1),
-    pauseVideo: () => change(2), seekTo: noop, getCurrentTime: () => 0, getPlayerState: () => state,
-    setVolume: noop, mute: noop, unMute: noop, destroy: () => frame.remove() };
+  return { cueVideoById: (_, start) => { call("cue"); change(5, start); }, loadVideoById: (_, start) => { call("load"); change(1, start); },
+    playVideo: () => { call("play"); change(1); }, pauseVideo: () => { call("pause"); change(2); },
+    seekTo: (to) => { call("seek"); move(to); }, getCurrentTime: () => Math.max(0, time() - (window.__songBehind ?? 0)),
+    getDuration: () => length, setVolume: noop, mute: noop, unMute: noop,
+    destroy: () => { clearTimeout(end); frame.remove(); } };
 } };
 window.onYouTubeIframeAPIReady();`;
 

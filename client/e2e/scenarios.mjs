@@ -1099,6 +1099,106 @@ async function jukeboxInMatch(s) {
   return "heard in lobby and match with nothing over the game on 3 viewports; the match menu's dialog fits and pauses it";
 }
 
+/** The host plays a song from the Jukebox dialog. */
+async function playSong(host) {
+  await button(host.page, "Jukebox").click();
+  const dialog = jukeboxDialog(host.page);
+  const link = dialog.getByLabel("YouTube link", { exact: true });
+  await link.fill("https://youtu.be/dQw4w9WgXcQ");
+  await link.press("Enter");
+  await dialog.getByText("Playing", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+}
+
+/** The host ends the match; every page is back in the lobby. */
+async function endMatch(host, others, roomName) {
+  await host.page.locator(".hud-end").click();
+  await host.page.getByRole("alertdialog").getByRole("button", { name: "End match", exact: true }).click();
+  for (const h of [host, ...others]) await roomTitle(h.page, roomName).waitFor();
+}
+
+/** The song plays on from the lobby into a match and back, twice: neither page's player is loaded, moved, paused or
+ *  replaced, though both pages hung for 3 seconds, so the room's updates came late, and both players are 8 seconds behind
+ *  the room. */
+async function jukeboxPlaysOn(s) {
+  const roomName = uniqueName("jbo");
+  const host = await s.open("jbo-host", { name: uniqueName("jh") });
+  await allowYouTube(host, s.base);
+  const code = await createRoom(host, s.base, roomName, { isPublic: true });
+  const guest = await s.open("jbo-guest", { name: uniqueName("jg") });
+  await allowYouTube(guest, s.base);
+  await joinByInvite(guest, s.base, code, roomName);
+  await playSong(host);
+  const pages = [[host, "host"], [guest, "guest"]];
+  for (const [h, who] of pages) {
+    await jukeboxReaches(h.page, 1, who);
+    await h.page.evaluate(() => {
+      window.__songBehind = 8;
+      window.__songFrame = document.querySelector(".jukebox-player iframe");
+      for (const until = performance.now() + 3000; performance.now() < until; );
+    });
+  }
+  const untouched = async (where) => {
+    // a lobby hears from its room every second
+    await sleep(1500);
+    for (const [h, who] of pages) {
+      const { same, state, calls } = await h.page.evaluate(() => {
+        const frame = document.querySelector(".jukebox-player iframe");
+        return { same: frame === window.__songFrame, ...frame.dataset };
+      });
+      check(same && state === "1" && calls === "load", `${who}, ${where}: the song was touched (same player ${same}, state ${state}, calls "${calls}")`);
+    }
+  };
+  await untouched("lobby after a hang");
+  for (const round of ["first", "second"]) {
+    await startMatch(host, [guest]);
+    await untouched(`${round} match`);
+    await endMatch(host, [guest], roomName);
+    await untouched(`lobby after the ${round} match`);
+  }
+  return "one player on each page, never touched after its load through two matches and back";
+}
+
+/** A song that is over starts again by itself, in the lobby and in a match, and for a player who joins after its end; it
+ *  loops until the host stops it. */
+async function jukeboxLoops(s) {
+  const roomName = uniqueName("jbl");
+  const open = async (label) => {
+    const h = await s.open(label, { name: uniqueName("jl") });
+    await h.page.addInitScript(() => (window.__songSeconds = 2));
+    await allowYouTube(h, s.base);
+    return h;
+  };
+  const host = await open("jbl-host");
+  const code = await createRoom(host, s.base, roomName, { isPublic: true });
+  await playSong(host);
+  const rounds = (h) => h.page.evaluate(() => document.querySelector(".jukebox-player iframe").dataset.calls.split("seek play").length - 1);
+  const loopsOn = async (h, where) => {
+    const before = await rounds(h);
+    for (const deadline = Date.now() + 15_000; (await rounds(h)) < before + 2; await sleep(100)) {
+      check(Date.now() < deadline, `${where}: the song does not start again`);
+    }
+  };
+  await loopsOn(host, "host, lobby");
+  const guest = await open("jbl-guest");
+  await joinByInvite(guest, s.base, code, roomName);
+  await jukeboxReaches(guest.page, 1, "guest, joined after the end");
+  await loopsOn(guest, "guest, lobby");
+  await startMatch(host, [guest]);
+  await loopsOn(host, "host, match");
+  await loopsOn(guest, "guest, match");
+  await endMatch(host, [guest], roomName);
+  await button(host.page, "Jukebox").click();
+  await jukeboxDialog(host.page).getByRole("button", { name: "Stop", exact: true }).click();
+  for (const [h, who] of [[host, "host"], [guest, "guest"]]) {
+    await jukeboxReaches(h.page, 2, `${who}, stopped`);
+    const before = await rounds(h);
+    await sleep(2500);
+    check((await rounds(h)) === before, `${who}: the song started again after Stop`);
+  }
+  return "starts again in the lobby, in a match and for a late joiner, until the host stops it";
+}
+
 /** Without Allow YouTube nothing loads: the lobby says once that music is playing, and allowing it in the dialog starts it. */
 async function jukeboxConsent(s) {
   const h = await s.open("jb-consent", { name: uniqueName("jc") });
@@ -2806,6 +2906,8 @@ export const scenarios = [
   { name: "levels", run: levels },
   { name: "jukebox", run: jukebox },
   { name: "jukebox in match", run: jukeboxInMatch },
+  { name: "jukebox plays on", run: jukeboxPlaysOn },
+  { name: "jukebox loops", run: jukeboxLoops },
   { name: "jukebox consent", run: jukeboxConsent },
   ...WIP_VIEWPORTS.map((vp) => ({ name: `wip mark ${vp.label}`, run: (s) => wipMark(s, vp) })),
   { name: "lobby signals", run: lobbySignals },

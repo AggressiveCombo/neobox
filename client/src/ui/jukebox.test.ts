@@ -1,50 +1,41 @@
 import { describe, expect, test } from "bun:test";
-import { classifyJukeboxUpdate, DRIFT_S, effectiveJukeboxAudio, SEEK_COOLDOWN_MS, shouldDriftSeek } from "./jukebox-sync";
+import { classifyJukeboxUpdate, DRIFT_S, effectiveJukeboxAudio, resumePoint } from "./jukebox-sync";
 
 describe("jukebox sync transitions", () => {
-  test("routine 1-second lobby room broadcasts classify as sync, not reload or restart", () => {
-    const t0 = 10_000;
-    const prev = { video: "dQw4w9WgXcQ", title: "Track", playing: true, position: 12.0 };
-    const next = { video: "dQw4w9WgXcQ", title: "Track", playing: true, position: 13.0 };
-    expect(classifyJukeboxUpdate(prev, t0, next, t0 + 1000)).toBe("sync");
+  const song = { video: "dQw4w9WgXcQ", title: "Track", playing: true, position: 12.0, play: 1 };
+
+  test("a room update about the playing song leaves it alone, however late it arrives", () => {
+    expect(classifyJukeboxUpdate(song, { ...song, position: 13.0 })).toBe("sync");
+    expect(classifyJukeboxUpdate(song, { ...song, position: 12.1 })).toBe("sync");
+    expect(classifyJukeboxUpdate(song, { ...song, title: "Its real title" })).toBe("sync");
   });
 
-  test("host replaying the same track from 0 classifies as restart", () => {
-    const t0 = 10_000;
-    const prev = { video: "dQw4w9WgXcQ", title: "Track", playing: true, position: 45.0 };
-    const next = { video: "dQw4w9WgXcQ", title: "Track", playing: true, position: 0.0 };
-    expect(classifyJukeboxUpdate(prev, t0, next, t0 + 1000)).toBe("restart");
+  test("the host starting a song loads it, the same video too", () => {
+    expect(classifyJukeboxUpdate(null, song)).toBe("load");
+    expect(classifyJukeboxUpdate(song, { ...song, position: 0, play: 2 })).toBe("load");
+    expect(classifyJukeboxUpdate(song, { ...song, video: "bbbbbbbbbbb", position: 0, play: 2 })).toBe("load");
   });
 
-  test("new video, play/pause toggle, and stop classify distinctly", () => {
-    const t0 = 10_000;
-    const a = { video: "aaaaaaaaaaa", title: "A", playing: true, position: 5.0 };
-    const b = { video: "bbbbbbbbbbb", title: "B", playing: true, position: 0.0 };
-    expect(classifyJukeboxUpdate(null, 0, a, t0)).toBe("load");
-    expect(classifyJukeboxUpdate(a, t0, b, t0 + 1000)).toBe("load");
-    expect(classifyJukeboxUpdate(a, t0, { ...a, playing: false, position: 6.0 }, t0 + 1000)).toBe("toggle");
-    expect(classifyJukeboxUpdate(a, t0, null, t0 + 1000)).toBe("stop");
-    expect(classifyJukeboxUpdate(null, t0, null, t0 + 1000)).toBe("none");
+  test("play/pause toggle and stop classify distinctly", () => {
+    expect(classifyJukeboxUpdate(song, { ...song, playing: false })).toBe("toggle");
+    expect(classifyJukeboxUpdate(song, null)).toBe("stop");
+    expect(classifyJukeboxUpdate(null, null)).toBe("none");
   });
 
-  test("drift seek never fires when ended, buffering, past duration, or inside cooldown", () => {
-    const base = {
-      playerState: 1,
-      ended: false,
-      playing: true,
-      currentTime: 10,
-      duration: 180,
-      targetAt: 10 + DRIFT_S + 2,
-      now: 20_000,
-      lastSeekAt: 0,
-    };
-    expect(shouldDriftSeek(base)).toBe(true);
-    expect(shouldDriftSeek({ ...base, ended: true })).toBe(false);
-    expect(shouldDriftSeek({ ...base, playerState: 0 })).toBe(false);
-    expect(shouldDriftSeek({ ...base, playerState: 3 })).toBe(false);
-    expect(shouldDriftSeek({ ...base, targetAt: 185 })).toBe(false);
-    expect(shouldDriftSeek({ ...base, lastSeekAt: base.now - SEEK_COOLDOWN_MS + 100 })).toBe(false);
-    expect(shouldDriftSeek({ ...base, targetAt: 12 })).toBe(false);
+  test("a song goes on where it is unless the room is well away from there", () => {
+    expect(resumePoint(60, 60 + DRIFT_S, 180)).toBe(60);
+    expect(resumePoint(60, 70, 180)).toBe(70);
+    // the length is unknown until the song sounds
+    expect(resumePoint(0, 70, 0)).toBe(70);
+  });
+
+  test("the room's place wraps with the loop", () => {
+    // over at the end of its third round, on time and 20 seconds late
+    expect(resumePoint(0, 3 * 180 + 1, 180)).toBe(0);
+    expect(resumePoint(0, 3 * 180 - 1, 180)).toBe(0);
+    expect(resumePoint(0, 3 * 180 + 20, 180)).toBe(20);
+    // joined in the third round
+    expect(resumePoint(180, 2 * 180 + 50, 180)).toBe(50);
   });
 
   test("effective volume mutes cleanly at 0% or when master mute is on", () => {

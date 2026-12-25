@@ -1,7 +1,8 @@
 // Jukebox: a YouTube song the whole room hears together, sound only. Nothing of it is ever drawn over the page or the
 // game: the player sits in a host clipped to nothing, and its controls are a dialog that opens only from the lobby's
 // Jukebox button or the match menu. The host plays a link, pauses, resumes or stops it; everyone hears it at master
-// volume × jukebox volume. The iframe is never moved: moving one reloads it and severs the IFrame API's messages.
+// volume × jukebox volume, over and over until the host stops it. It plays on through every change of screen: the iframe is
+// never moved (moving one reloads it and severs the IFrame API's messages), and a song that is playing is left alone.
 
 import type { AppCtx } from "../ctx";
 import { music } from "../music";
@@ -11,14 +12,7 @@ import type { AppState, ChatLine } from "../state";
 import { onYouTubeAllowed, setYouTubeAllowed, YOUTUBE_PROMPT, youtubeAllowed, youtubeLegalLinks } from "../youtube-consent";
 import { h } from "./dom";
 import { icon, type IconName } from "./icons";
-import {
-  classifyJukeboxUpdate,
-  DRIFT_S,
-  effectiveJukeboxAudio,
-  parseYouTubeId,
-  shouldDriftSeek,
-  type JukeboxTransition,
-} from "./jukebox-sync";
+import { classifyJukeboxUpdate, effectiveJukeboxAudio, parseYouTubeId, resumePoint, type JukeboxTransition } from "./jukebox-sync";
 import { openModal } from "./kit";
 
 const API_SRC = "https://www.youtube.com/iframe_api";
@@ -37,7 +31,6 @@ interface YtPlayer {
   seekTo(seconds: number, allowAhead: boolean): void;
   getCurrentTime(): number;
   getDuration(): number;
-  getPlayerState(): number;
   setVolume(volume: number): void;
   mute(): void;
   unMute(): void;
@@ -103,12 +96,10 @@ export function mountJukebox(ctx: AppCtx): void {
   /** The video the player has loaded, so a new one is loaded only when it changes. */
   let loadedId: string | null = null;
   let current: JukeboxState | null = null;
-  /** performance.now() when `current` arrived: the room's position is advanced by the time since. */
-  let heardAt = 0;
-  /** True once the current track finished playing (YT ENDED or room clock past duration); prevents lobby replay loops. */
-  let ended = false;
-  /** Timestamp of the last drift seek, to avoid seek/keyframe ping-pong. */
-  let lastSeekAt = 0;
+  /** performance.now() when `current` began, as if it had played without a pause. */
+  let startedAt = 0;
+  /** The song was loaded and has not sounded yet: its length, and so the room's place in the loop, is known once it does. */
+  let starting = false;
   /** The player could not load: the dialog says so, and the room's music is not silenced for it. */
   let unavailable = false;
   /** The player's YouTube state: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued. */
@@ -120,19 +111,28 @@ export function mountJukebox(ctx: AppCtx): void {
 
   const playerMount = h("div", { class: "jukebox-player", "aria-hidden": "true", inert: true });
 
-  function roomPositionNow(): number {
+  /** Seconds the room has played the song, all its rounds together. */
+  function elapsed(): number {
     if (current === null) return 0;
-    return current.position + (current.playing ? Math.max(0, (performance.now() - heardAt) / 1000) : 0);
+    return current.playing ? Math.max(0, (performance.now() - startedAt) / 1000) : current.position;
+  }
+
+  /** Moves the player to the room's place in the song if it is well away from it. Only for where the sound starts anyway:
+   *  in the middle of a song it is heard as a skip. */
+  function align(p: YtPlayer): void {
+    const from = p.getCurrentTime();
+    const to = resumePoint(from, elapsed(), p.getDuration());
+    if (to !== from) p.seekTo(to, true);
   }
 
   /** The game's music gives way only while the song can be heard. */
   function syncMusic(): void {
-    music.setJukebox(current?.playing === true && !ended && !unavailable && youtubeAllowed());
+    music.setJukebox(current?.playing === true && !unavailable && youtubeAllowed());
   }
 
   /** The room is playing but the player has not started: the browser holds sound back until the player clicks or taps. */
   function heldBack(): boolean {
-    return player !== null && current?.playing === true && !ended && NOT_PLAYING.has(playerState);
+    return player !== null && current?.playing === true && NOT_PLAYING.has(playerState);
   }
 
   function applyVolume(): void {
@@ -175,26 +175,19 @@ export function mountJukebox(ctx: AppCtx): void {
             onError: () => ctx.toast("The jukebox could not play this video. Try another one.", "error"),
             onStateChange: (e) => {
               playerState = e.data;
-              if (e.data === 0) {
-                // Track finished: never loop/restart on subsequent lobby broadcasts, and release game music.
-                ended = true;
-                syncMusic();
-                if (isHost(ctx.store.state) && current?.playing === true && current.video === loadedId) {
-                  ctx.send({ t: "jukebox", action: "stop" });
-                }
+              if (e.data === 0 && player !== null && current?.playing === true) {
+                // The song is over: again from the top, or from where the room is by now.
+                player.seekTo(resumePoint(0, elapsed(), player.getDuration()), true);
+                player.playVideo();
               } else if (e.data === 1 && current?.playing !== true) {
                 // A start that was still loading when the host paused or stopped the song.
                 player?.pauseVideo();
               } else if (e.data === 1) {
                 // Re-apply volume once playback actually begins (YouTube can reset volume on loadVideoById).
                 applyVolume();
-                // Guard late-joiners when a room's track ended long ago and YouTube restarted from 0:00.
-                const dur = player?.getDuration?.() ?? 0;
-                const at = roomPositionNow();
-                if (dur > 0 && at >= dur - 0.5 && current?.playing === true) {
-                  ended = true;
-                  player?.pauseVideo();
-                  syncMusic();
+                if (starting && player !== null) {
+                  starting = false;
+                  align(player);
                 }
               } else if (e.data === 3 || e.data === 5) {
                 applyVolume();
@@ -239,12 +232,11 @@ export function mountJukebox(ctx: AppCtx): void {
     playerBuild = null;
     loadedId = null;
     playerState = -1;
-    ended = false;
     unavailable = false;
     playerMount.replaceChildren();
   }
 
-  /** Brings the player in line with the room's jukebox without interrupting smooth playback on 1s lobby polls. */
+  /** Brings the player in line with the room's jukebox. A room update that changes nothing does not touch it. */
   function apply(transition: JukeboxTransition): void {
     if (player === null) return;
     const jb = current;
@@ -253,53 +245,20 @@ export function mountJukebox(ctx: AppCtx): void {
       loadedId = null;
       return;
     }
-    const at = roomPositionNow();
-    if (jb.video !== loadedId || transition === "load" || transition === "restart") {
+    if (jb.video !== loadedId || transition === "load") {
       loadedId = jb.video;
-      ended = false;
-      lastSeekAt = performance.now();
-      if (jb.playing) player.loadVideoById(jb.video, Math.max(0, at));
-      else player.cueVideoById(jb.video, Math.max(0, at));
+      starting = true;
+      if (jb.playing) player.loadVideoById(jb.video, elapsed());
+      else player.cueVideoById(jb.video, elapsed());
       applyVolume();
-      return;
-    }
-    if (transition === "toggle") {
-      const dur = player.getDuration?.() ?? 0;
+    } else if (transition === "toggle") {
       if (jb.playing) {
-        if (dur > 0 && at >= dur - 0.5) {
-          ended = true;
-          player.pauseVideo();
-          syncMusic();
-          return;
-        }
-        ended = false;
-        if (Math.abs(player.getCurrentTime() - at) > DRIFT_S) {
-          lastSeekAt = performance.now();
-          player.seekTo(Math.max(0, at), true);
-        }
+        align(player);
         applyVolume();
         player.playVideo();
       } else {
         player.pauseVideo();
       }
-      return;
-    }
-    // Routine lobby room update ("sync"): never interrupt buffering, never restart ended videos, and
-    // only resync genuine drift past DRIFT_S with a cooldown.
-    if (
-      shouldDriftSeek({
-        playerState,
-        ended,
-        playing: jb.playing,
-        currentTime: player.getCurrentTime(),
-        duration: player.getDuration?.() ?? 0,
-        targetAt: at,
-        now: performance.now(),
-        lastSeekAt,
-      })
-    ) {
-      lastSeekAt = performance.now();
-      player.seekTo(Math.max(0, at), true);
     }
   }
 
@@ -315,7 +274,7 @@ export function mountJukebox(ctx: AppCtx): void {
 
   /** Loads the player when there is a song to hear, then brings it and the open dialog in line with the room. */
   function update(transition: JukeboxTransition = "sync"): void {
-    if (current !== null && !ended) ensurePlayer();
+    if (current !== null) ensurePlayer();
     apply(transition);
     syncMusic();
     refresh?.();
@@ -325,7 +284,7 @@ export function mountJukebox(ctx: AppCtx): void {
     if (refresh !== null || !hasJukebox(ctx.store.state)) return;
     const dialog = jukeboxDialog(ctx, () => ({
       song: current,
-      status: unavailable ? "unavailable" : ended ? "ended" : heldBack() ? "held" : current?.playing ? "playing" : "paused",
+      status: unavailable ? "unavailable" : heldBack() ? "held" : current?.playing ? "playing" : "paused",
     }));
     const unsubscribe = [ctx.store.subscribe(redraw), prefs.subscribe(redraw)];
     const modal = openModal({
@@ -357,13 +316,13 @@ export function mountJukebox(ctx: AppCtx): void {
   ctx.store.subscribe((next, prev) => {
     const jb = next.room?.jukebox ?? null;
     if (jb !== (prev.room?.jukebox ?? null)) {
-      const now = performance.now();
-      const transition = classifyJukeboxUpdate(current, heardAt, jb, now);
+      const transition = classifyJukeboxUpdate(current, jb);
       if (transition !== "none") {
+        const began = performance.now() - (jb?.position ?? 0) * 1000;
+        // Messages come late, never early: of all about one stretch of playing, the earliest beginning is the closest.
+        startedAt = transition === "sync" ? Math.min(startedAt, began) : began;
         current = jb;
-        heardAt = now;
         if (transition === "stop") unavailable = false;
-        if (transition !== "sync" && transition !== "toggle") ended = false;
         update(transition);
       }
     }
@@ -382,12 +341,11 @@ function hasJukebox(state: AppState): boolean {
   return state.room !== null && state.room.quick === null;
 }
 
-type Status = "playing" | "paused" | "ended" | "held" | "unavailable";
+type Status = "playing" | "paused" | "held" | "unavailable";
 
 const STATUS_CHIPS: Record<Status, readonly [IconName, string]> = {
   playing: ["play", "Playing"],
   paused: ["pause", "Paused"],
-  ended: ["square", "Ended"],
   held: ["pause", "Waiting"],
   unavailable: ["triangle-alert", "Unavailable"],
 };

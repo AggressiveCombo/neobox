@@ -2,10 +2,8 @@
 
 import type { JukeboxState } from "../protocol";
 
-/** Seconds a playing player may drift from the room's clock before resyncing. High enough to clear YouTube keyframe snaps. */
+/** Seconds a player may be off the room's place in the song when its sound starts. High enough to clear YouTube keyframe snaps. */
 export const DRIFT_S = 5;
-/** Minimum milliseconds between drift-correction seeks so a slow buffer or keyframe snap never loops. */
-export const SEEK_COOLDOWN_MS = 10_000;
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 /** A YouTube video id from a bare id or a watch, short, embed or youtu.be link; null otherwise. */
@@ -30,38 +28,24 @@ export function parseYouTubeId(text: string): string | null {
 }
 
 /** How an incoming room jukebox snapshot relates to what the player is already tracking. */
-export type JukeboxTransition = "none" | "stop" | "load" | "restart" | "toggle" | "sync";
+export type JukeboxTransition = "none" | "stop" | "load" | "toggle" | "sync";
 
-export function classifyJukeboxUpdate(
-  prev: JukeboxState | null,
-  prevHeardAt: number,
-  next: JukeboxState | null,
-  now: number,
-): JukeboxTransition {
+/** Only the server's count tells a song started again from a message that arrives late: both show an earlier position than expected. */
+export function classifyJukeboxUpdate(prev: JukeboxState | null, next: JukeboxState | null): JukeboxTransition {
   if (next === null) return prev === null ? "none" : "stop";
-  if (prev === null || next.video !== prev.video) return "load";
-  const expectedAt = prev.position + (prev.playing ? Math.max(0, (now - prevHeardAt) / 1000) : 0);
-  // Host re-played the same track from the beginning (server position jumped backwards).
-  if (next.playing && next.position < expectedAt - 2) return "restart";
-  if (next.playing !== prev.playing) return "toggle";
-  return "sync";
+  if (prev === null || next.play !== prev.play) return "load";
+  return next.playing === prev.playing ? "sync" : "toggle";
 }
 
-/** Whether a playing player should seek during a routine room sync (never while buffering, ended, or inside cooldown). */
-export function shouldDriftSeek(opts: {
-  playerState: number;
-  ended: boolean;
-  playing: boolean;
-  currentTime: number;
-  duration: number;
-  targetAt: number;
-  now: number;
-  lastSeekAt: number;
-}): boolean {
-  if (!opts.playing || opts.ended || opts.playerState !== 1) return false;
-  if (opts.duration > 0 && opts.targetAt >= opts.duration - 0.5) return false;
-  if (opts.now - opts.lastSeekAt < SEEK_COOLDOWN_MS) return false;
-  return Math.abs(opts.currentTime - opts.targetAt) > DRIFT_S;
+/**
+ * Where a looping song goes on from `from` (seconds into the video): there, or at the room's place if that is more than
+ * DRIFT_S away. `elapsed` is how long the room has played the song, `duration` the video's length, 0 while it is unknown.
+ */
+export function resumePoint(from: number, elapsed: number, duration: number): number {
+  const at = duration > 0 ? elapsed % duration : elapsed;
+  const apart = Math.abs(at - from);
+  // the short way round: the last second and the first are next to each other
+  return (duration > 0 ? Math.min(apart, duration - apart) : apart) > DRIFT_S ? at : from;
 }
 
 /** Effective 0..100 YouTube volume and mute flag for the current sound prefs. */
