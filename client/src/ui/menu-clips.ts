@@ -24,14 +24,14 @@ const RETRY_MS = 15_000;
 /** A clip that has not arrived after this long is skipped: a stalled download would hold the last clip's frame on screen for good. */
 const FETCH_TIMEOUT_MS = 8_000;
 /** A server clip whose load, or one frame, takes this long is skipped from then on: one made to be slow would freeze
- *  the menu again and again. Far above an ordinary clip's, so that a slow device keeps its clips. */
+ *  the menu again and again. An ordinary one takes under 0.1 s even on a CPU slowed 20 times. */
 const SLOW_MS = 1_000;
 /** Clips that crashed or froze the engine, skipped for the rest of the page's life. */
 const skipped = new Set<number>();
 
-/** Whether a server clip (the demos have no id above 0) took too long since `began`; if so it is not played again. */
-function tooSlow(clip: ClipSummary, began: number): boolean {
-  if (clip.id <= 0 || performance.now() - began < SLOW_MS) return false;
+/** Whether `ms` is too long for a server clip (the demos have no id above 0); if so it is not played again. */
+function tooSlow(clip: ClipSummary, ms: number): boolean {
+  if (clip.id <= 0 || ms < SLOW_MS) return false;
   skipped.add(clip.id);
   return true;
 }
@@ -173,7 +173,7 @@ export function mountMenuClips(
       try {
         const began = performance.now();
         const loaded = loadClip(engine, next);
-        if (!tooSlow(next.clip, began)) return loaded;
+        if (!tooSlow(next.clip, performance.now() - began)) return loaded;
         engine.replayClose();
       } catch (err) {
         // This clip does not play in this engine: the next one may.
@@ -256,9 +256,11 @@ export function mountMenuClips(
     }
     // null: a seek waits for keyframes not yet built; nothing is presented, so an empty buffer never shows as the clip.
     if (tick === null) return false;
+    const stepped = performance.now() - began;
     const scene = ctx.present(p.names, p.info.hz, false);
     if (!scene) return false;
-    if (tooSlow(p.clip, began)) return drop();
+    // The first picture also readies the graphics card, over a second on a slow device: that is not the clip's doing.
+    if (tooSlow(p.clip, p.shown ? performance.now() - began : stepped)) return drop();
     // the card takes the match view's shape (camera.ts backdropCamera)
     const aspect = scene.viewAspect;
     if (aspect !== reportedAspect && Number.isFinite(aspect)) {
