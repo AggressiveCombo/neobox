@@ -2,8 +2,9 @@
 // minute; updateViaCache "none" keeps that check off the HTTP cache. A new worker takes over at once
 // (install skips waiting, activate claims the page). A page on an older build learns of it from the new worker's
 // controllerchange, or from the server's refusal (app.ts, "outdated"): both call newVersionOut, which shows a prompt
-// and reloads once the player is idle on the menu. Nothing reloads a match, room, editor or replay. A page loaded less
-// than LOOP_GUARD_MS ago does not reload itself, so a server and files that disagree cannot loop.
+// and reloads once the player is idle on the menu. Nothing reloads a match, room, editor or replay, and in a room the
+// prompt waits: the version it is on keeps running until the room closes (versions.ts). A page loaded less than
+// LOOP_GUARD_MS ago does not reload itself, so a server and files that disagree cannot loop.
 
 import { pageLeaving } from "./page-leave";
 import type { AppState, Store } from "./state";
@@ -16,18 +17,21 @@ const RELOAD_DELAY_MS = 2500;
 /** How often an open page asks the browser for a new /sw.js: a deploy reaches a tab left open on the menu. */
 const UPDATE_CHECK_MS = 60_000;
 /** A page this young does not reload itself (see the header). */
-const LOOP_GUARD_MS = 30_000;
+export const LOOP_GUARD_MS = 30_000;
 
 let reloadPending = false;
 let reloadTimer: number | undefined;
 
 export function watchServiceWorker(store: Store<AppState>): void {
+  store.subscribe(() => {
+    if (!reloadPending) return;
+    syncUpdatePrompt(store);
+    reloadWhenIdle(store);
+  });
   if (!("serviceWorker" in navigator)) return;
   const sw = navigator.serviceWorker;
   // The first controllerchange is the first install's claim: it never reloads. Later ones are updates.
   let hadController = sw.controller !== null;
-
-  store.subscribe(() => reloadWhenIdle(store));
 
   // The worker registers once the page has loaded. main.ts may start this after the load event (it waits for the UI
   // font first), so a page that has already loaded registers at once instead of waiting for an event that has passed.
@@ -95,7 +99,7 @@ function controllerBuildId(controller: ServiceWorker | null): Promise<string | n
 /** This page is on an older build than the one now out: prompt for a reload, and reload once the player is idle on the menu. */
 export function newVersionOut(store: Store<AppState>): void {
   reloadPending = true;
-  showUpdatePrompt();
+  syncUpdatePrompt(store);
   reloadWhenIdle(store);
 }
 
@@ -117,8 +121,14 @@ function reloadWhenIdle(store: Store<AppState>): void {
   }, RELOAD_DELAY_MS);
 }
 
+/** The prompt shows outside rooms only. */
+function syncUpdatePrompt(store: Store<AppState>): void {
+  const shown = document.getElementById("update-ready");
+  if (store.state.room !== null) shown?.remove();
+  else if (shown === null) showUpdatePrompt();
+}
+
 function showUpdatePrompt(): void {
-  if (document.getElementById("update-ready")) return;
   const box = document.createElement("div");
   box.id = "update-ready";
   box.setAttribute("role", "status");

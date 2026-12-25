@@ -22,6 +22,12 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-25",
     items: [
+      "Updates no longer end your match. The room you are in stays on its version until everyone has left, and friends can still join it. New rooms are on the new version.",
+    ],
+  },
+  {
+    date: "2026-12-25",
+    items: [
       "The view stops at the edge of the arena, as on hitbox.io. It no longer moves on with a player who leaves the arena. While you are outside, a bubble at the edge shows where you are.",
       "The Christmas hat no longer covers the stamina bar on a name. On very short names it hid half of it.",
     ],

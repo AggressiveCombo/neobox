@@ -16,8 +16,8 @@ import { NAME_RE, PROTOCOL_VERSION, type ClientMsg, type MatchStart, type RoomSt
 import { createRenderer, type Renderer } from "./render/webgl2";
 import { Overlay } from "./render/overlay";
 import { Store, appendChat, initialState, type AppState, type Pending, type Screen } from "./state";
-import { NAME_STORAGE_KEY, SEAT_STORAGE_KEY } from "./storage-keys";
-import { local, session } from "./storage";
+import { NAME_STORAGE_KEY } from "./storage-keys";
+import { local } from "./storage";
 import { aboutScreen } from "./ui/screens/about";
 import { doctorScreen } from "./ui/screens/doctor";
 import { browserScreen } from "./ui/screens/browser";
@@ -46,7 +46,8 @@ import { music } from "./music";
 import type { XpAward } from "./protocol";
 import { h, setText } from "./ui/dom";
 import { buildId } from "./version";
-import { newVersionOut } from "./sw-update";
+import { LOOP_GUARD_MS, newVersionOut } from "./sw-update";
+import { openedAs, openPage, readSeat, writeSeat, type Seat } from "./versions";
 import { closeModalsAbove, confirmDialog, keepModal, modalPopPending, openModal, pushDeferredModals, takeModalPop } from "./ui/kit";
 import { needsServer, offlinePage } from "./ui/offline-page";
 import { showToast } from "./ui/toast";
@@ -107,6 +108,8 @@ const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000, 8000];
 const RECONNECT_GIVE_UP_MS = 60_000;
 /** Shown when a room is gone because the game server restarted (its rooms do not survive a restart). */
 const RESTARTED_TEXT = "The server restarted, so that room is gone.";
+/** The screens a refused version ends. On any other (practice, a replay, the settings) the connection was idle. */
+const LINKED_SCREENS: Partial<Record<Screen, true>> = { menu: true, browse: true, quick: true, room: true, match: true };
 /** The server's kick reasons (room.rs) as full sentences. Any other reason is shown as given, ended with a period. */
 const KICK_TEXT: Record<string, string> = {
   "You were banned": "You were banned from the room.",
@@ -230,8 +233,10 @@ export function start(): Store<AppState> {
   let resumeToken: string | null = null;
   /** The room of the last join_room we sent: a refused join names the room that needs a password. */
   let joinAttempt: string | null = null;
-  /** Whether that join carried a password: refused without one, the server is asking for it, not rejecting a guess. */
-  let joinSentPassword = false;
+  /** The password that join carried: refused without one, the server is asking for it, not rejecting a guess. */
+  let joinPassword: string | null = null;
+  /** This page has been in a room, so it did not just load: it may leave for another version's page without looping. */
+  let roomed = false;
   /**
    * Quick-play rooms this page has been in, never offered again (the original's `excludeaddresses`),
    * and the mode being matched while quick play looks for a room.
@@ -552,8 +557,9 @@ export function start(): Store<AppState> {
     // after the session, so the library knows whose map it is
     if (invite !== null && "map" in invite) return openMapLink(invite.map);
     if (invite === null || !("code" in invite)) return;
-    if (store.state.account !== null || seat(invite.code) !== null) {
-      joinRoom(invite.code);
+    const held = seat(invite.code);
+    if (store.state.account !== null || held !== null) {
+      joinRoom(invite.code, held?.password ?? null);
       return;
     }
     // A dead link says so instead of first asking for a name.
@@ -972,27 +978,15 @@ export function start(): Store<AppState> {
 
   /** This tab's seat, kept in sessionStorage so a page reload rejoins the same slot on the same server. */
   function saveSeat(): void {
-    try {
-      if (roomCode !== null && resumeToken !== null) {
-        session.setItem(SEAT_STORAGE_KEY, JSON.stringify({ room: roomCode, token: resumeToken, server }));
-      } else {
-        session.removeItem(SEAT_STORAGE_KEY);
-      }
-    } catch {
-      // Storage blocked: a reload joins as a new player.
-    }
+    const held = roomCode !== null && resumeToken !== null;
+    const build = server === null ? (buildId ?? null) : null;
+    writeSeat(held ? { room: roomCode!, token: resumeToken, server, build, password: null } : null);
   }
 
-  /** This tab's seat in `room` (resume token and the server it is on), if any. */
-  function seat(room: string): { token: string; server: string | null } | null {
-    try {
-      const saved: unknown = JSON.parse(session.getItem(SEAT_STORAGE_KEY) ?? "null");
-      if (typeof saved !== "object" || saved === null || !("room" in saved) || !("token" in saved)) return null;
-      if (saved.room !== room || typeof saved.token !== "string") return null;
-      return { token: saved.token, server: "server" in saved && typeof saved.server === "string" ? saved.server : null };
-    } catch {
-      return null;
-    }
+  /** This tab's seat in `room`, if any. */
+  function seat(room: string): Seat | null {
+    const saved = readSeat();
+    return saved?.room === room ? saved : null;
   }
 
   /** The host is in the editor on the room's map: when the room goes away, the editor stays with the work. */
@@ -1070,14 +1064,34 @@ export function start(): Store<AppState> {
   }
 
   /**
-   * The server runs another build and refused this client (`outdated`): it cannot play on. A match or room ends and the
-   * player lands on the menu, where the reload waits. The editor keeps its open work: the reload waits there too.
+   * The server runs another build and refused this client (`outdated`): it cannot play on. The current version's page
+   * takes over, at the room the player was joining if there is one. A page that has only just loaded, or still has
+   * something to say, stays: the player lands on the menu, where the reload waits. Whoever is in the editor, in practice
+   * or on another screen that needs no connection stays there, and the reload waits for the menu too.
    */
   function versionRefused(): void {
     resuming = false;
     loop?.stop();
-    if (store.state.screen !== "editor") resetToMenu();
+    const { pending, reconnecting, notice, screen } = store.state;
+    const room = pending?.kind === "room" ? pending.code : reconnecting ? roomCode : null;
+    const settled = openedAs !== null || roomed || (screen !== "menu" && performance.now() > LOOP_GUARD_MS);
+    const linked = LINKED_SCREENS[screen] === true;
+    if (linked && settled && notice === null) {
+      // the version the seat was on has refused it: it is not asked again
+      const held = readSeat();
+      if (held !== null) writeSeat({ ...held, build: null });
+      leavePage(room);
+      return;
+    }
+    if (linked) resetToMenu();
     newVersionOut(store);
+  }
+
+  /** Opens another page in the place of this one, which from now on changes nothing: the seat is the next page's. */
+  function leavePage(room: string | null, build: string | null = null): void {
+    switching = true;
+    net.close();
+    openPage(room, build);
   }
 
   /** The game server we were on is gone: back to the room list on the home server. */
@@ -1123,7 +1137,7 @@ export function start(): Store<AppState> {
 
   function noteJoin(room: string, password: string | null): void {
     joinAttempt = room;
-    joinSentPassword = password !== null && password !== "";
+    joinPassword = password || null;
   }
 
   function sendJoin(room: string, password: string | null): void {
@@ -1194,16 +1208,16 @@ export function start(): Store<AppState> {
         store.set({ serverName: msg.server, screen: queue !== null ? "quick" : stayOn ? store.state.screen : "browse", intent: null });
         // The offline page for Browse waits on this welcome: mount the list now that the socket is open.
         if (offlineShown) mount(store.state.screen);
-        net.send({ t: "list_rooms" });
-        if (pendingJoin !== null) {
+        const join = pendingJoin;
+        pendingJoin = null;
+        if (join !== null) {
           // A join on a game server resumes this tab's seat (see joinRoom): if that fails, the server is gone.
           resuming = server !== null;
-          const join = pendingJoin;
-          pendingJoin = null;
+          // Before the list: a version that has been replaced answers nobody outside its rooms.
           sendJoin(join.room, join.password);
-        } else if (queue !== null) {
-          quickPlay(queue);
         }
+        net.send({ t: "list_rooms" });
+        if (join === null && queue !== null) quickPlay(queue);
         return;
       }
       case "joined":
@@ -1255,7 +1269,7 @@ export function start(): Store<AppState> {
           return;
         }
         // Before the screen changes, so the browser mounts with it. Refused without one, the server is only asking.
-        if (msg.code === "wrong_password") store.set({ refusedPassword: joinSentPassword ? joinAttempt : null });
+        if (msg.code === "wrong_password") store.set({ refusedPassword: joinPassword !== null ? joinAttempt : null });
         // A list still loading shows the refusal on the browser (with Try again); a join leaves the room screen for the browser.
         const waiting = store.state.pending;
         if (waiting?.kind === "list") {
@@ -1271,6 +1285,11 @@ export function start(): Store<AppState> {
           const retry: ClientMsg = { t: "quick_play", queue: matching, exclude: [...quickVisited] };
           if (server !== null) connectServer(null, retry);
           else net.send(retry);
+          return;
+        }
+        // This page opened in the place of one that lost its room with the server.
+        if (msg.code === "server_restarted") {
+          tell(RESTARTED_TEXT);
           return;
         }
         // A refusal from a game server we only visited (not in a room there): back to the list on home.
@@ -1305,10 +1324,21 @@ export function start(): Store<AppState> {
         if (msg.then.t === "join_room") noteJoin(msg.then.room, msg.then.password);
         connectServer(msg.url, msg.then);
         return;
+      case "moved":
+        // This page is what the address of that version gave: it cannot be reached, and asking again would go round in circles.
+        if (openedAs === msg.build) {
+          handleServer({ t: "error", code: "room_not_found", message: "Room not found" });
+          return;
+        }
+        // The room goes on in the version before this one: its own page joins, with what was given here.
+        writeSeat({ room: msg.room.toUpperCase(), token: null, server: null, build: msg.build, password: joinPassword });
+        leavePage(msg.room.toUpperCase(), msg.build);
+        return;
       case "room": {
         const sameRoom = store.state.room?.code === msg.room.code;
         const chat = sameRoom ? store.state.chat : [];
         roomCode = msg.room.code;
+        roomed = true;
         if (msg.room.quick !== null) quickVisited.add(msg.room.code.toUpperCase());
         matching = null;
         saveSeat();
@@ -1510,6 +1540,10 @@ export function start(): Store<AppState> {
     // The editor keeps its work through a socket drop when it needs no room (opened from the menu) or the server refused
     // this build: the version reload waits for the menu, so the player is not moved from the work.
     if (store.state.screen === "editor" && (!store.state.editorForRoom || notice?.outdated)) return;
+    if (notice?.outdated && LINKED_SCREENS[store.state.screen] !== true) {
+      resetToMenu(store.state.screen);
+      return;
+    }
     if (unexpected && notice?.reconnect) {
       if (roomCode !== null && resumeToken !== null) {
         beginReconnect();

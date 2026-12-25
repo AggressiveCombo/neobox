@@ -185,6 +185,7 @@ export type ServerMsg =
   | { t: "error"; code: string; message: string }
   | { t: "rooms"; rooms: RoomInfo[]; country: string | null }
   | { t: "redirect"; url: string; then: ClientMsg }
+  | { t: "moved"; build: string; room: string }
   | { t: "room"; room: RoomState }
   | { t: "left" }
   | { t: "chat"; from: number | null; name: string; text: string }

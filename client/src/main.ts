@@ -8,6 +8,7 @@ import { startTheme } from "./theme";
 import { watchServiceWorker } from "./sw-update";
 import { LOGO_URL } from "./ui/logo";
 import { startSeason } from "./ui/season";
+import { returnToRoom } from "./versions";
 
 /** Longest the boot screen waits for the UI typeface before the app draws with the fallback (a very slow first visit). */
 const FONT_WAIT_MS = 1500;
@@ -26,6 +27,8 @@ async function fontReady(): Promise<void> {
 
 startTheme();
 startSeason();
+// the page is about to be replaced: nothing of this one starts
+if (returnToRoom()) await new Promise<never>(() => {});
 await fontReady();
 const store = start();
 installUiSounds();

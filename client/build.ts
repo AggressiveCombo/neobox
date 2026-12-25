@@ -1,6 +1,6 @@
 // Production build: bundles index.html (and everything it imports from src/)
 // into dist/ (or $NEOBOX_CLIENT_OUT) and copies public/ next to it. dev/ is never imported here.
-import { cp, readdir, rm } from "node:fs/promises";
+import { cp, readdir, rename, rm } from "node:fs/promises";
 import { basename } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 
@@ -9,9 +9,12 @@ const out = process.env.NEOBOX_CLIENT_OUT || `${root}/dist`;
 
 await rm(out, { recursive: true, force: true });
 
-// The wasm URL carries this hash (src/engine-loader.ts): an older build's worker misses its cache and fetches this build's copy.
+// The engine ships under a name with its hash (src/engine-loader.ts), like the bundles: versions that run side by side
+// each find their own.
 const wasmFile = Bun.file(`${root}/public/neobox.wasm`);
-const wasmVersion = (await wasmFile.exists()) ? new Bun.CryptoHasher("sha256").update(await wasmFile.bytes()).digest("hex").slice(0, 16) : "";
+const engineName = (await wasmFile.exists())
+  ? `neobox-${new Bun.CryptoHasher("sha256").update(await wasmFile.bytes()).digest("hex").slice(0, 16)}.wasm`
+  : "neobox.wasm";
 const sourceUrl = runningSourceUrl();
 // The build id names this build to the bundle (BUILD_ID), the service worker and the server (build-id.txt).
 const id = await buildId();
@@ -30,7 +33,7 @@ const result = await Bun.build({
   // Fonts are served from public/fonts (also used by the server's admin page), not inlined; so is the Christmas artwork,
   // which nobody loads the rest of the year.
   external: ["/fonts/*", "/season/*"],
-  define: { WASM_VERSION: JSON.stringify(wasmVersion), BUILD_ID: JSON.stringify(id), SOURCE_URL: JSON.stringify(sourceUrl) },
+  define: { ENGINE_URL: JSON.stringify(`/${engineName}`), BUILD_ID: JSON.stringify(id), SOURCE_URL: JSON.stringify(sourceUrl) },
 });
 
 if (!result.success) {
@@ -56,6 +59,7 @@ if (!html.includes(stylesheet)) throw new Error("the built index.html has no sty
 await Bun.write(page, html.replace(stylesheet, () => font + stylesheet));
 
 await cp(`${root}/public`, out, { recursive: true });
+if (await wasmFile.exists()) await rename(`${out}/neobox.wasm`, `${out}/${engineName}`);
 // The licence neobox ships under, next to the third-party notices (tools/licenses/generate.mjs).
 await cp(`${root}/../LICENSE`, `${out}/licenses/AGPL-3.0.txt`);
 await writeOfflineMaps(out);
@@ -63,7 +67,7 @@ await writeServiceWorker(out, id);
 await Bun.write(`${out}/build-id.txt`, `${id}\n`);
 await precompress(out);
 
-if (!(await Bun.file(`${out}/neobox.wasm`).exists())) {
+if (!(await wasmFile.exists())) {
   console.warn("warning: neobox.wasm is missing; the integrator must build crates/wasm into client/public/");
 }
 

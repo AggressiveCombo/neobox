@@ -5,13 +5,14 @@ import type { ServerMsg } from "./protocol";
 
 type Kind = "str" | "num" | "bool" | "arr" | "obj" | "num?" | "obj?";
 
-const FIELDS: Record<string, Record<string, Kind>> = {
+const FIELDS: Record<ServerMsg["t"], Record<string, Kind>> = {
   welcome: { version: "num", server: "str", rtc: "bool" },
   joined: { you: "num", token: "str" },
   rtc_answer: { sdp: "str" },
   error: { code: "str", message: "str" },
   rooms: { rooms: "arr" },
   redirect: { url: "str", then: "obj" },
+  moved: { build: "str", room: "str" },
   room: { room: "obj" },
   left: {},
   chat: { from: "num?", name: "str", text: "str" },
@@ -65,7 +66,7 @@ function matchOk(start: unknown): boolean {
 /** The message when `value` is a well-formed server frame, otherwise null (with a console warning). */
 export function checkServerMsg(value: object): ServerMsg | null {
   const m = value as Record<string, unknown>;
-  const spec = FIELDS[m.t as string];
+  const spec: Record<string, Kind> | undefined = FIELDS[m.t as ServerMsg["t"]];
   if (spec === undefined) {
     console.warn("neobox: dropped server frame with unknown type", m.t);
     return null;

@@ -3,6 +3,7 @@
 import { request } from "./account";
 import { HttpError } from "./http-error";
 import { pageFetch } from "./page-leave";
+import { buildId } from "./version";
 
 export interface BuiltinMap {
   name: string;
@@ -26,9 +27,11 @@ export function wsUrlFor(base: string): string {
   return url.toString();
 }
 
-/** Websocket URL of this page's own server (`wss` on https). */
+/** Websocket URL of this page's own server (`wss` on https). It names this client's build: after an update that version
+ *  still runs while it has rooms, and only it takes this client. */
 export function wsUrl(): string {
-  return wsUrlFor(location.origin);
+  const url = wsUrlFor(location.origin);
+  return buildId === undefined ? url : `${url}?b=${buildId}`;
 }
 
 /**

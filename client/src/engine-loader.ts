@@ -3,10 +3,10 @@
 
 import { Engine, loadWasm } from "./engine";
 
-// build.ts defines WASM_VERSION (a hash of neobox.wasm). The query names this build's copy, so a service worker
-// from an older build, which caches the bare name, cannot answer with the previous engine.
-declare const WASM_VERSION: string | undefined;
-const WASM_URL = typeof WASM_VERSION === "string" && WASM_VERSION ? `/neobox.wasm?v=${WASM_VERSION}` : "/neobox.wasm";
+// build.ts defines ENGINE_URL: the engine's file has a hash of its bytes in its name, so a client of another version
+// that still plays (versions.ts) never gets this one's.
+declare const ENGINE_URL: string | undefined;
+const WASM_URL = typeof ENGINE_URL === "string" ? ENGINE_URL : "/neobox.wasm";
 
 export type EngineState =
   | { status: "loading"; loaded: number; total: number }
