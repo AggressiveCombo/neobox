@@ -4,6 +4,7 @@
 //! them, plays replays back, and runs offline local games (practice and
 //! editor test-play) on the same simulation.
 
+pub mod ease;
 pub mod frame;
 
 use frame::{Feed, FrameBuilder, Meta, PlayerColours};
@@ -249,6 +250,7 @@ fn begin(a: &mut App, mut session: ClientSession, now_ms: f64) {
     }
     a.stall = StallStats::default();
     a.trace.clear();
+    a.frame.ease.clear();
     a.session = Some(session);
 }
 
@@ -314,6 +316,7 @@ pub extern "C" fn nb_match_end() {
         if let Some(s) = a.session.take() {
             a.next_seq = s.last_input_seq() + 1;
         }
+        a.frame.ease.clear();
         a.clock = None;
     })
 }
@@ -331,7 +334,7 @@ pub unsafe extern "C" fn nb_server_frame(ptr: u32, len: u32, now_ms: f64) -> i32
                 a.last_feed_ms = now_ms;
                 if let Some(s) = a.session.as_mut() {
                     let was = s.desync.is_some();
-                    s.on_ticks(&ticks);
+                    a.frame.ease.apply(s, |s| s.on_ticks(&ticks));
                     if let Some(r) = a.recorder.as_mut() {
                         r.push(&ticks);
                         r.capture(s.base, s.confirmed_state());
@@ -346,7 +349,7 @@ pub unsafe extern "C" fn nb_server_frame(ptr: u32, len: u32, now_ms: f64) -> i32
             }
             ServerFrame::Hint { player, tick, mask } => {
                 if let Some(s) = a.session.as_mut() {
-                    s.on_hint(player, tick, mask);
+                    a.frame.ease.apply(s, |s| s.on_hint(player, tick, mask));
                 }
                 0
             }
@@ -621,6 +624,7 @@ pub extern "C" fn nb_frame(now_ms: f64, mask: u32) -> u32 {
         s.drain_confirmed(|tick, prev, cur| a.feed.add_confirmed(tick, prev, cur));
         s.drain_predicted(|tick, prev, cur| a.feed.add_predicted(tick, prev, cur));
         a.feed.forget_before(s.base);
+        a.frame.ease.frame(tick_f, dt);
         let (prev, cur, alpha) = s.pair_at(tick_f);
         // others' keys as last confirmed; the page draws the local player's from its own input
         if cur.round.intro > -1.0 && s.known > 0 {

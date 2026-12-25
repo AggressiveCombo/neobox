@@ -1,6 +1,7 @@
 //! Builds the per-frame render buffer (see docs/CLIENT-API.md) from two
 //! consecutive simulation states.
 
+use crate::ease::Ease;
 use neobox_net::FedKeys;
 use neobox_sim::map::{BodyDef, MapCap, MapJoint, MapShape, BODY_STATIC, SHAPE_CIRCLE};
 use neobox_sim::state::{Body, Effect, Player, Projectile, Round, State, ATTACH_ON};
@@ -174,6 +175,8 @@ pub struct FrameBuilder {
     pub fire_held: Vec<u32>,
     /// Recent positions of each projectile, oldest first: `(tick, x, y)`. Its trail is drawn from them.
     trails: HashMap<u32, Vec<(u32, f64, f64)>>,
+    /// What rollbacks moved and is still gliding there. Empty outside online matches.
+    pub ease: Ease,
 }
 
 impl FrameBuilder {
@@ -796,18 +799,24 @@ fn shape_mesh(s: &MapShape, color: u32, px: f64, scenery: bool, seams: &HashSet<
     m
 }
 
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
+pub(crate) fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-fn lerp_angle(a: f64, b: f64, t: f64) -> f64 {
-    let mut d = (b - a) % std::f64::consts::TAU;
+pub(crate) fn lerp_angle(a: f64, b: f64, t: f64) -> f64 {
+    a + wrap_angle(b - a) * t
+}
+
+/// The turn `d` taken the short way round.
+pub(crate) fn wrap_angle(d: f64) -> f64 {
+    let d = d % std::f64::consts::TAU;
     if d > std::f64::consts::PI {
-        d -= std::f64::consts::TAU;
+        d - std::f64::consts::TAU
     } else if d < -std::f64::consts::PI {
-        d += std::f64::consts::TAU;
+        d + std::f64::consts::TAU
+    } else {
+        d
     }
-    a + d * t
 }
 
 /// An aim angle at `t`: the atan2 of the lerped sine and cosine (the original's launcher
@@ -902,11 +911,11 @@ impl FrameBuilder {
     }
 
     /// Draw a body. Returns the extent of its vertices when it stands still.
-    fn body(&mut self, prev: Option<&Body>, cur: &Body, t: f64) -> Option<[f32; 4]> {
+    fn body(&mut self, id: u32, prev: Option<&Body>, cur: &Body, t: f64) -> Option<[f32; 4]> {
         if cur.def.invisible {
             return None;
         }
-        let pose = body_pose(prev, cur, t);
+        let pose = self.ease.body(id, prev, cur, t);
         let thumbnail = self.thumbnail;
         let (drawn, verts) = self.drawn(&cur.def);
         if thumbnail {
@@ -935,7 +944,7 @@ impl FrameBuilder {
         let b = cur.bodies.get(id).expect("body");
         let pb = prev.bodies.get(id);
         let from = self.verts.len();
-        let still = self.body(pb, b, t);
+        let still = self.body(id, pb, b, t);
         let p = b.def.parallax;
         // scenery with a parallax factor moves with the camera, so it is no part of the fixed geometry
         if b.def.no_physics && p != 0.0 {
@@ -947,7 +956,7 @@ impl FrameBuilder {
         }
         let bar = if b.def.invisible { None } else { damage_bar(b.damage, b.def.dynamic_threshold, b.def.removal_threshold) };
         if let Some((frac, colour)) = bar {
-            let (x, y, _) = body_pose(pb, b, t);
+            let (x, y, _) = self.ease.body(id, pb, b, t);
             self.bars.extend([(x as f32).to_bits(), (y as f32).to_bits(), (frac as f32).to_bits(), colour]);
         }
     }
@@ -959,7 +968,7 @@ impl FrameBuilder {
         if j.kind == JOINT_PRISMATIC {
             let (ax, ay, ex, ey) = (j.ax, j.ay, j.axis_x, j.axis_y);
             self.quad_line(ax, ay, ex, ey, JOINT_LINE_PX * self.px, rgba(JOINT_GREY, 1.0));
-            let Some((bx, by)) = joint_point(prev, cur, j.body_b, j.bx, j.by, t) else { return };
+            let Some((bx, by)) = joint_point(&self.ease, prev, cur, j.body_b, j.bx, j.by, t) else { return };
             let (dx, dy) = (ex - ax, ey - ay);
             let len2 = dx * dx + dy * dy;
             if len2 > 0.0 {
@@ -968,7 +977,8 @@ impl FrameBuilder {
             }
             return;
         }
-        let (Some((ax, ay)), Some((bx, by))) = (joint_anchor_a(prev, cur, j, t), joint_point(prev, cur, j.body_b, j.bx, j.by, t)) else {
+        let a = joint_anchor_a(&self.ease, prev, cur, j, t);
+        let (Some((ax, ay)), Some((bx, by))) = (a, joint_point(&self.ease, prev, cur, j.body_b, j.bx, j.by, t)) else {
             return;
         };
         let (rgb, alpha) = if j.kind == JOINT_DISTANCE { (JOINT_GREY, 1.0) } else { (JOINT_RED, 0.5) };
@@ -1121,7 +1131,7 @@ impl FrameBuilder {
         // grapple points: the original's marker and range circle
         if !self.thumbnail {
             for (_, g) in cur.grapples.iter() {
-                let Some((x, y)) = joint_point(prev, cur, g.body, g.x, g.y, t) else { continue };
+                let Some((x, y)) = joint_point(&self.ease, prev, cur, g.body, g.x, g.y, t) else { continue };
                 self.ring(x, y, g.range, self.px, rgba(0xffffff, 0.2));
                 self.ring(x, y, g.range - self.px, self.px, rgba(0, 0.15));
                 self.disc(x, y, 0.35, rgba(0x0a0a0a, 0.6));
@@ -1163,7 +1173,7 @@ impl FrameBuilder {
         // parachutes and ability indicators
         for (id, p) in cur.players.iter() {
             let pp = prev.players.get(id);
-            let (px, py) = interp_player(pp, p, t);
+            let (px, py, pa) = self.ease.player(id, pp, p, t);
             if let Some(c) = &p.parachute {
                 let w = gs.player_width;
                 let h = 0.5 * gs.player_height / 2.0;
@@ -1174,13 +1184,14 @@ impl FrameBuilder {
                     Some(a) if !p.teleported => (lerp(a.x, c.x, t), lerp(a.y, c.y, t), lerp_angle(a.angle, c.angle, t)),
                     _ => (c.x, c.y, c.angle),
                 };
+                let (gx, gy) = self.ease.player_gap(id);
+                let (cx, cy) = (cx + gx, cy + gy);
                 self.push_tri_list(&tris, cx, cy, ca, col);
                 self.quad_line(px, py, cx - w * ca.cos(), cy - w * ca.sin(), 0.04, rgba(0xdddddd, 0.7));
                 self.quad_line(px, py, cx + w * ca.cos(), cy + w * ca.sin(), 0.04, rgba(0xdddddd, 0.7));
             }
             // grab lines (the original's grab-line routine): from each held grab point on the player to the
             // grabbed body's anchor, 2 reference pixels wide with a dot of radius 0.02 at the anchor
-            let pa = interp_angle(pp, p, t);
             let line = 2.0 * self.px;
             let (hu, eu) = (gs.player_width / 2.0, gs.player_height / 2.0);
             for (dir, a) in p.grabs.iter().enumerate() {
@@ -1189,7 +1200,7 @@ impl FrameBuilder {
                 }
                 // a body that just wrapped keeps its attach until the next tick: no line across the arena
                 let Some(body) = cur.bodies.get(a.target as u32).filter(|b| !b.teleported) else { continue };
-                let (bx, by, ba) = body_pose(prev.bodies.get(a.target as u32), body, t);
+                let (bx, by, ba) = self.ease.body(a.target as u32, prev.bodies.get(a.target as u32), body, t);
                 let (sx, sy) = GRAB_DIR[dir];
                 let (ox, oy) = rotate(sx * hu, sy * eu, pa);
                 let (tx, ty) = rotate(a.ax, a.ay, ba);
@@ -1240,8 +1251,7 @@ impl FrameBuilder {
         w[3] = cur.players.len() as u32;
         w[4] = w.len() as u32;
         for (id, p) in cur.players.iter() {
-            let (x, y) = interp_player(prev.players.get(id), p, t);
-            let angle = interp_angle(prev.players.get(id), p, t);
+            let (x, y, angle) = self.ease.player(id, prev.players.get(id), p, t);
             let mut flags = 0u32;
             if meta.local >= 0 && id == meta.local as u32 {
                 flags |= 1;
@@ -1378,18 +1388,9 @@ impl FrameBuilder {
     }
 }
 
-fn body_pose(prev: Option<&Body>, cur: &Body, t: f64) -> (f64, f64, f64) {
-    match prev {
-        Some(p) if !cur.teleported && std::sync::Arc::ptr_eq(&p.def, &cur.def) => {
-            (lerp(p.x, cur.x, t), lerp(p.y, cur.y, t), lerp_angle(p.angle, cur.angle, t))
-        }
-        _ => (cur.x, cur.y, cur.angle),
-    }
-}
-
 /// World point of the local point `(lx, ly)` on body `id` at the frame's pose. Ground (-1) has no body, so its points are
 /// already world. None when the body is gone.
-fn joint_point(prev: &State, cur: &State, id: f64, lx: f64, ly: f64, t: f64) -> Option<(f64, f64)> {
+fn joint_point(ease: &Ease, prev: &State, cur: &State, id: f64, lx: f64, ly: f64, t: f64) -> Option<(f64, f64)> {
     if id == -1.0 {
         return Some((lx, ly));
     }
@@ -1397,22 +1398,21 @@ fn joint_point(prev: &State, cur: &State, id: f64, lx: f64, ly: f64, t: f64) -> 
         return None;
     }
     let body = cur.bodies.get(id as u32)?;
-    let (x, y, a) = body_pose(prev.bodies.get(id as u32), body, t);
+    let (x, y, a) = ease.body(id as u32, prev.bodies.get(id as u32), body, t);
     let (rx, ry) = rotate(lx, ly, a);
     Some((x + rx, y + ry))
 }
 
 /// Anchor A of joint `j` in world space. A joint with an overriding player (key 14) is joined to that player's body, as the sim joins it.
-fn joint_anchor_a(prev: &State, cur: &State, j: &MapJoint, t: f64) -> Option<(f64, f64)> {
+fn joint_anchor_a(ease: &Ease, prev: &State, cur: &State, j: &MapJoint, t: f64) -> Option<(f64, f64)> {
     if j.body_a != -1.0 && j.player_a > -1.0 {
         if let Some(p) = cur.players.get(j.player_a as u32) {
-            let pp = prev.players.get(j.player_a as u32);
-            let (x, y) = interp_player(pp, p, t);
-            let (rx, ry) = rotate(j.ax, j.ay, interp_angle(pp, p, t));
+            let (x, y, a) = ease.player(j.player_a as u32, prev.players.get(j.player_a as u32), p, t);
+            let (rx, ry) = rotate(j.ax, j.ay, a);
             return Some((x + rx, y + ry));
         }
     }
-    joint_point(prev, cur, j.body_a, j.ax, j.ay, t)
+    joint_point(ease, prev, cur, j.body_a, j.ax, j.ay, t)
 }
 
 /// The original's damage bar routine: the fraction shown (0..1) and its colour, or None while
@@ -1447,21 +1447,6 @@ fn push_tris(verts: &mut Vec<u32>, local: &[[f32; 2]], x: f64, y: f64, angle: f6
         let wx = x + p[0] * c - p[1] * s;
         let wy = y + p[0] * s + p[1] * c;
         verts.extend([wx.to_bits(), wy.to_bits(), color]);
-    }
-}
-
-fn interp_player(prev: Option<&Player>, p: &Player, t: f64) -> (f64, f64) {
-    match prev {
-        Some(pp) if !p.teleported => (lerp(pp.x, p.x, t), lerp(pp.y, p.y, t)),
-        _ => (p.x, p.y),
-    }
-}
-
-/// Angle of `p` at `t`, matching `interp_player`; a teleported player snaps.
-fn interp_angle(prev: Option<&Player>, p: &Player, t: f64) -> f64 {
-    match prev {
-        Some(pp) if !p.teleported => lerp_angle(pp.angle, p.angle, t),
-        _ => p.angle,
     }
 }
 
