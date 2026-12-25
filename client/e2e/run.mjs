@@ -98,6 +98,8 @@ const SECS = {
   "steady screen changes": 16,
   "steady scrollbars": 14,
   "inv match postgame": 14,
+  "inv match chat colours": 14,
+  "inv match chat history": 10,
   "inv rooms chat notices": 14,
   "quick leave repeat": 13,
   "inv match round card": 13,

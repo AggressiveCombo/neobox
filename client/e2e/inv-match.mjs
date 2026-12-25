@@ -215,6 +215,226 @@ async function matchChat(s) {
   return "chat open, send, recall, close, length cap and typing line checked";
 }
 
+/** Sends `text` in the page's chat box, which is open. */
+async function say(page, text) {
+  const box = page.getByLabel("Chat message", { exact: true });
+  await box.fill(text);
+  await box.press("Enter");
+}
+
+/** Hue (0 to 360) and WCAG relative luminance of an [r, g, b] colour. */
+function hueAndLight([r, g, b]) {
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  const sextant = max === r ? (g - b) / d : max === g ? 2 + (b - r) / d : 4 + (r - g) / d;
+  const [lr, lg, lb] = [r, g, b].map((c) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+  return { hue: d === 0 ? 0 : (sextant * 60 + 360) % 360, light: 0.2126 * lr + 0.7152 * lg + 0.0722 * lb };
+}
+
+/**
+ * chat-name-colour: every line's name has its player's own colour, and the team's while the mode has teams: the links, a
+ * guest's name, both kinds of suggestion, and the lines of players who left.
+ */
+async function matchChatColours(s) {
+  const host = await s.open("host", { name: uniqueName("host") });
+  const { page } = host;
+  const roomName = uniqueName("room");
+  const code = await createRoom(host, s.base, roomName, { isPublic: true });
+  const pal = await signedIn(s, "pal");
+  await joinByInvite(pal, s.base, code, roomName);
+  const gone = await s.open("gone", { name: uniqueName("gone") });
+  await joinByInvite(gone, s.base, code, roomName);
+  await say(page, "from the host");
+  await say(pal.page, "from the pal");
+  await say(gone.page, "from who left");
+  await button(pal.page, "Suggest a map").click();
+  await pal.page.getByRole("dialog", { name: "Suggest a map", exact: true }).locator('.room-map-list button[aria-pressed="false"]').first().click();
+  await say(pal.page, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  const lobby = page.locator(".room-chat-line");
+  await lobby.filter({ hasText: "from who left" }).waitFor({ state: "attached" });
+  await lobby.filter({ hasText: "suggests" }).nth(1).waitFor({ state: "attached" });
+
+  /** The colour a player picked, as their avatar in the lobby shows it. */
+  const own = (name) =>
+    page
+      .locator("li.room-player")
+      .filter({ hasText: name })
+      .locator(".avatar")
+      .evaluate((el) => el.style.getPropertyValue("--avatar").match(/[0-9a-f]{2}/g).map((x) => parseInt(x, 16)));
+  const names = await Promise.all([host, pal, gone].map((h) => h.page.evaluate(() => localStorage.getItem("neobox.name"))));
+  names[1] = pal.userName;
+  const colours = new Map();
+  for (const name of names) colours.set(name, await own(name));
+
+  const lines = page.locator(".hud-chat-line").filter({ has: page.locator(".hud-chat-name") });
+  /** The name of every player's line in the match, its colour as drawn, and the text after it. */
+  const drawn = () =>
+    lines.evaluateAll((els) =>
+      els.map((el) => {
+        const name = el.querySelector(".hud-chat-name");
+        return { name: name.textContent, text: el.textContent, link: name.matches("button"), rgb: getComputedStyle(name).color.match(/\d+/g).slice(0, 3).map(Number) };
+      }),
+    );
+  /** Checks each line against `expected(name)`, an [r, g, b] whose hue it must have, at 4.5:1 on the lightest ground a line has. */
+  const compare = async (when, expected) => {
+    const all = await drawn();
+    check(all.length >= 5, `${when}: ${all.length} lines have a name`);
+    for (const { name, text, rgb } of all) {
+      const [got, want] = [hueAndLight(rgb), hueAndLight(expected(name))];
+      const off = Math.abs(((got.hue - want.hue + 540) % 360) - 180);
+      check(off <= 4, `${when}: "${text}" has a name of rgb(${rgb}), and its player is rgb(${expected(name)})`);
+      const ground = hueAndLight([0x23, 0x23, 0x23]).light;
+      check((got.light + 0.05) / (ground + 0.05) >= 4.49, `${when}: rgb(${rgb}) does not reach 4.5:1 on the chat's ground`);
+    }
+    return all;
+  };
+  const play = async (others) => {
+    await startMatch(host, others);
+    await waitForPixels(host, "match canvas");
+  };
+  const end = async () => {
+    await page.keyboard.press("Enter");
+    await say(page, "/end");
+    await page.locator(".hud-root").waitFor({ state: "detached" });
+    // the server takes one line in 3 s
+    await sleep(3500);
+  };
+
+  // no teams: everyone's own colour, also when they are gone
+  await play([pal, gone]);
+  const all = await compare("no teams", (name) => colours.get(name));
+  check(all.filter((l) => l.link).every((l) => l.name === pal.userName) && all.filter((l) => l.link).length === 3, "the pal's three lines are the links");
+  await gone.page.locator(".hud-leave").click();
+  await page.locator(".hud-chat-line").filter({ hasText: `${names[2]} has left` }).waitFor({ state: "attached" });
+  await compare("no teams, one left", (name) => colours.get(name));
+  const link = lines.locator("button.hud-chat-name").last();
+  const plain = await link.evaluate((el) => getComputedStyle(el).color);
+  await link.hover();
+  check((await link.evaluate((el) => getComputedStyle(el).color)) === plain, "the link changes its colour under the mouse");
+  await end();
+
+  // teams: the team's colour for whoever plays in one, also once they are gone
+  await say(page, "/mode teamrounds");
+  await page.locator(".room-mode-panel").getByText("Team rounds", { exact: true }).waitFor({ state: "visible" });
+  await play([pal]);
+  const teams = { red: [0xd4, 0x42, 0x34], blue: [0x34, 0x7b, 0xd4] };
+  const isRed = ({ rgb: [r, , b] }) => r > b;
+  const hostRed = isRed((await drawn()).find((l) => l.name === names[0]));
+  const team = (name) => (name === names[2] ? colours.get(name) : teams[(name === names[0]) === hostRed ? "red" : "blue"]);
+  await compare("teams", team);
+  await pal.page.locator(".hud-leave").click();
+  await page.locator(".hud-chat-line").filter({ hasText: `${pal.userName} has left` }).waitFor({ state: "attached" });
+  await compare("teams, one left", team);
+  await end();
+
+  // and their own again without them
+  await say(page, "/mode kills");
+  await page.locator(".room-mode-panel").getByText("Kills", { exact: true }).waitFor({ state: "visible" });
+  await play([]);
+  await compare("no teams again", (name) => colours.get(name));
+  return "own colours without teams, the team's with them, the same for links, guests, suggestions and players who left; 4.5:1";
+}
+
+/**
+ * chat-scrollback and chat-profile: the wheel and Page Up reach the first line of a long chat, a name with an account
+ * opens the profile, and none of it is input for the game, which goes on with the key the player holds.
+ */
+async function matchChatHistory(s) {
+  withMaskHook(s);
+  const host = await s.open("host", { name: uniqueName("host") });
+  const { page } = host;
+  const roomName = uniqueName("room");
+  const code = await createRoom(host, s.base, roomName, { isPublic: true });
+  const pal = await signedIn(s, "pal");
+  await joinByInvite(pal, s.base, code, roomName);
+  const lobby = page.locator(".room-chat-log");
+  await say(pal.page, "the first words");
+  await lobby.getByText("the first words").waitFor();
+  // the server takes three lines at once: the last two answer with more text than the log shows
+  await say(page, "a guest speaks");
+  for (let i = 0; i < 2; i++) await say(page, "/help");
+  await lobby.getByText("Host commands:").nth(1).waitFor({ state: "attached" });
+  await startMatch(host, [pal]);
+  await waitForPixels(host, "match canvas");
+  await sleep(4000);
+
+  const log = page.locator(".hud-chat-log");
+  const line = (text) => log.locator(".hud-chat-line").filter({ hasText: text });
+  /** Whether the line is inside the log's box, and drawn. */
+  const inView = (text) =>
+    line(text).evaluate((el) => {
+      const [a, b] = [el.getBoundingClientRect(), el.parentElement.getBoundingClientRect()];
+      return a.top >= b.top - 1 && a.bottom <= b.bottom + 1 && getComputedStyle(el).visibility === "visible";
+    });
+  const until = async (what, ok) => {
+    for (let i = 0; i < 100; i++) {
+      if (await ok()) return;
+      await sleep(50);
+    }
+    throw new Error(`chat: ${what}`);
+  };
+  const profile = page.locator("dialog.profile-dialog");
+  const name = () => line("the first words").getByRole("button", { name: pal.userName, exact: true });
+
+  // a line brings the faded log back, at its end
+  const enterChat = async (p) => {
+    await p.keyboard.press("Enter");
+    await p.locator(".hud-chat-form").waitFor({ state: "visible" });
+  };
+  await enterChat(pal.page);
+  await say(pal.page, "news one");
+  await until("the newest line is not in view", () => inView("news one"));
+  check(!(await inView("the first words")), "the log shows all of the chat, so this scenario scrolls nothing");
+
+  // the wheel, with a movement key held
+  await page.keyboard.down("ArrowRight");
+  await until("ArrowRight does not reach the engine", () => page.evaluate(() => window.__mask.cur === 2));
+  await page.evaluate(() => (window.__mask.seen = 0));
+  await line("news one").hover();
+  await page.mouse.wheel(0, -3000);
+  await until("the wheel does not reach the first line", () => inView("the first words"));
+  await enterChat(pal.page);
+  await say(pal.page, "news two");
+  await line("news two").waitFor({ state: "attached" });
+  check(await inView("the first words"), "a new line moved the log from where the player had scrolled");
+
+  // the name of a player with an account
+  check((await line("a guest speaks").getByRole("button").count()) === 0, "a guest's name is a link, and guests have no profile");
+  await name().click();
+  await profile.getByText(pal.userName).first().waitFor();
+  const calls = await page.evaluate(() => window.__mask.calls);
+  await sleep(500);
+  const during = await page.evaluate(() => ({ ...window.__mask }));
+  check(during.calls > calls, "the match stopped under the profile");
+  check(during.cur === 2 && during.seen === 2, `scrolling and the click changed the input: now ${during.cur}, seen ${during.seen}, expected 2`);
+  await page.keyboard.up("ArrowRight");
+  await until("ArrowRight stays pressed after a release under the profile", () => page.evaluate(() => window.__mask.cur === 0));
+  await page.keyboard.press("Escape");
+  await profile.waitFor({ state: "hidden" });
+  check(await page.locator("#hud-menu").isHidden(), "Escape on the profile also opened the match menu");
+  check(await page.locator(".hud-leave").isVisible(), "the match is gone after the profile");
+
+  // the chat box: Page Up scrolls, and a look at a profile keeps the draft
+  await page.evaluate(() => (window.__mask.seen = 0));
+  await enterChat(page);
+  const box = page.getByLabel("Chat message", { exact: true });
+  await page.keyboard.type("half a line");
+  await until("Page Up does not reach the first line", async () => {
+    await page.keyboard.press("PageUp");
+    return inView("the first words");
+  });
+  await name().click();
+  await profile.waitFor();
+  await page.keyboard.press("Escape");
+  await profile.waitFor({ state: "hidden" });
+  check((await box.inputValue()) === "half a line", "the profile lost the draft");
+  check(await box.evaluate((el) => el === document.activeElement), "the chat box lost the focus to the profile");
+  await page.keyboard.press("Enter");
+  await until("a sent line does not bring the log back to its end", async () => (await line("half a line").count()) === 1 && (await inView("half a line")));
+  check((await page.evaluate(() => window.__mask.seen)) === 0, "typing, Page Up or the click in the open chat was input for the game");
+  return "wheel and Page Up reach the first line; a new line does not move it; the name opens the profile, a guest's does not; the held key alone reaches the engine";
+}
+
 /** Controls rows: the Change button arms a key capture ("Press a key"); each reserved key is refused with its notice; Escape cancels. */
 async function matchKeys(s) {
   const { host } = await matchWithGuest(s, { clipboard: true });
@@ -680,6 +900,39 @@ async function matchPhoneChat(s) {
   await chatBtn.tap();
   await form.waitFor({ state: "hidden" });
   return "phone Chat button opens the chat form on tap and closes it on a second tap";
+}
+
+/** chat-scrollback on a phone: a finger over the chat scrolls it back, with the box closed and open, and is no input for the game. */
+async function matchPhoneChatScroll(s) {
+  withMaskHook(s);
+  const phone = await s.open("phone", { phone: true, name: uniqueName("phone"), viewport: { width: 844, height: 390 } });
+  const { page } = phone;
+  await createRoom(phone, s.base, uniqueName("room"), { isPublic: false });
+  await startMatch(phone);
+  await waitForPixels(phone, "match canvas");
+  await sleep(4000);
+  const chatBtn = page.locator(".hud-chat-btn");
+  const log = page.locator(".hud-chat-log");
+  for (let i = 1; i <= 2; i++) {
+    await chatBtn.tap();
+    await say(page, "/help");
+    await log.getByText("Host commands:").nth(i - 1).waitFor({ state: "attached" });
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await page.evaluate(() => (window.__mask.seen = 0));
+  for (const state of ["closed", "open"]) {
+    if (state === "open") await chatBtn.tap();
+    const box = await log.boundingBox();
+    const from = { x: box.x + 60, y: box.y + box.height / 2 };
+    const before = await log.evaluate((el) => el.scrollTop);
+    await touch("touchStart", [from]);
+    for (let i = 1; i <= 8; i++) await touch("touchMove", [{ x: from.x, y: from.y + i * 10 }]);
+    await touch("touchEnd", []);
+    await page.waitForFunction((top) => document.querySelector(".hud-chat-log").scrollTop < top - 30, before, { timeout: 5000 });
+  }
+  check((await page.evaluate(() => window.__mask.seen)) === 0, "scrolling the chat with a finger was input for the game");
+  return "a finger scrolls the chat back with the box closed and open; nothing of it reaches the engine";
 }
 
 /** hud-matching: a quick-play player alone in the match sees the waiting notice (hud.ts matchingEl). */
@@ -1477,6 +1730,8 @@ export const matchInvScenarios = [
   { name: "inv match leave", inv: ["hud-leave"], run: matchLeave },
   { name: "inv match back asks", inv: ["hud-menu (Show lobby)"], run: matchBackAsks },
   { name: "inv match chat", inv: ["chat-open-enter", "chat-send", "chat-history", "chat-close", "chat-escape-menu", "chat-length", "hud-typing"], run: matchChat },
+  { name: "inv match chat history", inv: ["chat-scrollback", "chat-profile"], run: matchChatHistory },
+  { name: "inv match chat colours", inv: ["chat-name-colour"], run: matchChatColours },
   { name: "inv match keys", inv: ["kb-reserved (F3/Tab/Enter in capture)"], run: matchKeys },
   { name: "inv match defaults", inv: ["kb-default-bindings"], run: matchDefaults },
   { name: "inv match mouse", inv: ["mouse-input"], run: matchMouse },
@@ -1490,6 +1745,7 @@ export const matchInvScenarios = [
   { name: "inv match record", inv: ["NEW-chat-record"], run: matchChatRecord },
   { name: "inv match rotate gate", inv: ["hud-rotate"], run: matchRotateGate },
   { name: "inv match phone chat", inv: ["hud-chat (touch Chat button)"], run: matchPhoneChat },
+  { name: "inv match phone chat scroll", inv: ["chat-scrollback"], cdp: true, run: matchPhoneChatScroll },
   { name: "inv match matching", inv: ["hud-matching"], run: matchQuickAlone },
   { name: "inv match sign-out error", inv: ["hud-error"], run: matchSignOutError },
   { name: "inv match quick xp", inv: ["hud-xp", "xp-quick"], topology: flatRotationServer, run: matchQuickXp },
