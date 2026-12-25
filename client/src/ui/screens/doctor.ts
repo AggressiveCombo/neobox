@@ -4,6 +4,7 @@
 
 import type { AppCtx, ScreenFactory } from "../../ctx";
 import { prefs } from "../../prefs";
+import { graphicsCard } from "../../render/graphics-card";
 import { buildId } from "../../version";
 import { h } from "../dom";
 import { icon } from "../icons";
@@ -20,7 +21,6 @@ interface Finding {
   note: string;
 }
 
-const SOFTWARE_GPU = /swiftshader|llvmpipe|softpipe|software|basic render/i;
 /** Round trips to the server above this are far enough to feel. */
 const FAR_MS = 150;
 
@@ -34,10 +34,9 @@ function graphics(): Finding {
       note: "This browser cannot draw the game. Update it, or turn on hardware acceleration in its settings.",
     };
   }
-  const info = gl.getExtension("WEBGL_debug_renderer_info");
-  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  const { name, software } = graphicsCard(gl);
   gl.getExtension("WEBGL_lose_context")?.loseContext();
-  if (SOFTWARE_GPU.test(name)) {
+  if (software) {
     return {
       label: "Graphics card",
       value: `Software (${name})`,

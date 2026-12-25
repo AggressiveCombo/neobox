@@ -6,6 +6,7 @@
 
 import "./season.css";
 import { prefs } from "../prefs";
+import { graphicsCard } from "../render/graphics-card";
 import { publishGround } from "../theme";
 import { reducedMotion } from "./a11y";
 
@@ -14,6 +15,8 @@ const FLAKES = 340;
 const MAX_FLAKES = 580;
 /** The part of the flakes that falls over a match: players and rockets have to stay easy to see. */
 const IN_GAME = 0.45;
+/** Without a graphics card the processor draws the snow as well: a picture this often, and none over a match. */
+const SOFTWARE_FRAME_MS = 45;
 /** Sharper than this nobody sees on a snowflake, and a phone's screen has three times the pixels. */
 const MAX_SCALE = 2;
 /** Seconds the snow takes to thicken or thin out between a page and a match. */
@@ -146,8 +149,10 @@ function compile(gl: WebGL2RenderingContext): WebGLProgram | null {
 /** The snow while it falls: its canvas and what stops it. */
 interface Snow {
   canvas: HTMLCanvasElement;
-  /** Draws one frame where the snow stands still (reduced motion), after a change of size or theme. */
+  /** Draws one frame where the snow stands still (reduced motion). */
   refresh(): void;
+  /** Lets it fall again after a match it kept out of. */
+  fall(): void;
   stop(): void;
 }
 
@@ -163,6 +168,7 @@ function makeSnow(): Snow | null {
   const program = compile(gl);
   if (program === null) return null;
   gl.useProgram(program);
+  const { software } = graphicsCard(gl);
 
   const seeds = new Float32Array(MAX_FLAKES * 8);
   for (let i = 0; i < MAX_FLAKES; i++) {
@@ -189,7 +195,8 @@ function makeSnow(): Snow | null {
   let flakes = 0;
   let time = START_S;
   let wind = 0;
-  let amount = inGame ? IN_GAME : 1;
+  const goal = (): number => (!inGame ? 1 : software ? 0 : IN_GAME);
+  let amount = goal();
   let last = 0;
   let frame = 0;
 
@@ -214,22 +221,35 @@ function makeSnow(): Snow | null {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.POINTS, 0, flakes);
   };
+  const show = (): void => {
+    canvas.style.display = amount === 0 ? "none" : "";
+  };
   const step = (now: number): void => {
+    if (amount === 0 && goal() === 0) {
+      frame = 0;
+      show();
+      return;
+    }
     frame = requestAnimationFrame(step);
+    if (software && now - last < SOFTWARE_FRAME_MS) return;
     // a hidden tab gets no frames: the snow goes on from where it was
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
     time += dt;
     wind += dt * (13 + 11 * Math.sin(time * 0.083) + 7 * Math.sin(time * 0.21));
-    const goal = inGame ? IN_GAME : 1;
     const most = dt / EASE_S;
-    amount += Math.max(-most, Math.min(most, goal - amount));
+    amount += Math.max(-most, Math.min(most, goal() - amount));
+    show();
     draw();
   };
+  const fall = (): void => {
+    if (frame !== 0) return;
+    last = performance.now();
+    frame = requestAnimationFrame(step);
+  };
   const refresh = (): void => {
-    resize();
-    recolour();
-    amount = inGame ? IN_GAME : 1;
+    amount = goal();
+    show();
     draw();
   };
   const onResize = (): void => {
@@ -249,14 +269,12 @@ function makeSnow(): Snow | null {
   theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
   resize();
   recolour();
-  draw();
-  if (!reducedMotion()) {
-    last = performance.now();
-    frame = requestAnimationFrame(step);
-  }
+  refresh();
+  if (!reducedMotion()) fall();
   return {
     canvas,
     refresh,
+    fall,
     stop: () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("resize", onResize);
@@ -291,6 +309,7 @@ export function snowInGame(playing: boolean): void {
   if (playing === inGame) return;
   inGame = playing;
   if (reducedMotion()) snow?.refresh();
+  else snow?.fall();
 }
 
 /** Whether the game is dressed for Christmas now: the players' names wear hats (render/overlay.ts). */
