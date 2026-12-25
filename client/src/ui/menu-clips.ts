@@ -23,8 +23,18 @@ Object.assign(globalThis, { __qaClip: qaClip });
 const RETRY_MS = 15_000;
 /** A clip that has not arrived after this long is skipped: a stalled download would hold the last clip's frame on screen for good. */
 const FETCH_TIMEOUT_MS = 8_000;
-/** Clips that crashed the engine, skipped for the rest of the page's life. */
-const crashed = new Set<number>();
+/** A server clip whose load, or one frame, takes this long is skipped from then on: one made to be slow would freeze
+ *  the menu again and again. Far above an ordinary clip's, so that a slow device keeps its clips. */
+const SLOW_MS = 1_000;
+/** Clips that crashed or froze the engine, skipped for the rest of the page's life. */
+const skipped = new Set<number>();
+
+/** Whether a server clip (the demos have no id above 0) took too long since `began`; if so it is not played again. */
+function tooSlow(clip: ClipSummary, began: number): boolean {
+  if (clip.id <= 0 || performance.now() - began < SLOW_MS) return false;
+  skipped.add(clip.id);
+  return true;
+}
 
 interface DemoEntry {
   summary: ClipSummary;
@@ -161,10 +171,13 @@ export function mountMenuClips(
       const next = (await ahead) ?? (await fetchNext());
       if (destroyed || next === null) return null;
       try {
-        return loadClip(engine, next);
+        const began = performance.now();
+        const loaded = loadClip(engine, next);
+        if (!tooSlow(next.clip, began)) return loaded;
+        engine.replayClose();
       } catch (err) {
         // This clip does not play in this engine: the next one may.
-        if (err instanceof EngineCrash) crashed.add(next.clip.id);
+        if (err instanceof EngineCrash) skipped.add(next.clip.id);
       }
     }
     return null;
@@ -204,7 +217,7 @@ export function mountMenuClips(
       const clip = clips[cursor];
       cursor += 1;
       if (!clip) continue;
-      if (crashed.has(clip.id)) {
+      if (skipped.has(clip.id)) {
         failures += 1;
         continue;
       }
@@ -222,23 +235,30 @@ export function mountMenuClips(
     if (state === "idle") setState("loading");
   }
 
+  /** Give up the playing clip for the next one. */
+  function drop(): false {
+    playing = null;
+    qaClip.tick = -1;
+    startNext();
+    return false;
+  }
+
   /** Draw the clip's frame at its tick. The first frame that reaches the screen makes the card live. A clip whose frame
-   *  fails is dropped for the next one. */
+   *  fails or takes too long is dropped for the next one. */
   function draw(engine: Engine, p: Playing): boolean {
     let tick: number | null;
+    const began = performance.now();
     try {
       tick = engine.replayFrame(p.tick, p.follow);
     } catch (err) {
-      if (err instanceof EngineCrash) crashed.add(p.clip.id);
-      playing = null;
-      qaClip.tick = -1;
-      startNext();
-      return false;
+      if (err instanceof EngineCrash) skipped.add(p.clip.id);
+      return drop();
     }
     // null: a seek waits for keyframes not yet built; nothing is presented, so an empty buffer never shows as the clip.
     if (tick === null) return false;
     const scene = ctx.present(p.names, p.info.hz, false);
     if (!scene) return false;
+    if (tooSlow(p.clip, began)) return drop();
     // the card takes the match view's shape (camera.ts backdropCamera)
     const aspect = scene.viewAspect;
     if (aspect !== reportedAspect && Number.isFinite(aspect)) {
