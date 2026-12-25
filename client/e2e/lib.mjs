@@ -4,6 +4,7 @@
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import dgram from "node:dgram";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -198,8 +199,8 @@ export async function launchBrowser() {
 /**
  * Silences a context's pages on every engine (the tests run on the user's machine): Web Audio
  * output goes through a zero gain and media elements start muted. Chromium also gets
- * --mute-audio and Firefox media.volume_scale 0 from launchEngine; WebKit has no switch, so this
- * script is what keeps it quiet.
+ * --mute-audio and Firefox media.volume_scale 0 from launchEngine; WebKit on Windows plays muted
+ * elements aloud, so Windows mutes it (muteWebkitInWindows).
  */
 export async function muteAudio(context) {
   await context.addInitScript(() => {
@@ -242,6 +243,49 @@ export async function muteAudio(context) {
 }
 
 /**
+ * Playwright's WebKit on Windows sends muted media to the speakers at full level, so the volume mixer mutes that program
+ * (webkit-audio.ps1). Windows applies the mute it remembers when a process opens its sound, a moment after the first
+ * time: this returns once a new process, playing a silent file, started out muted, and throws rather than make a noise.
+ */
+async function muteWebkitInWindows(browser) {
+  const script = path.join(import.meta.dirname, "webkit-audio.ps1");
+  const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, String(process.pid)];
+  const guard = spawn("powershell", args, { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
+  onCleanup(() => guard.kill());
+  let told = "";
+  guard.stdout.on("data", (d) => (told += d));
+  const silence = Buffer.alloc(44 + 44_100 * 2);
+  silence.write("RIFF");
+  silence.writeUInt32LE(silence.length - 8, 4);
+  silence.write("WAVEfmt ", 8);
+  for (const [at, value] of [[16, 16], [24, 44_100], [28, 88_200], [40, silence.length - 44]]) silence.writeUInt32LE(value, at);
+  for (const [at, value] of [[20, 1], [22, 1], [32, 2], [34, 16]]) silence.writeUInt16LE(value, at);
+  silence.write("data", 36);
+  // WebKit plays no sound from a data: URL
+  const server = http.createServer((req, res) => {
+    const sound = req.url === "/silence.wav";
+    res.setHeader("content-type", sound ? "audio/wav" : "text/html");
+    res.end(sound ? silence : "<button onclick=\"new Audio('/silence.wav').play()\">play</button>");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    for (const end = Date.now() + 20_000; Date.now() < end; ) {
+      const before = told.length;
+      const ctx = await browser.newContext();
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      await page.click("button");
+      for (let n = 0; n < 100 && !/muted .*\n/.test(told.slice(before)); n++) await sleep(20);
+      await ctx.close();
+      if (told.slice(before).includes("(already)")) return;
+    }
+  } finally {
+    server.close();
+  }
+  throw new Error("Windows does not mute the test WebKit: its sounds would be heard");
+}
+
+/**
  * Any engine ("chromium" | "firefox" | "webkit"), headless and muted; closed at exit. Every
  * context it creates (newContext, newPage) is passed through muteAudio automatically.
  */
@@ -257,6 +301,7 @@ export async function launchEngine(name) {
   else if (name === "webkit") browser = await pw.webkit.launch({ headless: true });
   else throw new Error(`unknown engine ${name}`);
   if (name !== "chromium") onCleanup(() => browser.close());
+  if (name === "webkit" && process.platform === "win32") await muteWebkitInWindows(browser);
   // Clipboard permissions exist on Chromium only; the clipboard scenarios fall back to the invite link without them.
   browser.clipboard = await probeClipboard(browser);
   // Playwright's WebKit build has no RTCPeerConnection or Web Audio: those features are skipped or asserted absent there.
