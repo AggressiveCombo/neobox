@@ -1,12 +1,13 @@
 //! A room: lobby (players, teams, chat, host settings, map) and, while a
 //! match runs, the authoritative input timeline ticking at the room's rate.
 
-use crate::hub::{close, AccountRef, BuiltinMap, ConnInfo, Evict, Hub, Load, Out, RoomHandle};
+use crate::hub::{close, local_address, AccountRef, BuiltinMap, ConnInfo, Evict, Hub, Limiter, Load, Out, RoomHandle, TOO_MANY_JOINS};
 use crate::{award, emoji, moderation, qa_events, youtube};
 use base64::Engine;
 use neobox_net::*;
 use neobox_sim::settings::mode;
 use neobox_sim::start::Outcome;
+use neobox_sim::state::Round;
 use neobox_sim::{GameSettings, MapData, State};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -45,6 +46,18 @@ const LOST_LIMIT: Duration = Duration::from_secs(60);
 const REPORT_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// Distinct reporters that mute a player (see `count_report`).
 const REPORTS_TO_MUTE: usize = 3;
+/// A reporter counts once they have been in the room this long: a seat taken just to report counts for nothing.
+const REPORTER_SEATED: Duration = Duration::from_secs(2 * 60);
+/// How long a mute from reports lasts.
+const AUTO_MUTE: Duration = Duration::from_secs(10 * 60);
+/// Most seats one address holds in a quick-play room, held ones included: a few addresses could otherwise fill every room.
+const QUICK_SEATS_PER_IP: usize = 4;
+/// Most lost seats a custom room holds for one address among those dropped within [`SHORT_STAY`] of being taken: joining
+/// and pulling the plug. Live seats and longer stays are not counted: a class behind one address plays.
+const HELD_PER_IP: usize = 2;
+const SHORT_STAY: Duration = Duration::from_secs(60);
+/// Wrong room passwords a minute from one address.
+const GUESSES_PER_IP: usize = 10;
 
 /// A page left during a match (`conn::LEAVE_CODE`) keeps the slot briefly so F5 reloads resume, without leaving a
 /// closed tab stuck on "Reconnecting" for a minute.
@@ -95,6 +108,11 @@ const MAX_SETTING_LEN: usize = 64;
 /// (player id, resume token) on success, or (code, message).
 type JoinReply = Result<(u32, String), (String, String)>;
 
+/// Whether `ip` holds every seat one address may hold in a quick-play room with seats at `seats`.
+pub fn quick_seats_taken(seats: impl Iterator<Item = IpAddr>, ip: IpAddr) -> bool {
+    !local_address(ip) && seats.filter(|s| limit_key(*s) == limit_key(ip)).count() >= QUICK_SEATS_PER_IP
+}
+
 pub enum RoomCmd {
     /// `resume`: the token of an earlier slot, which gives that slot back.
     Join { conn: ConnInfo, password: Option<String>, resume: Option<String>, reply: oneshot::Sender<JoinReply> },
@@ -129,8 +147,10 @@ pub enum RoomCmd {
     LibraryMapLoaded { player: u32, pick: u64, result: Result<(RoomMap, State), String> },
     /// A finish time was saved for a signed-in player (`result`: whether it is their new best).
     RecordSaved { name: String, ticks: i64, result: Result<bool, String> },
-    /// Free the held seats of an evicted account or address (its open sockets leave by themselves).
+    /// Free the seats of an evicted account or address.
     Evict(Evict),
+    /// The room table is full and this room has been quiet long: close it (see `conn::room_for`).
+    MakeWay,
     #[cfg(test)]
     Panic,
 }
@@ -213,6 +233,9 @@ pub struct RoomSummary {
     /// Recent room chat lines for admin inspection.
     #[serde(default)]
     pub recent_chat: Vec<ReportChat>,
+    /// The last match, chat line or join: a custom room quiet for long may close to make place (see `conn::room_for`).
+    #[serde(skip)]
+    pub active: Option<Instant>,
 }
 
 /// A banned player: the name listed in the room and the keys that block
@@ -236,6 +259,8 @@ enum ChatKey {
     Player(u32),
     Address(IpAddr),
     Account(i64),
+    /// The "joined" and "left" lines of an address.
+    Arrivals(IpAddr),
 }
 
 /// Tokens of one [`ChatKey`]: 3 lines at once, then one line every 3 seconds.
@@ -253,7 +278,7 @@ impl ChatKey {
     fn limits(self) -> (f64, f64) {
         match self {
             // a household or a school shares one address: room for several people talking
-            ChatKey::Address(_) => (3.0 * CHAT_BURST, CHAT_REFILL_SECS / 3.0),
+            ChatKey::Address(_) | ChatKey::Arrivals(_) => (3.0 * CHAT_BURST, CHAT_REFILL_SECS / 3.0),
             ChatKey::Player(_) | ChatKey::Account(_) => (CHAT_BURST, CHAT_REFILL_SECS),
         }
     }
@@ -328,13 +353,22 @@ struct RPlayer {
     record_seen: Option<(i64, i64)>,
     /// When this player last changed team themselves during a match, or left it (see [`LIVES_TEAM_GAP`]).
     team_changed: Option<Instant>,
-    /// Host-muted: chat lines and typing signals are refused.
+    /// Muted by the host or by reports: chat lines and typing signals are refused.
     muted: bool,
     /// A map they proposed from the editor is being read.
     offering: bool,
+    /// When they took the seat.
+    joined: Instant,
+    /// The name they joined with, when another seat had it and they were given a numbered one.
+    asked: Option<String>,
 }
 
 impl RPlayer {
+    /// The name their page joins with.
+    fn asked(&self) -> &str {
+        self.asked.as_deref().unwrap_or(&self.name)
+    }
+
     fn live(&self) -> Option<&ConnInfo> {
         match &self.link {
             Link::Live(c) => Some(c),
@@ -398,6 +432,8 @@ struct Game {
     play_counted: bool,
     /// whether finish times count (see [`standard_physics`])
     records: bool,
+    /// the round as it stood when its result was decided, until the next one starts
+    verdict: Option<Round>,
 }
 
 /// The room's jukebox video, which loops until the host stops it. The position
@@ -479,8 +515,9 @@ pub struct Room {
     next_id: u32,
     locked: bool,
     bans: Vec<Ban>,
-    /// Keys (`conn_keys`) of the players the host muted; a rejoin under one of them starts muted.
-    mutes: Vec<Vec<String>>,
+    /// Keys (`conn_keys`) of the muted players, and when a mute from reports ends (`None`: the host's, which stays). A
+    /// rejoin under one of them starts muted.
+    mutes: Vec<(Vec<String>, Option<Instant>)>,
     /// Keys (`conn_keys`) of the players who left the running Lives teams match, and when.
     left: Vec<(Vec<String>, Instant)>,
     game: Option<Game>,
@@ -493,8 +530,12 @@ pub struct Room {
     closed: bool,
     /// The last chat lines, kept for reports.
     chat_log: VecDeque<ReportChat>,
-    /// Refuses a sender's third identical line within 30 seconds.
-    repeats: moderation::RepeatGuard<u32>,
+    /// Refuses a sender's third identical line within 30 seconds (see [`Room::allow_line`]).
+    repeats: moderation::RepeatGuard<ChatKey>,
+    /// Wrong passwords, by address.
+    guesses: Limiter<IpAddr>,
+    /// The last match, chat line or join (see [`RoomSummary::active`]).
+    active: Instant,
     /// Reports on players in this room, for the auto-mute (see `count_report`).
     report_votes: Vec<ReportVote>,
     /// Chat budgets (see [`ChatKey`]).
@@ -638,6 +679,22 @@ pub fn spawn(
     public: bool,
     setup: RoomSetup,
 ) -> RoomHandle {
+    let (room, rx, handle) = build(hub, code, owner, name, password, max_players, public, setup);
+    tokio::spawn(room.run(rx));
+    handle
+}
+
+/// A new room, the commands it will read and the handle others send them by.
+fn build(
+    hub: Arc<Hub>,
+    code: String,
+    owner: IpAddr,
+    name: String,
+    password: Option<String>,
+    max_players: u8,
+    public: bool,
+    setup: RoomSetup,
+) -> (Room, mpsc::UnboundedReceiver<RoomCmd>, RoomHandle) {
     let (tx, rx) = mpsc::unbounded_channel();
     let quick = match &setup {
         RoomSetup::Quick { mode, .. } => Some(mode.id.clone()),
@@ -653,6 +710,7 @@ pub fn spawn(
         max_players: max_players.clamp(1, hub.cfg.max_players),
         quick: quick.clone(),
         created_ms: now_ms(),
+        active: Some(Instant::now()),
         ..RoomSummary::default()
     }));
     let mut settings = GameSettings::default();
@@ -719,6 +777,8 @@ pub fn spawn(
         closed: false,
         chat_log: VecDeque::new(),
         repeats: moderation::RepeatGuard::new(),
+        guesses: Limiter::new(GUESSES_PER_IP, Duration::from_secs(60)),
+        active: Instant::now(),
         report_votes: Vec::new(),
         chat_buckets: HashMap::new(),
         room_dirty: false,
@@ -728,8 +788,7 @@ pub fn spawn(
         too_heavy: None,
     };
     let handle = RoomHandle { tx, summary, owner };
-    tokio::spawn(room.run(rx));
-    handle
+    (room, rx, handle)
 }
 
 /// Keys a ban matches: the player's address, and their account if signed in.
@@ -887,6 +946,7 @@ impl Room {
                 }
                 _ = stats.tick() => {
                     self.expire_lost();
+                    self.expire_mutes(Instant::now());
                     self.hand_over();
                     self.kick_idle();
                     self.quick_start();
@@ -936,7 +996,7 @@ impl Room {
             RoomCmd::Admin(a) => self.admin(a),
             RoomCmd::Evidence { player, reporter, reply } => {
                 if let (Some(id), Some(voter)) = (player, reporter) {
-                    self.count_report(id, voter);
+                    self.count_report(id, voter, Instant::now());
                 }
                 let _ = reply.send(self.evidence(player));
             }
@@ -982,15 +1042,22 @@ impl Room {
             #[cfg(test)]
             RoomCmd::Panic => panic!("the test asked for it"),
             RoomCmd::Evict(who) => {
-                let held: Vec<u32> = self
+                // the hub closes and tells the matching sockets; a seat whose socket has since said it is someone else
+                // goes too
+                let seats: Vec<u32> = self
                     .players
                     .iter()
-                    .filter(|p| p.live().is_none() && who.matches(p.ip, p.account.as_ref().map(|a| a.id)))
+                    .filter(|p| who.matches(p.ip, p.account.as_ref().map(|a| a.id)))
                     .map(|p| p.id)
                     .collect();
-                for id in held {
+                for id in seats {
                     self.remove(id, "evicted");
                 }
+            }
+            RoomCmd::MakeWay => {
+                let reason = "This room was closed to make space, because nobody had played or chatted in it for a while. Create a new room to play on";
+                self.broadcast(&ServerMsg::Kicked { reason: reason.into() });
+                self.closed = true;
             }
             RoomCmd::RecordSaved { name, ticks, result } => match result {
                 Ok(true) => self.system_chat(&personal_best_line(&name, ticks)),
@@ -1076,9 +1143,9 @@ impl Room {
         self.chat_log.push_back(ReportChat { name: name.into(), text: text.into(), at: (now_ms() / 1000) as i64 });
     }
 
-    /// Records a report on `player` by `voter`. Reports from different addresses by different accounts or guests
-    /// within 10 minutes mute the player.
-    fn count_report(&mut self, player: u32, mut voter: Voter) {
+    /// Records a report on `player` by `voter` at `now`. Reports from different addresses by different accounts or
+    /// guests within 10 minutes mute the player for [`AUTO_MUTE`].
+    fn count_report(&mut self, player: u32, mut voter: Voter, now: Instant) {
         // one connection's many addresses are one reporter
         if let Ok(ip) = voter.ip.parse() {
             voter.ip = limit_key(ip).to_string();
@@ -1086,22 +1153,25 @@ impl Room {
         if self.player(player).is_none() {
             return;
         }
-        let now = Instant::now();
         self.report_votes.retain(|v| now.duration_since(v.at) <= REPORT_WINDOW);
         self.report_votes.push(ReportVote { at: now, player, voter });
-        // only reporters at an address that holds a seat count, so outsiders cannot mute anyone
-        let seated = |v: &Voter| v.ip.parse::<IpAddr>().is_ok_and(|ip| self.players.iter().any(|p| limit_key(p.ip) == ip));
+        // only reporters at an address that has held a seat for a while count, so outsiders cannot mute anyone
+        let seated = |v: &Voter| {
+            v.ip.parse::<IpAddr>().is_ok_and(|ip| {
+                self.players.iter().any(|p| limit_key(p.ip) == ip && now.duration_since(p.joined) >= REPORTER_SEATED)
+            })
+        };
         let voters: Vec<&Voter> = self.report_votes.iter().filter(|v| v.player == player && seated(&v.voter)).map(|v| &v.voter).collect();
         if distinct_reporters(&voters) < REPORTS_TO_MUTE || self.player(player).is_some_and(|p| p.muted) {
             return;
         }
         self.report_votes.retain(|v| v.player != player);
-        self.auto_mute(player);
+        self.auto_mute(player, now);
     }
 
     /// Mutes `player` after reports from several players, and tells the player and the host.
-    fn auto_mute(&mut self, player: u32) {
-        let Some(name) = self.set_muted(player, true) else { return };
+    fn auto_mute(&mut self, player: u32, now: Instant) {
+        let Some(name) = self.set_muted(player, true, Some(now + AUTO_MUTE)) else { return };
         let line = format!("{name} was muted after reports from several players.");
         self.notice(player, &line);
         if let Some(host) = self.host.filter(|h| *h != player) {
@@ -1109,18 +1179,47 @@ impl Room {
         }
     }
 
-    /// Sets a player's mute for this room; the mute keys keep it across a rejoin. Returns the player's name.
-    fn set_muted(&mut self, player: u32, muted: bool) -> Option<String> {
+    /// Sets a player's mute for this room, until `until` when reports set it; the mute keys keep it across a rejoin.
+    /// Returns the player's name.
+    fn set_muted(&mut self, player: u32, muted: bool, until: Option<Instant>) -> Option<String> {
         let p = self.player_mut(player)?;
         p.muted = muted;
         let keys = conn_keys(&p.ip, p.account.as_ref());
         let name = p.name.clone();
-        self.mutes.retain(|m| !m.iter().any(|k| keys.contains(k)));
+        // a mute from reports leaves the host's own in place
+        self.mutes.retain(|(m, end)| (until.is_some() && end.is_none()) || !m.iter().any(|k| keys.contains(k)));
         if muted {
-            self.mutes.push(keys);
+            self.mutes.push((keys, until));
         }
         self.room_changed();
         Some(name)
+    }
+
+    /// Whether a mute is kept under one of `keys` (see [`conn_keys`]).
+    fn muted_keys(&self, keys: &[String]) -> bool {
+        self.mutes.iter().any(|(m, _)| m.iter().any(|k| keys.contains(k)))
+    }
+
+    /// Ends the mutes from reports that have run their time at `now`.
+    fn expire_mutes(&mut self, now: Instant) {
+        let before = self.mutes.len();
+        self.mutes.retain(|(_, end)| end.is_none_or(|end| now < end));
+        if self.mutes.len() == before {
+            return;
+        }
+        let free: Vec<u32> = self
+            .players
+            .iter()
+            .filter(|p| p.muted && !self.muted_keys(&conn_keys(&p.ip, p.account.as_ref())))
+            .map(|p| p.id)
+            .collect();
+        for id in free {
+            if let Some(p) = self.player_mut(id) {
+                p.muted = false;
+            }
+            self.notice(id, "You can chat again");
+        }
+        self.room_changed();
     }
 
     fn is_host(&self, id: u32) -> bool {
@@ -1166,35 +1265,48 @@ impl Room {
     }
 
     fn join(&mut self, conn: ConnInfo, password: Option<String>, resume: Option<String>) -> JoinReply {
-        if let Some(i) = resume.and_then(|t| self.players.iter().position(|p| p.token == t)) {
-            return Ok(self.resume(i, conn));
+        let account = conn.account.as_ref().map(|a| a.id);
+        // a token gives back the seat it was issued for, and only to who held it: the same account, or a guest a guest's
+        if let Some(t) = resume {
+            let mine = |p: &RPlayer| p.token == t && p.account.as_ref().map(|a| a.id) == account;
+            if let Some(i) = self.players.iter().position(mine) {
+                return Ok(self.resume(i, conn));
+            }
         }
         let keys = conn_keys(&conn.ip, conn.account.as_ref());
         if self.bans.iter().any(|b| b.keys.iter().any(|k| keys.contains(k))) {
             return Err(("banned".into(), "You are banned from this room".into()));
         }
+        // coming and going costs everyone in the room; the join that creates it is not counted
+        if !self.players.is_empty() && !self.hub.joins.allow(limit_key(conn.ip)) {
+            return Err(("rate_limited".into(), TOO_MANY_JOINS.into()));
+        }
         // one seat per signed-in account: another connection of the same account takes the seat over
-        if let Some(account) = conn.account.as_ref().map(|a| a.id) {
-            if let Some(i) = self.players.iter().position(|p| p.account.as_ref().is_some_and(|a| a.id == account)) {
+        if account.is_some() {
+            if let Some(i) = self.players.iter().position(|p| p.account.as_ref().map(|a| a.id) == account) {
                 return Ok(self.resume(i, conn));
             }
         }
-        if let Some(pw) = &self.password {
-            if !password.as_deref().is_some_and(|p| ct_eq(p, pw)) {
-                return Err(("wrong_password".into(), "Wrong password".into()));
-            }
-        }
+        self.check_password(conn.ip, password.as_deref())?;
         // a guest whose connection died before it learned its token (or whose tab closed) comes back without one: the
         // same name from the same address takes the held seat, or the room would show the player twice until it expires
-        if conn.account.is_none() {
-            let held = |p: &RPlayer| p.live().is_none() && p.account.is_none() && p.ip == conn.ip && p.name == conn.name;
+        if account.is_none() {
+            let held = |p: &RPlayer| p.live().is_none() && p.account.is_none() && p.ip == conn.ip && p.asked() == conn.name;
             if let Some(i) = self.players.iter().position(held) {
                 return Ok(self.resume(i, conn));
             }
         }
+        // quick play has no host to remove anyone, so one network cannot take a whole room
+        if self.quick.is_some() && quick_seats_taken(self.players.iter().map(|p| p.ip), conn.ip) {
+            let message = format!("Your network already has {QUICK_SEATS_PER_IP} players in this room. Join another room.");
+            return Err(("room_full".into(), message));
+        }
         if self.players.len() >= self.max_players as usize {
             return Err(("room_full".into(), "The room is full".into()));
         }
+        // a guest's name is free to take, so a second one gets a number; an account's name is its own
+        let name = if account.is_some() { conn.name.clone() } else { self.free_name(&conn.name) };
+        let asked = (name != conn.name).then(|| conn.name.clone());
         let id = self.next_id;
         self.next_id += 1;
         // leaving a Lives teams match and coming back must not buy new lives
@@ -1208,24 +1320,25 @@ impl Room {
         let in_match = match self.game.as_mut() {
             Some(g) if team != TEAM_SPECTATOR => {
                 g.m.join(id, team as f64);
+                g.tallies.seat(id, conn.ip, account);
                 true
             }
             _ => false,
         };
         let token = new_token();
-        info!(room = %self.code, player = id, name = %conn.name, ip = %conn.ip, "join");
+        info!(room = %self.code, player = id, name = %name, ip = %conn.ip, "join");
         let xp = conn.xp;
         let taken: Vec<u32> = self.players.iter().map(|p| p.color).collect();
         let color = conn.color.unwrap_or_else(|| {
             DEFAULT_COLORS.iter().copied().find(|c| !taken.contains(c)).unwrap_or(DEFAULT_COLORS[id as usize % DEFAULT_COLORS.len()])
         });
-        let name = conn.name.clone();
+        let (ip, muted) = (conn.ip, self.muted_keys(&keys));
         self.players.push(RPlayer {
             id,
-            name: conn.name.clone(),
+            name: name.clone(),
             account: conn.account.clone(),
             xp,
-            ip: conn.ip,
+            ip,
             token: token.clone(),
             link: Link::Live(conn),
             team,
@@ -1249,16 +1362,21 @@ impl Room {
             rate: (0, 0),
             record_seen: None,
             team_changed: left,
-            muted: self.mutes.iter().any(|m| m.iter().any(|k| keys.contains(k))),
+            muted,
             offering: false,
+            joined: Instant::now(),
+            asked,
         });
         // quick-play rooms have no host
         if self.host.is_none() && self.quick.is_none() {
             self.host = Some(id);
         }
+        self.active = Instant::now();
         let i = self.players.len() - 1;
         self.catch_up(i);
-        self.system_chat(&format!("{name} has joined the game"));
+        if !muted {
+            self.announce(ip, &format!("{name} has joined the game"));
+        }
         if self.is_host(id) {
             self.notice(id, HOST_HINT);
         } else if self.locked {
@@ -1273,6 +1391,48 @@ impl Room {
         self.publish_players();
         self.quick_start();
         Ok((id, token))
+    }
+
+    /// Refuses a wrong password. After too many of them from one address, every password from it is refused for a
+    /// minute, the right one too, or the guessing would go on.
+    fn check_password(&mut self, ip: IpAddr, given: Option<&str>) -> Result<(), (String, String)> {
+        let Some(password) = &self.password else { return Ok(()) };
+        let wrong = || ("wrong_password".to_string(), "Wrong password".to_string());
+        // a join without a password is the client asking whether one is needed, not a guess
+        let Some(given) = given.filter(|p| !p.is_empty()) else { return Err(wrong()) };
+        let from = limit_key(ip);
+        if self.guesses.full(&from) {
+            let message = "Too many wrong passwords. Wait a minute, then try again.";
+            return Err(("rate_limited".into(), message.into()));
+        }
+        if ct_eq(given, password) {
+            return Ok(());
+        }
+        self.guesses.prune();
+        self.guesses.allow(from);
+        Err(wrong())
+    }
+
+    /// `name`, or the first of "name 2", "name 3" and so on that no seat has, ignoring case: two players of one name
+    /// pass for each other.
+    fn free_name(&self, name: &str) -> String {
+        let taken = |n: &str| self.players.iter().any(|p| p.name.eq_ignore_ascii_case(n));
+        let mut free = name.to_string();
+        let mut n = 1;
+        while taken(&free) {
+            n += 1;
+            let tail = format!(" {n}");
+            // names are ASCII (see `name_shape`), so any byte is a place to cut
+            free = format!("{}{tail}", name[..name.len().min(MAX_NAME_LEN - tail.len())].trim_end());
+        }
+        free
+    }
+
+    /// The "joined" and "left" lines, paced like chat: a seat that comes and goes must not fill it.
+    fn announce(&mut self, ip: IpAddr, text: &str) {
+        if spend_chat(&mut self.chat_buckets, &[ChatKey::Arrivals(limit_key(ip))], Instant::now()) {
+            self.system_chat(text);
+        }
     }
 
     /// Tells a player who joined the running match why they do not play yet, when the mode makes them wait.
@@ -1313,6 +1473,7 @@ impl Room {
         p.link = Link::Live(conn);
         let (id, token) = (p.id, p.token.clone());
         info!(room = %self.code, player = id, name = %p.name, "resumed");
+        self.active = Instant::now();
         self.catch_up(i);
         if self.away_host == Some(id) {
             self.away_host = None;
@@ -1357,7 +1518,7 @@ impl Room {
         // a guest back on a new connection before this one was known dead has a second seat by now: that one (the
         // newer) stays
         let back = self.player(id).filter(|p| p.account.is_none()).and_then(|old| {
-            let same = |p: &&RPlayer| p.id > id && p.live().is_some() && p.account.is_none() && p.ip == old.ip && p.name == old.name;
+            let same = |p: &&RPlayer| p.id > id && p.live().is_some() && p.account.is_none() && p.ip == old.ip && p.asked() == old.asked();
             self.players.iter().find(same).map(|p| p.id)
         });
         if let Some(new) = back {
@@ -1370,14 +1531,41 @@ impl Room {
         let Some(p) = self.player_mut(id) else { return };
         let limit = if leaving { LEAVING_LIMIT } else { LOST_LIMIT };
         p.link = Link::Lost { at: Instant::now(), limit };
-        let in_match = p.in_match;
+        let (in_match, ip) = (p.in_match, p.ip);
         info!(room = %self.code, player = id, leaving, "connection lost");
         if in_match {
             if let Some(g) = self.game.as_mut() {
                 g.m.neutralize(id);
             }
         }
+        self.trim_held(ip);
         self.room_changed();
+    }
+
+    /// A custom room holds at most [`HELD_PER_IP`] seats of one address that dropped soon after joining, or joining and
+    /// dropping fills it: the oldest one goes, never the host's. Seats of players who had stayed are all held, so a router
+    /// restart costs a household nothing. Quick play counts every seat instead (see [`quick_seats_taken`]).
+    fn trim_held(&mut self, ip: IpAddr) {
+        if self.quick.is_some() || local_address(ip) {
+            return;
+        }
+        let from = limit_key(ip);
+        let held: Vec<(Instant, u32)> = self
+            .players
+            .iter()
+            .filter(|p| limit_key(p.ip) == from)
+            .filter_map(|p| match p.link {
+                Link::Lost { at, .. } if at.duration_since(p.joined) < SHORT_STAY => Some((at, p.id)),
+                _ => None,
+            })
+            .collect();
+        if held.len() <= HELD_PER_IP {
+            return;
+        }
+        let spare = |id: u32| self.host == Some(id) || self.away_host == Some(id);
+        if let Some(&(_, id)) = held.iter().filter(|(_, id)| !spare(*id)).min_by_key(|(at, _)| *at) {
+            self.remove(id, "seat given up");
+        }
     }
 
     /// Gives the host role to a connected player while the host's connection has been gone for [`HOST_AWAY`]: a room
@@ -1429,8 +1617,8 @@ impl Room {
             }
         }
         // kicks and bans announce themselves, and a player who reconnected has not left
-        if why != "kicked" && why != "banned" && why != "reconnected" {
-            self.system_chat(&format!("{} has left the game", p.name));
+        if why != "kicked" && why != "banned" && why != "reconnected" && !p.muted {
+            self.announce(p.ip, &format!("{} has left the game", p.name));
         }
         if self.host == Some(id) {
             // prefer a connected player as the new host
@@ -1706,20 +1894,23 @@ impl Room {
                 if self.player(id).is_some_and(|p| p.muted) {
                     return self.error(id, "muted", "The host has muted you");
                 }
+                if !self.allow_line(id, &text) {
+                    return self.error(id, "repeat", "Don't repeat the same message.");
+                }
                 let Some(p) = self.player_mut(id) else { return };
                 p.active = Instant::now();
                 let name = p.name.clone();
+                self.active = Instant::now();
                 // a line that is only a YouTube link suggests it for the jukebox
                 if let Some(video) = youtube::video_id(&text) {
+                    // kept as sent: the title is someone else's words
+                    self.keep_chat(&name, &text);
                     let tx = self.tx.clone();
                     tokio::spawn(async move {
                         let title = youtube::title(&video).await.unwrap_or_else(|| video.clone());
                         let _ = tx.send(RoomCmd::Suggested { from: id, name, video, title });
                     });
                     return;
-                }
-                if !self.repeats.allow(&id, &text, Instant::now()) {
-                    return self.error(id, "repeat", "Don't repeat the same message.");
                 }
                 let text = emoji::replace_shortcodes(&text);
                 self.keep_chat(&name, &text);
@@ -1878,8 +2069,9 @@ impl Room {
                 self.to(id, &ServerMsg::MapCode { code: self.map_code.clone(), name: self.map_name.clone() });
             }
             ClientMsg::SetColor { color } => {
-                if let Some(p) = self.player_mut(id) {
-                    p.color = color & 0xffffff;
+                let color = color & 0xffffff;
+                if let Some(p) = self.player_mut(id).filter(|p| p.color != color) {
+                    p.color = color;
                     self.room_changed();
                 }
             }
@@ -1938,7 +2130,7 @@ impl Room {
                 if player == id && muted {
                     return;
                 }
-                let Some(name) = self.set_muted(player, muted) else { return };
+                let Some(name) = self.set_muted(player, muted, None) else { return };
                 if muted {
                     self.notice(player, "The host muted you: your chat lines are not sent");
                     self.system_chat(&format!("{name} was muted"));
@@ -2044,12 +2236,27 @@ impl Room {
             self.error(id, "muted", "The host has muted you");
         } else if !self.take_chat_token(id) {
             self.error(id, "rate_limited", "You're doing that too much!");
-        } else if !self.repeats.allow(&id, &format!("suggest {what}"), Instant::now()) {
+        } else if !self.allow_line(id, &format!("suggest {what}")) {
             self.error(id, "repeat", "Don't repeat the same message.");
         } else {
             return Some(name);
         }
         None
+    }
+
+    /// Records `text` with the repeat guard (false: refused). Lines count by account, else by address, so leaving and
+    /// coming back starts no new count; the guests of one address share an allowance for each of them.
+    fn allow_line(&mut self, id: u32, text: &str) -> bool {
+        let Some(p) = self.player(id) else { return false };
+        let (who, people) = match &p.account {
+            Some(a) => (ChatKey::Account(a.id), 1),
+            None => {
+                let from = limit_key(p.ip);
+                let guests = self.players.iter().filter(|q| q.account.is_none() && limit_key(q.ip) == from).count();
+                (ChatKey::Address(from), guests)
+            }
+        };
+        self.repeats.allow(&who, text, Instant::now(), people)
     }
 
     /// The host's changes to the room itself; everyone hears what changed.
@@ -2219,6 +2426,7 @@ impl Room {
                 }
                 if team != TEAM_SPECTATOR {
                     g.m.join(id, team as f64);
+                    g.tallies.seat(id, p.ip, p.account.as_ref().map(|a| a.id));
                     joined = true;
                 }
                 p.in_match = team != TEAM_SPECTATOR;
@@ -2300,8 +2508,12 @@ impl Room {
         if self.settings.record_mode && !records && self.map_meta.is_some() {
             self.system_chat("Times are not recorded with changed physics settings.");
         }
+        let mut tallies = award::Tallies::default();
         for p in self.players.iter_mut() {
             p.in_match = p.team != TEAM_SPECTATOR;
+            if p.in_match {
+                tallies.seat(p.id, p.ip, p.account.as_ref().map(|a| a.id));
+            }
             p.restart_feed(start.start_tick, Instant::now());
             p.snapshot_at = None;
             p.team_changed = None;
@@ -2317,10 +2529,11 @@ impl Room {
             step_total_us: 0.0,
             step_count: 0,
             step_max_us: 0.0,
-            tallies: award::Tallies::default(),
+            tallies,
             qa: qa_events::EventLog::open(self.players.iter().filter(|p| p.team != TEAM_SPECTATOR).map(|p| (p.id, p.name.clone())).collect()),
             play_counted: false,
             records,
+            verdict: None,
         });
         self.room_changed();
     }
@@ -2452,8 +2665,12 @@ impl Room {
     /// quick-play rotation at the end of each game.
     fn award(&mut self, quick: bool) {
         let Some(g) = self.game.as_ref() else { return };
-        let round = &g.m.state.round;
+        // whoever was in the match when the result was decided is paid for the team they had then: changing team after
+        // that gains nothing, and who came later is not in that round
+        let round = g.verdict.as_ref().unwrap_or(&g.m.state.round);
         let gs = &g.m.start.settings;
+        // a game one player had to themselves says nothing about how they play
+        let contested = g.tallies.contested();
         let mut games = Vec::new();
         let awards: Vec<(u32, i32, u32)> = self
             .players
@@ -2461,7 +2678,7 @@ impl Room {
             .filter_map(|p| {
                 let r = if quick { award::quick_award(round, gs.game_mode, p.id) } else { award::match_award(round, gs, p.id) };
                 let (place, xp) = r?;
-                if let Some(a) = &p.account {
+                if let Some(a) = p.account.as_ref().filter(|_| contested) {
                     if let Some(stats) = g.tallies.game(p.id, place) {
                         games.push((a.id, stats));
                     }
@@ -2608,6 +2825,11 @@ impl Room {
                 log.record(g.m.tick, &prev, &g.m.state);
             }
             g.tallies.observe(&g.m.state.round, period.as_secs_f64());
+            if g.m.state.round.game_over <= -1.0 {
+                g.verdict = None;
+            } else if g.verdict.is_none() {
+                g.verdict = Some(g.m.state.round.clone());
+            }
             let us = t0.elapsed().as_secs_f64() * 1e6;
             g.step_total_us += us;
             g.step_count += 1;
@@ -2805,6 +3027,9 @@ impl Room {
         s.bytes_in_per_s = self.players.iter().map(|p| p.rate.0).sum();
         s.bytes_out_per_s = self.players.iter().map(|p| p.rate.1).sum();
         s.recent_chat = self.chat_log.iter().cloned().collect();
+        if self.game.is_some() {
+            self.active = Instant::now();
+        }
         match &mut self.game {
             Some(g) => {
                 s.tick = g.m.tick;
@@ -2867,6 +3092,7 @@ impl Room {
         let mut s = self.summary.lock().unwrap();
         s.players = players;
         s.host_country = host_country;
+        s.active = Some(self.active);
     }
 }
 
@@ -2886,6 +3112,7 @@ mod tests {
     use super::*;
     use crate::conn::tests::start;
     use crate::hub::ConnStats;
+    use crate::rotation::{ModeMeta, QuickMode};
 
     /// A connection from `ip`; the test reads what the room sends it through the receiver.
     fn conn(name: &str, ip: &str) -> (ConnInfo, mpsc::UnboundedReceiver<Out>) {
@@ -3172,9 +3399,9 @@ mod tests {
         let room = new_room(hub);
         let (host, mut rx) = conn("Ann", "10.0.0.1");
         let id = join(&room, host.clone()).await;
-        for (name, ip) in [("Bo", "10.0.0.2"), ("bo", "10.0.0.3")] {
-            join(&room, conn(name, ip).0).await;
-        }
+        // a guest's name is numbered, but an account keeps its own
+        join(&room, conn("Bo", "10.0.0.2").0).await;
+        join(&room, signed_in(conn("bo", "10.0.0.3").0, 3)).await;
         say(&room, id, &host.out, "/kick Bo");
         assert!(told(&room, &mut rx, "Several players are called").await);
         assert_eq!(room.summary.lock().unwrap().players.len(), 3);
@@ -3191,6 +3418,11 @@ mod tests {
         let id = join(&room, guest).await;
         let _ = room.tx.send(RoomCmd::Lost { player: id, out, leaving: false });
         let _ = room.tx.send(RoomCmd::Evict(Evict::Ip("::ffff:10.0.0.2".parse().unwrap())));
+        settle(&room).await;
+        assert_eq!(room.summary.lock().unwrap().players.len(), 1);
+        // a seat still connected goes too: its socket may no longer say which account it holds
+        join(&room, signed_in(conn("Ann", "10.0.0.3").0, 7)).await;
+        let _ = room.tx.send(RoomCmd::Evict(Evict::Account(7)));
         settle(&room).await;
         assert_eq!(room.summary.lock().unwrap().players.len(), 1);
     }
@@ -3378,12 +3610,6 @@ mod tests {
         Voter { ip: ip.into(), account }
     }
 
-    /// Files a report on `player` by `reporter`, as the report endpoint does.
-    fn report(room: &RoomHandle, player: u32, reporter: Voter) {
-        let (reply, _rx) = oneshot::channel();
-        let _ = room.tx.send(RoomCmd::Evidence { player: Some(player), reporter: Some(reporter), reply });
-    }
-
     /// The server messages received so far, parsed; each has its tag in `t`.
     fn msgs(rx: &mut mpsc::UnboundedReceiver<Out>) -> Vec<serde_json::Value> {
         texts(rx).iter().filter_map(|t| serde_json::from_str(t).ok()).collect()
@@ -3425,45 +3651,329 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn three_reporters_mute_a_player_but_one_address_does_not() {
+    async fn three_reporters_mute_a_player_for_a_while_but_one_address_does_not() {
         let (hub, _) = start().await;
-        let room = new_room(hub);
+        let (mut room, _cmds, _) = idle_room(hub);
         let (host, mut host_rx) = conn("Host", "10.0.0.1");
-        let _host_id = join(&room, host).await;
+        room.join(host, None, None).unwrap();
         let (guest, mut guest_rx) = conn("Guest", "10.0.0.2");
-        let guest_out = guest.out.clone();
-        let guest_id = join(&room, guest).await;
+        let (guest_id, _) = room.join(guest, None, None).unwrap();
 
-        // players at three more addresses, who can report
+        // players at three more addresses, who can report once they have been in the room for a while
         for (name, ip) in [("One", "10.0.1.1"), ("Two", "10.0.2.1"), ("Three", "10.0.3.1")] {
             let (seated, _rx) = conn(name, ip);
-            join(&room, seated).await;
+            room.join(seated, None, None).unwrap();
         }
+        let now = Instant::now();
+        let seated = now + REPORTER_SEATED;
+        let muted = |room: &Room| room.player(guest_id).unwrap().muted;
+        for ip in ["10.0.1.1", "10.0.2.1", "10.0.3.1"] {
+            room.count_report(guest_id, voter(ip, None), now);
+        }
+        assert!(!muted(&room), "seats taken a moment ago");
+        room.report_votes.clear();
 
         // reports from addresses with no seat in the room count for nothing
         for (ip, account) in [("10.9.0.1", 1), ("10.9.0.2", 2), ("10.9.0.3", 3)] {
-            report(&room, guest_id, voter(ip, Some(account)));
+            room.count_report(guest_id, voter(ip, Some(account)), seated);
         }
-        settle(&room).await;
-        assert!(!msgs(&mut guest_rx).iter().any(|m| m["text"].as_str().is_some_and(|t| t.contains("muted after reports"))));
-
         // three reports from one address are one reporter
-        report(&room, guest_id, voter("10.0.1.1", Some(11)));
-        report(&room, guest_id, voter("10.0.1.1", Some(12)));
-        report(&room, guest_id, voter("10.0.1.1", Some(13)));
-        settle(&room).await;
-        assert!(!msgs(&mut guest_rx).iter().any(|m| m["text"].as_str().is_some_and(|t| t.contains("muted after reports"))));
+        for account in [11, 12, 13] {
+            room.count_report(guest_id, voter("10.0.1.1", Some(account)), seated);
+        }
+        assert!(!muted(&room));
 
         // a third distinct reporter mutes the player, and both are told
-        report(&room, guest_id, voter("10.0.2.1", Some(21)));
-        report(&room, guest_id, voter("10.0.3.1", None));
-        settle(&room).await;
+        room.count_report(guest_id, voter("10.0.2.1", Some(21)), seated);
+        room.count_report(guest_id, voter("10.0.3.1", None), seated);
         let line = "Guest was muted after reports from several players.";
         assert!(msgs(&mut guest_rx).iter().any(|m| m["text"] == line));
         assert!(msgs(&mut host_rx).iter().any(|m| m["text"] == line));
-        say(&room, guest_id, &guest_out, "hello");
+
+        room.expire_mutes(seated + AUTO_MUTE - Duration::from_secs(1));
+        assert!(muted(&room));
+        room.expire_mutes(seated + AUTO_MUTE);
+        assert!(!muted(&room));
+        assert!(msgs(&mut guest_rx).iter().any(|m| m["text"] == "You can chat again"));
+
+        // the host's own mute stays
+        room.set_muted(guest_id, true, None);
+        room.set_muted(guest_id, true, Some(seated));
+        room.expire_mutes(seated + AUTO_MUTE);
+        assert!(muted(&room));
+    }
+
+    /// A room the test drives by hand, without its task.
+    fn idle_room(hub: Arc<Hub>) -> (Room, mpsc::UnboundedReceiver<RoomCmd>, RoomHandle) {
+        build(hub, "TEST02".into(), "127.0.0.1".parse().unwrap(), "test".into(), None, 16, false, custom())
+    }
+
+    fn open_room(hub: Arc<Hub>, password: Option<&str>, public: bool, setup: RoomSetup) -> RoomHandle {
+        spawn(hub, "TEST02".into(), "127.0.0.1".parse().unwrap(), "test".into(), password.map(Into::into), 16, public, setup)
+    }
+
+    fn custom() -> RoomSetup {
+        RoomSetup::Custom { map: None, defaults: None }
+    }
+
+    fn quick() -> RoomSetup {
+        let meta = ModeMeta {
+            title: "Quick".into(),
+            description: String::new(),
+            max_players: 16,
+            teams: false,
+            game_mode: mode::KILLS,
+            limit: 10.0,
+        };
+        RoomSetup::Quick { mode: QuickMode { id: "qp_0".into(), meta }, maps: Vec::new() }
+    }
+
+    /// The player's id and token, or the code the join was refused with.
+    async fn try_join(room: &RoomHandle, info: ConnInfo, password: Option<&str>, resume: Option<&str>) -> Result<(u32, String), String> {
+        let (reply, rx) = oneshot::channel();
+        let (password, resume) = (password.map(String::from), resume.map(String::from));
+        let _ = room.tx.send(RoomCmd::Join { conn: info, password, resume, reply });
+        rx.await.unwrap().map_err(|(code, _)| code)
+    }
+
+    /// The connection, signed in as account `id`.
+    fn signed_in(mut info: ConnInfo, id: i64) -> ConnInfo {
+        info.account = Some(AccountRef { id, name: info.name.clone() });
+        info
+    }
+
+    /// Joins and then drops the connection, which holds the seat.
+    async fn join_and_drop(room: &RoomHandle, name: &str, ip: &str) -> u32 {
+        let (info, _rx) = conn(name, ip);
+        let out = info.out.clone();
+        let id = join(room, info).await;
+        let _ = room.tx.send(RoomCmd::Lost { player: id, out, leaving: false });
+        settle(room).await;
+        id
+    }
+
+    fn names(room: &RoomHandle) -> Vec<String> {
+        room.summary.lock().unwrap().players.iter().map(|p| p.name.clone()).collect()
+    }
+
+    #[tokio::test]
+    async fn one_network_cannot_fill_a_room() {
+        let (hub, _) = start().await;
+        let room = open_room(hub.clone(), None, true, quick());
+        for i in 0..4 {
+            join(&room, conn(&format!("P{i}"), "203.0.113.7").0).await;
+        }
+        assert_eq!(try_join(&room, conn("P4", "203.0.113.7").0, None, None).await, Err("room_full".into()));
+        // a school's own network is not one player
+        for i in 0..5 {
+            join(&room, conn(&format!("L{i}"), "10.0.0.7").0).await;
+        }
+
+        // seats dropped right after joining pile up no further in a custom room; the host's stays
+        let lobby = open_room(hub, None, true, custom());
+        join_and_drop(&lobby, "Host", "203.0.113.7").await;
+        for i in 0..5 {
+            join_and_drop(&lobby, &format!("D{i}"), "203.0.113.7").await;
+        }
+        assert_eq!(names(&lobby), ["Host", "D4"]);
+    }
+
+    #[tokio::test]
+    async fn a_household_that_drops_after_playing_keeps_every_seat() {
+        let (hub, _) = start().await;
+        let (mut room, _cmds, _) = idle_room(hub);
+        room.join(conn("Host", "10.0.0.1").0, None, None).unwrap();
+        let drop = |room: &mut Room, name: &str, stayed: Duration| {
+            let (info, _rx) = conn(name, "203.0.113.7");
+            let out = info.out.clone();
+            let (id, _) = room.join(info, None, None).unwrap();
+            room.player_mut(id).unwrap().joined -= stayed;
+            room.lost(id, &out, false);
+        };
+        for i in 0..4 {
+            drop(&mut room, &format!("K{i}"), SHORT_STAY);
+        }
+        assert_eq!(room.players.len(), 5);
+        // newcomers who pull the plug count among themselves only
+        for i in 0..3 {
+            drop(&mut room, &format!("D{i}"), Duration::ZERO);
+        }
+        let names: Vec<&str> = room.players.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Host", "K0", "K1", "K2", "K3", "D1", "D2"]);
+    }
+
+    #[tokio::test]
+    async fn password_guesses_and_joins_are_limited() {
+        let (hub, _) = start().await;
+        let room = open_room(hub.clone(), Some("right"), false, custom());
+        let guest = |ip: &str| conn("Guest", ip).0;
+        try_join(&room, conn("Host", "198.51.100.1").0, Some("right"), None).await.unwrap();
+        // asking whether there is a password is not a guess
+        for _ in 0..20 {
+            assert_eq!(try_join(&room, guest("203.0.113.1"), None, None).await, Err("wrong_password".into()));
+        }
+        for _ in 0..10 {
+            assert_eq!(try_join(&room, guest("203.0.113.1"), Some("no"), None).await, Err("wrong_password".into()));
+        }
+        assert_eq!(try_join(&room, guest("203.0.113.1"), Some("right"), None).await, Err("rate_limited".into()));
+        // another address is not held back by it
+        let (_, token) = try_join(&room, guest("203.0.113.2"), Some("right"), None).await.unwrap();
+        // a seat's token is never refused
+        try_join(&room, guest("203.0.113.1"), None, Some(&token)).await.unwrap();
+
+        let open = open_room(hub, None, false, custom());
+        join(&open, conn("Host", "198.51.100.1").0).await;
+        let mut codes = Vec::new();
+        for _ in 0..61 {
+            codes.push(try_join(&open, guest("198.51.100.2"), None, None).await.err());
+        }
+        assert_eq!(codes[59], Some("room_full".into()));
+        assert_eq!(codes[60], Some("rate_limited".into()));
+    }
+
+    #[tokio::test]
+    async fn coming_and_going_does_not_flood_the_chat() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        let (host, mut rx) = conn("Host", "10.0.0.1");
+        let host_id = join(&room, host.clone()).await;
+        let began = Instant::now();
+        for _ in 0..40 {
+            let (info, _rx) = conn("Spam", "203.0.113.7");
+            let out = info.out.clone();
+            let player = join(&room, info).await;
+            let _ = room.tx.send(RoomCmd::Leave { player, out });
+        }
         settle(&room).await;
-        assert!(msgs(&mut guest_rx).iter().any(|m| m["t"] == "error" && m["code"] == "muted"));
+        let lines = msgs(&mut rx).iter().filter(|m| m["text"].as_str().is_some_and(|t| t.ends_with("the game"))).count();
+        // the burst, and one more for each second this took
+        assert!(lines <= 10 + began.elapsed().as_secs() as usize, "{lines} lines");
+
+        // a muted player is not announced, however often they come back
+        let (loud, _rx) = conn("Loud", "203.0.113.9");
+        let out = loud.out.clone();
+        let player = join(&room, loud).await;
+        mute(&room, host_id, &host.out, player, true);
+        let _ = room.tx.send(RoomCmd::Leave { player, out });
+        settle(&room).await;
+        msgs(&mut rx);
+        join(&room, conn("Loud", "203.0.113.9").0).await;
+        assert!(!told(&room, &mut rx, "has joined").await);
+    }
+
+    #[tokio::test]
+    async fn the_repeat_guard_outlives_the_seat() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        join(&room, conn("Host", "10.0.0.1").0).await;
+        for round in 0..3 {
+            let (info, mut rx) = conn("Ad", "203.0.113.7");
+            let out = info.out.clone();
+            let player = join(&room, info).await;
+            say(&room, player, &out, "buy my maps");
+            assert_eq!(codes(&room, &mut rx).await.contains(&"repeat".to_string()), round == 2);
+            let _ = room.tx.send(RoomCmd::Leave { player, out });
+        }
+    }
+
+    #[tokio::test]
+    async fn links_are_chat_lines_too() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        youtube::seed("dQw4w9WgXcQ", "A song");
+        let (info, mut rx) = conn("Dj", "10.0.0.1");
+        let out = info.out.clone();
+        let player = join(&room, info).await;
+        for _ in 0..3 {
+            say(&room, player, &out, "https://youtu.be/dQw4w9WgXcQ");
+        }
+        assert_eq!(codes(&room, &mut rx).await, ["repeat"]);
+        let evidence = gather_evidence(&room, None, None).await.unwrap();
+        assert!(evidence.chat.iter().any(|l| l.text == "https://youtu.be/dQw4w9WgXcQ" && l.name == "Dj"));
+    }
+
+    #[tokio::test]
+    async fn the_team_at_the_decision_wins() {
+        let (hub, _) = start().await;
+        let (mut room, _cmds, _) = idle_room(hub);
+        let map: serde_json::Value = serde_json::from_str(MAP).unwrap();
+        let (code, state) = load_state(MapData::from_json(&map["map"]).unwrap().to_code()).await.unwrap();
+        (room.map_code, room.map_state) = (code, Some(state));
+        room.settings.game_mode = mode::TEAM_ROUNDS;
+        let mut seats = Vec::new();
+        for (name, ip) in [("One", "10.0.0.1"), ("Two", "10.0.0.2")] {
+            let (info, rx) = conn(name, ip);
+            seats.push((room.join(info, None, None).unwrap().0, rx));
+        }
+        room.start_match();
+        let team = |room: &Room, id| room.player(id).unwrap().team;
+        seats.sort_by_key(|(id, _)| team(&room, *id));
+        let [(red, red_rx), (blue, blue_rx)] = &mut seats[..] else { panic!("two seats") };
+        assert_eq!((team(&room, *red), team(&room, *blue)), (TEAM_RED, TEAM_BLUE));
+        let tick = |room: &mut Room, game_over: f64| {
+            let g = room.game.as_mut().unwrap();
+            g.m.state.round.objective_team = f64::from(TEAM_RED);
+            g.m.state.round.game_over = game_over;
+            g.next_tick = Instant::now();
+            room.run_ticks();
+        };
+        tick(&mut room, 100.0);
+        // while the result is on screen the loser crosses over, the winner steps out and someone new walks in
+        room.move_to_team(*blue, TEAM_RED).unwrap();
+        room.move_to_team(*red, TEAM_SPECTATOR).unwrap();
+        let (late, mut late_rx) = conn("Late", "10.0.0.3");
+        let (late, _) = room.join(late, None, None).unwrap();
+        room.move_to_team(late, TEAM_RED).unwrap();
+        tick(&mut room, 1.0);
+        assert!(room.game.is_none());
+        let award = |rx: &mut mpsc::UnboundedReceiver<Out>| {
+            msgs(rx).into_iter().find(|m| m["t"] == "xp").and_then(|m| m["placement"].as_i64())
+        };
+        assert_eq!((award(red_rx), award(blue_rx), award(&mut late_rx)), (Some(1), Some(2), None));
+    }
+
+    #[tokio::test]
+    async fn unchanged_colours_are_not_news() {
+        let (hub, _) = start().await;
+        let (mut room, _cmds, _) = idle_room(hub);
+        let (player, _) = room.join(conn("One", "10.0.0.1").0, None, None).unwrap();
+        room.room_dirty = false;
+        let color = room.player(player).unwrap().color;
+        room.message(player, ClientMsg::SetColor { color });
+        assert!(!room.room_dirty);
+        room.message(player, ClientMsg::SetColor { color: color ^ 1 });
+        assert!(room.room_dirty);
+    }
+
+    #[tokio::test]
+    async fn a_token_does_not_give_away_an_accounts_seat() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        join(&room, conn("Host", "10.0.0.1").0).await;
+        let (id, token) = try_join(&room, signed_in(conn("Ann", "10.0.0.2").0, 7), None, None).await.unwrap();
+        for info in [conn("Eve", "10.0.0.3").0, signed_in(conn("Eve", "10.0.0.3").0, 8)] {
+            let (other, _) = try_join(&room, info, None, Some(&token)).await.unwrap();
+            assert_ne!(other, id);
+        }
+        let (again, _) = try_join(&room, signed_in(conn("Ann", "10.0.0.4").0, 7), None, Some(&token)).await.unwrap();
+        assert_eq!(again, id);
+        // and a guest's seat only to a guest
+        let (guest, token) = try_join(&room, conn("Gus", "10.0.0.5").0, None, None).await.unwrap();
+        let (other, _) = try_join(&room, signed_in(conn("Gus", "10.0.0.5").0, 9), None, Some(&token)).await.unwrap();
+        assert_ne!(other, guest);
+    }
+
+    #[tokio::test]
+    async fn a_second_player_of_a_name_gets_a_number() {
+        let (hub, _) = start().await;
+        let room = new_room(hub);
+        join(&room, conn("abcdefghijklmno", "10.0.0.1").0).await;
+        join(&room, conn("ABCDEFGHIJKLMNO", "10.0.0.2").0).await;
+        join(&room, conn("Bo", "10.0.0.3").0).await;
+        let numbered = join_and_drop(&room, "bo", "10.0.0.4").await;
+        assert_eq!(names(&room), ["abcdefghijklmno", "ABCDEFGHIJKLM 2", "Bo", "bo 2"]);
+        // their page asks for the name it has, and gets the held seat
+        assert_eq!(join(&room, conn("bo", "10.0.0.4").0).await, numbered);
     }
 
     fn send(room: &RoomHandle, player: u32, info: &ConnInfo, msg: ClientMsg) {

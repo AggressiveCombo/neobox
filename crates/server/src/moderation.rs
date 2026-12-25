@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 /// Window in which a repeated line from the same sender counts as spam.
 const REPEAT_WINDOW: Duration = Duration::from_secs(30);
-/// Repeats of one line allowed inside [`REPEAT_WINDOW`]; the next one is refused.
+/// Repeats of one line each person behind a sender may make inside [`REPEAT_WINDOW`]; the next one is refused.
 const REPEAT_MAX: usize = 2;
 
 /// Spam guard: refuses the third repeat of a line from one sender within
@@ -22,14 +22,18 @@ impl<K: Eq + Hash + Clone> RepeatGuard<K> {
         Self { recent: HashMap::new() }
     }
 
-    /// `false` when `text` is refused; `true` when it is allowed and recorded.
-    pub fn allow(&mut self, who: &K, text: &str, now: Instant) -> bool {
+    /// `false` when `text` is refused; `true` when it is allowed and recorded. `people`: how many write as `who`.
+    pub fn allow(&mut self, who: &K, text: &str, now: Instant, people: usize) -> bool {
+        // a sender quiet for the window is the same as an unknown one
+        if self.recent.len() > 256 {
+            self.recent.retain(|_, q| q.back().is_some_and(|(_, t)| now.duration_since(*t) <= REPEAT_WINDOW));
+        }
         let key = repeat_key(text);
         let q = self.recent.entry(who.clone()).or_default();
         while q.front().is_some_and(|(_, t)| now.duration_since(*t) > REPEAT_WINDOW) {
             q.pop_front();
         }
-        if q.iter().filter(|(m, _)| similar(m, &key)).count() >= REPEAT_MAX {
+        if q.iter().filter(|(m, _)| similar(m, &key)).count() >= REPEAT_MAX * people.max(1) {
             return false;
         }
         q.push_back((key, now));
@@ -91,11 +95,25 @@ mod tests {
     fn third_repeat_is_refused_and_window_resets() {
         let mut g = RepeatGuard::new();
         let t0 = Instant::now();
-        assert!(g.allow(&1, "hello", t0));
-        assert!(g.allow(&1, "Hello  ", t0));
-        assert!(!g.allow(&1, "hello", t0 + Duration::from_secs(5)));
-        assert!(g.allow(&2, "hello", t0), "another sender is not affected");
-        assert!(g.allow(&1, "hello", t0 + Duration::from_secs(31)));
+        assert!(g.allow(&1, "hello", t0, 1));
+        assert!(g.allow(&1, "Hello  ", t0, 1));
+        assert!(!g.allow(&1, "hello", t0 + Duration::from_secs(5), 1));
+        assert!(g.allow(&2, "hello", t0, 1), "another sender is not affected");
+        assert!(g.allow(&1, "hello", t0 + Duration::from_secs(31), 1));
+        // two people behind one sender have two allowances
+        assert!(g.allow(&2, "hello", t0, 2) && g.allow(&2, "hello", t0, 2) && g.allow(&2, "hello", t0, 2));
+        assert!(!g.allow(&2, "hello", t0, 2));
+    }
+
+    #[test]
+    fn quiet_senders_are_forgotten() {
+        let mut g = RepeatGuard::new();
+        let t0 = Instant::now();
+        for who in 0..300 {
+            g.allow(&who, "hello", t0, 1);
+        }
+        g.allow(&1000, "hello", t0 + Duration::from_secs(31), 1);
+        assert_eq!(g.recent.len(), 1);
     }
 
     #[test]
@@ -109,9 +127,9 @@ mod tests {
             (":)", ":)", ": )"),
         ] {
             let mut g = RepeatGuard::new();
-            assert!(g.allow(&1, a, t0));
-            assert!(g.allow(&1, b, t0));
-            assert!(!g.allow(&1, c, t0), "{a} / {b} / {c}");
+            assert!(g.allow(&1, a, t0, 1));
+            assert!(g.allow(&1, b, t0, 1));
+            assert!(!g.allow(&1, c, t0, 1), "{a} / {b} / {c}");
         }
     }
 
@@ -120,7 +138,7 @@ mod tests {
         let t0 = Instant::now();
         let mut g = RepeatGuard::new();
         for line in ["gg", "gl", "go", "go left", "go right", "ok", "no", "yes", "mango", "banana", "mangos are good"] {
-            assert!(g.allow(&1, line, t0), "{line}");
+            assert!(g.allow(&1, line, t0, 1), "{line}");
         }
     }
 }

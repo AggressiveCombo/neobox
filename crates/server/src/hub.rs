@@ -338,6 +338,15 @@ impl Evict {
     }
 }
 
+/// An address of the server's own machine or network. It can stand for any number of players, so seats and opponents
+/// are not counted by it.
+pub fn local_address(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        IpAddr::V6(a) => a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local(),
+    }
+}
+
 /// An open game socket, as eviction finds it.
 struct Socket {
     ip: IpAddr,
@@ -355,6 +364,8 @@ static OWN_DECODE: Semaphore = Semaphore::const_new(1);
 
 /// What a player hears when too many maps are waiting.
 pub const BUSY: &str = "The server is busy. Try again in a moment.";
+/// What a player hears past [`Hub::joins`].
+pub const TOO_MANY_JOINS: &str = "Too many joins from your network. Wait a minute, then try again.";
 
 /// A turn to decode a map a player sent. Move it to the blocking thread that decodes, so a dropped request does not
 /// let the next decode start early.
@@ -462,6 +473,9 @@ pub struct Hub {
     pub plays: Limiter<(i64, IpAddr)>,
     /// Matches stopped as too heavy, per address that opened the room.
     pub heavy: Limiter<IpAddr>,
+    /// Joins of rooms per address (a reconnect to one's own seat is not counted): far above a school class behind one
+    /// address, far below what joining in a loop or guessing room codes needs.
+    pub joins: Limiter<IpAddr>,
     /// Computing time per address that opened a room, and of all matches (see [`Load`]).
     loads: Mutex<HashMap<IpAddr, Arc<Mutex<Load>>>>,
     all_load: Mutex<Load>,
@@ -517,6 +531,7 @@ impl Hub {
             feedback: Limiter::new(12, Duration::from_secs(600)),
             plays: Limiter::new(1, Duration::from_secs(3600)),
             heavy: Limiter::new(3, Duration::from_secs(600)),
+            joins: Limiter::new(60, Duration::from_secs(60)),
             loads: Mutex::new(HashMap::new()),
             all_load: Mutex::new(Load::new()),
             cores: std::thread::available_parallelism().map_or(1.0, |n| n.get() as f64),
@@ -602,8 +617,9 @@ impl Hub {
         load.lock().unwrap().add(us, now, if crowded { CROWDED_SHARE } else { LOAD_SHARE })
     }
 
-    /// Forgets the loads of addresses without a room once they have drained.
+    /// Forgets the loads of addresses without a room once they have drained, and the joins that no longer count.
     pub fn prune_loads(&self) {
+        self.joins.prune();
         let now = Instant::now();
         self.loads.lock().unwrap().retain(|_, load| Arc::strong_count(load) > 1 || load.lock().unwrap().left(now, LOAD_SHARE) > 0.0);
     }

@@ -3,8 +3,8 @@
 use crate::backend::NAME_TAKEN;
 use crate::geo::distance_km;
 use crate::cluster::{self, Site};
-use crate::hub::{close, AccountRef, Close, ConnInfo, ConnStats, Hub, Out, Presence, RoomHandle};
-use crate::room::{json, RoomCmd};
+use crate::hub::{close, AccountRef, Close, ConnInfo, ConnStats, Hub, Out, Presence, RoomHandle, TOO_MANY_JOINS};
+use crate::room::{json, quick_seats_taken, RoomCmd};
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use neobox_net::*;
@@ -36,6 +36,14 @@ const BUDGET_REFILL: f64 = 10.0;
 /// Rooms one address may hold open. A dropped player's seat keeps a room for a minute, so without a cap one address
 /// could fill the server with rooms nobody is in.
 const MAX_ROOMS_PER_IP: usize = 8;
+/// Places of the room table kept for quick play (a tenth of a small table): custom rooms cannot keep everyone else out.
+const QUICK_RESERVE: usize = 20;
+/// A custom room without a match, a chat line or a join for this long, holding one player or none, may be closed when
+/// a new room has no place.
+const QUIET_ROOM: Duration = Duration::from_secs(10 * 60);
+/// Data-channel messages that may wait for their connection's task, seconds of input frames: past it they are dropped,
+/// and the client sends what they held again.
+const RTC_IN_QUEUE: usize = 256;
 
 /// What a message costs: more when the answer is large or the work heavy. Chat has its own budget in the room.
 fn cost(msg: &ClientMsg) -> f64 {
@@ -66,7 +74,11 @@ fn cost(msg: &ClientMsg) -> f64 {
         | ClientMsg::Mute { .. }
         | ClientMsg::Unban { .. }
         | ClientMsg::GiveHost { .. }
-        | ClientMsg::Jukebox { .. } => 2.0,
+        | ClientMsg::Jukebox { .. }
+        // everyone is sent the new lobby state, and a resync is answered with the whole state of the match
+        | ClientMsg::SetColor { .. }
+        | ClientMsg::Editing { .. }
+        | ClientMsg::Resync { .. } => 2.0,
         _ => 0.0,
     }
 }
@@ -146,6 +158,30 @@ pub async fn serve(hub: Arc<Hub>, socket: WebSocket, ip: IpAddr, _slot: IpSlot, 
     hub.conns.fetch_sub(1, Ordering::Relaxed);
 }
 
+/// Whether the room table takes another room (`quick`: a quick-play one) opened from `owner` at `now`: `Ok` with the
+/// code of the quiet room that has to close to make place, if one must; `Err` with why not, as an error code and message.
+fn room_for(
+    rooms: &HashMap<String, RoomHandle>,
+    max_rooms: usize,
+    owner: IpAddr,
+    quick: bool,
+    now: Instant,
+) -> Result<Option<String>, (&'static str, &'static str)> {
+    if rooms.values().filter(|r| r.owner == owner).count() >= MAX_ROOMS_PER_IP {
+        return Err(("too_many_rooms", "Too many rooms are open from your network. Try again in a minute."));
+    }
+    let customs = || rooms.values().filter(|r| r.summary.lock().unwrap().quick.is_none()).count();
+    if rooms.len() < max_rooms && (quick || customs() < max_rooms - QUICK_RESERVE.min(max_rooms / 10)) {
+        return Ok(None);
+    }
+    let quiet = rooms.iter().filter_map(|(code, r)| {
+        let s = r.summary.lock().unwrap();
+        let since = s.active.filter(|at| now.saturating_duration_since(*at) >= QUIET_ROOM)?;
+        (s.quick.is_none() && !s.in_match && s.players.len() <= 1).then_some((since, code))
+    });
+    quiet.min().map(|(_, code)| Some(code.clone())).ok_or(("server_full", "Too many rooms right now, try again later"))
+}
+
 struct Session {
     hub: Arc<Hub>,
     info: Option<ConnInfo>,
@@ -158,7 +194,7 @@ struct Session {
     /// Keeps the signed-in account online while this socket is open.
     presence: Option<Presence>,
     /// data received on the WebRTC channel
-    rtc_in: mpsc::UnboundedSender<Vec<u8>>,
+    rtc_in: mpsc::Sender<Vec<u8>>,
     /// When this connection last sent a WebRTC offer (offers are rate-limited).
     rtc_offered: Option<Instant>,
     budget: Budget,
@@ -202,21 +238,14 @@ impl Session {
         }
     }
 
-    /// Why no room can be opened now, as an error code and message.
-    fn no_room(&self, rooms: &HashMap<String, RoomHandle>) -> Option<(&'static str, &'static str)> {
-        let owner = limit_key(self.ip);
-        if rooms.len() >= self.hub.cfg.max_rooms {
-            Some(("server_full", "Too many rooms right now, try again later"))
-        } else if rooms.values().filter(|r| r.owner == owner).count() >= MAX_ROOMS_PER_IP {
-            Some(("too_many_rooms", "Too many rooms are open from your network. Try again in a minute."))
-        } else {
-            None
-        }
+    /// See [`room_for`].
+    fn place_for(&self, rooms: &HashMap<String, RoomHandle>, quick: bool) -> Result<Option<String>, (&'static str, &'static str)> {
+        room_for(rooms, self.hub.cfg.max_rooms, limit_key(self.ip), quick, Instant::now())
     }
 
     /// Tells the client when no room can be opened now: checked before the maps for one are loaded.
-    fn refused_room(&self) -> bool {
-        let refused = self.no_room(&self.hub.rooms.lock().unwrap());
+    fn refused_room(&self, quick: bool) -> bool {
+        let refused = self.place_for(&self.hub.rooms.lock().unwrap(), quick).err();
         if let Some((code, message)) = refused {
             self.error(code, message);
         }
@@ -224,7 +253,7 @@ impl Session {
     }
 
     async fn create_room(&mut self, name: String, password: Option<String>, max_players: u8, public: bool) {
-        if self.refused_room() {
+        if self.refused_room(false) {
             return;
         }
         let rotation = crate::rotation::current(&self.hub).await;
@@ -243,17 +272,18 @@ impl Session {
         let name = if name.is_empty() { format!("{}'s game", self.info.as_ref().unwrap().name) } else { name };
         let code = self.hub.new_code();
         let owner = limit_key(self.ip);
+        let quick = matches!(setup, crate::room::RoomSetup::Quick { .. });
         // checked and inserted under one lock: connections of one address create rooms side by side
         let opened = {
             let mut rooms = self.hub.rooms.lock().unwrap();
-            match self.no_room(&rooms) {
-                Some(why) => Err(why),
-                None => {
-                    let room = crate::room::spawn(self.hub.clone(), code.clone(), owner, name, password.clone(), max_players, public, setup);
-                    rooms.insert(code, room.clone());
-                    Ok(room)
+            self.place_for(&rooms, quick).map(|quiet| {
+                if let Some(old) = quiet.and_then(|code| rooms.remove(&code)) {
+                    let _ = old.tx.send(RoomCmd::MakeWay);
                 }
-            }
+                let room = crate::room::spawn(self.hub.clone(), code.clone(), owner, name, password.clone(), max_players, public, setup);
+                rooms.insert(code, room.clone());
+                room
+            })
         };
         let room = match opened {
             Ok(room) => room,
@@ -309,6 +339,7 @@ impl Session {
             .filter(|(r, _)| {
                 r.quick.as_deref() == Some(mode.id.as_str())
                     && r.players.len() < r.max_players as usize
+                    && !quick_seats_taken(r.players.iter().filter_map(|p| p.ip.parse().ok()), self.ip)
                     && !exclude.iter().any(|c| c.eq_ignore_ascii_case(&r.code))
             })
             .max_by_key(|(r, _)| (r.players.len(), std::cmp::Reverse(r.created_ms)));
@@ -330,8 +361,12 @@ impl Session {
                 self.send(&ServerMsg::Redirect { url: node.url, then: Box::new(then) });
             }
             Site::Local => {
-                if self.refused_room() {
+                if self.refused_room(true) {
                     return;
+                }
+                // a room counts the joins of everyone but its creator
+                if !self.hub.joins.allow(limit_key(self.ip)) {
+                    return self.error("rate_limited", TOO_MANY_JOINS);
                 }
                 let maps = crate::room::load(rotation.maps_of(&mode.id)).await;
                 let (title, max) = (mode.meta.title.clone(), mode.meta.max_players.max(1));
@@ -370,12 +405,15 @@ impl Session {
                 // signed in: the account name is the player name
                 let name = match &self.account {
                     Some(a) => a.name.trim().to_string(),
-                    None => name.trim().to_string(),
+                    // spaces in a row show as one, so a guest gets the one: "Jo  Do" must not pass for "Jo Do"
+                    None => name.split_whitespace().collect::<Vec<_>>().join(" "),
                 };
                 if version != PROTOCOL_VERSION {
                     return self.error("version", "Please reload the page: the game was updated");
                 }
-                if !valid_name(&name) {
+                // an account keeps the name it has, even one that could not be chosen now
+                let fits = if self.account.is_some() { name_shape(&name) } else { valid_name(&name) };
+                if !fits {
                     return self.error("invalid_playername", "Names are 1-15 letters, digits, spaces or underscores");
                 }
                 // a guest must not pose as an account; when nobody can say, the name is let through
@@ -460,12 +498,15 @@ impl Session {
                 }
             }
             ClientMsg::JoinRoom { room, password, resume } => match self.hub.room(&room) {
+                // the room counts this join, unless it gives a held seat back
                 Some(r) => self.enter(r, password, resume).await,
                 None => match cluster::node_with_room(&self.hub, &room) {
                     Some(node) => {
                         let then = ClientMsg::JoinRoom { room, password, resume };
                         self.send(&ServerMsg::Redirect { url: node.url, then: Box::new(then) });
                     }
+                    // guessing room codes is joining too
+                    None if !self.hub.joins.allow(limit_key(self.ip)) => self.error("rate_limited", TOO_MANY_JOINS),
                     None if resume.as_deref().is_some_and(crate::room::is_stale_token) => {
                         self.error("server_restarted", "The server restarted, so that room is gone")
                     }
@@ -558,7 +599,7 @@ const RTC_OFFER_GAP: Duration = Duration::from_secs(3);
 async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, account: Option<AccountRef>) {
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
-    let (rtc_tx, mut rtc_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let (rtc_tx, mut rtc_rx) = mpsc::channel::<Vec<u8>>(RTC_IN_QUEUE);
     let stats = Arc::new(ConnStats::default());
     // friends see the account online while any of its sockets is open
     let presence = account.as_ref().map(|a| hub.presence(a.id));
@@ -849,26 +890,70 @@ pub(crate) mod tests {
         assert!(b.spend(8.0, now + Duration::from_secs(1)));
     }
 
+    /// A connection from this machine as `account`, and what is sent to it.
+    fn session(hub: Arc<Hub>, account: Option<AccountRef>) -> (Session, mpsc::UnboundedReceiver<Out>) {
+        let (out, out_rx) = mpsc::unbounded_channel();
+        let (rtc_in, _) = mpsc::channel(1);
+        let s = Session {
+            hub,
+            info: None,
+            room: None,
+            out,
+            stats: Arc::new(ConnStats::default()),
+            ip: "127.0.0.1".parse().unwrap(),
+            conn_id: 1,
+            account,
+            presence: None,
+            rtc_in,
+            rtc_offered: None,
+            budget: Budget::new(),
+        };
+        (s, out_rx)
+    }
+
+    #[tokio::test]
+    async fn an_account_keeps_a_name_with_two_spaces_and_a_guest_gets_one() {
+        let (hub, _) = start().await;
+        let account = AccountRef { id: 7, name: "a  b".into() };
+        for (account, asked, welcomed) in [(Some(account), "x", "a  b"), (None, " a   b ", "a b")] {
+            let (mut s, _rx) = session(hub.clone(), account);
+            let hello = neobox_net::ClientMsg::Hello { version: PROTOCOL_VERSION, name: asked.into(), color: None, ticket: None, build: None };
+            s.text(&json(&hello)).await;
+            assert_eq!(s.info.map(|i| i.name).as_deref(), Some(welcomed));
+        }
+    }
+
+    /// A room as the table sees it.
+    fn listed(owner: u8, seats: usize, in_match: bool, active: Instant) -> RoomHandle {
+        let (tx, _) = mpsc::unbounded_channel();
+        let summary = RoomSummary { players: vec![Default::default(); seats], in_match, active: Some(active), ..Default::default() };
+        RoomHandle { tx, summary: Arc::new(Mutex::new(summary)), owner: IpAddr::from([203, 0, 113, owner]) }
+    }
+
+    #[test]
+    fn custom_rooms_leave_place_for_quick_play_and_a_quiet_one_makes_way() {
+        let t0 = Instant::now();
+        let owner = "198.51.100.1".parse().unwrap();
+        // a table of 10 keeps one place for quick play
+        let mut rooms: HashMap<String, RoomHandle> = (0..9).map(|i| (format!("R{i}"), listed(i, 2, false, t0))).collect();
+        let later = t0 + QUIET_ROOM + Duration::from_secs(1);
+        assert_eq!(room_for(&rooms, 10, owner, false, later).map_err(|e| e.0), Err("server_full"));
+        assert_eq!(room_for(&rooms, 10, owner, true, later), Ok(None));
+        // of the rooms with one player or none and no match, the one quiet longest makes way
+        rooms.insert("R0".into(), listed(0, 1, false, t0 + Duration::from_secs(1)));
+        rooms.insert("R1".into(), listed(1, 1, false, t0));
+        rooms.insert("R2".into(), listed(2, 0, true, t0));
+        assert_eq!(room_for(&rooms, 10, owner, false, later), Ok(Some("R1".into())));
+        // but not before it has been quiet long enough
+        let soon = t0 + QUIET_ROOM - Duration::from_secs(1);
+        assert_eq!(room_for(&rooms, 10, owner, false, soon).map_err(|e| e.0), Err("server_full"));
+    }
+
     #[tokio::test]
     async fn liveness_pong_goes_out_on_the_websocket() {
         // a pong must never travel the unreliable WebRTC channel: the client reads it on the socket it pinged on
         let (hub, _) = start().await;
-        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
-        let (rtc_tx, _rtc_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-        let mut s = Session {
-            hub,
-            info: None,
-            room: None,
-            out: out_tx,
-            stats: Arc::new(ConnStats::default()),
-            ip: "127.0.0.1".parse().unwrap(),
-            conn_id: 1,
-            account: None,
-            presence: None,
-            rtc_in: rtc_tx,
-            rtc_offered: None,
-            budget: Budget::new(),
-        };
+        let (mut s, mut out_rx) = session(hub, None);
         s.binary(&ClientFrame::Ping { client_time: 1.5 }.encode(), false);
         match out_rx.try_recv() {
             Ok(Out::WsBinary(b)) => {
@@ -882,24 +967,10 @@ pub(crate) mod tests {
     async fn liveness_pong_does_not_wait_for_a_busy_room() {
         // a room actor whose queue is never read: the pong still goes out at once, so a busy room cannot starve liveness
         let (hub, _) = start().await;
-        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
-        let (rtc_tx, _rtc_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let (room_tx, _room_rx) = mpsc::unbounded_channel::<RoomCmd>();
         let room = RoomHandle { tx: room_tx, summary: Arc::new(Mutex::new(RoomSummary::default())), owner: "127.0.0.1".parse().unwrap() };
-        let mut s = Session {
-            hub,
-            info: None,
-            room: Some((room, 1)),
-            out: out_tx,
-            stats: Arc::new(ConnStats::default()),
-            ip: "127.0.0.1".parse().unwrap(),
-            conn_id: 1,
-            account: None,
-            presence: None,
-            rtc_in: rtc_tx,
-            rtc_offered: None,
-            budget: Budget::new(),
-        };
+        let (mut s, mut out_rx) = session(hub, None);
+        s.room = Some((room, 1));
         s.binary(&ClientFrame::Ping { client_time: 2.5 }.encode(), false);
         match out_rx.try_recv() {
             Ok(Out::WsBinary(b)) => {

@@ -2,11 +2,13 @@
 //! amounts. The server computes them from the authoritative final state, so a
 //! client cannot claim more than it earned.
 
+use crate::hub::local_address;
 use neobox_sim::settings::mode;
 use neobox_sim::state::Round;
 use neobox_sim::GameSettings;
-use neobox_store::MatchStats;
+use neobox_store::{limit_key, MatchStats};
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 const TEAM_RED: f64 = 2.0;
 const TEAM_BLUE: f64 = 3.0;
@@ -58,7 +60,8 @@ pub fn match_award(round: &Round, gs: &GameSettings, me: u32) -> Option<(i32, u3
         let won = team_won(round, mine.team);
         let mut xp: u32 = if won { 75 } else { 25 };
         if gs.game_mode == mode::LIVES_TEAMS {
-            xp = xp.saturating_mul(1 + (gs.objective_limit / 25.0).floor().max(0.0) as u32);
+            // the score to win is the host's to set: ten times is 750, well under what an hour allows
+            xp *= 1 + (gs.objective_limit / 25.0).clamp(0.0, 9.0) as u32;
         }
         return Some((if won { 1 } else { 2 }, xp));
     }
@@ -117,6 +120,8 @@ struct Totals {
 pub struct Tallies {
     seen: HashMap<u32, Seen>,
     totals: HashMap<u32, Totals>,
+    /// The address and account behind every seat that was in the match (see [`Tallies::contested`]).
+    seats: HashMap<u32, (IpAddr, Option<i64>)>,
 }
 
 /// How much a counter grew since `before`. After a reset it holds what came since.
@@ -145,6 +150,29 @@ impl Tallies {
             }
             *seen = Seen { kills: r.kills, wins: r.wins, death: r.death_timer, suicide: r.suicide_timer };
         }
+    }
+
+    /// Seat `id` plays from `ip`, signed in as `account` (`None`: a guest).
+    pub fn seat(&mut self, id: u32, ip: IpAddr, account: Option<i64>) {
+        self.seats.insert(id, (ip, account));
+    }
+
+    /// Whether two who played this game can be two people: two signed-in accounts, or two addresses. A guest at the
+    /// same address can be another tab of one person. An address of the server's own network says nothing about who is
+    /// there.
+    pub fn contested(&self) -> bool {
+        let played: Vec<(IpAddr, Option<i64>)> = self
+            .totals
+            .iter()
+            .filter(|(_, t)| t.play_seconds > 0.0)
+            .filter_map(|(id, _)| self.seats.get(id).copied())
+            .collect();
+        played.iter().enumerate().any(|(i, &(ip, account))| {
+            played[i + 1..].iter().any(|&(other_ip, other)| match (account, other) {
+                (Some(a), Some(b)) => a != b,
+                _ => local_address(ip) || limit_key(ip) != limit_key(other_ip),
+            })
+        })
     }
 
     /// One game's numbers for player `me`, who finished in `place` (1 = won).
@@ -246,6 +274,34 @@ mod tests {
         let lives = GameSettings { game_mode: mode::LIVES_TEAMS, objective_limit: 50.0, ..GameSettings::default() };
         r.blue = 0.0;
         assert_eq!(match_award(&r, &lives, 0), Some((1, 225)));
+    }
+
+    #[test]
+    fn a_huge_score_to_win_pays_no_more_than_ten_times() {
+        let mut r = round(&[(0, TEAM_RED, 0.0, 0.0, 0.0, 0.0)]);
+        r.red = 1.0;
+        let gs = GameSettings { game_mode: mode::LIVES_TEAMS, objective_limit: 1e300, ..GameSettings::default() };
+        assert_eq!(match_award(&r, &gs, 0), Some((1, 750)));
+    }
+
+    /// Profile numbers are for games between people: one person with two tabs or accounts plays against nobody.
+    #[test]
+    fn a_game_against_oneself_is_no_contest() {
+        let contested = |a: (&str, Option<i64>), b: (&str, Option<i64>)| {
+            let mut t = Tallies::default();
+            t.observe(&round(&[(0, 1.0, 0.0, 0.0, 0.0, 0.0), (1, 1.0, 0.0, 0.0, 0.0, 0.0)]), 1.0);
+            t.seat(0, a.0.parse().unwrap(), a.1);
+            t.seat(1, b.0.parse().unwrap(), b.1);
+            t.contested()
+        };
+        assert!(!contested(("203.0.113.1", Some(1)), ("203.0.113.1", None)));
+        assert!(!contested(("2001:db8::1", None), ("2001:db8::2", None)));
+        assert!(!contested(("203.0.113.1", Some(1)), ("198.51.100.1", Some(1))));
+        assert!(contested(("203.0.113.1", Some(1)), ("198.51.100.1", None)));
+        // siblings with their own accounts behind one address
+        assert!(contested(("203.0.113.1", Some(1)), ("203.0.113.1", Some(2))));
+        assert!(contested(("10.0.0.1", Some(1)), ("10.0.0.1", Some(2))));
+        assert!(contested(("127.0.0.1", Some(1)), ("127.0.0.1", None)));
     }
 
     #[test]
