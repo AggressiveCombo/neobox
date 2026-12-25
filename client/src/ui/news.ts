@@ -22,6 +22,19 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-25",
     items: [
+      "Accounts: after many wrong passwords for a name, only a browser that has been signed in to that account may still try.",
+      "Changing your password disconnects everyone else who uses your account at that moment. It used to leave them playing.",
+      "New accounts cannot use the most common passwords, or names such as Admin or Moderator. Guests cannot use those names either.",
+      "Two guests with the same name in a room: the second one is shown with a number, such as Bob 2.",
+      "Quick play puts at most four players from one address in the same room. The next one is sent to another room.",
+      "Matches count for your profile only when a second person plays: someone with another account, or a guest on another network.",
+      "When players mute someone by reporting them, the mute ends after 10 minutes. Only reports from people who have been in the room for a while count.",
+      "When the clip list is full, a new clip replaces the oldest one of whoever has the most, so nobody can push out everyone else's.",
+    ],
+  },
+  {
+    date: "2026-12-25",
+    items: [
       "The game server is better protected against attacks that slow it down or stop it.",
       "A map can have at most 64 turrets, 64 capture points, 512 spawns, 256 joints and 1,024 points in one polygon. Of 376 hitbox.io maps tested, none comes close.",
       "A match on a map that keeps the server too busy is stopped sooner, and the chat says so.",
