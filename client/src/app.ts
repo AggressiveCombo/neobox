@@ -27,7 +27,7 @@ import { roomScreen } from "./ui/screens/room";
 import { practiceScreen } from "./ui/screens/practice";
 import { settingsScreen } from "./ui/screens/settings";
 import { replayScreen } from "./ui/screens/replay";
-import { ownPasswordKick, startAccountSync } from "./account";
+import { ownPasswordKick, refreshAccount, startAccountSync } from "./account";
 import { accountScreen } from "./ui/screens/account";
 import { friendsScreen } from "./ui/screens/friends";
 import { libraryScreen } from "./ui/screens/library";
@@ -1334,6 +1334,8 @@ export function start(): Store<AppState> {
           leavingInPlace = false;
         }
         tell(kickText(msg.reason));
+        // Its reason may be a change to the account (a new password signs other browsers out, a new name): show it as it is now.
+        if (store.state.account !== null) void refreshAccount(ctx);
         return;
       case "chat":
         if (msg.from !== null && msg.from !== store.state.myId) sfx.chatPop();
