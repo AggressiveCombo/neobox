@@ -34,9 +34,10 @@ export function fitView(winW: number, winH: number, aspect: number): ViewRect {
   return { x: Math.floor((winW - w) / 2), y: Math.floor((winH - h) / 2), w, h };
 }
 
-/** Publish the view rect as `--view-x/-y/-w/-h` (px) on the root element; the game canvases are placed by them. */
-export function publishView(view: ViewRect): void {
-  const style = document.documentElement.style;
+/** Publish the view rect as `--view-x/-y/-w/-h` (px) on `stage`, whose children, the game canvases and the menu's card, are
+ *  placed by them. Not on the root element: every element of the page would inherit them and be styled again. */
+export function publishView(stage: HTMLElement, view: ViewRect): void {
+  const { style } = stage;
   style.setProperty("--view-x", `${view.x}px`);
   style.setProperty("--view-y", `${view.y}px`);
   style.setProperty("--view-w", `${view.w}px`);

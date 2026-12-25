@@ -199,6 +199,7 @@ export function start(): Store<AppState> {
   const store = new Store<AppState>(initialState());
   const input = new Input();
   const overlay = new Overlay(byId<HTMLCanvasElement>("overlay"));
+  const stage = byId("stage");
   const glHost = byId("gl-host");
   const uiRoot = byId("ui");
   const toastHost = byId("toasts");
@@ -919,7 +920,7 @@ export function start(): Store<AppState> {
     // The last screen's frame keeps its place until the new screen covers it (releaseView resizes then).
     if (lingering) return;
     const view = gameView();
-    publishView(view);
+    publishView(stage, view);
     overlay.setView(view);
     const dpr = window.devicePixelRatio || 1;
     const w = Math.round(view.w * dpr);

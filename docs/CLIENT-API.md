@@ -233,7 +233,7 @@ allows and centred: `fitView(winW, winH, aspect)` returns it. On a landscape win
 controls, it is instead the largest such rect between the two control clusters
 (`fitViewBetween`, the band the clusters leave free), so the arena stays clear of them.
 `publishView` sets
-`--view-x/-y/-w/-h` (px) on `documentElement`. The game canvases and the overlay
+`--view-x/-y/-w/-h` (px) on `#stage`. The game canvases and the overlay in it
 sit on that rect; the window around it is letterbox, painted by `#gl-host`. The
 renderers and overlay draw only inside it. Centre on the followed player,
 clamped per axis to `[view/2, arena - view/2]` (a player further past the arena

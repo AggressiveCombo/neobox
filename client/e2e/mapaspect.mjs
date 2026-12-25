@@ -160,7 +160,7 @@ async function matchStageSurround(s) {
   await sleep(1500);
 
   const view = await page.evaluate(() => {
-    const cs = getComputedStyle(document.documentElement);
+    const cs = getComputedStyle(document.getElementById("stage"));
     const n = (name) => parseFloat(cs.getPropertyValue(name));
     const strip = document.querySelector("[data-wip]");
     return { x: n("--view-x"), y: n("--view-y"), w: n("--view-w"), h: n("--view-h"), stripBottom: strip ? strip.getBoundingClientRect().bottom : 0 };

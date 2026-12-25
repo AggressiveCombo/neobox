@@ -845,7 +845,7 @@ async function matchPhoneHud(s) {
   check((await page.locator("dialog[open], [role=dialog]:visible").count()) === 0, "a dialog lies over the first match");
   const bar = await page.locator(".hud-topbar").boundingBox();
   const view = await page.evaluate(() => {
-    const px = (name) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+    const px = (name) => parseFloat(getComputedStyle(document.getElementById("stage")).getPropertyValue(name));
     return { y: px("--view-y"), h: px("--view-h") };
   });
   check(view.y >= bar.y + bar.height - 1, `the arena starts at ${view.y}px, under the bar that ends at ${bar.y + bar.height}px`);

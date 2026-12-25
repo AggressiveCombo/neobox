@@ -249,6 +249,19 @@ h1:focus {
   outline: none;
 }
 
+/* A length, so that the measured height equals its default where it is the same: every element inherits it, and any
+   difference, even in how it is written, styles the whole page again. */
+@property --page-head-h {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 56px;
+}
+
+/* Holds the game surfaces and the menu's card, and their --view-* variables: no box of its own. */
+#stage {
+  display: contents;
+}
+
 /*
  * Game surfaces: no text selection, no browser gestures on the canvas. They sit on the game
  * view rect that app.ts publishes as --view-x/-y/-w/-h (the original's aspect, centred).
@@ -1694,6 +1707,7 @@ body:has(.hud-root) #update-ready {
 @media (max-width: 600px) {
   :root {
     --control: 48px;
+    --page-head-h: calc(60px + env(safe-area-inset-top));
   }
 
   .page {
