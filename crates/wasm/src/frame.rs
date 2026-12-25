@@ -153,10 +153,8 @@ pub struct Meta {
 pub struct FrameBuilder {
     pub words: Vec<u32>,
     verts: Vec<u32>,
-    /// triangulated local geometry per shape list, keyed by the address of the body definition and the reference-pixel
-    /// width it was built at; the entry holds that definition, so the address cannot be reused by another definition
-    /// while it is cached
-    cache: HashMap<(usize, u64), (std::sync::Arc<BodyDef>, Vec<Mesh>)>,
+    /// what each body definition draws, keyed by its address and the reference-pixel width it was built at
+    cache: HashMap<(usize, u64), Drawn>,
     /// metres per reference pixel of the frame being built: the unit of outline and line widths
     px: f64,
     /// the frame being built is a map thumbnail
@@ -198,6 +196,45 @@ struct Mesh {
     outline_color: u32,
     /// set for a piece of a split outline: its look (see `part_look`)
     part: Option<Look>,
+}
+
+/// The geometry of a body definition.
+struct Drawn {
+    /// Held so that no other definition can get the address the entry is keyed by.
+    _def: std::sync::Arc<BodyDef>,
+    meshes: Vec<Mesh>,
+    /// Where the last frame drew it: x, y, angle.
+    pose: (f64, f64, f64),
+    /// Its vertices at `pose` and their extent, once two frames in a row drew it there: most bodies never move.
+    still: Vec<u32>,
+    extent: [f32; 4],
+}
+
+impl Drawn {
+    fn place(meshes: &[Mesh], (x, y, a): (f64, f64, f64), outlines: bool, out: &mut Vec<u32>) {
+        for m in meshes {
+            push_tris(out, &m.tris, x, y, a, rgba(m.color, 1.0));
+            if outlines {
+                push_tris(out, &m.outline, x, y, a, rgba(m.outline_color, 1.0));
+            }
+        }
+    }
+}
+
+/// Extent of nothing: min x, min y, max x, max y.
+const NO_EXTENT: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+
+/// The extent that covers `e` and `f`.
+fn cover(e: [f32; 4], f: [f32; 4]) -> [f32; 4] {
+    [e[0].min(f[0]), e[1].min(f[1]), e[2].max(f[2]), e[3].max(f[3])]
+}
+
+/// Extent of the vertices `verts`.
+fn extent(verts: &[u32]) -> [f32; 4] {
+    verts.chunks_exact(3).fold(NO_EXTENT, |e, v| {
+        let (x, y) = (f32::from_bits(v[0]), f32::from_bits(v[1]));
+        cover(e, [x, y, x, y])
+    })
 }
 
 /// What the pieces of one split outline have in common: colour, outline width and outline colour.
@@ -781,13 +818,14 @@ fn lerp_aim(a: f64, b: f64, t: f64) -> f64 {
 }
 
 impl FrameBuilder {
-    fn meshes(&mut self, def: &std::sync::Arc<BodyDef>) -> &Vec<Mesh> {
+    /// The geometry of `def`, and the vertices it goes to.
+    fn drawn(&mut self, def: &std::sync::Arc<BodyDef>) -> (&mut Drawn, &mut Vec<u32>) {
         let key = (std::sync::Arc::as_ptr(def) as usize, self.px.to_bits());
         if self.cache.len() > 4096 {
             self.cache.clear();
         }
         let px = self.px;
-        let (_, meshes) = self.cache.entry(key).or_insert_with(|| {
+        let drawn = self.cache.entry(key).or_insert_with(|| {
             let seams: HashSet<(Look, Corner, Corner)> = def
                 .shapes
                 .iter()
@@ -813,9 +851,9 @@ impl FrameBuilder {
                     v[i].outline = outline;
                 }
             }
-            (def.clone(), v)
+            Drawn { _def: def.clone(), meshes: v, pose: (f64::NAN, f64::NAN, f64::NAN), still: Vec::new(), extent: NO_EXTENT }
         });
-        meshes
+        (drawn, &mut self.verts)
     }
 
     fn push_tri_list(&mut self, local: &[[f32; 2]], x: f64, y: f64, angle: f64, color: u32) {
@@ -863,20 +901,30 @@ impl FrameBuilder {
         self.tmp = tmp;
     }
 
-    fn body(&mut self, prev: Option<&Body>, cur: &Body, t: f64) {
+    /// Draw a body. Returns the extent of its vertices when it stands still.
+    fn body(&mut self, prev: Option<&Body>, cur: &Body, t: f64) -> Option<[f32; 4]> {
         if cur.def.invisible {
-            return;
+            return None;
         }
-        let (x, y, a) = body_pose(prev, cur, t);
-        let key = (std::sync::Arc::as_ptr(&cur.def) as usize, self.px.to_bits());
-        self.meshes(&cur.def);
-        let (_, meshes) = &self.cache[&key];
-        for m in meshes {
-            push_tris(&mut self.verts, &m.tris, x, y, a, rgba(m.color, 1.0));
-            if !self.thumbnail {
-                push_tris(&mut self.verts, &m.outline, x, y, a, rgba(m.outline_color, 1.0));
-            }
+        let pose = body_pose(prev, cur, t);
+        let thumbnail = self.thumbnail;
+        let (drawn, verts) = self.drawn(&cur.def);
+        if thumbnail {
+            Drawn::place(&drawn.meshes, pose, false, verts);
+            return None;
         }
+        if drawn.pose != pose {
+            drawn.pose = pose;
+            drawn.still.clear();
+            Drawn::place(&drawn.meshes, pose, true, verts);
+            return None;
+        }
+        if drawn.still.is_empty() {
+            Drawn::place(&drawn.meshes, pose, true, &mut drawn.still);
+            drawn.extent = extent(&drawn.still);
+        }
+        verts.extend_from_slice(&drawn.still);
+        Some(drawn.extent)
     }
 
     /// Draw body `id` of `cur` and record what goes with it: its parallax span, its part of the fixed extent and its
@@ -887,7 +935,7 @@ impl FrameBuilder {
         let b = cur.bodies.get(id).expect("body");
         let pb = prev.bodies.get(id);
         let from = self.verts.len();
-        self.body(pb, b, t);
+        let still = self.body(pb, b, t);
         let p = b.def.parallax;
         // scenery with a parallax factor moves with the camera, so it is no part of the fixed geometry
         if b.def.no_physics && p != 0.0 {
@@ -895,10 +943,7 @@ impl FrameBuilder {
                 self.parallax.extend([(from / 3) as u32, ((self.verts.len() - from) / 3) as u32, (p as f32).to_bits()]);
             }
         } else if b.def.motion == BODY_STATIC {
-            for v in self.verts[from..].chunks_exact(3) {
-                let (x, y) = (f32::from_bits(v[0]), f32::from_bits(v[1]));
-                *fixed = [fixed[0].min(x), fixed[1].min(y), fixed[2].max(x), fixed[3].max(y)];
-            }
+            *fixed = cover(*fixed, still.unwrap_or_else(|| extent(&self.verts[from..])));
         }
         let bar = if b.def.invisible { None } else { damage_bar(b.damage, b.def.dynamic_threshold, b.def.removal_threshold) };
         if let Some((frac, colour)) = bar {
@@ -1051,7 +1096,7 @@ impl FrameBuilder {
         self.thumbnail = meta.thumbnail;
         // Extent of the static bodies' drawn triangles (min x, min y, max x, max y): the map's fixed geometry, which the
         // camera frames. Moving bodies, projectiles, effects and aim lines are left out, so they never move a fixed view.
-        let mut fixed = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+        let mut fixed = NO_EXTENT;
         self.bars.clear();
         self.turrets.clear();
         self.parallax.clear();
@@ -1846,6 +1891,12 @@ mod tests {
         std::sync::Arc::new(def)
     }
 
+    impl FrameBuilder {
+        fn meshes(&mut self, def: &std::sync::Arc<BodyDef>) -> &[Mesh] {
+            &self.drawn(def).0.meshes
+        }
+    }
+
     fn mesh_summary(ms: &[Mesh]) -> Vec<(Vec<[f32; 2]>, u32)> {
         ms.iter().map(|m| (m.tris.clone(), m.color)).collect()
     }
@@ -1864,6 +1915,49 @@ mod tests {
             let cold = mesh_summary(FrameBuilder::default().meshes(&new));
             assert_eq!(mesh_summary(warm.meshes(&new)), cold);
         }
+    }
+
+    #[test]
+    fn a_body_that_stood_still_is_drawn_where_it_is() {
+        let def = square_def();
+        let at = |poses: &[(f64, f64)]| {
+            let mut s = State::default();
+            for (id, &(x, angle)) in poses.iter().enumerate() {
+                let body = Body {
+                    x,
+                    y: 0.0,
+                    angle,
+                    angular_velocity: 0.0,
+                    vx: 0.0,
+                    vy: 0.0,
+                    teleported: false,
+                    damage: 0.0,
+                    lifetime: -1.0,
+                    sound_limiter: 1.0,
+                    push_from: Default::default(),
+                    def: def.clone(),
+                };
+                s.bodies.insert(id as u32, body);
+            }
+            s
+        };
+        let (one, moved) = (at(&[(5.0, 0.3)]), at(&[(7.0, 0.3)]));
+        // two bodies of one definition, one of them where the lone body stood
+        let pair = at(&[(5.0, 0.3), (-4.0, 1.0)]);
+        let mut f = FrameBuilder::default();
+        let steps = [(&one, &one, 1.0), (&one, &one, 1.0), (&one, &one, 1.0), (&one, &moved, 0.5), (&moved, &moved, 1.0), (&pair, &pair, 1.0), (&one, &one, 1.0), (&one, &one, 1.0)];
+        for (i, (prev, cur, t)) in steps.into_iter().enumerate() {
+            // a builder that has drawn nothing yet keeps nothing
+            let mut fresh = FrameBuilder::default();
+            for f in [&mut f, &mut fresh] {
+                f.build(prev, cur, t, &GameSettings::default(), Meta::default(), &Feed::default());
+            }
+            assert!(!f.verts.is_empty() && f.words == fresh.words, "frame {i} differs");
+        }
+        // a thumbnail has no outlines, also of a body the builder has kept with its own
+        let thumbnail = Meta { thumbnail: true, ..Meta::default() };
+        f.build(&one, &one, 1.0, &GameSettings::default(), thumbnail, &Feed::default());
+        assert_eq!(f.words[1], 6);
     }
 
     #[test]

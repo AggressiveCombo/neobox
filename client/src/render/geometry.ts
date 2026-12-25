@@ -286,9 +286,7 @@ export class Geometry {
     const count = Math.max(0, Math.min(scene.worldCount, available));
     this.reserve(count);
     const words = count * WORDS_PER_VERTEX;
-    const dst = this.u32;
-    const to = this.used * WORDS_PER_VERTEX;
-    for (let i = 0; i < words; i++) dst[to + i] = src[scene.worldOffset + i];
+    this.u32.set(src.subarray(scene.worldOffset, scene.worldOffset + words), this.used * WORDS_PER_VERTEX);
     const under = Math.min(scene.overPlayers, count);
     this.world.first = this.used;
     this.world.count = under;
