@@ -152,8 +152,8 @@ pub struct Meta {
 
 #[derive(Default)]
 pub struct FrameBuilder {
+    /// The built frame: the header, the vertices, then the other sections. `build` places the vertices right here.
     pub words: Vec<u32>,
-    verts: Vec<u32>,
     /// what each body definition draws, keyed by its address and the reference-pixel width it was built at
     cache: HashMap<(usize, u64), Drawn>,
     /// metres per reference pixel of the frame being built: the unit of outline and line widths
@@ -862,15 +862,15 @@ impl FrameBuilder {
             }
             Drawn { _def: def.clone(), meshes: v, pose: (f64::NAN, f64::NAN, f64::NAN), still: Vec::new(), extent: NO_EXTENT }
         });
-        (drawn, &mut self.verts)
+        (drawn, &mut self.words)
     }
 
     fn push_tri_list(&mut self, local: &[[f32; 2]], x: f64, y: f64, angle: f64, color: u32) {
-        push_tris(&mut self.verts, local, x, y, angle, color);
+        push_tris(&mut self.words, local, x, y, angle, color);
     }
 
     fn quad_line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, w: f64, color: u32) {
-        push_quad(&mut self.verts, x1, y1, x2, y2, w, color);
+        push_quad(&mut self.words, x1, y1, x2, y2, w, color);
     }
 
     /// Record each projectile of `cur` at `meta.tick`. A rollback recomputes ticks from `meta.tick` on, so entries
@@ -897,7 +897,7 @@ impl FrameBuilder {
             let p = |a: f64, rr: f64| [(x + rr * a.cos()) as f32, (y + rr * a.sin()) as f32];
             let q = [p(a0, ri), p(a0, ro), p(a1, ro), p(a1, ri)];
             for k in [0, 1, 2, 0, 2, 3] {
-                self.verts.extend([q[k][0].to_bits(), q[k][1].to_bits(), color]);
+                self.words.extend([q[k][0].to_bits(), q[k][1].to_bits(), color]);
             }
         }
     }
@@ -943,16 +943,16 @@ impl FrameBuilder {
     fn place_body(&mut self, prev: &State, cur: &State, id: u32, t: f64, fixed: &mut [f32; 4]) {
         let b = cur.bodies.get(id).expect("body");
         let pb = prev.bodies.get(id);
-        let from = self.verts.len();
+        let from = self.words.len();
         let still = self.body(id, pb, b, t);
         let p = b.def.parallax;
         // scenery with a parallax factor moves with the camera, so it is no part of the fixed geometry
         if b.def.no_physics && p != 0.0 {
-            if self.verts.len() > from {
-                self.parallax.extend([(from / 3) as u32, ((self.verts.len() - from) / 3) as u32, (p as f32).to_bits()]);
+            if self.words.len() > from {
+                self.parallax.extend([((from - HEADER_WORDS) / 3) as u32, ((self.words.len() - from) / 3) as u32, (p as f32).to_bits()]);
             }
         } else if b.def.motion == BODY_STATIC {
-            *fixed = cover(*fixed, still.unwrap_or_else(|| extent(&self.verts[from..])));
+            *fixed = cover(*fixed, still.unwrap_or_else(|| extent(&self.words[from..])));
         }
         let bar = if b.def.invisible { None } else { damage_bar(b.damage, b.def.dynamic_threshold, b.def.removal_threshold) };
         if let Some((frac, colour)) = bar {
@@ -1000,7 +1000,7 @@ impl FrameBuilder {
             }
             if let Some((px, py)) = prev {
                 if fresh > 0.2 {
-                    push_quad(&mut self.verts, px, py, x, y, 2.0 * q.size * fresh, rgba(rgb, (fresh - 0.2) as f32));
+                    push_quad(&mut self.words, px, py, x, y, 2.0 * q.size * fresh, rgba(rgb, (fresh - 0.2) as f32));
                 }
             }
             prev = Some((x, y));
@@ -1101,7 +1101,8 @@ impl FrameBuilder {
 
     /// Build the frame for `cur`, interpolating from `prev` by `t` in [0, 1].
     pub fn build(&mut self, prev: &State, cur: &State, t: f64, gs: &GameSettings, meta: Meta, feed: &Feed) {
-        self.verts.clear();
+        self.words.clear();
+        self.words.resize(HEADER_WORDS, 0);
         self.px = cur.settings.screen_width / REFERENCE_PX;
         self.thumbnail = meta.thumbnail;
         // Extent of the static bodies' drawn triangles (min x, min y, max x, max y): the map's fixed geometry, which the
@@ -1222,14 +1223,14 @@ impl FrameBuilder {
                     let tri = [[px, py], [px + r * a0.cos(), py + r * a0.sin()], [px + r * a1.cos(), py + r * a1.sin()]];
                     let c = rgba(0xffffff, alpha);
                     for v in tri {
-                        self.verts.extend([(v[0] as f32).to_bits(), (v[1] as f32).to_bits(), c]);
+                        self.words.extend([(v[0] as f32).to_bits(), (v[1] as f32).to_bits(), c]);
                     }
                 }
             }
         }
         self.trail_record(cur, meta);
         // everything from here is drawn over the players, as the original draws its later objects
-        let over_players = (self.verts.len() / 3) as u32;
+        let over_players = ((self.words.len() - HEADER_WORDS) / 3) as u32;
         for (id, q) in cur.projectiles.iter() {
             self.projectile(prev.projectiles.get(id), q, id, t, meta);
         }
@@ -1237,16 +1238,13 @@ impl FrameBuilder {
             self.effect(e);
         }
 
-        // ---- assemble
+        // ---- the vertices are placed: the header and the other sections
         let w = &mut self.words;
-        w.clear();
-        w.resize(HEADER_WORDS, 0);
         let f = |v: f64| (v as f32).to_bits();
         w[0] = LAYOUT_VERSION;
-        w[1] = (self.verts.len() / 3) as u32;
+        w[1] = ((w.len() - HEADER_WORDS) / 3) as u32;
         w[2] = HEADER_WORDS as u32;
         w[51] = over_players;
-        w.extend_from_slice(&self.verts);
         // players
         w[3] = cur.players.len() as u32;
         w[4] = w.len() as u32;
@@ -1638,6 +1636,11 @@ pub fn new_hits(prev: &State, cur: &State, tick: Option<u32>, out: &mut Vec<u32>
 mod tests {
     use super::*;
 
+    /// The vertices of the built frame, found as the client finds them.
+    fn vertices(f: &FrameBuilder) -> std::slice::ChunksExact<'_, u32> {
+        f.words[f.words[2] as usize..][..f.words[1] as usize * 3].chunks_exact(3)
+    }
+
     #[test]
     fn concave_polygon_triangulates_to_its_area() {
         // an L shape with area 3
@@ -1812,8 +1815,7 @@ mod tests {
         let span = &w[w[46] as usize..][..PARALLAX_WORDS];
         let (first, count, factor) = (span[0] as usize, span[1] as usize, f32::from_bits(span[2]));
         assert_eq!(factor, 0.5);
-        let verts = w[w[2] as usize..][..w[1] as usize * 3].chunks(3);
-        let spanned: Vec<f32> = verts.skip(first).take(count).map(|v| f32::from_bits(v[0])).collect();
+        let spanned: Vec<f32> = vertices(&f).skip(first).take(count).map(|v| f32::from_bits(v[0])).collect();
         assert!(!spanned.is_empty() && spanned.iter().all(|&x| x >= 100.0), "the span is body 2's vertices");
         assert_eq!(f32::from_bits(w[40]), 11.0, "the fixed extent stops at body 1");
     }
@@ -1830,7 +1832,7 @@ mod tests {
         let mut f = FrameBuilder::default();
         f.build(&s, &s, 0.5, &gs, Meta::default(), &Feed::default());
         let owner = rgba(tint(0xbbbbbb, PlayerColours::default().of(3.0, 1.0)), 0.9);
-        assert!(f.verts.chunks(3).any(|v| v[2] == owner));
+        assert!(vertices(&f).any(|v| v[2] == owner));
     }
 
     #[test]
@@ -1937,7 +1939,7 @@ mod tests {
             for f in [&mut f, &mut fresh] {
                 f.build(prev, cur, t, &GameSettings::default(), Meta::default(), &Feed::default());
             }
-            assert!(!f.verts.is_empty() && f.words == fresh.words, "frame {i} differs");
+            assert!(f.words[1] > 0 && f.words == fresh.words, "frame {i} differs");
         }
         // a thumbnail has no outlines, also of a body the builder has kept with its own
         let thumbnail = Meta { thumbnail: true, ..Meta::default() };
@@ -1980,7 +1982,7 @@ mod tests {
         let mut f = FrameBuilder::default();
         let gs = GameSettings { game_mode: 3, ..GameSettings::default() };
         f.build(&s, &s, 0.5, &gs, Meta::default(), &Feed::default());
-        let has = |rgb: u32| f.verts.chunks(3).any(|v| v[2] & 0xffffff == rgba(rgb, 1.0) & 0xffffff);
+        let has = |rgb: u32| vertices(&f).any(|v| v[2] & 0xffffff == rgba(rgb, 1.0) & 0xffffff);
         assert!(has(0xbbbbbb));
         assert!(has(0x9b3026));
         assert!(has(0x347bd4));
@@ -1996,7 +1998,7 @@ mod tests {
         let mut f = FrameBuilder::default();
         f.build(&s, &s, 0.5, &GameSettings::default(), Meta::default(), &Feed::default());
         let line = rgba(PlayerColours::default().of(2.0, 1.0), 0.75);
-        assert!(f.verts.chunks(3).all(|v| v[2] != line));
+        assert!(vertices(&f).all(|v| v[2] != line));
     }
 
     #[test]
@@ -2009,7 +2011,7 @@ mod tests {
         let (prev, cur) = (at(0.0), at(10.0));
         let mut f = FrameBuilder::default();
         f.build(&prev, &cur, 0.5, &GameSettings::default(), Meta::default(), &Feed::default());
-        let xs: Vec<f32> = f.verts.chunks(3).map(|v| f32::from_bits(v[0])).collect();
+        let xs: Vec<f32> = vertices(&f).map(|v| f32::from_bits(v[0])).collect();
         assert!(!xs.is_empty());
         let mid = xs.iter().sum::<f32>() / xs.len() as f32;
         assert!((mid - 5.0).abs() < 0.01, "projectile centre {mid}, expected 5");
