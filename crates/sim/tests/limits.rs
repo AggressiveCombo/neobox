@@ -32,6 +32,8 @@ fn more_objects_than_a_tick_can_handle_are_refused() {
     let polygon = |points: usize| json!({ "s": [{ "p": vec![1; points * 2], "13": true }] });
     assert!(!refused("b", 1, polygon(1000)));
     assert!(refused("b", 1, polygon(100_000)));
+    // many that are each within the limit
+    assert!(refused("b", 1, json!({ "s": vec![json!({ "p": vec![1; 2000], "13": true }); 100] })));
 }
 
 #[test]

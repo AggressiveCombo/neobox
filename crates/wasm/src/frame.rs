@@ -7,6 +7,7 @@ use neobox_sim::map::{BodyDef, MapCap, MapJoint, MapShape, BODY_STATIC, SHAPE_CI
 use neobox_sim::state::{Body, Effect, Player, Projectile, Round, State, ATTACH_ON};
 use neobox_sim::step::kind;
 use neobox_sim::{GameSettings, JOINT_DISTANCE, JOINT_PRISMATIC};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 pub const LAYOUT_VERSION: u32 = 12;
@@ -398,12 +399,25 @@ struct Node {
     next: usize,
 }
 
+/// Most points looked at to fill a ring, per square of its number of points. The polygons of the public maps need up to
+/// 1.8; one made to cross itself needs up to its cube, and everyone who sees the map would wait for it.
+const MAX_WORK: usize = 4;
+
 struct Earcut {
     v: Vec<Node>,
     tris: Vec<[[f64; 2]; 3]>,
+    /// Points that may still be looked at. A ring that uses them up stays partly unfilled.
+    work: Cell<usize>,
 }
 
 impl Earcut {
+    /// Counts one point looked at; false once the ring has used up its share.
+    fn look(&self) -> bool {
+        let left = self.work.get();
+        self.work.set(left.saturating_sub(1));
+        left > 0
+    }
+
     fn prev(&self, p: usize) -> usize {
         self.v[p].prev
     }
@@ -514,7 +528,7 @@ impl Earcut {
         }
         let mut ear = start;
         let mut stop = start;
-        while self.prev(ear) != self.next(ear) {
+        while self.prev(ear) != self.next(ear) && self.work.get() > 0 {
             let (a, h) = (self.prev(ear), self.next(ear));
             if self.is_ear(ear) {
                 self.tris.push([self.coords(a), self.coords(ear), self.coords(h)]);
@@ -556,7 +570,7 @@ impl Earcut {
         let (l, r) = (pa.x.min(pb.x).min(pc.x), pa.x.max(pb.x).max(pc.x));
         let (d, f) = (pa.y.min(pb.y).min(pc.y), pa.y.max(pb.y).max(pc.y));
         let mut p = self.next(c);
-        while p != a {
+        while p != a && self.look() {
             let q = self.v[p];
             if q.x >= l
                 && q.x <= r
@@ -600,6 +614,9 @@ impl Earcut {
         loop {
             let mut a = self.next(self.next(s));
             while a != self.prev(s) {
+                if !self.look() {
+                    return;
+                }
                 if self.v[s].i != self.v[a].i && self.valid_diagonal(s, a) {
                     let h = self.split_at(s, a);
                     let s2 = self.filter(s, self.next(s));
@@ -646,7 +663,7 @@ impl Earcut {
                 return true;
             }
             r = rn;
-            if r == a {
+            if r == a || !self.look() {
                 return false;
             }
         }
@@ -751,7 +768,7 @@ fn fill_ring(pts: &[[f64; 2]], out: &mut Vec<[f64; 2]>) {
     if o > 0.0 {
         pts.reverse();
     }
-    let mut e = Earcut { v: Vec::with_capacity(n), tris: Vec::new() };
+    let mut e = Earcut { v: Vec::with_capacity(n), tris: Vec::new(), work: Cell::new(MAX_WORK * n * n) };
     let last = e.linked_list(&pts);
     if last == NIL || e.next(last) == e.prev(last) {
         return;
@@ -1650,6 +1667,22 @@ mod tests {
         assert_eq!(out.len(), 12);
         let total: f32 = out.chunks(3).map(|t| area2(t).abs() / 2.0).sum();
         assert!((total - 3.0).abs() < 1e-5);
+    }
+
+    /// A star that crosses itself at every edge has no ears: earcut looks for a diagonal from every point to every other.
+    #[test]
+    fn a_ring_made_to_take_long_is_given_up() {
+        let n = 1024;
+        let star: Vec<[f64; 2]> = (0..n)
+            .map(|i| {
+                let a = (i * (n / 2 - 1)) as f64 * std::f64::consts::TAU / n as f64;
+                [a.cos(), a.sin()]
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        fill_ring(&star, &mut Vec::new());
+        // 1.7 s without the limit, 0.05 s with it
+        assert!(started.elapsed().as_secs_f64() < 0.6, "took {:?}", started.elapsed());
     }
 
     fn area2(p: &[[f32; 2]]) -> f32 {

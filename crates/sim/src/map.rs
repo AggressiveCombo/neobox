@@ -36,9 +36,10 @@ pub const MAX_MAP_SHAPES: usize = 1 << 16;
 /// Most polygon vertices a map may have in total (largest playable public
 /// map: about 100 000).
 pub const MAX_MAP_VERTICES: usize = 1 << 20;
-/// Most points in one polygon (largest in the public maps: 289). Touching a polygon and drawing it cost more than its
-/// points in proportion.
+/// Most points in one polygon (largest in the public maps: 289), and most in all of them when each polygon counts the
+/// square of its points (largest: 958 000): filling a polygon to draw it takes about that long.
 pub const MAX_POLYGON_POINTS: usize = 1024;
+pub const MAX_POLYGON_WORK: usize = 8_000_000;
 /// Most objects of each other kind. Some of their work in a tick grows with the square of their number: every turret
 /// looks at every other one. Largest in the public maps: 7 turrets, 8 capture points, 54 spawns, 16 joints.
 pub const MAX_TURRETS: usize = 64;
@@ -57,14 +58,17 @@ fn at_most(what: &'static str, count: usize, limit: usize) -> Result<(), MapErro
 
 /// Whether the shapes of `bodies` are within the limits.
 fn check_shapes<'a>(bodies: impl Iterator<Item = &'a BodyDef>) -> Result<(), MapError> {
-    let (mut shapes, mut vertices) = (0, 0);
+    let (mut shapes, mut vertices, mut work) = (0, 0, 0);
     for s in bodies.flat_map(|b| &b.shapes) {
+        let points = s.points.len();
         shapes += 1;
-        vertices += s.points.len();
-        at_most("points in one polygon", s.points.len(), MAX_POLYGON_POINTS)?;
+        vertices += points;
+        work += points.saturating_mul(points);
+        at_most("points in one polygon", points, MAX_POLYGON_POINTS)?;
     }
     at_most("shapes", shapes, MAX_MAP_SHAPES)?;
-    at_most("polygon vertices", vertices, MAX_MAP_VERTICES)
+    at_most("polygon vertices", vertices, MAX_MAP_VERTICES)?;
+    at_most("squared points in polygons", work, MAX_POLYGON_WORK)
 }
 
 impl crate::State {
