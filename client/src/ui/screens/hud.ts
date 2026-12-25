@@ -18,7 +18,7 @@ import { commandList } from "../commands";
 import { h } from "../dom";
 import { icon, type IconName } from "../icons";
 import { openJukebox } from "../jukebox";
-import { confirmDialog, contrastRatio } from "../kit";
+import { confirmDialog, contrastRatio, menuKeys } from "../kit";
 import { showProfile } from "../profile";
 import { createScoreboard } from "../scoreboard";
 import { stickBits, stickOctant } from "../../touch-stick";
@@ -518,11 +518,17 @@ export const hudScreen: HudFactory = (ctx) => {
     }
   }
 
+  /** In the menu, Up, Down, Home and End are the menu's. A key held since before it opened is still the player's. */
   function onMenuKey(e: KeyboardEvent): void {
-    if (e.key !== "Escape") return;
-    e.preventDefault();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setMenu(false);
+    } else {
+      if (ctx.input.holds(e.code)) return;
+      const items = Array.from(menuPanel.querySelectorAll<HTMLElement>("button, input")).filter((el) => el.getClientRects().length > 0);
+      if (!menuKeys(e, items)) return;
+    }
     e.stopPropagation();
-    setMenu(false);
   }
 
   function syncMenu(): void {
@@ -762,7 +768,7 @@ export const hudScreen: HudFactory = (ctx) => {
         class: "hud-chat-name hud-chat-profile",
         style,
         title: "View profile",
-        // a full log would put 200 names in the Tab order: the lobby has the same profiles for the keyboard
+        // a full log would put 200 names in the Tab order: Shift+Tab in the chat box goes to them (onLogKey)
         tabindex: "-1",
         // the chat box keeps the focus, for when the profile closes
         onmousedown: (e: Event) => e.preventDefault(),
@@ -813,17 +819,40 @@ export const hudScreen: HudFactory = (ctx) => {
 
   /** The log follows its newest line: the player has not scrolled back. */
   let chatFollows = true;
-  chatLog.addEventListener(
-    "scroll",
-    () => {
-      const atNewest = chatLog.scrollHeight - chatLog.clientHeight - chatLog.scrollTop <= 24;
-      if (atNewest && chatFollows) return;
-      chatFollows = atNewest;
-      fitChat();
-      scheduleChatFade();
-    },
-    { passive: true },
-  );
+  function onChatScroll(): void {
+    // a name the keyboard is on holds the log where it is
+    const atNewest = !onChatButton() && chatLog.scrollHeight - chatLog.clientHeight - chatLog.scrollTop <= 24;
+    if (atNewest && chatFollows) return;
+    chatFollows = atNewest;
+    fitChat();
+    scheduleChatFade();
+  }
+  chatLog.addEventListener("scroll", onChatScroll, { passive: true });
+
+  /** The names with a profile, and Play on a suggested song. */
+  const chatButtons = (): HTMLElement[] => Array.from(chatLog.querySelectorAll("button"));
+  const onChatButton = (): boolean => chatOpen && chatLog.querySelector("button:focus") !== null;
+
+  /** Shows the line the log's top cuts through before the keyboard goes there: a hidden name takes no focus. */
+  function holdChat(): void {
+    chatFollows = false;
+    fitChat();
+  }
+
+  /**
+   * Keys in the open chat's log: Up, Down, Home and End go along the names, and past the newest one to the chat box;
+   * Enter and Space press one. Tab, Escape and typing go to the chat box.
+   */
+  function onLogKey(e: KeyboardEvent): void {
+    e.stopPropagation();
+    if (e.key === "Enter" || e.key === " ") return;
+    const buttons = chatButtons();
+    holdChat();
+    if (!(e.key === "ArrowDown" && document.activeElement === buttons.at(-1)) && menuKeys(e, buttons)) return;
+    if (e.key === "Tab" || e.key === "Escape" || e.key === "ArrowDown") e.preventDefault();
+    chatInput.focus();
+    onChatScroll();
+  }
 
   /** Shows the faded log again, at its newest line. */
   function wakeChat(): void {
@@ -1024,6 +1053,9 @@ export const hudScreen: HudFactory = (ctx) => {
       } else if (e.key === "Enter" && !e.repeat && !ctx.input.onKeyboardControl()) {
         e.preventDefault();
         openChat();
+      } else if (e.key === "/" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !Object.values(prefs.value.keys).some((codes) => codes.includes(e.code))) {
+        // the key itself goes on into the box and starts a command
+        openChat();
       } else if (e.key === "Escape" && !e.repeat) {
         e.preventDefault();
         setMenu(menuPanel.hidden === true);
@@ -1034,6 +1066,10 @@ export const hudScreen: HudFactory = (ctx) => {
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey || e.key === "Control" || e.key === "Meta" || e.key === "Alt" || e.key === "Shift") {
+      return;
+    }
+    if (t instanceof HTMLButtonElement && chatLog.contains(t)) {
+      onLogKey(e);
       return;
     }
     e.stopPropagation();
@@ -1058,6 +1094,10 @@ export const hudScreen: HudFactory = (ctx) => {
     else if (e.key === "ArrowUp") recallLine(chatInput, 1);
     else if (e.key === "ArrowDown") recallLine(chatInput, -1);
     else if (e.key === "PageUp" || e.key === "PageDown") chatLog.scrollBy(0, (e.key === "PageUp" ? -0.8 : 0.8) * chatLog.clientHeight);
+    else if (e.key === "Tab" && e.shiftKey && chatButtons().length > 0) {
+      holdChat();
+      chatButtons().at(-1)?.focus();
+    }
     else return;
     e.preventDefault();
     e.stopPropagation();

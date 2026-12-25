@@ -25,6 +25,10 @@ const NEWS: NewsEntry[] = [
       "Updates no longer end your match. The room you are in stays on its version until everyone has left, and friends can still join it. New rooms are on the new version.",
       "You can scroll back through the chat in a match: with the mouse wheel or a finger over it, or with Page Up while the chat box is open. A click on the name of a player with an account opens their profile.",
       "Names in the match chat have the player's colour, in every line and also after they have left. In modes with teams it is the team's colour.",
+      "You can get around with the arrow keys: on every page, in dialogs and in the match menu they go to the next button that way. Home and End go to the ends of a list, and / goes to the search field, or starts a command in the chat of a room or match.",
+      "Shift+Tab in the match chat goes to the names, and Enter opens the profile. All keys are listed in Settings > Controls.",
+      "Arrow keys and Space scroll pages. Until now they did nothing there.",
+      "On phones, pages no longer slide sideways.",
     ],
   },
   {

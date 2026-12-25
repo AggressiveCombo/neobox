@@ -175,6 +175,22 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     ACTIONS.flatMap(({ action, label }) => [h("dt", null, label), h("dd", null, GAMEPAD_LABELS[action])]),
   );
 
+  const fixedKeys = h(
+    "dl",
+    { class: "settings-pad" },
+    [
+      ["Go to a control", "Arrow keys or Tab"],
+      ["Press it", "Enter or Space"],
+      ["Ends of a list", "Home and End"],
+      ["Back, or match menu", "Esc"],
+      ["Search, or chat command", "/"],
+      ["Chat", "Enter"],
+      ["Names in the match chat", "Shift+Tab in the chat box"],
+      ["Scores", "Tab in a match"],
+      ["Stats", "F3"],
+    ].flatMap(([what, keys]) => [h("dt", null, what), h("dd", null, keys)]),
+  );
+
   // Display
   const themeSeg = seg(
     "Theme",
@@ -658,7 +674,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     "Controls",
     "Click a key to change it. Up to three keys per action.",
     noticeEl,
-    h("div", { class: "settings-columns settings-controls" }, bindList, item(h("h3", { class: "settings-sub" }, "Gamepad (fixed)"), gamepad)),
+    h("div", { class: "settings-columns settings-controls" }, bindList, item(item(h("h3", { class: "settings-sub" }, "Gamepad (fixed)"), gamepad), item(h("h3", { class: "settings-sub" }, "Other keys (fixed)"), fixedKeys))),
   );
   const touchSection = section(
     "touch",

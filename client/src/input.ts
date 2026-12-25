@@ -212,10 +212,12 @@ export class Input {
   private held = new Set<string>();
   private codeBits = buildCodeBits(prefs.value.keys);
   private pending: ((code: string | null) => void) | null = null;
+  /** Whether a game is on screen: only there a bound key loses its use in the browser (scrolling, pressing a button). */
+  inGame: () => boolean = () => false;
   /** Called for keys that are not movement (e.g. Tab, F3). */
   onKey: ((code: string, down: boolean) => void) | null = null;
   /** The last input was a key, not a pointer: focus that moves now was moved from the keyboard. */
-  private fromKeys = true;
+  fromKeys = true;
   /** The element the keyboard last focused, if the focus since then came from the keyboard. */
   private keyFocus: EventTarget | null = null;
 
@@ -254,6 +256,11 @@ export class Input {
     return el !== null && el === this.keyFocus && el.matches("button, a[href]");
   }
 
+  /** The key went down as the game's and is still held. */
+  holds(code: string): boolean {
+    return this.held.has(code);
+  }
+
   /**
    * Wait for the next key press, for rebinding. Resolves with its `KeyboardEvent.code`,
    * or null on Escape, blur, or when another capture starts. Game input is suppressed meanwhile.
@@ -287,13 +294,15 @@ export class Input {
       return;
     }
     if (typingInField()) return;
+    // An open dialog has the keyboard; a key held since before it opened is still let go.
+    if (down && document.querySelector("dialog[open]") !== null) return;
     // Never swallow browser/OS shortcuts (Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+A, Cmd+...) as game inputs.
     if (down && (e.ctrlKey || e.metaKey || e.altKey) && !MODIFIER_CODES.has(e.code)) return;
     // Press and release both stay the button's: a prevented keyup would swallow its click. A Space already held as Jump
     // still releases.
     if (e.code === "Space" && !this.held.has(e.code) && this.onKeyboardControl()) return;
     const bound = this.codeBits.has(e.code);
-    if (bound) e.preventDefault();
+    if (bound && this.inGame()) e.preventDefault();
     if (down) this.held.add(e.code);
     else this.held.delete(e.code);
     this.recompute();

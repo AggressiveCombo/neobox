@@ -49,7 +49,9 @@ import { buildId } from "./version";
 import { LOOP_GUARD_MS, newVersionOut } from "./sw-update";
 import { openedAs, openPage, readSeat, writeSeat, type Seat } from "./versions";
 import { closeModalsAbove, confirmDialog, keepModal, modalPopPending, openModal, pushDeferredModals, takeModalPop } from "./ui/kit";
+import { keepFocus } from "./ui/keep-focus";
 import { needsServer, offlinePage } from "./ui/offline-page";
+import { pageKeys } from "./ui/page-keys";
 import { showToast } from "./ui/toast";
 import { publishScrollbarWidth } from "./ui/scrollbars";
 import { ENTER_MS, holdScreen, playScreenTransition } from "./ui/transition";
@@ -605,6 +607,14 @@ export function start(): Store<AppState> {
     if (stepBack()) e.preventDefault();
   }
 
+  /** The keys of the page or the dialog over it. In a game and in the editor's map they are the game's and the map's. */
+  function onPageKey(e: KeyboardEvent): void {
+    escapeBack(e);
+    const over = Array.from(document.querySelectorAll<HTMLElement>('dialog[open], [role="dialog"][data-open="true"]')).at(-1);
+    if (over !== undefined) pageKeys(e, over);
+    else if (!inGame() && mounted !== "editor") pageKeys(e, document.body);
+  }
+
   /** The page's one level back: the open question, else Back. False when the screen has neither. */
   function stepBack(): boolean {
     if (!current) return false;
@@ -715,8 +725,8 @@ export function start(): Store<AppState> {
     handle.el.addEventListener("animationend", (e) => {
       if (e.target === handle.el) scheduleResize();
     });
-    window.removeEventListener("keydown", escapeBack);
-    window.addEventListener("keydown", escapeBack);
+    window.removeEventListener("keydown", onPageKey);
+    window.addEventListener("keydown", onPageKey);
   }
 
   // Sign in from an invite's prompt: the invite is joined once the account is in (applyAccount has reconnected by then).
@@ -1683,6 +1693,10 @@ export function start(): Store<AppState> {
     resetToMenu(screen, null, false);
   }
 
+  input.inGame = inGame;
+  keepFocus(input, () => {
+    if (current !== null) focusScreen(current.el);
+  });
   input.onKey = (code, down) => {
     if (code === "F3" && down) store.set({ showStats: !store.state.showStats });
     else if (code === "Tab") store.set({ showScores: down && store.state.inMatch });

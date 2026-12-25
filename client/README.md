@@ -15,6 +15,7 @@ Game logic runs in Rust compiled to WASM (`neobox.wasm`, built from `crates/wasm
 - `src/ui/`: DOM screens (menu, browser, room, HUD, settings, account, friends, library, practice, replay, map editor, about) and toasts.
 - `src/editor/`: map editor model, view, tools, undo history, drafts (IndexedDB) and test play.
 - `src/input.ts`: keyboard, touch and gamepad to the input bitmask.
+- `src/ui/page-keys.ts`, `src/ui/keep-focus.ts`: arrow keys, Home, End and `/` on pages and in dialogs; the focus when its control goes away.
 - `src/audio.ts`: original procedural sound effects (WebAudio oscillators).
 - `e2e/`: browser end-to-end suite against the real server (headless, muted Chromium).
 - `public/`: static assets (`logo.svg`, the project's logo); `neobox.wasm` is placed here by the build.

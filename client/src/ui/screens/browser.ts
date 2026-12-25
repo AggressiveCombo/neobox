@@ -90,6 +90,7 @@ export const browserScreen: ScreenFactory = (ctx) => {
     type: "search",
     // Short enough to show whole on a narrow phone at large text; the label already says rooms.
     placeholder: "Map, mode or region",
+    "aria-keyshortcuts": "/",
     autocomplete: "off",
     spellcheck: "false",
     oninput: () => renderRooms(),

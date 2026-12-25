@@ -8,8 +8,8 @@ import { raiseSnow } from "./season";
 import { PALETTES } from "../render/geometry";
 import { prefs } from "../prefs";
 
-/** What Tab can land on inside a modal. */
-const TAB_STOPS = 'a[href],button:not(:disabled),input:not(:disabled):not([type=hidden]),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
+/** What Tab can land on. */
+export const TAB_STOPS = 'a[href],button:not(:disabled),summary,input:not(:disabled):not([type=hidden]),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
 
 /** The name, one element per letter: at Christmas they are white and red in turn (season.css). */
 export function brandName(): HTMLElement {
@@ -128,9 +128,9 @@ const segSize = new ResizeObserver((entries) => {
 });
 
 /**
- * One choice of a few, as a row of buttons (role="radiogroup"). Arrow keys move
- * the choice; a square indicator slides under the chosen option. Returns the
- * group and a setter for outside changes.
+ * One choice of a few, as a row of buttons (role="radiogroup"). Left and Right move
+ * the choice (Up and Down leave the row, page-keys.ts); a square indicator slides under
+ * the chosen option. Returns the group and a setter for outside changes.
  */
 export function seg<T extends string>(
   label: string,
@@ -174,7 +174,7 @@ export function seg<T extends string>(
       onchange(options[i].value);
     });
     b.addEventListener("keydown", (e) => {
-      const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
       if (step === 0) return;
       e.preventDefault();
       for (let j = 1; j <= buttons.length; j++) {
@@ -188,6 +188,16 @@ export function seg<T extends string>(
     });
   });
   return { el, set };
+}
+
+/** The keys of a vertical menu: Up, Down, Home and End move the focus along `items`, round its ends. True for one of them. */
+export function menuKeys(e: KeyboardEvent, items: HTMLElement[]): boolean {
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? Math.max(at, 0) - 1 : e.key === "Home" ? 0 : e.key === "End" ? -1 : null;
+  if (to === null || items.length === 0) return false;
+  e.preventDefault();
+  items.at(to % items.length)?.focus();
+  return true;
 }
 
 /**

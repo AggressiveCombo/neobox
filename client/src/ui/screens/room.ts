@@ -25,7 +25,7 @@ import { drawMapPreview } from "../../render/preview";
 import { commandList } from "../commands";
 import { openLibraryPicker } from "../library-picker";
 import type { LibraryTab } from "../map-list";
-import { avatar, field, openModal, seg, tabKeys, uid, type SegOption } from "../kit";
+import { avatar, field, menuKeys, openModal, seg, tabKeys, uid, type SegOption } from "../kit";
 import {
   acceptFriend,
   blockPlayer,
@@ -449,21 +449,14 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     setMenu(null);
   }
 
-  /** Escape closes the roster menu and returns focus to its trigger; arrows move between its items. */
+  /** Escape closes the roster menu and returns focus to its trigger; arrows, Home and End move between its items. */
   function onMenuKey(e: KeyboardEvent): void {
     if (menuFor === null) return;
     if (e.key === "Escape") {
       const id = menuFor;
       setMenu(null);
       triggerOf(id)?.focus();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      const items = Array.from(playersBody.querySelectorAll<HTMLElement>(".room-menu-item:not(:disabled)"));
-      if (items.length === 0) return;
-      e.preventDefault();
-      const at = items.indexOf(document.activeElement as HTMLElement);
-      const step = e.key === "ArrowDown" ? 1 : -1;
-      items[at === -1 ? 0 : (at + step + items.length) % items.length]?.focus();
-    }
+    } else menuKeys(e, Array.from(playersBody.querySelectorAll<HTMLElement>(".room-menu-item:not(:disabled)")));
   }
 
   /** One roster action-menu item. Choosing it closes the menu, then runs `run`; a null `run` leaves it disabled. */
@@ -1294,15 +1287,24 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   const syncChatSend = (reconnecting: boolean): void => {
     chatSend.disabled = reconnecting || chatInput.value.length === 0;
   };
-  /** Enter puts the cursor in the chat field, as in a match. A focused control, an open menu and a dialog keep their Enter. */
+  /**
+   * Enter puts the cursor in the chat field, as in a match, and "/" starts a command there. A focused control, an open
+   * menu and a dialog keep their Enter.
+   */
   function onChatKey(e: KeyboardEvent): void {
-    if (e.key !== "Enter" || e.repeat || e.isComposing || e.defaultPrevented) return;
-    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const command = e.key === "/";
+    if ((!command && e.key !== "Enter") || e.repeat || e.isComposing || e.defaultPrevented) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && !command)) return;
     if (st.room === null || menuFor !== null || document.querySelector("dialog[open]") !== null) return;
     // the page around the lobby, its title (focused on entry) and the log are no controls: Enter does nothing on them
     const at = e.target;
-    if (!(at instanceof Element) || !(at.contains(root) || at === chatLog || at.matches(".room-title"))) return;
-    e.preventDefault();
+    if (!(at instanceof Element)) return;
+    if (command) {
+      if (at.matches("input, textarea, select")) return;
+    } else {
+      if (!(at.contains(root) || at === chatLog || at.matches(".room-title"))) return;
+      e.preventDefault();
+    }
     // on phones the field is on a tab of its own
     if (!chatInput.checkVisibility()) selectTab("chat");
     chatInput.focus();

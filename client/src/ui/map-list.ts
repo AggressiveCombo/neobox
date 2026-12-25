@@ -213,6 +213,19 @@ export function tabStrip<T extends string>(
   return list;
 }
 
+/**
+ * Runs `load`, a grid's "More maps". Pressed from the keyboard, the first new card has the focus next: the button is
+ * behind all of them then, or gone.
+ */
+export async function loadMore(ctx: AppCtx, grid: HTMLElement, load: () => Promise<void>): Promise<void> {
+  const button = document.activeElement;
+  const fromKeys = ctx.input.onKeyboardControl();
+  const have = grid.children.length;
+  await load();
+  const now = document.activeElement;
+  if (fromKeys && (now === button || now === document.body)) grid.children[have]?.querySelector("button")?.focus();
+}
+
 /** The library's tab strip (browse, mine, favourites, hitbox.io). */
 export function tabBar(current: LibraryTab, onSelect: (tab: LibraryTab) => void): HTMLElement {
   return tabStrip(

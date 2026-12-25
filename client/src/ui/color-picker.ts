@@ -25,8 +25,6 @@ const PRESETS: readonly { color: number; name: string }[] = [
   { color: 0x1b1b1b, name: "Black" },
 ];
 
-const STEP: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
-
 /** Ink for the check on a swatch: dark on the pale presets, white on the rest. */
 function markColor(color: number): string {
   const luma = 0.299 * ((color >> 16) & 0xff) + 0.587 * ((color >> 8) & 0xff) + 0.114 * (color & 0xff);
@@ -59,16 +57,22 @@ export function openColorPicker(initial: number, onSave: (color: number) => void
     }),
   );
 
-  /** Arrow keys move the choice around the grid, as in any radio group. */
+  /**
+   * Left and Right move the choice along the colours, round the ends; Up and Down by a row, and off the grid at its edge.
+   * The last cell is the custom colour: Enter or Space opens the browser's picker there.
+   */
   function onGridKey(e: Event): void {
     if (!(e instanceof KeyboardEvent)) return;
-    const step = STEP[e.key];
-    if (step === undefined) return;
+    const cells: HTMLElement[] = [...swatches, custom];
+    const at = Math.max(0, cells.indexOf(document.activeElement as HTMLElement));
+    const n = cells.length;
+    const columns = swatches.filter((el) => el.offsetTop === swatches[0].offsetTop).length;
+    const to: Record<string, number> = { ArrowRight: (at + 1) % n, ArrowLeft: (at + n - 1) % n, ArrowDown: at + columns, ArrowUp: at - columns };
+    const next = to[e.key];
+    if (next === undefined || next < 0 || next >= n) return;
     e.preventDefault();
-    const at = swatches.indexOf(document.activeElement as HTMLButtonElement);
-    const next = (Math.max(0, at) + step + swatches.length) % swatches.length;
-    select(PRESETS[next].color);
-    swatches[next].focus();
+    if (next < swatches.length) select(PRESETS[next].color);
+    cells[next].focus();
   }
 
   /** Mark `color` as the chosen one: preview, name, custom input and the radio states follow it. */
@@ -122,8 +126,8 @@ export function openColorPicker(initial: number, onSave: (color: number) => void
         ),
         h(
           "div",
-          { class: "color-swatches" },
-          h("div", { class: "color-presets", role: "radiogroup", "aria-label": "Colour", onkeydown: onGridKey }, swatches),
+          { class: "color-swatches", onkeydown: onGridKey },
+          h("div", { class: "color-presets", role: "radiogroup", "aria-label": "Colour" }, swatches),
           customCell,
         ),
       ),

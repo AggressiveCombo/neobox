@@ -39,6 +39,7 @@ import {
   VISIBILITY_LABELS,
   VISIBILITY_NOTE,
   hitboxMapCard,
+  loadMore,
   UPDATE_PENDING_NOTE,
   descriptionInput,
   keepCode,
@@ -154,6 +155,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     type: "search",
     placeholder: "Search maps",
     "aria-label": "Search maps",
+    "aria-keyshortcuts": "/",
     autocomplete: "off",
     spellcheck: "false",
     maxlength: 50,
@@ -203,12 +205,8 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       class: "library-more",
       hidden: true,
       onclick: () => {
-        if (tab === "hitbox") {
-          void load(true);
-        } else {
-          pageNo += 1;
-          void load(true);
-        }
+        if (tab !== "hitbox") pageNo += 1;
+        void loadMore(ctx, grid, () => load(true));
       },
     },
     icon("chevron-down", 18),

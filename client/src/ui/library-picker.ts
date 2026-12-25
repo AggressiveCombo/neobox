@@ -14,6 +14,7 @@ import {
   HITBOX_BY_OPTIONS,
   HITBOX_SEARCH_SORTS,
   hitboxMapCard,
+  loadMore,
   loadTab,
   mapCard,
   tabBar,
@@ -57,6 +58,7 @@ export function openLibraryPicker(
     type: "search",
     placeholder: "Search maps",
     "aria-label": "Search maps",
+    "aria-keyshortcuts": "/",
     autocomplete: "off",
     spellcheck: "false",
     maxlength: 50,
@@ -92,12 +94,8 @@ export function openLibraryPicker(
       class: "library-more",
       hidden: true,
       onclick: () => {
-        if (tab === "hitbox") {
-          void load(true);
-        } else {
-          page += 1;
-          void load(true);
-        }
+        if (tab !== "hitbox") page += 1;
+        void loadMore(ctx, grid, () => load(true));
       },
     },
     icon("chevron-down", 18),
