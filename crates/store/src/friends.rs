@@ -1,6 +1,9 @@
-//! Friendships. A request is a row that becomes a friendship once accepted.
-//! Lists and pending requests are capped, so no account can grow them without
-//! bound or flood another player.
+//! Friendships and blocks. A request is a row that becomes a friendship once
+//! accepted. Lists and pending requests are capped, so no account can grow them
+//! without bound or flood another player.
+//!
+//! A block is silent. The blocked player's requests are answered and stored like
+//! any other, and are hidden from the blocker.
 
 use crate::account::account_row;
 use crate::{Account, Error, Result, Store, now};
@@ -11,6 +14,17 @@ pub const MAX_FRIENDS: i64 = 200;
 pub const MAX_OUTGOING_REQUESTS: i64 = 50;
 /// Pending requests one account may have waiting.
 pub const MAX_INCOMING_REQUESTS: i64 = 100;
+/// Players one account may have blocked.
+pub const MAX_BLOCKS: i64 = 500;
+
+/// SQL: the row of `friendships f` comes from a player the account `?1` has blocked, who must not learn of it
+/// and whom that account must not see.
+macro_rules! from_blocked {
+    () => {
+        "EXISTS (SELECT 1 FROM blocks b WHERE b.blocker_id = ?1 AND b.blocked_id = f.from_id)"
+    };
+}
+pub(crate) use from_blocked;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FriendState {
@@ -35,6 +49,14 @@ fn friend_count(db: &Connection, id: i64) -> Result<i64> {
     )?)
 }
 
+fn has_blocked(db: &Connection, blocker: i64, blocked: i64) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM blocks WHERE blocker_id = ?1 AND blocked_id = ?2)",
+        [blocker, blocked],
+        |r| r.get(0),
+    )?)
+}
+
 /// Both players must have room for one more friend.
 fn check_room(db: &Connection, a: i64, b: i64) -> Result<()> {
     if friend_count(db, a)? >= MAX_FRIENDS {
@@ -48,7 +70,8 @@ fn check_room(db: &Connection, a: i64, b: i64) -> Result<()> {
 
 impl Store {
     /// Ask the player with this name to be friends. If they already asked you,
-    /// this accepts their request. Repeats are no-ops.
+    /// this accepts their request. Repeats are no-ops. A player who blocked you
+    /// gets the same answer as any other.
     pub fn request(&self, from: i64, to_name: &str) -> Result<()> {
         let to = self.find_account(to_name)?.ok_or(Error::Invalid("No player has that name"))?;
         if to.id == from {
@@ -56,6 +79,9 @@ impl Store {
         }
         let mut db = self.db();
         let tx = db.transaction()?;
+        if has_blocked(&tx, from, to.id)? {
+            return Err(Error::Conflict("You blocked that player. Unblock them first"));
+        }
         let existing: Option<(i64, bool)> = tx
             .query_row(
                 "SELECT from_id, accepted FROM friendships \
@@ -86,7 +112,7 @@ impl Store {
                     return Err(Error::Limit("You have too many pending requests"));
                 }
                 let incoming: i64 = tx.query_row(
-                    "SELECT COUNT(*) FROM friendships WHERE to_id = ?1 AND accepted = 0",
+                    concat!("SELECT COUNT(*) FROM friendships f WHERE f.to_id = ?1 AND f.accepted = 0 AND NOT ", from_blocked!()),
                     [to.id],
                     |r| r.get(0),
                 )?;
@@ -111,8 +137,8 @@ impl Store {
         let tx = db.transaction()?;
         let pending = tx
             .query_row(
-                "SELECT 1 FROM friendships WHERE from_id = ?1 AND to_id = ?2 AND accepted = 0",
-                params![other.id, account],
+                concat!("SELECT 1 FROM friendships f WHERE f.to_id = ?1 AND f.from_id = ?2 AND f.accepted = 0 AND NOT ", from_blocked!()),
+                params![account, other.id],
                 |_| Ok(()),
             )
             .optional()?
@@ -139,14 +165,17 @@ impl Store {
         Ok(())
     }
 
-    /// Friends and requests in either direction, sorted by name.
+    /// Friends and requests in either direction, sorted by name. Requests from
+    /// blocked players are left out.
     pub fn friends(&self, account: i64) -> Result<Vec<Friend>> {
         let db = self.db();
-        let mut stmt = db.prepare_cached(
+        let mut stmt = db.prepare_cached(concat!(
             "SELECT a.id, a.name, f.from_id = ?1, f.accepted FROM friendships f \
              JOIN accounts a ON a.id = (CASE WHEN f.from_id = ?1 THEN f.to_id ELSE f.from_id END) \
-             WHERE f.from_id = ?1 OR f.to_id = ?1 ORDER BY a.name_key",
-        )?;
+             WHERE (f.from_id = ?1 OR f.to_id = ?1) AND NOT ",
+            from_blocked!(),
+            " ORDER BY a.name_key",
+        ))?;
         let rows = stmt.query_map([account], |r| {
             let from_me: bool = r.get(2)?;
             let accepted: bool = r.get(3)?;
@@ -160,6 +189,63 @@ impl Store {
             Ok(Friend { account: account_row(r)?, state })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<Friend>>>()?)
+    }
+
+    /// Block the player with this name: a friendship with them ends, and requests
+    /// in either direction are removed. They are not told.
+    pub fn block(&self, account: i64, name: &str) -> Result<()> {
+        let other = self.find_account(name)?.ok_or(Error::Invalid("No player has that name"))?;
+        if other.id == account {
+            return Err(Error::Invalid("You cannot block yourself"));
+        }
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        // a repeat changes nothing, also on a full list
+        if !has_blocked(&tx, account, other.id)? {
+            let count: i64 = tx.query_row("SELECT COUNT(*) FROM blocks WHERE blocker_id = ?1", [account], |r| r.get(0))?;
+            if count >= MAX_BLOCKS {
+                return Err(Error::Limit("Your block list is full"));
+            }
+            tx.execute(
+                "INSERT INTO blocks (blocker_id, blocked_id, created) VALUES (?1, ?2, ?3)",
+                params![account, other.id, now()],
+            )?;
+            tx.execute(
+                "DELETE FROM friendships WHERE (from_id = ?1 AND to_id = ?2) OR (from_id = ?2 AND to_id = ?1)",
+                params![account, other.id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Take a player off the block list. Nothing comes back: a request they sent
+    /// while blocked is removed with the block.
+    pub fn unblock(&self, account: i64, name: &str) -> Result<()> {
+        let other = self.find_account(name)?.ok_or(Error::Invalid("No player has that name"))?;
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        if tx.execute("DELETE FROM blocks WHERE blocker_id = ?1 AND blocked_id = ?2", params![account, other.id])? > 0 {
+            // nobody sends a request to a player they block, so a row left between the two is that hidden request
+            tx.execute("DELETE FROM friendships WHERE from_id = ?2 AND to_id = ?1", params![account, other.id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Whether `account` has blocked `other`.
+    pub fn has_blocked(&self, account: i64, other: i64) -> Result<bool> {
+        has_blocked(&self.db(), account, other)
+    }
+
+    /// The names of the players `account` has blocked, sorted.
+    pub fn blocked(&self, account: i64) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut stmt = db.prepare_cached(
+            "SELECT a.name FROM blocks b JOIN accounts a ON a.id = b.blocked_id WHERE b.blocker_id = ?1 ORDER BY a.name_key",
+        )?;
+        let rows = stmt.query_map([account], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
     }
 }
 
@@ -311,5 +397,101 @@ mod tests {
         assert_eq!(s.accept(al, "Carol"), Err(Error::Limit("Your friend list is full")));
         assert_eq!(s.request(al, "Carol"), Err(Error::Limit("Your friend list is full")));
         assert_eq!(state_of(&s, al, "Carol"), Some(FriendState::Incoming));
+    }
+
+    #[test]
+    fn blocking_ends_a_friendship_and_drops_requests_both_ways() {
+        let s = store();
+        let al = raw_account(&s, "Al");
+        let bea = raw_account(&s, "Bea");
+        let cy = raw_account(&s, "Cy");
+        let dee = raw_account(&s, "Dee");
+        raw_friendship(&s, al, bea, true);
+        s.request(cy, "Al").unwrap();
+        s.request(al, "Dee").unwrap();
+        for name in ["bea", "Cy", "Dee"] {
+            s.block(al, name).unwrap();
+        }
+        assert!(s.friends(al).unwrap().is_empty());
+        for other in [bea, cy, dee] {
+            assert!(s.friends(other).unwrap().is_empty());
+        }
+        assert_eq!(s.blocked(al).unwrap(), ["Bea", "Cy", "Dee"]);
+        assert!(s.blocked(bea).unwrap().is_empty(), "a block is one-sided");
+        assert!(matches!(s.block(al, "Al"), Err(Error::Invalid(_))));
+        assert!(matches!(s.block(al, "Nobody"), Err(Error::Invalid(_))));
+    }
+
+    #[test]
+    fn a_blocked_players_request_looks_sent_and_never_arrives() {
+        let s = store();
+        let al = raw_account(&s, "Al");
+        let bea = raw_account(&s, "Bea");
+        s.block(al, "Bea").unwrap();
+        s.request(bea, "Al").unwrap();
+        s.request(bea, "Al").unwrap();
+        assert_eq!(state_of(&s, bea, "Al"), Some(FriendState::Outgoing));
+        assert!(s.friends(al).unwrap().is_empty());
+        assert!(matches!(s.accept(al, "Bea"), Err(Error::Invalid(_))), "nothing there to accept");
+        assert_eq!(s.request(al, "Bea"), Err(Error::Conflict("You blocked that player. Unblock them first")));
+        assert!(s.friends(al).unwrap().is_empty());
+        assert_eq!(state_of(&s, bea, "Al"), Some(FriendState::Outgoing));
+        // Cancelling works as for any request, and so does blocking back.
+        s.remove(bea, "Al").unwrap();
+        assert!(s.friends(bea).unwrap().is_empty());
+        s.block(bea, "Al").unwrap();
+        assert_eq!(s.blocked(al).unwrap(), ["Bea"]);
+    }
+
+    #[test]
+    fn unblocking_brings_nothing_back() {
+        let s = store();
+        let al = raw_account(&s, "Al");
+        let bea = raw_account(&s, "Bea");
+        raw_friendship(&s, al, bea, true);
+        s.block(al, "Bea").unwrap();
+        s.request(bea, "Al").unwrap();
+        s.unblock(al, "Bea").unwrap();
+        assert!(s.blocked(al).unwrap().is_empty());
+        assert!(s.friends(al).unwrap().is_empty());
+        assert!(s.friends(bea).unwrap().is_empty());
+        // a later request arrives as usual, and unblocking someone who is not blocked leaves it alone
+        s.request(bea, "Al").unwrap();
+        s.unblock(al, "Bea").unwrap();
+        assert_eq!(state_of(&s, al, "Bea"), Some(FriendState::Incoming));
+    }
+
+    #[test]
+    fn blocked_requests_take_no_place_among_the_waiting_ones() {
+        let s = store();
+        let hub = raw_account(&s, "Hub");
+        let pest = raw_account(&s, "Pest");
+        s.block(hub, "Pest").unwrap();
+        s.request(pest, "Hub").unwrap();
+        for i in 0..MAX_INCOMING_REQUESTS {
+            let from = raw_account(&s, &format!("Sender{i}"));
+            s.request(from, "Hub").unwrap();
+        }
+        // on a full list the blocked player is answered like everybody else
+        s.remove(pest, "Hub").unwrap();
+        let late = raw_account(&s, "Late");
+        for from in [pest, late] {
+            assert_eq!(s.request(from, "Hub"), Err(Error::Limit("That player has too many pending requests")));
+        }
+    }
+
+    #[test]
+    fn block_lists_are_capped() {
+        let s = store();
+        let al = raw_account(&s, "Al");
+        for i in 0..MAX_BLOCKS {
+            raw_account(&s, &format!("Pest{i}"));
+            s.block(al, &format!("Pest{i}")).unwrap();
+        }
+        raw_account(&s, "Extra");
+        assert_eq!(s.block(al, "Extra"), Err(Error::Limit("Your block list is full")));
+        s.block(al, "Pest0").unwrap(); // a repeat is no new entry
+        s.unblock(al, "Pest0").unwrap();
+        s.block(al, "Extra").unwrap();
     }
 }

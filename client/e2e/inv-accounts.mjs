@@ -373,7 +373,39 @@ async function friendsFlow(s) {
   await navTo(ap, "Friends");
   await (await friendRow(ap, b.userName)).getByRole("button", { name: /^Remove/ }).click();
   await ap.locator("li.friend-row").filter({ hasText: b.userName }).waitFor({ state: "detached" });
-  return "signed-out state, add errors, send/cancel, accept/decline, profile, join and remove";
+
+  // block from a request: what the blocked player sends afterwards looks sent and never arrives
+  const bAsksA = async () => {
+    await goMenu(bp, s.base);
+    await navTo(bp, "Friends");
+    await bp.getByLabel("friend's name", { exact: true }).fill(a.userName);
+    await button(bp, "Send request").click();
+    await (await friendRow(bp, a.userName)).getByText("request sent", { exact: true }).waitFor();
+  };
+  await bAsksA();
+  await goMenu(ap, s.base);
+  await navTo(ap, "Friends");
+  await (await friendRow(ap, b.userName)).getByRole("button", { name: "Block", exact: true }).click();
+  await button(ap.getByRole("alertdialog"), "Block").click();
+  const blocked = ap.getByRole("list", { name: "Blocked players", exact: true });
+  await blocked.getByText(b.userName, { exact: true }).waitFor();
+  await bAsksA();
+  await goMenu(ap, s.base);
+  await navTo(ap, "Friends");
+  await blocked.waitFor();
+  check((await ap.getByRole("list", { name: "Requests", exact: true }).count()) === 0, "a blocked player's request arrived");
+
+  // the profile window unblocks and blocks; unblocking from the list removes the section
+  await blocked.getByRole("button", { name: `${b.userName} profile`, exact: true }).click();
+  const card = ap.getByRole("dialog", { name: "Profile", exact: true });
+  await button(card, "Unblock").click();
+  await button(card, "Block").click();
+  await button(ap.getByRole("alertdialog"), "Block").click();
+  await button(card, "Unblock").waitFor();
+  await button(card, "Close").click();
+  await button(blocked, "Unblock").click();
+  await blocked.waitFor({ state: "detached" });
+  return "signed-out state, add errors, send/cancel, accept/decline, profile, join and remove, block and unblock";
 }
 
 async function profileStates(s) {

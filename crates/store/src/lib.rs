@@ -26,7 +26,7 @@ pub use account::{reserved_name, Account, AccountRole, AccountSummary, MAX_PREFS
 pub use clips::{ClipSummary, MAX_CLIPS, MAX_CLIP_BYTES};
 pub use feedback::{Feedback, FeedbackKind, FeedbackStatus, NewFeedback, MAX_CONTEXT_CHARS, MAX_FEEDBACK_CHARS};
 pub use notifications::{Notification, MAX_NOTIFICATION_CHARS};
-pub use friends::{Friend, FriendState, MAX_FRIENDS, MAX_INCOMING_REQUESTS, MAX_OUTGOING_REQUESTS};
+pub use friends::{Friend, FriendState, MAX_BLOCKS, MAX_FRIENDS, MAX_INCOMING_REQUESTS, MAX_OUTGOING_REQUESTS};
 pub use library::{
     Listing, MapDetail, MapSummary, MapVersion, RoomMap, Sort, Status, Update, Verdict, Visibility, MAX_CODE_BYTES,
     MAX_FAVOURITES, MAX_MAPS_PER_ACCOUNT, MAX_MAP_NAME_CHARS,
@@ -399,6 +399,17 @@ CREATE TABLE sign_ins (
     PRIMARY KEY (account_id, token_digest)
 );
 CREATE INDEX sign_ins_at ON sign_ins (at);
+"#), Migration::Sql(r#"
+-- Players an account has blocked. They are not told: a request they send afterwards is stored like any other and
+-- hidden from the blocker.
+CREATE TABLE blocks (
+    blocker_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    blocked_id INTEGER NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+    created INTEGER NOT NULL,
+    PRIMARY KEY (blocker_id, blocked_id),
+    CHECK (blocker_id <> blocked_id)
+);
+CREATE INDEX blocks_blocked ON blocks (blocked_id);
 "#)];
 
 /// High-level database counts for the admin insights dashboard.

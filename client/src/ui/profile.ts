@@ -1,36 +1,72 @@
 // Player profile: a signed-in player's public stats from GET /api/players/{name}.
-// `showProfile` opens the card in a modal; `profileSummary` is the same card as a
-// block for other screens. Both load themselves and show their own loading and
-// error states.
+// `showProfile` opens the card in a modal, where a signed-in viewer can also block
+// the player; `profileSummary` is the same card as a block for other screens. Both
+// load themselves and show their own loading and error states.
 
 import "./profile.css";
-import { ApiError, errorText, getPlayer, type PlayerMap, type PlayerProfile, type PlayerRole } from "../account";
+import {
+  ApiError,
+  blockPlayer,
+  errorText,
+  getPlayer,
+  unblockPlayer,
+  type PlayerMap,
+  type PlayerProfile,
+  type PlayerRole,
+} from "../account";
 import type { AppCtx } from "../ctx";
 import { xpForLevel } from "../levels";
 import { reducedMotion } from "./a11y";
 import { h } from "./dom";
 import { icon, type IconName } from "./icons";
-import { avatar, loading, openModal } from "./kit";
+import { avatar, confirmDialog, loading, openModal } from "./kit";
 
 /** How long the numbers take to count up to their values (once per card). */
 const COUNT_MS = 700;
 
-/** Open a player's profile in a modal. The card loads the profile itself. */
-export function showProfile(_ctx: AppCtx, name: string): void {
-  const modal = openModal({ title: "Profile", body: [profileSummary(name)] });
+/** Open a player's profile in a modal. The card loads the profile itself. `changed` runs after a block or unblock made there. */
+export function showProfile(ctx: AppCtx, name: string, changed?: () => void): void {
+  const modal = openModal({ title: "Profile", body: [profileSummary(name, (p) => blockControl(ctx, p, changed))] });
   modal.dialog.classList.add("profile-dialog");
 }
 
-/** The profile card for `name`, loading itself: safe to embed in any screen. `loaded` gets the profile once it has arrived. */
-export function profileSummary(name: string, loaded?: (p: PlayerProfile) => void): HTMLElement {
+/** Asks before a block, which ends a friendship that unblocking does not bring back. */
+export function confirmBlock(name: string): Promise<boolean> {
+  return confirmDialog({
+    title: `Block ${name}?`,
+    message: "Their friend requests will not reach you, and they will not see when you are online. A friendship with them ends. They are not told.",
+    action: "Block",
+  });
+}
+
+/** The Block or Unblock button on another player's card; nothing for a guest or on one's own. */
+function blockControl(ctx: AppCtx, p: PlayerProfile, changed?: () => void): HTMLElement | null {
+  if (p.blocked === undefined) return null;
+  let blocked = p.blocked;
+  const label = h("span", null, blocked ? "Unblock" : "Block");
+  const toggle = async (): Promise<void> => {
+    if (!blocked && !(await confirmBlock(p.name))) return;
+    try {
+      await (blocked ? unblockPlayer : blockPlayer)(p.name);
+    } catch (err) {
+      ctx.toast(errorText(err), "error");
+      return;
+    }
+    blocked = !blocked;
+    label.textContent = blocked ? "Unblock" : "Block";
+    ctx.toast(blocked ? `Blocked ${p.name}.` : `Unblocked ${p.name}.`);
+    changed?.();
+  };
+  return h("div", null, h("button", { type: "button", onclick: () => void toggle() }, icon("ban", 18), label));
+}
+
+/** The profile card for `name`, loading itself: safe to embed in any screen. `actions` adds what the viewer can do about the player. */
+export function profileSummary(name: string, actions?: (p: PlayerProfile) => HTMLElement | null): HTMLElement {
   const root = h("div", { class: "profile enter" });
   const load = (): void => {
     root.replaceChildren(loading("Loading profile…"));
     getPlayer(name).then(
-      (p) => {
-        root.replaceChildren(card(p));
-        loaded?.(p);
-      },
+      (p) => root.replaceChildren(card(p, actions?.(p) ?? null)),
       (err: unknown) => root.replaceChildren(failure(name, err, load)),
     );
   };
@@ -57,7 +93,7 @@ function failure(name: string, err: unknown, retry: () => void): HTMLElement {
   return status(`Couldn't load ${name}'s profile. Check the connection, then try again.`, again);
 }
 
-function card(p: PlayerProfile): HTMLElement {
+function card(p: PlayerProfile, actions: HTMLElement | null): HTMLElement {
   const from = xpForLevel(p.level);
   const to = xpForLevel(p.level + 1);
   const into = Math.min(to - from, Math.max(0, p.xp - from));
@@ -117,6 +153,7 @@ function card(p: PlayerProfile): HTMLElement {
         h("li", {}, icon("timer", 16), plural(p.records, "fastest time", "fastest times")),
         h("li", {}, icon("users", 16), plural(p.friends, "friend", "friends")),
       ),
+      actions,
     ),
     mapsSection(p),
   );

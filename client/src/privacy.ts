@@ -40,10 +40,11 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     heading: "What an account stores",
     paragraphs: [
-      "An account stores its name, a password hash (argon2id; your password is never stored), the creation date, your XP and level, your totals (games, wins, rounds won, kills, deaths, time played), a role badge if you have one, your settings (including accessibility choices), friends, favourites, votes and maps, messages we send you in the game, and any suspension with its reason. The game never asks for an email address or real name.",
+      "An account stores its name, a password hash (argon2id; your password is never stored), the creation date, your XP and level, your totals (games, wins, rounds won, kills, deaths, time played), a role badge if you have one, your settings (including accessibility choices), friends and friend requests, the players you have blocked, favourites, votes and maps, messages we send you in the game, and any suspension with its reason. The game never asks for an email address or real name.",
       "For each of your maps, up to 10 earlier versions are kept, so you can get them back.",
       "Your profile is public: name, role, level, XP, join date, totals, colour, number of friends, published maps and records. Your fastest times are public with their dates. Clips are public and show the names of the player who recorded them and of everyone who plays in them.",
       "Friends you have accepted can also see whether you are online and which room you are in, with its name and code.",
+      "You can block a player. Their friend requests then do not reach you, and they are not told. A request they send while blocked is stored until they cancel it, you unblock them or either account is deleted.",
     ],
   },
   {
@@ -104,7 +105,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     heading: "Retention and deletion",
     paragraphs: [
-      "Account data is kept until you delete it. Under Delete account, enter your password to remove your account, its sessions, friendships, votes, favourites, settings, your maps with their votes and plays, your clips, your fastest times, your XP grants and the record of the browsers you signed in with.",
+      "Account data is kept until you delete it. Under Delete account, enter your password to remove your account, its sessions, friendships and friend requests, your block list and your entry on other players' block lists, votes, favourites, settings, your maps with their votes and plays, your clips, your fastest times, your XP grants and the record of the browsers you signed in with.",
       "When you delete your account, your name, IP address and account link are cleared from the feedback you wrote and the reports you filed, so only the text stays. In clips that other players recorded, your name is replaced with \"Deleted player\". Reports about you are kept until the limits below.",
       "Retention limits: server logs 14 days; reports and feedback 180 days after creation, with their IP addresses cleared after 30 days; the record of a browser 180 days after it was made or you last signed in there; expired suspensions and IP bans 180 days after they end; database backups 14 days on the server and the newest 30 copies on the operator's own computer. Chat and live IP addresses exist only in memory and are lost on restart.",
       "A permanent suspension is kept while it is in force. IP bans last at most one year. Deleted data can remain in backups until they are replaced by newer ones.",
@@ -114,7 +115,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
   {
     heading: "Your rights and contact",
     paragraphs: [
-      "Under the GDPR you can ask for access to your data, correction, erasure, restriction of processing, objection to processing, and a copy of your data in a portable form. Signed-in players can download a JSON copy of the data stored about their account with the Download my data button under Account on the Profile page (the same file is served at /api/account/export). It leaves out your sign-in sessions and the recordings of your clips (the clips themselves are listed); write to us for those. Write to us for reports about you, or if your account is suspended and you want your data or want it deleted. Requests are answered without undue delay and within one month.",
+      "Under the GDPR you can ask for access to your data, correction, erasure, restriction of processing, objection to processing, and a copy of your data in a portable form. Signed-in players can download a JSON copy of the data stored about their account with the Download my data button under Account on the Profile page (the same file is served at /api/account/export). It leaves out your sign-in sessions, the recordings of your clips (the clips themselves are listed) and friend requests from players you have blocked; write to us for those. Write to us for reports about you, or if your account is suspended and you want your data or want it deleted. Requests are answered without undue delay and within one month.",
       "You can complain to a data protection authority, in particular in the EU country where you live, work, or where you think your data was misused.",
       `To use these rights or ask a question, write to ${PRIVACY_CONTACT}.`,
     ],

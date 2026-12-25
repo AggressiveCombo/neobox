@@ -119,7 +119,7 @@ export const deleteAccount = (password: string): Promise<void> =>
 
 // Friends
 
-export type FriendState = "friend" | "incoming" | "outgoing";
+export type FriendState = "friend" | "incoming" | "outgoing" | "blocked";
 
 export interface FriendRoom {
   code: string;
@@ -141,6 +141,11 @@ export const acceptFriend = (name: string): Promise<void> => request<void>("POST
 
 /** Removes a friend, declines an incoming request or cancels an outgoing one. */
 export const removeFriend = (name: string): Promise<void> => request<void>("POST", "/api/friends/remove", { name });
+
+/** Blocks a player: a friendship and requests in either direction go. They are not told. */
+export const blockPlayer = (name: string): Promise<void> => request<void>("POST", "/api/friends/block", { name });
+
+export const unblockPlayer = (name: string): Promise<void> => request<void>("POST", "/api/friends/unblock", { name });
 
 // Library
 
@@ -312,6 +317,8 @@ export interface PlayerProfile {
   published: number;
   maps: PlayerMap[];
   records: number;
+  /** Whether the signed-in viewer has blocked this player; absent for guests and on one's own profile. */
+  blocked?: boolean;
 }
 
 export const getPlayer = (name: string): Promise<PlayerProfile> =>

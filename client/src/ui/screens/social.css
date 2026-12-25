@@ -97,12 +97,18 @@
 
 .friend-mates {
   display: flex;
+  flex-direction: column;
+  gap: 24px;
   min-width: 0;
 }
 
 .friend-mates > .friend-section {
-  flex: 1;
   min-width: 0;
+}
+
+/* The friends take the height; the blocked, when there are any, sit under them. */
+.friend-mates > .friend-section:first-child {
+  flex: 1;
 }
 
 .friend-mates .friend-list {
@@ -200,7 +206,8 @@
   overflow-wrap: anywhere;
 }
 
-.friend-who button.friend-name:hover {
+.friend-who button.friend-name:hover:not(:disabled) {
+  background: none;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -220,7 +227,8 @@
 }
 
 .friend-join,
-.friend-accept {
+.friend-accept,
+.friend-unblock {
   display: inline-flex;
   align-items: center;
   gap: 8px;

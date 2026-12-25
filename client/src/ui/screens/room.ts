@@ -28,10 +28,12 @@ import type { LibraryTab } from "../map-list";
 import { avatar, field, openModal, seg, tabKeys, uid, type SegOption } from "../kit";
 import {
   acceptFriend,
+  blockPlayer,
   errorText,
   listFriends,
   removeFriend,
   requestFriend,
+  unblockPlayer,
   type FriendState,
 } from "../../account";
 import { filterProfanity } from "../../profanity";
@@ -40,7 +42,7 @@ import { openColorPicker } from "../color-picker";
 import { icon, type IconName } from "../icons";
 import { openJukebox } from "../jukebox";
 import { openRoomForm } from "../room-form";
-import { showProfile } from "../profile";
+import { confirmBlock, showProfile } from "../profile";
 
 interface TeamAction {
   label: string;
@@ -328,18 +330,28 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     void run().then(() => ctx.toast(done), toastError).then(loadFriends);
   }
 
-  /** Friend mark on a roster row: a pending request to the viewer, or a friend. */
+  /** Friend mark on a roster row: a pending request to the viewer, a friend, or a player they blocked. */
   function friendChip(name: string): HTMLElement | null {
     const rel = relations.get(name.toLowerCase());
     if (rel === "incoming") {
       return h("span", { class: "room-friend-request" }, "wants to be friends");
     }
-    return rel === "friend" ? h("span", null, "friend") : null;
+    return rel === "friend" || rel === "blocked" ? h("span", null, rel) : null;
   }
 
-  /** Friend actions for a roster row's menu, shaped by the relation with the viewer. */
+  /** Friend actions for a roster row's menu, shaped by the relation with the viewer, then Block or Unblock. */
   function friendMenuItems(name: string): HTMLElement[] {
     const rel = relations.get(name.toLowerCase());
+    if (rel === "blocked") {
+      return [menuItem("Unblock", () => friendAction(() => unblockPlayer(name), `Unblocked ${name}.`), { icon: "ban" })];
+    }
+    const block = async (): Promise<void> => {
+      if (await confirmBlock(name)) friendAction(() => blockPlayer(name), `Blocked ${name}.`);
+    };
+    return [...relationItems(name, rel), menuItem("Block", () => void block(), { icon: "ban" })];
+  }
+
+  function relationItems(name: string, rel: Exclude<FriendState, "blocked"> | undefined): HTMLElement[] {
     if (rel === undefined) {
       return [menuItem("Add friend", () => friendAction(() => requestFriend(name), `Friend request sent to ${name}.`), { icon: "user-plus" })];
     }
@@ -485,7 +497,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
         if (p.team !== a.team) items.push(menuItem(a.move, () => moveTo(p.id, a.team), { icon: "arrow-right" }));
       }
     }
-    if (p.account) items.push(menuItem("View profile", () => showProfile(ctx, p.name), { icon: "user" }));
+    if (p.account) items.push(menuItem("View profile", () => showProfile(ctx, p.name, () => void loadFriends()), { icon: "user" }));
     if (st.account !== null && p.account) items.push(...friendMenuItems(p.name));
     if (host) {
       items.push(menuItem(p.muted ? "Unmute" : "Mute", () => mute(p.id, !p.muted), { icon: p.muted ? "volume-2" : "volume-x" }));
@@ -514,7 +526,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
           "div",
           { class: "room-player-line" },
           p.account
-            ? h("button", { type: "button", class: "quiet room-player-name room-profile-link", title: "View profile", onclick: () => showProfile(ctx, p.name) }, p.name)
+            ? h("button", { type: "button", class: "quiet room-player-name room-profile-link", title: "View profile", onclick: () => showProfile(ctx, p.name, () => void loadFriends()) }, p.name)
             : h("span", { class: "room-player-name" }, p.name),
           p.host ? h("span", { class: "room-host-mark", role: "img", title: "Room host", "aria-label": "Room host" }, icon("crown", 16)) : null,
         ),

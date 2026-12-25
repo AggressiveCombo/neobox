@@ -140,6 +140,8 @@ fn router() -> Router<Arc<Hub>> {
         .route("/api/friends/request", post(friend_request))
         .route("/api/friends/accept", post(friend_accept))
         .route("/api/friends/remove", post(friend_remove))
+        .route("/api/friends/block", post(friend_block))
+        .route("/api/friends/unblock", post(friend_unblock))
         .route("/api/library", get(library_list).post(library_upload.layer(map_body())))
         .route("/api/library/mine", get(library_mine))
         .route("/api/library/makers", get(library_makers))
@@ -733,10 +735,10 @@ struct FriendJson {
     room: Option<RoomRef>,
 }
 
-/// Friends with their presence. Pending requests show no presence or room.
+/// Friends with their presence, then the players the account has blocked. Only friends show presence or a room.
 async fn friends(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json<Vec<FriendJson>>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    let list = db(&hub, move |s| s.friends(me)).await?;
+    let (list, blocked) = db(&hub, move |s| Ok((s.friends(me)?, s.blocked(me)?))).await?;
     let nodes = cluster::live_nodes(&hub);
     let mut rooms: HashMap<i64, RoomRef> = HashMap::new();
     for r in hub.summaries().into_iter().chain(nodes.iter().flat_map(|n| n.rooms.iter().cloned())) {
@@ -763,6 +765,7 @@ async fn friends(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json
                 room: if is_friend { rooms.get(&id).cloned() } else { None },
             }
         })
+        .chain(blocked.into_iter().map(|name| FriendJson { name, state: "blocked", online: false, room: None }))
         .collect();
     Ok(Json(out))
 }
@@ -790,6 +793,18 @@ async fn friend_accept(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b):
 async fn friend_remove(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<StatusCode, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
     db(&hub, move |s| s.remove(me, &b.name)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn friend_block(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<StatusCode, Fail> {
+    let me = signed_in(&hub, &headers).await?.id;
+    db(&hub, move |s| s.block(me, &b.name)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn friend_unblock(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<StatusCode, Fail> {
+    let me = signed_in(&hub, &headers).await?.id;
+    db(&hub, move |s| s.unblock(me, &b.name)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1282,11 +1297,15 @@ struct PlayerJson {
     published: i64,
     maps: Vec<ProfileMap>,
     records: i64,
+    /// Whether the signed-in viewer has blocked this player; absent for guests and on one's own profile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blocked: Option<bool>,
 }
 
 impl PlayerJson {
-    fn new(p: Profile, color: Option<u32>) -> PlayerJson {
+    fn new(p: Profile, color: Option<u32>, blocked: Option<bool>) -> PlayerJson {
         PlayerJson {
+            blocked,
             name: p.name,
             role: p.role,
             level: level_of(p.xp),
@@ -1335,16 +1354,21 @@ async fn player(
     if !PLAYER_LOOKUPS.allow(limit_key(client_ip(&hub, &headers, peer))) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "Too many lookups, try again later"));
     }
+    let me = viewer(&hub, &headers).await;
     let found = db(&hub, move |s| {
         let Some(p) = s.profile(&name)? else { return Ok(None) };
         let color = pref_color(&s.get_prefs(p.id)?);
-        Ok(Some((p, color)))
+        let blocked = match me {
+            Some(me) if me != p.id => Some(s.has_blocked(me, p.id)?),
+            _ => None,
+        };
+        Ok(Some((p, color, blocked)))
     })
     .await?;
-    let Some((p, color)) = found else {
+    let Some((p, color, blocked)) = found else {
         return Err(Fail::new(StatusCode::NOT_FOUND, "No such player"));
     };
-    Ok(Json(PlayerJson::new(p, color)))
+    Ok(Json(PlayerJson::new(p, color, blocked)))
 }
 
 // Reports
@@ -1740,6 +1764,48 @@ mod tests {
         assert_eq!(login("192.0.2.200".into(), known, PASSWORD).await.0, StatusCode::OK, "the browser, at a new address");
         assert_eq!(login("192.0.2.201".into(), visited, PASSWORD).await.0, StatusCode::OK, "the one signed in before");
         assert_eq!(change("192.0.2.101", PASSWORD).await.0, StatusCode::OK, "the name's limit does not stop a session");
+    }
+
+    #[tokio::test]
+    async fn a_blocked_player_is_not_told_and_sees_nothing_of_the_blocker() {
+        let (hub, base) = serve().await;
+        let (al_id, al) = account(&hub, "Al");
+        let (_, bea) = account(&hub, "Bea");
+        let post = |cookie: &str, path: &str, name: &str| {
+            let (url, cookie, body) = (format!("{base}/api/friends/{path}"), cookie.to_owned(), json!({ "name": name }));
+            async move { call(Method::POST, url, "192.0.2.7", &cookie, body).await }
+        };
+        let get = |cookie: &str, path: &str| {
+            let (url, cookie) = (format!("{base}{path}"), cookie.to_owned());
+            async move { call(Method::GET, url, "192.0.2.7", &cookie, Value::Null).await }
+        };
+        let entry = |name: &str, state: &str| json!({ "name": name, "state": state, "online": false, "room": null });
+        let _online = hub.presence(al_id);
+        assert_eq!(post(&bea, "request", "Al").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(post(&al, "accept", "Bea").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(get(&bea, "/api/friends").await.2[0]["online"], true);
+        let stranger = get(&bea, "/api/players/Al").await.2;
+
+        assert_eq!(get("", "/api/players/Bea").await.2.get("blocked"), None, "a guest has no block list");
+        assert_eq!(get(&al, "/api/players/Bea").await.2["blocked"], false);
+        assert_eq!(post("", "block", "Bea").await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(post(&al, "block", "Bea").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(get(&al, "/api/players/Bea").await.2["blocked"], true);
+        assert_eq!(get(&al, "/api/friends").await.2, json!([entry("Bea", "blocked")]));
+        assert_eq!(get(&bea, "/api/friends").await.2, json!([]));
+
+        let (status, _, body) = post(&bea, "request", "Al").await;
+        assert_eq!((status, body), (StatusCode::NO_CONTENT, Value::Null));
+        assert_eq!(get(&bea, "/api/friends").await.2, json!([entry("Al", "outgoing")]), "no presence, and it looks sent");
+        assert_eq!(get(&al, "/api/friends").await.2, json!([entry("Bea", "blocked")]));
+        // the profile tells a viewer about their own block list only
+        let seen = get(&bea, "/api/players/Al").await.2;
+        assert_eq!(seen["blocked"], stranger["blocked"]);
+        assert_eq!(seen["blocked"], false);
+
+        assert_eq!(post(&al, "unblock", "Bea").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(get(&al, "/api/friends").await.2, json!([]));
+        assert_eq!(get(&bea, "/api/friends").await.2, json!([]));
     }
 
     #[tokio::test]

@@ -1,14 +1,17 @@
 // Friends screen: add a friend by name, answer incoming requests, see sent ones, and the
-// friend list with online state and the room each friend is in (Join). Refreshes every
-// 15 seconds while open.
+// friend list with online state and the room each friend is in (Join). Players can be
+// blocked from a request or a friend, and the blocked are listed to unblock. Refreshes
+// every 15 seconds while open.
 
 import {
   acceptFriend,
+  blockPlayer,
   errorText,
   listFriends,
   removeFriend,
   requestFriend,
   returnScreen,
+  unblockPlayer,
   type Friend,
 } from "../../account";
 import type { AppCtx, ScreenFactory } from "../../ctx";
@@ -17,7 +20,7 @@ import type { AppState } from "../../state";
 import { h, type Child } from "../dom";
 import { icon, type IconName } from "../icons";
 import { avatar, iconButton, page, pageHead } from "../kit";
-import { showProfile } from "../profile";
+import { confirmBlock, showProfile } from "../profile";
 import { signInPrompt } from "./account";
 
 const REFRESH_MS = 15_000;
@@ -96,6 +99,18 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     }
   }
 
+  function blockButton(f: Friend): HTMLElement {
+    const block = async (): Promise<void> => {
+      if (await confirmBlock(f.name)) await act(() => blockPlayer(f.name), `Blocked ${f.name}.`);
+    };
+    return iconButton("ban", "Block", () => void block(), "friend-remove");
+  }
+
+  /** A name that opens the player's profile. */
+  function profileLink(name: string): HTMLElement {
+    return h("button", { type: "button", class: "quiet friend-name", "aria-label": `${name} profile`, onclick: () => showProfile(ctx, name, () => void refresh()) }, name);
+  }
+
   /** A friend's avatar, with a green dot at its corner while they are online. */
   function presence(f: Friend): HTMLElement {
     const dot = f.online ? h("span", { class: "friend-presence", role: "img", "aria-label": "online" }) : null;
@@ -118,11 +133,18 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     if (room) {
       actions.push(h("button", { type: "button", class: "ink friend-join", onclick: () => ctx.joinRoom(room.code) }, icon("door-open", 18), "Join"));
     }
-    actions.push(iconButton("user-minus", "Remove friend", () => void act(() => removeFriend(f.name), `Removed ${f.name}.`), "friend-remove"));
+    actions.push(iconButton("user-minus", "Remove friend", () => void act(() => removeFriend(f.name), `Removed ${f.name}.`), "friend-remove"), blockButton(f));
     return row(
-      [presence(f), h("span", { class: "friend-who" }, h("button", { type: "button", class: "friend-name", "aria-label": `${f.name} profile`, onclick: () => showProfile(ctx, f.name) }, f.name), h("span", { class: "row-sub" }, where))],
+      [presence(f), h("span", { class: "friend-who" }, profileLink(f.name), h("span", { class: "row-sub" }, where))],
       actions,
       f.online,
+    );
+  }
+
+  function blockedRow(f: Friend): HTMLElement {
+    return row(
+      [presence(f), h("span", { class: "friend-who" }, profileLink(f.name))],
+      [h("button", { type: "button", class: "friend-unblock", onclick: () => void act(() => unblockPlayer(f.name), `Unblocked ${f.name}.`) }, "Unblock")],
     );
   }
 
@@ -133,6 +155,7 @@ export const friendsScreen: ScreenFactory = (ctx) => {
         [
           h("button", { type: "button", class: "primary friend-accept", onclick: () => void act(() => acceptFriend(f.name), `You are now friends with ${f.name}.`) }, icon("check", 18), "Accept"),
           iconButton("x", "Decline", () => void act(() => removeFriend(f.name), `Declined ${f.name}.`), "friend-remove"),
+          blockButton(f),
         ],
       );
     }
@@ -176,11 +199,12 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     while (parent.children.length > items.length) parent.lastElementChild?.remove();
   }
 
-  /** The three groups. Rows are reconciled in place: a refresh that changes nothing touches no control. */
+  /** The groups. Rows are reconciled in place: a refresh that changes nothing touches no control. */
   function paint(): void {
     const incoming = friends.filter((f) => f.state === "incoming");
     const outgoing = friends.filter((f) => f.state === "outgoing");
     const mine = friends.filter((f) => f.state === "friend");
+    const blocked = friends.filter((f) => f.state === "blocked");
     const seen = new Set<string>();
     const shown: HTMLElement[] = [];
     const rows = (list: Friend[], build: (f: Friend) => HTMLElement): HTMLElement[] =>
@@ -198,8 +222,10 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     };
     if (incoming.length > 0) group("Requests", "bell", rows(incoming, requestRow), "");
     if (outgoing.length > 0) group("Sent", "send", rows(outgoing, requestRow), "");
+    const asking = shown.length;
     group("Friends", "users", rows(mine, friendRow), "No friends yet. Add one by name.");
-    order(mates, shown.splice(-1));
+    if (blocked.length > 0) group("Blocked players", "ban", rows(blocked, blockedRow), "");
+    order(mates, shown.splice(asking));
     order(asks, shown);
     for (const key of built.keys()) if (!seen.has(key)) built.delete(key);
   }

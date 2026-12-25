@@ -1,6 +1,7 @@
 //! Data export (GDPR Art. 15 and 20): everything stored about one account, as
 //! a JSON document the account's owner can download.
 
+use crate::friends::from_blocked;
 use crate::{Error, Result, Store};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -73,11 +74,20 @@ impl Store {
             "prefs": prefs,
             "friends": rows(
                 &db,
-                "SELECT CASE WHEN f.from_id = ?1 THEN f.to_id ELSE f.from_id END AS account_id, \
-                 a.name AS name, f.accepted AS accepted, f.created AS created, \
-                 CASE WHEN f.from_id = ?1 THEN 'sent' ELSE 'received' END AS direction \
-                 FROM friendships f JOIN accounts a ON a.id = CASE WHEN f.from_id = ?1 THEN f.to_id ELSE f.from_id END \
-                 WHERE f.from_id = ?1 OR f.to_id = ?1",
+                concat!(
+                    "SELECT CASE WHEN f.from_id = ?1 THEN f.to_id ELSE f.from_id END AS account_id, \
+                     a.name AS name, f.accepted AS accepted, f.created AS created, \
+                     CASE WHEN f.from_id = ?1 THEN 'sent' ELSE 'received' END AS direction \
+                     FROM friendships f JOIN accounts a ON a.id = CASE WHEN f.from_id = ?1 THEN f.to_id ELSE f.from_id END \
+                     WHERE (f.from_id = ?1 OR f.to_id = ?1) AND NOT ",
+                    from_blocked!(),
+                ),
+                id,
+            )?,
+            "blocked": rows(
+                &db,
+                "SELECT b.blocked_id AS account_id, a.name AS name, b.created AS created \
+                 FROM blocks b JOIN accounts a ON a.id = b.blocked_id WHERE b.blocker_id = ?1 ORDER BY b.created",
                 id,
             )?,
             "votes": rows(&db, "SELECT map_id, value, at FROM map_votes WHERE account_id = ?1", id)?,
@@ -185,6 +195,16 @@ mod tests {
         assert_eq!(v["sign_ins"], serde_json::json!([{ "at": 1 }]));
         assert_eq!(v["friends"][0]["name"], "Other");
         assert_eq!(v["friends"][0]["direction"], "sent");
+        // the block list is the account's own: a request it hides is not shown, and nobody learns who blocked them
+        let pest = raw_account(&s, "Pest");
+        s.block(me, "Pest").unwrap();
+        s.request(pest, "Me").unwrap();
+        let after = s.export_account(me).unwrap();
+        assert_eq!(after["blocked"][0]["name"], "Pest");
+        assert_eq!(after["friends"].as_array().unwrap().len(), 1);
+        let theirs = s.export_account(pest).unwrap();
+        assert_eq!(theirs["blocked"], serde_json::json!([]));
+        assert_eq!((theirs["friends"][0]["name"].as_str(), theirs["friends"][0]["direction"].as_str()), (Some("Me"), Some("sent")));
         assert_eq!(v["votes"][0]["value"], 1);
         assert_eq!(v["favourites"].as_array().unwrap().len(), 1);
         assert_eq!(v["maps"][0]["code"], "c");

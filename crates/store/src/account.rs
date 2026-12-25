@@ -273,8 +273,8 @@ impl Store {
         self.remove_account(id)
     }
 
-    /// Delete the account and its clips. Cascades remove its sessions, friendships, votes,
-    /// favourites, preferences, maps, suspensions and notifications. Feedback it wrote and
+    /// Delete the account and its clips. Cascades remove its sessions, friendships, blocks made
+    /// by and of it, votes, favourites, preferences, maps, suspensions and notifications. Feedback it wrote and
     /// reports it filed keep their text, but lose the name, IP and account link; its name in
     /// those reports' chat lines and room name, and in clips others recorded, is replaced.
     fn remove_account(&self, id: i64) -> Result<()> {
@@ -584,6 +584,10 @@ mod tests {
         s.favourite(b.id, map, true).unwrap();
         s.set_prefs(a.id, "{}").unwrap();
         s.request(a.id, "Gus").unwrap();
+        s.register("Hal", PASSWORD).unwrap();
+        s.block(a.id, "Hal").unwrap();
+        let hal = s.find_account("Hal").unwrap().unwrap().id;
+        s.block(hal, "Fay").unwrap();
         s.add_clip(Some(a.id), "Fay", "Arena", b"{}").unwrap();
         let other_clip = s.add_clip(Some(b.id), "Gus", "Arena", b"{}").unwrap();
         s.add_clip(None, "guest", "Arena", b"{}").unwrap();
@@ -597,7 +601,7 @@ mod tests {
         assert!(matches!(s.get(map, Some(b.id), false), Err(Error::NotFound)));
         assert!(s.friends(b.id).unwrap().is_empty());
         assert_eq!(s.delete_account(a.id, PASSWORD), Err(Error::NotFound));
-        for table in ["maps", "map_votes", "favourites", "prefs", "sessions", "friendships"] {
+        for table in ["maps", "map_votes", "favourites", "prefs", "sessions", "friendships", "blocks"] {
             let n: i64 = s.db().query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0)).unwrap();
             assert_eq!(n, 0, "{table}");
         }
