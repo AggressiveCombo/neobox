@@ -114,7 +114,8 @@ export function publishBackdrop(cam: Camera, arenaW: number, arenaH: number): vo
  * The view for a frame. With a subject (the followed player, else its claimed spawn or held centre) the view follows it at the base
  * view size: other players never widen it, and those out of view are listed in `away`
  * for an edge indicator. Without one (a replay or spectator following nobody) the view frames every live sprite, zooming
- * out only as far as the group needs (up to MAX_ZOOM_OUT) with HUD insets kept clear. Either way it stays inside the arena.
+ * out only as far as the group needs (up to MAX_ZOOM_OUT) with HUD insets kept clear. Either way it stays inside the arena,
+ * as in the original: for a player who leaves the arena it stops at the edge, and the overlay shows where they are.
  * The frame's positions are used as they come (no easing). Wrapping maps have no edge indicators, as in the original.
  */
 export function computeCamera(scene: Scene, local?: PlayerRec): Camera {
@@ -124,8 +125,11 @@ export function computeCamera(scene: Scene, local?: PlayerRec): Camera {
   let subject: { x: number; y: number } | null = local ?? (spawn ? { x: spawn.spawnX, y: spawn.spawnY } : null);
   if (subject) lastCentre = { id: watchId, x: subject.x, y: subject.y };
   else if (lastCentre?.id === watchId) subject = lastCentre;
-  const sx = subject ? subject.x : scene.arenaW / 2;
-  const sy = subject ? subject.y : scene.arenaH / 2;
+  // Whoever is outside the arena counts as standing at its edge.
+  const inX = (x: number): number => Math.min(Math.max(x, 0), scene.arenaW);
+  const inY = (y: number): number => Math.min(Math.max(y, 0), scene.arenaH);
+  const sx = subject ? inX(subject.x) : scene.arenaW / 2;
+  const sy = subject ? inY(subject.y) : scene.arenaH / 2;
   const live = liveSprites(scene);
   // The framed group: the subject alone when there is one (E42: walking away from the training dummies zoomed the view
   // out to keep them in), else every live sprite.
@@ -140,10 +144,10 @@ export function computeCamera(scene: Scene, local?: PlayerRec): Camera {
     minY = Infinity;
     maxY = -Infinity;
     for (const p of live) {
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y);
-      maxY = Math.max(maxY, p.y);
+      minX = Math.min(minX, inX(p.x));
+      maxX = Math.max(maxX, inX(p.x));
+      minY = Math.min(minY, inY(p.y));
+      maxY = Math.max(maxY, inY(p.y));
     }
   }
   const w0 = scene.viewWidth;
@@ -200,7 +204,7 @@ function liveSprites(scene: Scene): PlayerRec[] {
 /**
  * Centre on one axis for the view length `len`, with the group [lo, hi] inside the view (insets `a` on the
  * low side and `b` on the high side when they fit, else without insets, else the subject `l` alone), the
- * centre weighted halfway to the subject, and the view kept inside the playable bounds [blo, bhi] until the group leaves them.
+ * centre weighted halfway to the subject, and the view kept inside the arena [blo, bhi].
  */
 function axisCentre(l: number, lo: number, hi: number, len: number, a: number, b: number, blo: number, bhi: number): number {
   const pref = (l + (lo + hi) / 2) / 2;
@@ -214,21 +218,7 @@ function axisCentre(l: number, lo: number, hi: number, len: number, a: number, b
     c0 = l - len / 2 + a;
     c1 = l + len / 2 - b;
   }
-  const p = Math.min(Math.max(pref, c0), c1);
-  if (hi - lo > len) return p;
-  // While the group is inside the bounds the view ends at their edge (no VOID past it). A player may go past them (a
-  // blast zone): the view then moves on from where the edge held it, so it never jumps, and gains the inset ahead.
-  const q = clampAxis(p, len, blo, bhi);
-  const over = hi - (q + len / 2);
-  if (over > 0) return Math.min(q + goAlong(over, b), lo + len / 2);
-  const under = q - len / 2 - lo;
-  if (under > 0) return Math.max(q - goAlong(under, a), hi - len / 2);
-  return q;
-}
-
-/** How far the view moves for a player `d` past its held edge: as fast as the player at first, then up to `room` further. */
-function goAlong(d: number, room: number): number {
-  return d + (room * d * d) / (d * d + room * room);
+  return clampAxis(Math.min(Math.max(pref, c0), c1), len, blo, bhi);
 }
 
 /**

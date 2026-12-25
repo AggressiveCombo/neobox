@@ -64,30 +64,33 @@ test("a ghost is followed like any player", () => {
   expect(centre(frame(200, 1, [ghost, player(2, 60, 30)], [row(1, false), row(2, true)]))).toEqual([35, 25]);
 });
 
-test("leaving the arena and coming back: the view moves on from its edge without a jump and keeps the player in it", () => {
-  const STEP = 0.1;
-  // [start, direction] of a walk from the middle past each edge of the 100 x 60 arena, 25 units out, and back
-  for (const [dx, dy, edge] of [[1, 0, 50], [-1, 0, 50], [0, 1, 30], [0, -1, 30]] as const) {
+test("a player who leaves the arena does not take the view along: it stops at the edge, as in the original", () => {
+  // the view is 20 x 12.5 in an arena of 100 x 60: its centre stays within [10, 90] x [6.25, 53.75]
+  for (const [x, y, cx, cy] of [
+    [95, 30, 90, 30],
+    [101, 30, 90, 30],
+    [130, 30, 90, 30],
+    [-25, 30, 10, 30],
+    [50, 85, 50, 53.75],
+    [50, -25, 50, 6.25],
+    [130, 85, 90, 53.75],
+  ] as const) {
     resetCamera(true);
-    const steps = Math.round((edge + 25) / STEP);
-    let last: [number, number] | null = null;
-    for (let i = 0; i <= 2 * steps; i++) {
-      const out = (i <= steps ? i : 2 * steps - i) * STEP;
-      const [x, y] = [50 + dx * out, 30 + dy * out];
-      const cam = look(frame(i, 1, [player(1, x, y)], [row(1, true)]));
-      if (last) expect(Math.hypot(cam.cx - last[0], cam.cy - last[1])).toBeLessThan(2 * STEP);
-      last = [cam.cx, cam.cy];
-      expect(Math.abs(x - cam.cx)).toBeLessThanOrEqual(cam.w / 2 + 1e-9);
-      expect(Math.abs(y - cam.cy)).toBeLessThanOrEqual(cam.h / 2 + 1e-9);
-      // inside the arena the view still ends at its edge
-      if (out <= edge) {
-        expect(cam.cx + cam.w / 2).toBeLessThanOrEqual(100 + 1e-9);
-        expect(cam.cx - cam.w / 2).toBeGreaterThanOrEqual(-1e-9);
-        expect(cam.cy + cam.h / 2).toBeLessThanOrEqual(60 + 1e-9);
-        expect(cam.cy - cam.h / 2).toBeGreaterThanOrEqual(-1e-9);
-      }
-    }
+    const cam = look(frame(1, 1, [player(1, x, y)], [row(1, true)]));
+    expect([cam.cx, cam.cy, cam.w]).toEqual([cx, cy, 20]);
   }
+});
+
+test("a view of everyone neither moves nor zooms out for a player outside the arena", () => {
+  const everyone = (x: number): Camera => {
+    resetCamera(false);
+    return computeCamera(frame(1, -1, [player(1, 85, 30), player(2, x, 30)], [row(1, true), row(2, true)]));
+  };
+  const atEdge = everyone(100);
+  const outside = everyone(160);
+  expect([outside.cx, outside.cy, outside.w]).toEqual([atEdge.cx, atEdge.cy, atEdge.w]);
+  expect(outside.cx + outside.w / 2).toBeLessThanOrEqual(100);
+  expect(outside.away).toEqual([2]);
 });
 
 test("your own body takes the view back at once", () => {
