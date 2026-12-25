@@ -183,8 +183,8 @@ pub struct ServerMatch {
     pub state: State,
     inputs: InputLog,
     current: TickData,
-    /// newest input change sequence number processed, per player
-    input_seqs: Vec<u32>,
+    /// newest input change processed, per player: its sequence number and the tick the client asked for
+    input_seqs: Vec<(u32, u32)>,
     masks: Vec<u8>,
     pub last_outcome: Outcome,
 }
@@ -228,26 +228,30 @@ impl ServerMatch {
     /// skipped; new ones take effect at the tick the client asked for, or
     /// at the current tick if that has passed (never rewriting the past).
     /// Every change lasts at least one tick, even when several arrive late
-    /// together, so a quick tap is never lost.
+    /// together, so a quick tap is never lost. Only a change for the same tick
+    /// as the one before it (the other key of a switch) replaces that one, as
+    /// it did in the client's own prediction, unless the tick was played.
     pub fn submit(&mut self, player: u32, frame: &InputFrame) -> InputReceipt {
         let p = player as usize;
         if self.input_seqs.len() <= p {
-            self.input_seqs.resize(p + 1, 0);
+            self.input_seqs.resize(p + 1, (0, 0));
         }
         // inputs stamped further ahead than any client predicts are clamped
         let horizon = self.tick + MAX_PREDICTION * 2;
         let mut taken = Vec::new();
         for &(seq, tick, mask) in &frame.changes {
-            if seq <= self.input_seqs[p] {
+            let (newest, asked) = self.input_seqs[p];
+            if seq <= newest {
                 continue;
             }
-            self.input_seqs[p] = seq;
+            self.input_seqs[p] = (seq, tick);
             let mask = sanitize_input(mask);
             let latest = self.inputs.latest(player);
             if latest.map_or(0, |l| l.1) == mask {
                 continue;
             }
-            let at = tick.min(horizon).max(self.tick).max(latest.map_or(0, |l| l.0 + 1));
+            let free = latest.map_or(0, |l| if tick == asked { l.0 } else { l.0 + 1 });
+            let at = tick.min(horizon).max(self.tick).max(free);
             self.inputs.record(player, at, mask);
             taken.push((at, mask));
         }
@@ -256,7 +260,7 @@ impl ServerMatch {
 
     /// Newest input change sequence number processed for `player`.
     pub fn input_ack(&self, player: u32) -> u32 {
-        self.input_seqs.get(player as usize).copied().unwrap_or(0)
+        self.input_seqs.get(player as usize).map_or(0, |s| s.0)
     }
 
     /// A player joins at the current tick.
@@ -285,7 +289,7 @@ impl ServerMatch {
     /// A player's new connection numbers its input changes from scratch.
     pub fn reset_input_seq(&mut self, player: u32) {
         if let Some(s) = self.input_seqs.get_mut(player as usize) {
-            *s = 0;
+            *s = (0, 0);
         }
     }
 
@@ -663,11 +667,17 @@ impl ClientSession {
         self.drop_settled_inputs();
     }
 
-    /// Forget changes the server has processed once their tick is confirmed
-    /// (the confirmed log then holds them, possibly at a later tick).
+    /// Forget changes the server has processed once the confirmed log holds
+    /// them. A change that came late is confirmed at a later tick than its
+    /// own: until then the newest one stays, or the key would be missing from
+    /// the prediction in between.
     fn drop_settled_inputs(&mut self) {
+        let Some(l) = self.local else { return };
         let (acked, known) = (self.acked_seq, self.known);
-        self.pending.retain(|p| p.0 > acked || p.1 >= known);
+        let confirmed = self.inputs.latest(l).map_or(0, |e| e.1);
+        let newest = self.pending.iter().rev().find(|p| p.0 <= acked && p.1 < known);
+        let under_way = newest.filter(|p| p.2 != confirmed).map(|p| p.0);
+        self.pending.retain(|p| p.0 > acked || p.1 >= known || Some(p.0) == under_way);
     }
 
     fn mark_dirty(&mut self, tick: u32) {
@@ -1238,7 +1248,7 @@ mod tests {
     use neobox_sim::{GameSettings, MapData};
     use crate::protocol::InputFrame;
     use std::collections::VecDeque;
-    use neobox_sim::input::BAT;
+    use neobox_sim::input::{BAT, LEFT, RIGHT};
     use neobox_sim::step::kind;
 
     fn start() -> MatchStart {
@@ -1273,6 +1283,51 @@ mod tests {
         assert_eq!(c.known, 90);
         assert_eq!(c.base, 90);
         assert_eq!(checksum(c.confirmed_state()), server.checksum());
+    }
+
+    /// The own player's newest key, as the client predicts it after every batch, while the frames `sent` (the server's
+    /// tick they arrive at, the changes in them) reach a match in which it held right.
+    fn predicted_keys(sent: &[(u32, &[(u32, u8)])]) -> Vec<u8> {
+        let mut server = ServerMatch::new(start()).unwrap();
+        let mut c = ClientSession::new(start(), Some(0)).unwrap();
+        let mut newest = Vec::new();
+        let mut frames: VecDeque<(u32, InputFrame)> = VecDeque::new();
+        for &(at, changes) in sent {
+            for &(tick, mask) in changes {
+                c.local_input(tick, mask);
+                frames.push_back((at, c.input_frame(tick, 32, 0)));
+            }
+        }
+        for _ in 0..20 {
+            while frames.front().is_some_and(|f| f.0 == server.tick) {
+                server.submit(0, &frames.pop_front().unwrap().1);
+            }
+            c.on_ticks(&[server.step()]);
+            c.input_ack(server.input_ack(0));
+            newest.push(c.local_mask_at(0, c.known + 5));
+        }
+        assert_eq!(server.current_mask(0), *newest.last().unwrap());
+        newest
+    }
+
+    /// Letting go of one key and pressing the other within a tick is one change to the client, and to the server.
+    #[test]
+    fn a_switch_of_keys_within_a_tick_is_played_in_that_tick() {
+        let mut server = ServerMatch::new(start()).unwrap();
+        // the client sends each change at once, the second in place of the first
+        for (seq, change) in [(1, (0, RIGHT)), (2, (5, 0)), (3, (5, LEFT))] {
+            server.submit(0, &InputFrame { ack: 0, now: 0, frame: 0, changes: vec![(seq, change.0, change.1)] });
+        }
+        let played: Vec<_> = (0..10).flat_map(|_| { let t = server.step(); t.changes.into_iter().map(move |c| (t.tick, c.1)) }).collect();
+        assert_eq!(played, [(0, RIGHT), (5, LEFT)]);
+        assert_eq!(predicted_keys(&[(0, &[(0, RIGHT)]), (3, &[(5, 0), (5, LEFT)])]), [LEFT; 20]);
+    }
+
+    /// Changes that come too late are played one tick after the other, later than the client asked for: until the
+    /// batch that has the newest one, the client goes on predicting it.
+    #[test]
+    fn keys_that_come_too_late_stay_predicted() {
+        assert_eq!(predicted_keys(&[(0, &[(0, RIGHT)]), (8, &[(5, 0), (6, LEFT)])]), [LEFT; 20]);
     }
 
     /// The live feed's confirmed stream matches an undisturbed session after a rollback: a predicted
