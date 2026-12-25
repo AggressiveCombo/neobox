@@ -40,19 +40,11 @@ export const THIRD_PARTY: AssetCredit[] = [
   },
   {
     asset: "Sound effects",
-    title: "UI, impact, sci-fi, digital and jingle packs",
-    author: "Kenney (kenney.nl)",
+    title: "Recordings shared on Freesound (each one is listed in CREDITS.md)",
+    author: "Freesound contributors",
     licence: "CC0 1.0 (public domain dedication)",
     licenceUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
-    sourceUrl: "https://kenney.nl/assets",
-  },
-  {
-    asset: "Sound effects made for neobox",
-    title: "Interface, movement and match sounds (es_*.mp3)",
-    author: "neobox, with earshot",
-    licence: "MIT",
-    licenceUrl: "https://github.com/Leonxlnx/earshot/blob/main/LICENSE",
-    sourceUrl: "https://github.com/Leonxlnx/earshot",
+    sourceUrl: "https://freesound.org",
   },
   {
     asset: "Physics engine",

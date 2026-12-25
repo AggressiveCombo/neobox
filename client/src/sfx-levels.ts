@@ -11,8 +11,8 @@ export const UI_LEVEL = 0.5;
 /** Hover ticks play under the other interface sounds: they fire far more often. */
 export const HOVER_LEVEL = 0.4;
 
-/** Background music level per track, relative to the music volume (music.ts). Both tracks sit at the music class target in game. */
-export const MUSIC_LEVEL = { menu: 0.4, match: 0.5 };
+/** Background music level per track, relative to the music volume (music.ts). The match music leaves room for the effects. */
+export const MUSIC_LEVEL = { menu: 0.4, match: 0.35 };
 
 /**
  * Game cues beyond the sim's own sound kinds: 5 and 21-30 arrive in the frame (wasm frame.rs, read off the state),
@@ -40,58 +40,58 @@ export const SOUND = {
 
 /** The clip for each key, a file name in client/public/sfx (without `.mp3`); no two actions share a clip. */
 export const CLIPS: Partial<Record<SoundKey, string>> = {
-  1: "es_jump", // jump
-  2: "es_air_jump", // air jump
-  3: "impactPlate_medium_001", // push hit
-  4: "impactPunch_medium_000", // push miss
-  6: "impactPlank_medium_003", // impact
-  7: "impactPlate_medium_002", // impact on a no-jump body
-  8: "scratch_004", // freeze
-  9: "es_spawn", // spawn
-  10: "es_tick", // countdown tick (also the post-game point tick)
-  11: "es_death", // death
-  12: "impactSoft_medium_003", // body impact
-  13: "es_bat_swing", // bat swing
-  14: "impactWood_medium_000", // bat hit
-  15: "spaceEngineSmall_000", // rocket charge
-  16: "explosionCrunch_003", // rocket fire
-  17: "lowFrequency_explosion_001", // explosion
-  18: "es_parachute", // parachute
-  19: "es_ghost", // ghost trail (quiet)
-  20: "jingles_SAX01", // fanfare (game over, level up)
-  [SOUND.pushEmpty]: "switch_002",
-  [SOUND.hurt]: "es_hurt",
-  [SOUND.grab]: "es_grab",
-  [SOUND.throw]: "es_throw",
-  [SOUND.turret]: "es_turret",
-  [SOUND.bounce]: "es_bounce",
-  [SOUND.dash]: "es_dash",
-  [SOUND.checkpoint]: "confirmation_001",
-  [SOUND.finish]: "jingles_STEEL10",
-  [SOUND.capture]: "es_capture",
-  [SOUND.captured]: "confirmation_002",
-  [SOUND.go]: "es_go",
-  [SOUND.kill]: "glass_002",
-  [SOUND.roundWin]: "es_round_win",
-  [SOUND.roundLose]: "jingles_PIZZI01",
-  [SOUND.roundDraw]: "twoTone1",
-  [SOUND.lastLife]: "es_last_life",
-  join: "es_join",
-  leave: "es_leave",
-  starting: "es_starting",
-  notify: "es_notify",
-  hover: "es_hover",
-  scroll: "es_scroll",
-  slider: "es_slider",
-  click: "es_click",
-  tab: "es_tab",
-  toggle: "es_toggle",
-  open: "maximize_006",
-  close: "es_close",
-  error: "es_error",
-  win: "jingles_STEEL01",
-  lose: "jingles_SAX02",
-  chat: "es_chat",
+  1: "jump", // jump
+  2: "air-jump", // air jump
+  3: "push-hit", // push hit
+  4: "push-miss", // push miss
+  6: "impact", // impact
+  7: "impact-plate", // impact on a no-jump body
+  8: "freeze", // freeze
+  9: "spawn", // spawn
+  10: "tick", // countdown tick (also the post-game point tick)
+  11: "death", // death
+  12: "impact-body", // body impact
+  13: "bat-swing", // bat swing
+  14: "bat-hit", // bat hit
+  15: "rocket-charge", // rocket aim (a loop)
+  16: "rocket-fire", // rocket fire
+  17: "explosion", // explosion
+  18: "parachute", // parachute
+  19: "ghost", // ghost trail (quiet)
+  20: "fanfare", // fanfare (game over, level up)
+  [SOUND.pushEmpty]: "push-empty",
+  [SOUND.hurt]: "hurt",
+  [SOUND.grab]: "grab",
+  [SOUND.throw]: "throw",
+  [SOUND.turret]: "turret",
+  [SOUND.bounce]: "bounce",
+  [SOUND.dash]: "dash",
+  [SOUND.checkpoint]: "checkpoint",
+  [SOUND.finish]: "finish",
+  [SOUND.capture]: "capture",
+  [SOUND.captured]: "captured",
+  [SOUND.go]: "go",
+  [SOUND.kill]: "kill",
+  [SOUND.roundWin]: "round-win",
+  [SOUND.roundLose]: "round-lose",
+  [SOUND.roundDraw]: "round-draw",
+  [SOUND.lastLife]: "last-life",
+  join: "join",
+  leave: "leave",
+  starting: "starting",
+  notify: "notify",
+  hover: "hover",
+  scroll: "scroll",
+  slider: "slider",
+  click: "click",
+  tab: "tab",
+  toggle: "toggle",
+  open: "open",
+  close: "close",
+  error: "error",
+  win: "victory",
+  lose: "defeat",
+  chat: "chat",
 };
 
 /**
@@ -99,56 +99,56 @@ export const CLIPS: Partial<Record<SoundKey, string>> = {
  * (targets and tolerance in client/qa/sfx-loudness.mjs). Keys absent here play at 0 dB.
  */
 export const CLIP_GAIN_DB: Partial<Record<SoundKey, number>> = {
-  1: -10.6, // jump (subtle)
-  2: -12.2, // air jump (subtle)
-  3: 0.2, // push hit (game)
-  4: -4.0, // push miss (subtle)
-  6: 1.0, // impact (game)
-  7: 4.1, // impact on a no-jump body (game)
-  8: -3.2, // freeze (game)
-  9: -16.4, // spawn (game)
-  10: -6.4, // countdown tick (game) & post-game tally (tick)
-  11: -2.6, // death (impact)
-  12: 11.5, // body impact (subtle); typical sim volume is very low
-  13: -14.5, // bat swing (subtle)
-  14: -2.4, // bat hit (game)
-  15: 5.6, // rocket charge loop (subtle)
-  16: 10.4, // rocket fire (impact)
-  17: 9.9, // explosion (impact)
-  18: -5.9, // parachute (subtle)
-  19: -6.7, // ghost trail (subtle)
-  20: -1.1, // fanfare (jingle) and level up (game)
-  [SOUND.pushEmpty]: -1.2, // out of stamina (subtle)
-  [SOUND.hurt]: -3.6, // game
-  [SOUND.grab]: -8.0, // subtle
-  [SOUND.throw]: -7.1, // subtle
-  [SOUND.turret]: -6.2, // subtle
-  [SOUND.bounce]: -6.2, // subtle
-  [SOUND.dash]: -9.3, // subtle
-  [SOUND.checkpoint]: -4.1, // game
-  [SOUND.finish]: -2.0, // jingle
-  [SOUND.capture]: -2.6, // subtle
-  [SOUND.captured]: -7.8, // game
-  [SOUND.go]: -7.0, // game
-  [SOUND.kill]: -2.4, // game
-  [SOUND.roundWin]: -5.7, // game
-  [SOUND.roundLose]: -5.5, // game
-  [SOUND.roundDraw]: -5.2, // game
-  [SOUND.lastLife]: -5.7, // game
-  join: -4.6, // interface
-  leave: -4.7, // interface
-  starting: -4.7, // interface
-  notify: -5.0, // interface
-  hover: -2.7, // tick class
-  scroll: -6.5, // tick class (menu drum wheel)
-  slider: -3.3, // tick class (range slider drag)
-  click: -5.0, // interface
-  tab: -16.1, // interface
-  toggle: -5.7, // interface
-  open: -6.0, // interface
-  close: -10.1, // interface
-  error: -8.7, // interface
-  chat: -6.6, // interface
-  win: 2.1, // jingle
-  lose: 1.9, // jingle
+  1: -11.0,
+  2: -11.2,
+  3: -3.9,
+  4: -7.1,
+  6: 0.6,
+  7: 0.3,
+  8: -3.5,
+  9: -7.6,
+  10: -7.8,
+  11: 8.7,
+  12: 5.2,
+  13: -10.9,
+  14: -4.2,
+  15: -5.9,
+  16: 5.5,
+  17: 2.3,
+  18: -1.4,
+  19: -17.4,
+  20: -5.2,
+  [SOUND.pushEmpty]: -0.2,
+  [SOUND.hurt]: -5.8,
+  [SOUND.grab]: -6.1,
+  [SOUND.throw]: -11.3,
+  [SOUND.turret]: -5.6,
+  [SOUND.bounce]: -8.1,
+  [SOUND.dash]: -12.0,
+  [SOUND.checkpoint]: -9.5,
+  [SOUND.finish]: -6.7,
+  [SOUND.capture]: -12.6,
+  [SOUND.captured]: -9.7,
+  [SOUND.go]: -6.6,
+  [SOUND.kill]: -6.8,
+  [SOUND.roundWin]: -9.7,
+  [SOUND.roundLose]: -11.2,
+  [SOUND.roundDraw]: -9.9,
+  [SOUND.lastLife]: -10.7,
+  join: -8.9,
+  leave: -9.4,
+  starting: -9.3,
+  notify: -10.0,
+  hover: -0.6,
+  scroll: -1.4,
+  slider: 2.4,
+  click: -2.1,
+  tab: -3.1,
+  toggle: -1.8,
+  open: -6.2,
+  close: -6.2,
+  error: -4.2,
+  win: -0.5,
+  lose: -3.0,
+  chat: -1.6,
 };

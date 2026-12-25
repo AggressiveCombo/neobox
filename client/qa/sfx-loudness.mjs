@@ -6,8 +6,9 @@
 // A clip key without a usage below fails too, so no sound ships unmeasured.
 // Run: cd client && bun qa/sfx-loudness.mjs   (needs ffmpeg on PATH; exit 1 on any failure)
 //
-// Loudness is short-term: energy over the clip, its window floored at 400 ms (a one-shot is shorter than a gating
-// block). Dynamic sounds (impact, body impact, parachute) are measured at their typical sim volume.
+// An effect's loudness is its loudest moment with the ear's inertia: the K-weighted energy averaged with a time constant
+// of 125 ms (the "fast" weighting of sound level meters). An average over a fixed 400 ms block would read a 50 ms click
+// far quieter than it sounds. Dynamic sounds (impact, body impact, parachute) are measured at their typical sim volume.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -18,7 +19,7 @@ const SR = 48000;
 // Defaults from client/src/prefs.ts (DEFAULT_PREFS): master volume and effects level.
 const MASTER = 0.6;
 const SFX_LEVEL = 0.8;
-/** Peak ceiling of the mastered clips (neobox-scratch/audio-work/build_sfx.py); no usage may exceed it in game. */
+/** No usage may peak above this in game. */
 const CEILING_DB = -1;
 
 const MUSIC_DIR = fileURLToPath(new URL("../public/music/", import.meta.url));
@@ -26,20 +27,22 @@ const MUSIC_DIR = fileURLToPath(new URL("../public/music/", import.meta.url));
 const MUSIC_VOLUME = 0.6;
 /** Background tracks as music.ts plays them (files in client/public/music). */
 const TRACKS = [
-  { name: "music: menu", file: "menu.mp3", level: MUSIC_LEVEL.menu },
-  { name: "music: match 1", file: "match-1.mp3", level: MUSIC_LEVEL.match },
-  { name: "music: match 2", file: "match-2.mp3", level: MUSIC_LEVEL.match },
+  { name: "music: menu", file: "menu.mp3", level: MUSIC_LEVEL.menu, cls: "music" },
+  { name: "music: match 1", file: "match-1.mp3", level: MUSIC_LEVEL.match, cls: "matchMusic" },
+  { name: "music: match 2", file: "match-2.mp3", level: MUSIC_LEVEL.match, cls: "matchMusic" },
 ];
 
 /** Perceptual loudness classes: target in-game level (dB) and tolerance, ordered by human-ear priority. */
 export const CLASSES = {
-  impact: { target: -31, tol: 3, what: "heavy dramatic events (explosions, rocket fire, death)" },
-  game: { target: -34, tol: 3, what: "core gameplay actions (hits, swings, spawns, countdown)" },
-  subtle: { target: -38, tol: 3, what: "frequent movement & ambient cues (jumps, ghost, parachute, soft bumps)" },
-  jingle: { target: -30, tol: 3, what: "fanfares and match-end jingles" },
-  interface: { target: -39, tol: 3, what: "clicks, tabs, switches, dialogs, chat" },
-  tick: { target: -45, tol: 3, what: "high-rate micro-ticks (hover, scroll, slider, tally)" },
-  music: { target: -35, tol: 1, what: "background music tracks" },
+  impact: { target: -27, tol: 3, what: "heavy dramatic events (explosions, rocket fire, death)" },
+  game: { target: -31, tol: 3, what: "core gameplay actions (hits, swings, spawns, countdown)" },
+  subtle: { target: -35, tol: 3, what: "frequent movement (jumps, parachute, soft bumps)" },
+  bed: { target: -41, tol: 3, what: "sounds that go on for seconds (ghost trail, rocket aim)" },
+  jingle: { target: -27, tol: 3, what: "fanfares and match-end jingles" },
+  interface: { target: -36, tol: 3, what: "clicks, tabs, switches, dialogs, chat" },
+  tick: { target: -42, tol: 3, what: "high-rate micro-ticks (hover, scroll, slider, tally)" },
+  music: { target: -35, tol: 1, what: "menu music" },
+  matchMusic: { target: -38, tol: 1, what: "match music, under the effects" },
 };
 
 // Each usage: the key it plays, its bus (game = sfx bus, ui = interface bus), the caller volume on top of the bus,
@@ -61,12 +64,12 @@ const USAGES = [
   game("body impact", 12, 0.2, "subtle", "objects.rs BODY_IMPACT, typical 0.008 x mass"),
   game("bat swing", 13, 1.0, "subtle", "player.rs BAT_SWING"),
   game("bat hit", 14, 1.0, "game", "player.rs BAT_HIT"),
-  game("rocket charge", 15, 0.2, "subtle", "player.rs ROCKET_CHARGE"),
+  game("rocket aim", 15, 0.2, "bed", "player.rs ROCKET_CHARGE"),
   game("rocket fire", 16, 0.4, "impact", "player.rs ROCKET_FIRE"),
   game("rocket fire (other player)", 16, 0.3, "impact", "player.rs ROCKET_FIRE sim sound"),
   game("explosion", 17, 0.3, "impact", "objects.rs EXPLOSION"),
   game("parachute", 18, 0.5, "subtle", "player.rs PARACHUTE, typical"),
-  game("ghost trail", 19, 1.0, "subtle", "player.rs GHOST_TRAIL"),
+  game("ghost trail", 19, 1.0, "bed", "player.rs GHOST_TRAIL"),
   game("fanfare (game over)", 20, 1.0, "jingle", "frame.rs SOUND_FANFARE"),
   game("level up", 20, 0.5, "game", "postgame.ts LEVEL_SOUND, a one-shot cue"),
   game("post-game tally tick", 10, 0.4, "tick", "postgame.ts TICK_SOUND, one per XP step"),
@@ -133,18 +136,20 @@ function kWeight(x) {
   return y;
 }
 
-/** Short-term loudness (LUFS-scale) and sample peak (dBFS) of one clip. */
+/** Fast-weighted maximum loudness (LUFS scale) and sample peak (dBFS) of one clip. */
 function measure(file) {
   const x = decode(SFX_DIR + file + ".mp3");
   const k = kWeight(x);
-  let sum = 0;
+  const rise = 1 - Math.exp(-1 / (0.125 * SR));
+  let mean = 0;
+  let loudest = 0;
   let peak = 0;
   for (let i = 0; i < k.length; i++) {
-    sum += k[i] * k[i];
+    mean += rise * (k[i] * k[i] - mean);
+    loudest = Math.max(loudest, mean);
     peak = Math.max(peak, Math.abs(x[i]));
   }
-  const window = Math.max(k.length, 0.4 * SR);
-  return { lufs: -0.691 + 10 * Math.log10(sum / window), peakDb: 20 * Math.log10(peak) };
+  return { lufs: -0.691 + 10 * Math.log10(loudest), peakDb: 20 * Math.log10(peak) };
 }
 
 const db = (linear) => 20 * Math.log10(linear);
@@ -189,14 +194,14 @@ function integrated(path) {
 
 /** Evaluates every background track: in-game level = integrated file loudness + master + music volume + track level. */
 export function evaluateMusic() {
-  const cls = CLASSES.music;
   return TRACKS.map((t) => {
+    const cls = CLASSES[t.cls];
     const fileLufs = integrated(MUSIC_DIR + t.file);
     const inGame = fileLufs + db(MASTER * MUSIC_VOLUME * t.level);
     const dev = inGame - cls.target;
     let failed = null;
     if (Math.abs(dev) > cls.tol) failed = `${dev > 0 ? "too loud" : "too quiet"} by ${Math.abs(dev).toFixed(1)} dB`;
-    return { name: t.name, key: "-", file: t.file, cls: "music", fileLufs, inGame, target: cls.target, dev, failed };
+    return { name: t.name, key: "-", file: t.file, cls: t.cls, fileLufs, inGame, target: cls.target, dev, failed };
   });
 }
 
