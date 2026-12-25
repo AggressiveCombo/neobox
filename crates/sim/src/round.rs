@@ -636,7 +636,7 @@ fn claim_spawns(claims: &[(f64, f64)], next: &mut State, prev_players: &[(f64, f
         let all_claimed = pool.iter().all(|&c| cands[c].claimed);
         let respawn = index_of(id).and_then(|i| next.round.players.get(i)).map_or(-1.0, |r| r.respawn);
         if all_claimed {
-            pool.sort_by(|&a, &b| cands[a].claim_time.partial_cmp(&cands[b].claim_time).unwrap_or(std::cmp::Ordering::Equal));
+            pool.sort_by(|&a, &b| cands[a].claim_time.total_cmp(&cands[b].claim_time));
             if let Some(&c) = pool.first() {
                 if let Some(r) = index_of(id).and_then(|i| next.round.players.get_mut(i)) {
                     r.spawn = cands[c].index;
@@ -645,7 +645,7 @@ fn claim_spawns(claims: &[(f64, f64)], next: &mut State, prev_players: &[(f64, f
                 cands[c].claim_time = respawn;
             }
         } else {
-            pool.sort_by(|&a, &b| cands[b].dist.partial_cmp(&cands[a].dist).unwrap_or(std::cmp::Ordering::Equal));
+            pool.sort_by(|&a, &b| cands[b].dist.total_cmp(&cands[a].dist));
             for &c in &pool {
                 if !cands[c].claimed {
                     if let Some(r) = index_of(id).and_then(|i| next.round.players.get_mut(i)) {

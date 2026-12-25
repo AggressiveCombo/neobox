@@ -95,7 +95,8 @@ impl State {
             s.priority += r;
         }
         spawns.retain(|s| s.cap_sequence == -2.0);
-        spawns.sort_by(|a, b| b.priority.partial_cmp(&a.priority).unwrap_or(std::cmp::Ordering::Equal));
+        // total_cmp here and in the other sorts: a map can say "nan", and a sort may panic on an order with gaps
+        spawns.sort_by(|a, b| b.priority.total_cmp(&a.priority));
         let mut usable = [false; 5];
         for s in &spawns {
             for (u, t) in usable.iter_mut().zip(s.teams.iter()) {

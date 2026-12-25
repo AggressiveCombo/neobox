@@ -477,6 +477,6 @@ pub(crate) fn sort_near(store: &Store, ctx: &Ctx<'_>, origin: Vec2, cands: &[(u3
         }
         out.push(Near { kind: k, index: i, dist, dx: d.x, dy: d.y });
     }
-    out.sort_by(|a, b| a.dist.partial_cmp(&b.dist).unwrap_or(std::cmp::Ordering::Equal));
+    out.sort_by(|a, b| a.dist.total_cmp(&b.dist));
     out
 }
