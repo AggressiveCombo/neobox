@@ -28,6 +28,7 @@ import type { Screen } from "../../state";
 import { openColorPicker } from "../color-picker";
 import { TOUCH_BUTTONS } from "./hud";
 import { reducedMotion } from "../a11y";
+import { isChristmas } from "../season";
 import { h, type Child } from "../dom";
 import { icon, type IconName } from "../icons";
 import { iconButton, openModal, page, pageHead, seg, toggle } from "../kit";
@@ -80,7 +81,7 @@ const SECTION_PREFS: Record<SectionId, (keyof Prefs)[]> = {
   controls: ["keys"],
   touch: ["touchScale", "touchLeftHanded", "touchLayout"],
   sound: ["volume", "muted", "musicVolume", "musicMuted", "matchMusicMuted", "sfxVolume", "uiSounds", "jukeboxVolume"],
-  display: ["theme", "renderScale", "antialias", "stageMap", "showStats", "color"],
+  display: ["theme", "christmas", "renderScale", "antialias", "stageMap", "showStats", "color"],
   access: ["motion", "textScale", "readableFont", "captions", "palette"],
   chat: ["filterProfanity"],
 };
@@ -181,6 +182,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     prefs.value.theme,
     (v) => prefs.set({ theme: v }),
   );
+  const christmas = switchField("Christmas theme", "Snow and decorations, until January 6.", (on) => prefs.set({ christmas: on }));
   const scale = rangeField("Render scale", 50, 100, 5, (v) => prefs.set({ renderScale: v / 100 }));
   const antialias = switchField("Anti-aliasing", "Smooths edges. Takes effect after a reload.", (on) => prefs.set({ antialias: on }));
   const stageMap = switchField("Stage map when you are outside", "A small map of the stage while you are off it.", (on) =>
@@ -557,6 +559,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
   function refresh(): void {
     const p = prefs.value;
     themeSeg.set(p.theme);
+    christmas.set(p.christmas);
     scale.set(Math.round(p.renderScale * 100));
     antialias.set(p.antialias);
     stageMap.set(p.stageMap);
@@ -696,7 +699,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
                 colorNote,
               ),
             ),
-            item(antialias.el, stageMap.el, stats.el),
+            item(isChristmas(new Date()) ? christmas.el : null, antialias.el, stageMap.el, stats.el),
           ),
         ),
         section(

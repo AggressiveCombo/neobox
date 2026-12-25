@@ -146,6 +146,9 @@ async function matchStageSurround(s) {
   const { page } = user;
   await page.evaluate(() => {
     document.documentElement.dataset.theme = "light";
+    // at Christmas a winter landscape lies on the matte, and snow falls over it
+    delete document.documentElement.dataset.season;
+    document.getElementById("snow")?.style.setProperty("display", "none");
   });
   await navTo(page, "Map editor");
   const canvas = page.locator("canvas.editor-canvas");

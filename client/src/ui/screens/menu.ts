@@ -14,6 +14,7 @@ import { NAME_STORAGE_KEY, TRAINING_SEEN_KEY } from "../../storage-keys";
 import { h, setText } from "../dom";
 import { reducedMotion } from "../a11y";
 import { type IconName, icon } from "../icons";
+import { brandName } from "../kit";
 import { mountMenuClips } from "../menu-clips";
 import { hasUnreadNews, openNews } from "../news";
 import { notificationBell } from "../notifications";
@@ -599,7 +600,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
     h(
       "div",
       { class: "home-copy enter" },
-      h("h1", { class: "home-title" }, h("span", { class: "mark", "aria-hidden": "true" }), "neobox"),
+      h("h1", { class: "home-title", "aria-label": "neobox" }, h("span", { class: "mark", "aria-hidden": "true" }), brandName()),
       form,
       // One slot for the name's error, the status line and the players-online line (menu.css .home-line): a message
       // replaces the line under it instead of pushing the menu down (E74).

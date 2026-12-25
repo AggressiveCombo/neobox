@@ -1,0 +1,330 @@
+/* Christmas (season.ts sets data-season): winter colours, the falling snow's canvas, the white and red name, snow lying on
+   panels, dialogs and the menu's card, lights under the page heads and a winter land at the foot of the pages. Flat shapes
+   like the rest of the game; nothing here takes a click or changes what a control does. */
+
+/* ---------------------------------------------------------------- colours */
+
+/* A bright winter day: the light greys turn to snow shadows, so that white snow shows on them. */
+:root[data-season="christmas"] {
+  --ground: #d3e2f0;
+  --surface: #c3d6e8;
+  --surface-2: #b3c9de;
+  --surface-3: #a2bcd4;
+  --muted: #3f4a56;
+  --line: rgb(16 38 64 / 0.16);
+  --line-strong: rgb(16 38 64 / 0.4);
+  --accent: #0063ca;
+  --accent-hover: #0054ad;
+  --danger: #8a1610;
+  --good: #0c4c2a;
+  --name-white: #ffffff;
+  --name-red: #ff2b3a;
+}
+
+/* A clear winter night. */
+:root[data-season="christmas"][data-theme="dark"] {
+  --ground: #080d18;
+  --surface: #121a2a;
+  --surface-2: #1b2538;
+  --surface-3: #27344b;
+  --ink: #f1f5fb;
+  --muted: #a3afc2;
+  --line: rgb(214 230 250 / 0.14);
+  --line-strong: rgb(214 230 250 / 0.34);
+  --accent: #006fe0;
+  --accent-hover: #005fc4;
+  --danger: #ff7a6e;
+  --good: #5fd08c;
+}
+
+/* ------------------------------------------------------------ falling snow */
+
+#snow {
+  position: fixed;
+  inset: 0;
+  z-index: 200; /* where the browser has no popovers; else the top layer decides */
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- the name */
+
+/* Letter by letter: n white, e red, o white, b red, o white, x red. */
+:root[data-season="christmas"] .brand-name > :nth-child(odd) {
+  color: var(--name-white);
+}
+
+:root[data-season="christmas"] .brand-name > :nth-child(even) {
+  color: var(--name-red);
+}
+
+/* The name and its mark stand in the snow. */
+:root[data-season="christmas"] .home-title {
+  position: relative;
+  isolation: isolate;
+  align-self: flex-start;
+  padding-bottom: 0.12em;
+}
+
+/* The logo comes down onto the snow, as tall there as the small letters. */
+:root[data-season="christmas"] .home-title .mark {
+  transform: translateY(0.1em);
+}
+
+/* By day the letters are blocks, lit from the upper left: their sides hold the white ones against the pale sky. */
+:root[data-season="christmas"][data-theme="light"] .home-title {
+  letter-spacing: -0.03em;
+}
+
+:root[data-season="christmas"][data-theme="light"] .brand-name > * {
+  --side: #94101b;
+  position: relative;
+  text-shadow:
+    0.005em 0.006em var(--side),
+    0.01em 0.012em var(--side),
+    0.015em 0.018em var(--side),
+    0.02em 0.024em var(--side),
+    0.026em 0.03em var(--side),
+    0.032em 0.037em var(--side),
+    0.038em 0.044em var(--side);
+}
+
+:root[data-season="christmas"][data-theme="light"] .brand-name > :nth-child(odd) {
+  --side: #2c5c8f;
+}
+
+/* A fine line on the lit side of the white letters, drawn behind them (the heading's label keeps it from screen readers). */
+:root[data-season="christmas"][data-theme="light"] .brand-name > :nth-child(odd)::before {
+  content: "o";
+  content: "o" / "";
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  color: #4a78a6;
+  text-shadow: none;
+  -webkit-text-stroke: 0.03em #4a78a6;
+}
+
+:root[data-season="christmas"][data-theme="light"] .brand-name > :first-child::before {
+  content: "n";
+  content: "n" / "";
+}
+
+/* ---------------------------------------------------------------- snow caps */
+
+/* Snow on the upper edge of a thing: a stretch of one long picture, its ends rounded off. */
+:root[data-season="christmas"] :is(.panel, dialog.modal)::before,
+:root[data-season="christmas"] .home-title::before,
+:root[data-season="christmas"] #stage:has(~ #ui > .page.home)::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: -14px;
+  left: -4px;
+  right: -4px;
+  height: 24px;
+  border-radius: 22px 22px 9px 9px / 13px 13px 9px 9px;
+  background: url("/season/cap.svg") 0 0 / 2400px 24px;
+  pointer-events: none;
+}
+
+:root[data-season="christmas"][data-theme="dark"] :is(.panel, dialog.modal, .home-title)::before {
+  background-image: url("/season/cap-dark.svg");
+}
+
+/* Neighbours show different stretches. */
+:root[data-season="christmas"] .panel:nth-child(3n + 2)::before {
+  background-position-x: -700px;
+}
+
+:root[data-season="christmas"] :is(.panel:nth-child(3n), .room-chat, dialog.modal)::before {
+  background-position-x: -1390px;
+}
+
+:root[data-season="christmas"] .panel {
+  position: relative;
+}
+
+/* The cap lies on the outside of the dialog; what is too tall scrolls in its body, not in the dialog. */
+:root[data-season="christmas"] dialog.modal {
+  overflow: visible;
+}
+
+/* Phones: panels reach the window's edges, and so does their snow. */
+@media (max-width: 600px) {
+  :root[data-season="christmas"] .panel::before {
+    left: 0;
+    right: 0;
+    border-radius: 0;
+  }
+}
+
+/* The bank the name stands in grows with it. */
+:root[data-season="christmas"] .home-title::before {
+  top: auto;
+  bottom: 0.015em;
+  left: -0.1em;
+  right: -0.12em;
+  height: 0.27em;
+  border-radius: 0.25em 0.25em 0.1em 0.1em / 0.15em 0.15em 0.1em 0.1em;
+  background-size: auto 100%;
+}
+
+/* On the menu's card: its corners are round, so the snow lies between them. */
+:root[data-season="christmas"] #stage:has(~ #ui > .page.home)::after {
+  position: fixed;
+  z-index: 1;
+  top: calc(var(--view-y) - 19px);
+  left: calc(var(--view-x) + 34px);
+  right: auto;
+  width: calc(var(--view-w) - 68px);
+  height: 32px;
+  border-radius: 90px 90px 16px 16px / 26px 26px 10px 10px;
+  background-size: 3200px 32px;
+}
+
+/* Small things take a small cap. */
+:root[data-season="christmas"] :is(button, .button).primary {
+  position: relative;
+}
+
+:root[data-season="christmas"] :is(button:not(:disabled), .button).primary::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: -2px;
+  right: -2px;
+  height: 13px;
+  border-radius: 12px 12px 5px 5px / 7px 7px 5px 5px;
+  background: url("/season/cap-small.svg") 0 0 / 600px 13px;
+  pointer-events: none;
+}
+
+/* The lobby's columns scroll by themselves: room for the snow on their first panel. */
+:root[data-season="christmas"] .room-col {
+  margin-top: -16px;
+  padding-top: 16px;
+}
+
+/* ------------------------------------------------------------------ lights */
+
+/* A string of square lights under the page head and along the top of the menu. ::before is the string; ::after lights up
+   every second bulb, then goes out while the other half, on the wire's own picture, is bright. */
+:root[data-season="christmas"] .page-head {
+  margin-bottom: 14px;
+}
+
+/* Pinned where it starts, as without the lights (settings.css). */
+:root[data-season="christmas"] .settings-nav {
+  top: calc(var(--page-head-h) + 34px);
+}
+
+/* A head that scrolls away with its page still holds its lights. */
+:root[data-season="christmas"] .browser .page-head {
+  position: relative;
+}
+
+@media (max-height: 500px) {
+  :root[data-season="christmas"] .page-head {
+    position: relative;
+  }
+}
+
+:root[data-season="christmas"] :is(.page-head, .home, .room-screen)::before,
+:root[data-season="christmas"] :is(.page-head, .home, .room-screen)::after {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--margin));
+  right: calc(-1 * var(--margin));
+  top: 100%;
+  height: 28px;
+  margin-top: -4px;
+  background: url("/season/lights.svg") center top / 480px 28px repeat-x;
+  pointer-events: none;
+}
+
+:root[data-season="christmas"][data-theme="dark"] :is(.page-head, .home, .room-screen)::before {
+  background-image: url("/season/lights-dark.svg");
+}
+
+:root[data-season="christmas"] :is(.page-head, .home, .room-screen)::after {
+  background-image: url("/season/lights-on.svg");
+  animation: lights 5s ease-in-out infinite alternate;
+}
+
+@keyframes lights {
+  0%,
+  20% {
+    opacity: 0.15;
+  }
+
+  80%,
+  100% {
+    opacity: 1;
+  }
+}
+
+:root[data-season="christmas"][data-motion="reduce"] :is(.page-head, .home, .room-screen)::after {
+  opacity: 0.8;
+}
+
+/* The menu and the lobby have no such head: there the string hangs from the top. */
+:root[data-season="christmas"] :is(.home, .room-screen)::before,
+:root[data-season="christmas"] :is(.home, .room-screen)::after {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--wip-h);
+  max-width: none;
+  margin: 0;
+}
+
+:root[data-season="christmas"] .room-content {
+  padding-top: 30px;
+}
+
+:root[data-season="christmas"] .home-top {
+  padding-top: calc(14px + env(safe-area-inset-top));
+}
+
+/* ------------------------------------------------------------ the winter land */
+
+/* At the foot of every page, under its content. The menu's page is see-through, so there it lies on the body, without the
+   village its card would cut; the lobby has only the hills between its panels. In a match it shows beside the arena. */
+:root[data-season="christmas"] body {
+  background: var(--ground) url("/season/land-light.svg") left bottom / 2400px 300px repeat-x;
+}
+
+:root[data-season="christmas"][data-theme="dark"] body {
+  background-image: url("/season/land-dark.svg");
+}
+
+:root[data-season="christmas"] .page:not(.home) {
+  background:
+    url("/season/village-light.svg") left bottom / 2400px 300px repeat-x,
+    var(--ground) url("/season/land-light.svg") left bottom / 2400px 300px repeat-x;
+}
+
+:root[data-season="christmas"][data-theme="dark"] .page:not(.home) {
+  background-image: url("/season/village-dark.svg"), url("/season/land-dark.svg");
+}
+
+:root[data-season="christmas"] .room-screen {
+  background: var(--ground) url("/season/hills-light.svg") left bottom / 2400px 300px repeat-x;
+}
+
+:root[data-season="christmas"][data-theme="dark"] .room-screen {
+  background-image: url("/season/hills-dark.svg");
+}
+
+:root[data-season="christmas"] #stage-surround {
+  background: #0a0a0a url("/season/land-dark.svg") left bottom / 2400px 300px repeat-x;
+}

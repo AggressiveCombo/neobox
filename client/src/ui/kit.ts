@@ -4,15 +4,21 @@
 import { h, setText, type Child } from "./dom";
 import { icon, type IconName } from "./icons";
 import { reducedMotion } from "./a11y";
+import { raiseSnow } from "./season";
 import { PALETTES } from "../render/geometry";
 import { prefs } from "../prefs";
 
 /** What Tab can land on inside a modal. */
 const TAB_STOPS = 'a[href],button:not(:disabled),input:not(:disabled):not([type=hidden]),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
 
+/** The name, one element per letter: at Christmas they are white and red in turn (season.css). */
+export function brandName(): HTMLElement {
+  return h("span", { class: "brand-name" }, ...[..."neobox"].map((letter) => h("span", null, letter)));
+}
+
 /** The mark and the name, as one link-like unit. */
 export function wordmark(): HTMLElement {
-  return h("span", { class: "wordmark" }, h("span", { class: "mark", "aria-hidden": "true" }), "neobox");
+  return h("span", { class: "wordmark" }, h("span", { class: "mark", "aria-hidden": "true" }), brandName());
 }
 
 export interface PageHeadOptions {
@@ -403,6 +409,7 @@ export function openModal(opts: ModalOptions): { dialog: HTMLDialogElement; clos
   if (modalPopPending()) unpushed.push(entry);
   else pushModalEntry(entry);
   dialog.showModal();
+  raiseSnow();
   // Native modal focus can leave the dialog (to BODY or browser chrome) on Tab past its ends, so the trap is explicit.
   const trapTab = (e: KeyboardEvent): void => {
     if (!dialog.open || e.key !== "Tab" || openStack[openStack.length - 1] !== entry) return;

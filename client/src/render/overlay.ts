@@ -9,6 +9,7 @@ import type { PlayerRec, Scene } from "../frame";
 import { FLAG_AIR_JUMP, FLAG_FROZEN, FLAG_GHOST, FLAG_LOCAL, HIT_KIND_PLAYER } from "../frame";
 import { TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR, isTeamMode } from "../protocol";
 import { reducedMotion } from "../ui/a11y";
+import { dressed } from "../ui/season";
 import { AWAY_RING_BELOW_LUM, cssHex, mapRect, playerRgb, relLuminance } from "./geometry";
 
 /** Text styles, weight and size; the family is the page's (`--font`, which the readable-font setting changes). */
@@ -117,6 +118,14 @@ function markerFill(flags: number): string {
   return (flags & FLAG_AIR_JUMP) !== 0 ? MARKER_READY_FILL : MARKER_SPENT_FILL;
 }
 const MARKER_OUTLINE = "#000222";
+/** Christmas: the hat on the left corner of a name box, CSS px. It stays off the body, whose shape and place matter. */
+const HAT_W = 26;
+const HAT_H = 22;
+/** Where the box's corner is in the hat's picture. */
+const HAT_X = 16;
+const HAT_Y = 16;
+const HAT_RED = "#e8202f";
+const HAT_BLUE = "#0a7cf0";
 /** Out-of-view bubble of your own player: radius, gap from the view edge, pointer length, square side and name opacity. */
 const BUBBLE_R = 22;
 const BUBBLE_EDGE = 8;
@@ -183,6 +192,7 @@ export class Overlay {
   private readonly metricCache = new Map<string, { w: number; h: number }>();
   /** Name text is the overlay's costliest draw, so each label is drawn once into a sprite and blitted per frame. */
   private readonly labelSprites = new Map<string, LabelSprite>();
+  private readonly hats = new Map<string, HTMLCanvasElement>();
   private readonly feed: KillEntry[] = [];
   private readonly hitFlashes: { id: number; at: number }[] = [];
   /** Tick the round-end winner card began (its delay and animation count from here); null while no card is due. */
@@ -389,8 +399,44 @@ export class Overlay {
     return s;
   }
 
+  /** The hat in `colour` at `dpr`, drawn once: a bent cone, its white brim and the ball at its tip. */
+  private hatSprite(colour: string, dpr: number): HTMLCanvasElement {
+    const key = `${colour}\u0000${dpr}`;
+    let canvas = this.hats.get(key);
+    if (canvas !== undefined) return canvas;
+    canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(HAT_W * dpr);
+    canvas.height = Math.ceil(HAT_H * dpr);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("2d canvas unavailable");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.translate(HAT_X, HAT_Y);
+    // its tip hangs outwards, away from the name and the followed player's marker
+    ctx.rotate(-0.3);
+    ctx.scale(-1, 1);
+    ctx.fillStyle = colour;
+    ctx.beginPath();
+    ctx.moveTo(-6.2, 0);
+    ctx.quadraticCurveTo(-5, -8.5, 1.2, -11);
+    ctx.quadraticCurveTo(5.4, -12, 8.6, -8.2);
+    ctx.quadraticCurveTo(4.8, -8.8, 4.6, -6.4);
+    ctx.quadraticCurveTo(5.6, -3, 6.2, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.roundRect(-7.6, -2.2, 15.2, 4.4, 2.2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(8.9, -7.2, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    this.hats.set(key, canvas);
+    return canvas;
+  }
+
   private drawNames(scene: Scene, cam: Camera, names: ReadonlyMap<number, string>, cssW: number, cssH: number, bar: Box | null): DrawRect[] {
     const ctx = this.ctx;
+    const hats = dressed();
     const [sx, sy, ox, oy] = worldXf(cam);
     const pxPerUnit = cssW / cam.w;
     const followed = findLocal(scene);
@@ -473,6 +519,7 @@ export class Overlay {
       ctx.drawImage(s.canvas, snap(l.x - s.ax), snap((top + bottom) / 2 - s.ay), s.w, s.h);
       // The local player's status: the stamina bar, one CSS px tall, on the box's top row at the box width.
       if (hasBar(l)) this.drawStamina(l.player.stamina / scene.maxStamina, left, right - left, top);
+      if (hats) ctx.drawImage(this.hatSprite(l.player.team === TEAM_BLUE ? HAT_BLUE : HAT_RED, dpr), left - HAT_X, top - HAT_Y, HAT_W, HAT_H);
       if (l.marked) {
         const tipY = top - MARKER_GAP;
         const h = MARKER_HEIGHT * l.unit;

@@ -22,6 +22,19 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-25",
     items: [
+      "Merry Christmas! Snow falls over the whole game until January 6. You can turn it off with Christmas theme in Settings > Display.",
+      "You can block a player: in a friend request, your friends list, a profile or a room's player menu. Their friend requests no longer reach you, and they are not told.",
+      "Explosions are easier to see: a white blast with an orange rim, as wide as the blast really is.",
+      "The view no longer jumps when a player leaves the arena.",
+      "/record now saves the last 15 to 20 seconds as the server saw them. Watchers can use it too.",
+      "An unlisted map opens only with its link. Copy the link from the map's page in the library. Old links to unlisted maps no longer work.",
+      "A new map needs two votes before Quick play uses it.",
+      "If you lose the connection as a guest, you get your seat back only in the same browser, and now also from another network. A ban from a room removes every seat of that browser, and nobody else on the same network.",
+    ],
+  },
+  {
+    date: "2026-12-25",
+    items: [
       "Accounts: after many wrong passwords for a name, only a browser that has been signed in to that account may still try.",
       "Changing your password disconnects everyone else who uses your account at that moment. It used to leave them playing.",
       "New accounts cannot use the most common passwords, or names such as Admin or Moderator. Guests cannot use those names either.",

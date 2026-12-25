@@ -4,8 +4,6 @@
 import { prefs, type Theme } from "./prefs";
 import { startA11y } from "./ui/a11y";
 
-const GROUND = { light: "#f7f7f7", dark: "#0a0a0a" } as const;
-
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 
 function resolve(theme: Theme): "light" | "dark" {
@@ -14,9 +12,14 @@ function resolve(theme: Theme): "light" | "dark" {
 }
 
 function apply(): void {
-  const theme = resolve(prefs.value.theme);
-  document.documentElement.dataset.theme = theme;
-  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = GROUND[theme];
+  document.documentElement.dataset.theme = resolve(prefs.value.theme);
+  publishGround();
+}
+
+/** The browser's own bars take the page's ground colour, which the theme and the season (ui/season.ts) decide. */
+export function publishGround(): void {
+  const ground = getComputedStyle(document.documentElement).getPropertyValue("--ground").trim();
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = ground;
 }
 
 /** Apply the theme and the accessibility prefs now, and again whenever they change. */

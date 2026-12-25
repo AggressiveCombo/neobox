@@ -52,6 +52,7 @@ import { needsServer, offlinePage } from "./ui/offline-page";
 import { showToast } from "./ui/toast";
 import { publishScrollbarWidth } from "./ui/scrollbars";
 import { ENTER_MS, holdScreen, playScreenTransition } from "./ui/transition";
+import { snowInGame } from "./ui/season";
 
 const SCREEN_FACTORIES: Record<Exclude<Screen, "match" | "editor">, ScreenFactory> = {
   menu: menuScreen,
@@ -316,6 +317,7 @@ export function start(): Store<AppState> {
     const shown = !backdrop && (viewShown || inGame());
     if (shown === surroundShown) return;
     surroundShown = shown;
+    snowInGame(shown);
     stageSurround.style.visibility = shown ? "" : "hidden";
   };
   const setViewShown = (shown: boolean): void => {

@@ -27,8 +27,9 @@ const result = await Bun.build({
   // Absolute asset URLs: a relative "./chunk-*.js" in index.html resolves under the page path, so a deep
   // unknown route would request a missing chunk and get the app shell back.
   publicPath: "/",
-  // Fonts are served from public/fonts (also used by the server's admin page), not inlined.
-  external: ["/fonts/*"],
+  // Fonts are served from public/fonts (also used by the server's admin page), not inlined; so is the Christmas artwork,
+  // which nobody loads the rest of the year.
+  external: ["/fonts/*", "/season/*"],
   define: { WASM_VERSION: JSON.stringify(wasmVersion), BUILD_ID: JSON.stringify(id), SOURCE_URL: JSON.stringify(sourceUrl) },
 });
 
@@ -139,12 +140,12 @@ async function buildId(): Promise<string> {
   return hash.digest("hex").slice(0, 16);
 }
 
-/** sw.js: the service worker with this build's id and the files it precaches: every shipped file but source maps, sw.js itself, the share image, music, flags and licence texts. */
+/** sw.js: the service worker with this build's id and the files it precaches: every shipped file but source maps, sw.js itself, the share images, music, flags and licence texts. */
 async function writeServiceWorker(dir: string, build: string): Promise<void> {
   const files: string[] = [];
   for await (const raw of new Bun.Glob("**/*").scan({ cwd: dir })) {
     const f = raw.replaceAll("\\", "/");
-    if (f.endsWith(".map") || f === "sw.js" || f === "og.png" || /^(music|flags|licenses)\//.test(f)) continue;
+    if (f.endsWith(".map") || f === "sw.js" || /^og(-christmas)?\.png$/.test(f) || /^(music|flags|licenses)\//.test(f)) continue;
     files.push(f);
   }
   files.sort();

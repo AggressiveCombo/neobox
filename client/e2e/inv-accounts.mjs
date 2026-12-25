@@ -818,17 +818,20 @@ async function page_signOut(page) {
 // Platform: colour scheme, motion, coarse pointer, CSS breakpoints, overflow matrix.
 
 async function platform(s) {
+  // near black, whichever the season's (at Christmas it is a night blue)
+  const isDark = (rgb) => rgb.match(/\d+/g).slice(0, 3).every((v) => Number(v) < 40);
   const dark = await s.open("dark");
   await dark.page.emulateMedia({ colorScheme: "dark" });
   await goMenu(dark.page, s.base);
-  check((await dark.page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === "rgb(10, 10, 10)", "dark body background is not rgb(10,10,10)");
+  const ground = await dark.page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  check(isDark(ground), `the page's background in the dark scheme is ${ground}`);
   await navTo(dark.page, "Settings");
   check((await dark.page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)) === true, "dark not matched");
   // The admin and status pages, which the server renders itself, follow the dark scheme as well.
   for (const path of ["/admin", "/status"]) {
     await dark.page.goto(`${s.base}${path}`);
     const bg = await dark.page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    check(bg === "rgb(10, 10, 10)", `${path} body background in the dark scheme is ${bg}, expected rgb(10, 10, 10)`);
+    check(isDark(bg), `${path} body background in the dark scheme is ${bg}`);
   }
 
   const motion = await s.open("motion");

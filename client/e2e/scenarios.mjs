@@ -1309,7 +1309,7 @@ function wipProbe() {
       if (touches(rc)) hits.add(`text "${text.slice(0, 30)}"`);
     }
   }
-  const CONTROL = "button,a[href],input,select,textarea,canvas,[role=button],[role=link],[role=tab],[role=option],[role=checkbox],[role=switch],[role=slider],[role=menuitem]";
+  const CONTROL = "button,a[href],input,select,textarea,canvas:not(#snow),[role=button],[role=link],[role=tab],[role=option],[role=checkbox],[role=switch],[role=slider],[role=menuitem]";
   for (const el of document.querySelectorAll(CONTROL)) {
     if (el.closest("[data-wip]") || !visible(el)) continue;
     const rc = el.getBoundingClientRect();

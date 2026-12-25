@@ -86,6 +86,8 @@ export interface Prefs {
   touchLayout: TouchLayout;
   /** Show ping/FPS/rollback numbers (same as F3). */
   showStats: boolean;
+  /** The game dresses up at Christmas: snow and all that comes with it (ui/season.ts). */
+  christmas: boolean;
   /** Appearance colour (0xRRGGBB); null until the player picks one (the server assigns one meanwhile). */
   color: number | null;
   /** Main-menu music off. */
@@ -127,6 +129,7 @@ export const DEFAULT_PREFS: Prefs = {
   touchLeftHanded: false,
   touchLayout: DEFAULT_TOUCH_LAYOUT,
   showStats: false,
+  christmas: true,
   color: null,
   musicMuted: false,
   matchMusicMuted: false,
@@ -184,6 +187,7 @@ export function sanitizePrefs(raw: unknown): Prefs {
     touchLeftHanded: typeof o.touchLeftHanded === "boolean" ? o.touchLeftHanded : DEFAULT_PREFS.touchLeftHanded,
     touchLayout: sanitizeTouchLayout(o.touchLayout),
     showStats: typeof o.showStats === "boolean" ? o.showStats : DEFAULT_PREFS.showStats,
+    christmas: typeof o.christmas === "boolean" ? o.christmas : DEFAULT_PREFS.christmas,
     color:
       typeof o.color === "number" && Number.isInteger(o.color) && o.color >= 0 && o.color <= 0xffffff ? o.color : DEFAULT_PREFS.color,
     musicMuted: typeof o.musicMuted === "boolean" ? o.musicMuted : DEFAULT_PREFS.musicMuted,
