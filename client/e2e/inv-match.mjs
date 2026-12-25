@@ -924,6 +924,49 @@ async function matchTraining(s) {
   return "Next changes the lesson, Replay tutorial returns to lesson 1, Leave returns to the menu";
 }
 
+/** A report someone is writing stays open, text and cursor too, when the host ends the match or starts the next one, and is
+ *  sent as if nothing had happened. Closing it, by its button or by Back, leaves the player on the screen the game went to. */
+async function matchReportStays(s) {
+  const { host, guest, hostName, code, roomName } = await matchWithGuest(s, { clipboard: false });
+  const { page } = guest;
+  await openMenu(page);
+  await menuItem(page, "Report a bug").click();
+  const bug = page.getByRole("dialog", { name: "Report a bug", exact: true });
+  const text = bug.getByRole("textbox", { name: "Details", exact: true });
+  await text.pressSequentially("The box stops at ");
+  await host.page.locator(".hud-end").click();
+  await host.page.getByRole("alertdialog", { name: "End the match?", exact: true }).getByRole("button", { name: "End match", exact: true }).click();
+  await page.locator(".hud-leave").waitFor({ state: "detached" });
+  await sleep(500);
+  await page.keyboard.type("the wall");
+  check((await text.inputValue()) === "The box stops at the wall", `the report holds "${await text.inputValue()}"`);
+  const [sent] = await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/feedback")), bug.getByRole("button", { name: "Send bug report", exact: true }).click()]);
+  const { message, screen } = sent.request().postDataJSON();
+  check(sent.ok() && message === "The box stops at the wall" && screen === "match", `HTTP ${sent.status()} for "${message}" from ${screen}`);
+  await page.getByText("Bug report sent. Thank you.", { exact: true }).waitFor();
+  await bug.waitFor({ state: "detached" });
+  // the dialog's history entry went with it
+  const onEntry = (name) => page.waitForFunction((n) => history.state.screen === n && history.state.modal === undefined, name, { timeout: 5000 });
+  await onEntry("room");
+  await roomTitle(page, roomName).waitFor();
+  check(new URL(page.url()).pathname === `/${code}`, `the address is ${page.url()}`);
+
+  await page.getByRole("button", { name: `Actions for ${hostName}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: "Report", exact: true }).click();
+  const player = page.getByRole("dialog", { name: `Report ${hostName}`, exact: true });
+  await player.getByRole("textbox").fill("Blocks the door");
+  await button(host.page, "Start").click();
+  await page.locator(".hud-leave").waitFor();
+  await sleep(500);
+  check((await player.getByRole("textbox").inputValue()) === "Blocks the door", "the report on a player lost its text");
+  await page.goBack();
+  await player.waitFor({ state: "detached" });
+  await onEntry("match");
+  check(await page.locator(".hud-leave").isVisible(), "Back closed the report and the match with it");
+  check((await page.locator("dialog[open]").count()) === 0, "Back closed the report and asked to leave the match");
+  return "typed on through End match and sent; a player report through Start, closed with Back in the match";
+}
+
 /** NEW-replay-save, replay-picker and replay-view: a match's Save replay downloads a .nbreplay that the Replay screen opens and plays. */
 async function matchReplay(s) {
   const { host } = await matchWithGuest(s, { clipboard: false });
@@ -1443,6 +1486,7 @@ export const matchInvScenarios = [
   { name: "inv match phone hud", inv: ["hud-full", "hud-menu (End match)", "hud-menu (Report a bug)"], run: matchPhoneHud },
   { name: "inv match practice", inv: ["practice-setup", "practice-play"], run: matchPractice },
   { name: "inv match training", inv: ["training-hall"], run: matchTraining },
+  { name: "inv match report stays", inv: ["hud-menu (Report a bug)", "modal-kit"], run: matchReportStays },
   { name: "inv match replay", inv: ["NEW-replay-save", "replay-picker", "replay-view"], run: matchReplay },
   { name: "inv match editor menu", inv: ["editor-page", "editor-menu", "editor-testplay"], run: matchEditorMenu },
   { name: "inv match editor save", inv: ["editor-save-dialog", "editor-toasts"], run: matchEditorSave },

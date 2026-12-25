@@ -403,7 +403,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     );
     // the roster may have been rebuilt under the dialog: focus then goes to the row's new button
     const refocus = (): void => queueMicrotask(() => document.activeElement === document.body && triggerOf(p.id)?.focus());
-    modal = openModal({ title: `Report ${p.name}`, body: [form], actions: [cancel, send], onclose: refocus });
+    modal = openModal({ title: `Report ${p.name}`, body: [form], actions: [cancel, send], onclose: refocus, outlivesScreen: true });
   }
 
   /** Opens the roster action menu for a player (null closes it); `focusFirst` moves focus into it. */

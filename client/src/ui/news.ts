@@ -26,6 +26,7 @@ const NEWS: NewsEntry[] = [
       "When your network drops out for a second, the match goes on about 0.2 seconds sooner, and you keep the fast connection. It used to be given up, often for up to a minute.",
       "When you watch a match, the players are drawn closer to where they really are, as exactly as for those who play.",
       "Clips and saved replays show the names of everyone who plays in them. In a clip, the others used to be called Player 1, Player 2 and so on, and in a saved replay, someone who had left the room had no name. Clips and replays saved before stay as they are.",
+      "A bug report, a suggestion or a report on a player stays open with your text when a match starts or ends while you write.",
       "In a room, Enter puts the cursor in the chat.",
       "Jukebox: a song starts again when it is over, until the host stops it. It plays on without a break when a match starts and when you come back to the lobby.",
       "The game is lighter on your device: preparing each picture takes the game's code about half as long as before.",

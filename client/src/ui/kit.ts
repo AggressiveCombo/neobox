@@ -282,6 +282,8 @@ export interface ModalOptions {
   /** The bottom row: buttons, and what belongs between them; a Close button is added when none is given. */
   actions?: HTMLElement[];
   onclose?: () => void;
+  /** It holds text the player writes and needs nothing of the screen under it, so it stays open when the game changes that screen (a match starts or ends). */
+  outlivesScreen?: boolean;
 }
 
 /** An open modal. `pushed`: its history entry exists (a modal opened while a pop is in flight waits for it). */
@@ -289,6 +291,8 @@ interface ModalEntry {
   dialog: HTMLDialogElement;
   id: string;
   pushed: boolean;
+  outlivesScreen: boolean;
+  close(): void;
 }
 /** Open modals, top last. Each one owns a history entry; Back closes the top one (popstate in app.ts closes the modals above it). */
 const openStack: ModalEntry[] = [];
@@ -354,7 +358,6 @@ export function openModal(opts: ModalOptions): { dialog: HTMLDialogElement; clos
     h("div", { class: "modal-body", tabindex: "0" }, ...opts.body),
     h("div", { class: "modal-actions" }, ...actions),
   );
-  const entry: ModalEntry = { dialog, id, pushed: false };
   // Close at once, so the page is interactive and focus is back where it was before the exit
   // animation runs; the closed dialog then fades out (style.css dialog.modal.is-closing).
   const close = (): void => {
@@ -369,6 +372,7 @@ export function openModal(opts: ModalOptions): { dialog: HTMLDialogElement; clos
     }
     retire(dialog);
   };
+  const entry: ModalEntry = { dialog, id, pushed: false, outlivesScreen: opts.outlivesScreen === true, close };
   if (!opts.actions || opts.actions.length === 0) actions[0].addEventListener("click", close);
   dialog.addEventListener("cancel", (e) => {
     e.preventDefault();
@@ -477,6 +481,17 @@ export function closeModalsAbove(id: string | null, inclusive = false): void {
   for (const m of pushed.slice(from).reverse()) {
     retire(m.dialog);
   }
+}
+
+/**
+ * Called when the screen under the open modals changes. True if one of them outlives its screen: it stays open, its history
+ * entry on top, and the modals above it close as from the page. False leaves every modal as it is.
+ */
+export function keepModal(): boolean {
+  const at = openStack.map((m) => m.outlivesScreen && m.dialog.open).lastIndexOf(true);
+  if (at < 0) return false;
+  for (const m of openStack.slice(at + 1).reverse()) m.close();
+  return true;
 }
 
 let uidCounter = 0;

@@ -47,7 +47,7 @@ import type { XpAward } from "./protocol";
 import { h, setText } from "./ui/dom";
 import { buildId } from "./version";
 import { newVersionOut } from "./sw-update";
-import { closeModalsAbove, confirmDialog, modalPopPending, openModal, pushDeferredModals, takeModalPop } from "./ui/kit";
+import { closeModalsAbove, confirmDialog, keepModal, modalPopPending, openModal, pushDeferredModals, takeModalPop } from "./ui/kit";
 import { needsServer, offlinePage } from "./ui/offline-page";
 import { showToast } from "./ui/toast";
 import { publishScrollbarWidth } from "./ui/scrollbars";
@@ -1649,7 +1649,7 @@ export function start(): Store<AppState> {
   // (room, match, the host's editor) share one entry; each entry records the screen it was entered from.
   let navigating = false;
 
-  /** The state a screen change was made from while a modal's history pop is in flight: recorded once that pop lands. */
+  /** The state a screen change was made from while a modal's history pop is in flight, or under a modal that stays open: recorded once that modal's entry is gone. */
   let deferredFrom: AppState | null = null;
 
   /** Set while a kick leaves the room: the room's entry is replaced in place, never traversed. */
@@ -1661,7 +1661,11 @@ export function start(): Store<AppState> {
     const url = addressOf(state);
     const wasRoom = inRoomScreen(prev.screen, prev.editorForRoom);
     const isRoom = inRoomScreen(state.screen, state.editorForRoom);
-    if (cur?.modal !== undefined) {
+    if (keepModal()) {
+      // The modal keeps its entry; the change is recorded on the screen's entry below it. Until then this one has the address.
+      deferredFrom ??= prev;
+      if (cur?.modal !== undefined) history.replaceState({ ...cur, screen: state.screen }, "", url);
+    } else if (cur?.modal !== undefined) {
       // A modal's entry takes the screen change: the modal closes, and the entry becomes this screen's.
       closeModalsAbove(cur.modal, true);
       history.replaceState({ screen: state.screen, prev: prev.screen }, "", url);
@@ -1695,7 +1699,9 @@ export function start(): Store<AppState> {
     try {
       // Back past a modal's entry closes the modals opened after it; a plain screen entry closes them all.
       closeModalsAbove(nav?.modal ?? null);
-      if (takeModalPop()) {
+      // Back onto a modal the screen changed under, or from it onto the entry of the screen it was opened over.
+      const changedUnder = deferredFrom !== null && (nav?.modal !== undefined || nav?.screen === deferredFrom.screen);
+      if (takeModalPop() || changedUnder) {
         // The pop a page-side modal close asked for: the screen stays. Changes made while it was in flight are recorded on this entry.
         if (!modalPopPending() && deferredFrom !== null) {
           const from = deferredFrom;
@@ -1706,6 +1712,7 @@ export function start(): Store<AppState> {
         pushDeferredModals();
         return;
       }
+      deferredFrom = null;
       if (nav === null) return;
       const s = store.state;
       let target: Screen = nav.screen === "match" && !s.inMatch ? "room" : nav.screen;

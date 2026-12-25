@@ -53,13 +53,11 @@ export function openFeedbackModal(ctx: AppCtx, initialKind: FeedbackKind): void 
   const submitBtn = h("button", { type: "button", class: "primary feedback-submit", disabled: true }, icon("send", 18), h("span"));
   const submitLabel = submitBtn.lastElementChild as HTMLElement;
 
-  let modal: { close(): void } | null = null;
-
   const syncKind = (next: FeedbackKind): void => {
     kind = next;
     textarea.placeholder = kind === "bug" ? "What happened, and what did you expect?" : "What would make neobox better?";
     submitLabel.textContent = kind === "bug" ? "Send bug report" : "Send suggestion";
-    if (titleEl) titleEl.textContent = kind === "bug" ? "Report a bug" : "Send a suggestion";
+    title.textContent = kind === "bug" ? "Report a bug" : "Send a suggestion";
   };
 
   const syncInput = (): void => {
@@ -89,7 +87,7 @@ export function openFeedbackModal(ctx: AppCtx, initialKind: FeedbackKind): void 
         context: snap.context,
         name: snap.name,
       });
-      modal?.close();
+      modal.close();
       ctx.toast(kind === "bug" ? "Bug report sent. Thank you." : "Suggestion sent. Thank you.");
     } catch (err) {
       statusEl.textContent = errorText(err);
@@ -117,16 +115,15 @@ export function openFeedbackModal(ctx: AppCtx, initialKind: FeedbackKind): void 
     (v) => syncKind(v),
   );
 
-  let titleEl: HTMLElement | null = null;
-  modal = openModal({
-    title: kind === "bug" ? "Report a bug" : "Send a suggestion",
+  const modal = openModal({
+    title: "",
     body: [
       h("div", { class: "feedback-form" }, kindSeg.el, textarea, metaLine, statusEl),
     ],
-    actions: [h("button", { type: "button", onclick: () => modal?.close() }, icon("x", 18), "Cancel"), submitBtn],
+    actions: [h("button", { type: "button", onclick: () => modal.close() }, icon("x", 18), "Cancel"), submitBtn],
+    outlivesScreen: true,
   });
-  // Update the dialog title dynamically when toggling between Bug report & Suggestion.
-  titleEl = document.querySelector<HTMLElement>("dialog.modal[open] .modal-title");
+  const title = modal.dialog.querySelector("h2")!;
   syncKind(kind);
   syncInput();
   textarea.focus();
