@@ -1057,7 +1057,8 @@ impl FrameBuilder {
         self.push_tri_list(&tris, x, y, angle, rgba(color, 1.0));
     }
 
-    fn effect(&mut self, e: &Effect) {
+    /// `t` is the part of the current tick that has passed, in [0, 1].
+    fn effect(&mut self, e: &Effect, t: f64) {
         let fade = (e.ttl / 15.0).clamp(0.15, 1.0) as f32;
         match e.kind as i64 {
             33 => {
@@ -1069,8 +1070,18 @@ impl FrameBuilder {
                 self.ring(e.x, e.y, r, 0.08, rgba(self.colours.of(e.player, e.team), 0.5 * fade));
             }
             18 => self.ring(e.x, e.y, 0.25 + (15.0 - e.ttl).max(0.0) * 0.03, 0.06, rgba(0xffffff, 0.6 * fade)),
-            // an explosion, at its full radius from the first frame
-            0 => self.disc(e.x, e.y, e.volume, rgba(0xffb347, 0.45 * fade)),
+            // an explosion: a white blast at its full radius from the first frame, with an orange rim that shows it on
+            // light maps, and a core that shrinks. Maps may set radii of a whole screen: those flash more faintly.
+            0 => {
+                const TICKS: f64 = 5.0;
+                let r = e.volume;
+                let left = (1.0 - (TICKS - e.ttl + t) / TICKS).clamp(0.0, 1.0);
+                let strength = (3.0 / r).min(1.0);
+                self.disc(e.x, e.y, r, rgba(0xffffff, (0.7 * left * strength) as f32));
+                self.disc(e.x, e.y, r * (0.35 + 0.4 * left), rgba(0xffffff, (0.9 * left * strength) as f32));
+                let width = r * 0.14 * left;
+                self.ring(e.x, e.y, r - width * 0.5, width, rgba(0xffa030, (0.95 * left.sqrt() * strength) as f32));
+            }
             _ => {}
         }
     }
@@ -1252,7 +1263,7 @@ impl FrameBuilder {
             self.projectile(prev.projectiles.get(id), q, id, t, meta);
         }
         for (_, e) in cur.effects.iter() {
-            self.effect(e);
+            self.effect(e, t);
         }
 
         // ---- the vertices are placed: the header and the other sections
