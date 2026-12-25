@@ -88,6 +88,11 @@ pub(crate) fn passed(ctx: &mut Ctx<'_>, i: usize) {
 fn split(ctx: &mut Ctx<'_>, id: f64, t: f64, k: f64, finish: f64) {
     let Some(r) = crate::state::index_of(id).and_then(|id| ctx.round.row.players.get_mut(id)) else { return };
     let Some(slot) = crate::state::index_of(k).map(|k| k as usize) else { return };
+    // checkpoints are passed one by one, so no run gets past the number of bodies a map can have: only a crafted
+    // snapshot does, and the list below would take as much memory as it says
+    if slot > crate::map::MAX_OBJECT_ID as usize + 1 {
+        return;
+    }
     r.last_checkpoint_time = t;
     if r.checkpoint_times.len() <= slot {
         r.checkpoint_times.resize(slot + 1, f64::NAN);

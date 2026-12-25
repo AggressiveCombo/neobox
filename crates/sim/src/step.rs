@@ -284,15 +284,10 @@ fn intro_step(prev: &State, events: Option<&Events>, gs: &GameSettings) -> State
     if next.round.intro % 30.0 == 0.0 && next.round.intro != 0.0 {
         next.sounds.push(Sound { ttl: 15.0, kind: sound::COUNTDOWN, ..Sound::default() });
     }
-    let mut i = 0;
-    while i < next.sounds.len() {
-        next.sounds[i].ttl -= 1.0;
-        if next.sounds[i].ttl == 0.0 {
-            next.sounds.remove(i);
-        } else {
-            i += 1;
-        }
-    }
+    next.sounds.retain_mut(|s| {
+        s.ttl -= 1.0;
+        s.ttl != 0.0
+    });
     crate::round::intro_tick(&mut next, events, gs);
     if let Some(ev) = events {
         for id in &ev.removed {

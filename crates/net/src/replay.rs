@@ -575,6 +575,8 @@ pub fn verify_clip(replay: &Replay, mut on_time: impl FnMut() -> bool) -> Result
         }
     }
     let mut player = ReplayPlayer::with_maps(replay.clone(), maps)?;
+    // the snapshot does not come from the maps: it could hold anything
+    player.states().1.check_limits().map_err(|e| ReplayError::Match(MatchError::Map(e)))?;
     let mut played: BTreeSet<u32> = start.players.iter().map(|p| p.0).chain(player.states().1.players.ids()).collect();
     while player.step() {
         if player.sim.overloaded() {
@@ -661,9 +663,21 @@ mod tests {
         let mut huge = good.clone();
         huge.held = vec![(4_000_000_000, 1)];
         assert!(verify_clip(&huge, || true).is_err());
-        let mut broken = good;
+        let mut broken = good.clone();
         broken.start.maps = vec!["AAAA".into()];
         assert!(verify_clip(&broken, || true).is_err());
+
+        // the snapshot is a state of its own, which no map vouches for
+        let refused = |change: &dyn Fn(&mut State)| {
+            let mut state = decode_state(&B64.decode(good.snapshot.as_ref().unwrap()).unwrap()).unwrap();
+            change(&mut state);
+            let mut crafted = good.clone();
+            crafted.snapshot = Some(B64.encode(encode_state(&state)));
+            verify_clip(&crafted, || true).is_err()
+        };
+        assert!(!refused(&|_| {}));
+        assert!(refused(&|s| s.sounds = vec![neobox_sim::state::Sound { ttl: 1e9, ..Default::default() }; 10_000]));
+        assert!(refused(&|s| s.caps = vec![neobox_sim::map::MapCap::default(); 100]));
     }
 
     /// A wide map's view survives a snapshot (a late join, a clip that starts mid-match) though `wide` is not encoded.

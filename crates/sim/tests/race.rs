@@ -59,6 +59,15 @@ fn kills() -> GameSettings {
 }
 
 #[test]
+fn a_crafted_checkpoint_number_does_not_size_the_list_of_times() {
+    // only a snapshot someone made can say so: a real run passes checkpoints one by one
+    let mut run = Run::new(vec![platform(5.0, 4.0, 4_000_000_000), platform(35.0, 4.0, 4_000_000_001)], kills());
+    run.state.players.get_mut(0).unwrap().checkpoint = 3_999_999_999.0;
+    run.until(0, 120, "passing the checkpoint", |s| s.players.get(0).is_some_and(|p| p.checkpoint == 4e9));
+    assert!(run.state.round.players.get(0).unwrap().checkpoint_times.is_empty());
+}
+
+#[test]
 fn checkpoints_count_in_order_and_a_fall_returns_to_the_last_one() {
     // fall through checkpoint 1 (its contacts are off on the first tick); 2 is out of reach
     let mut run = Run::new(vec![platform(5.0, 4.0, 1), platform(35.0, 4.0, 2)], kills());

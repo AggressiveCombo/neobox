@@ -7,8 +7,8 @@
 //!
 //! Every map must decode, survive an encode/decode round trip unchanged,
 //! and play 300 ticks with four players moving at random without reaching
-//! the physics limits. Maps over the import limits (`MAX_MAP_SHAPES`,
-//! `MAX_MAP_VERTICES`) must be rejected as too complex; they are listed.
+//! the physics limits. Maps over the import limits (`MAX_JSON_VALUES`,
+//! `MAX_MAP_SHAPES` and the ones after it) must be rejected; they are listed.
 
 use neobox_sim::{advance, match_start, GameSettings, MapData, MapError, Sim, State};
 use serde_json::Value;
@@ -28,7 +28,7 @@ fn community_maps() {
         let label = format!("{} {:?}", row["id"], row["name"].as_str().unwrap_or(""));
         let map = match MapData::from_code(row["code"].as_str().unwrap_or("")) {
             Ok(m) => m,
-            Err(e @ MapError::TooComplex { .. }) => {
+            Err(e @ (MapError::TooComplex { .. } | MapError::TooLarge)) => {
                 rejected.push(format!("{label}: {e}"));
                 continue;
             }
@@ -60,7 +60,7 @@ fn community_maps() {
             }
         }
     }
-    println!("{count} maps, {} rejected as too complex, {} failures", rejected.len(), failures.len());
+    println!("{count} maps, {} rejected, {} failures", rejected.len(), failures.len());
     for r in &rejected {
         println!("  rejected {r}");
     }

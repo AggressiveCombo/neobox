@@ -19,6 +19,35 @@ fn a_small_code_that_expands_into_too_many_values_is_refused_before_parsing() {
 }
 
 #[test]
+fn more_objects_than_a_tick_can_handle_are_refused() {
+    let refused = |key: &str, count: usize, row: serde_json::Value| {
+        let mut map = json!({ "b": [], "j": [], "s": [], "set": {} });
+        map[key] = json!(vec![row; count]);
+        matches!(MapData::from_json(&map), Err(MapError::TooComplex { .. }))
+    };
+    for key in ["tu", "c", "s", "j", "gp"] {
+        assert!(!refused(key, 60, json!({})), "{key}");
+        assert!(refused(key, 10_000, json!({})), "{key}");
+    }
+    let polygon = |points: usize| json!({ "s": [{ "p": vec![1; points * 2], "13": true }] });
+    assert!(!refused("b", 1, polygon(1000)));
+    assert!(refused("b", 1, polygon(100_000)));
+}
+
+#[test]
+fn bodies_in_any_order_load_as_fast_and_the_last_of_one_id_counts() {
+    let body = |id: usize, x: usize| json!({ "1": id, "2": x, "s": [] });
+    let map = |bodies: Vec<serde_json::Value>| json!({ "b": bodies, "j": [], "s": [], "set": {} });
+    let started = std::time::Instant::now();
+    let down = MapData::from_json(&map((0..65_536).rev().map(|id| body(id, id)).collect())).unwrap();
+    // each used to be moved past all the ones before it: tens of seconds
+    assert!(started.elapsed().as_secs() < 5, "took {:?}", started.elapsed());
+    assert!(down.bodies.iter().enumerate().all(|(i, b)| b.0 as usize == i && b.1.x == i as f64));
+    let twice = MapData::from_json(&map(vec![body(3, 1), body(1, 5), body(3, 2), body(3, 7)])).unwrap();
+    assert_eq!(twice.bodies.iter().map(|b| (b.0, b.1.x)).collect::<Vec<_>>(), [(1, 5.0), (3, 7.0)]);
+}
+
+#[test]
 fn stacked_shapes_hit_the_pair_limit_instead_of_exhausting_memory() {
     // one dynamic body of 1100 identical overlapping squares: ~1.2 million
     // proxy pairs per step, over the broadphase limit, but within the

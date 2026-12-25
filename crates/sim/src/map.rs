@@ -36,11 +36,62 @@ pub const MAX_MAP_SHAPES: usize = 1 << 16;
 /// Most polygon vertices a map may have in total (largest playable public
 /// map: about 100 000).
 pub const MAX_MAP_VERTICES: usize = 1 << 20;
+/// Most points in one polygon (largest in the public maps: 289). Touching a polygon and drawing it cost more than its
+/// points in proportion.
+pub const MAX_POLYGON_POINTS: usize = 1024;
+/// Most objects of each other kind. Some of their work in a tick grows with the square of their number: every turret
+/// looks at every other one. Largest in the public maps: 7 turrets, 8 capture points, 54 spawns, 16 joints.
+pub const MAX_TURRETS: usize = 64;
+pub const MAX_CAPS: usize = 64;
+pub const MAX_SPAWNS: usize = 512;
+pub const MAX_JOINTS: usize = 256;
+pub const MAX_GRAPPLES: usize = 256;
+pub const MAX_PICKUPS: usize = 256;
+/// Most players a body keeps a push from.
+pub const MAX_PUSH_FROM: usize = 64;
+
+/// An error when a map has more than `limit` of `what`.
+fn at_most(what: &'static str, count: usize, limit: usize) -> Result<(), MapError> {
+    if count > limit { Err(MapError::TooComplex { what, count, limit }) } else { Ok(()) }
+}
+
+/// Whether the shapes of `bodies` are within the limits.
+fn check_shapes<'a>(bodies: impl Iterator<Item = &'a BodyDef>) -> Result<(), MapError> {
+    let (mut shapes, mut vertices) = (0, 0);
+    for s in bodies.flat_map(|b| &b.shapes) {
+        shapes += 1;
+        vertices += s.points.len();
+        at_most("points in one polygon", s.points.len(), MAX_POLYGON_POINTS)?;
+    }
+    at_most("shapes", shapes, MAX_MAP_SHAPES)?;
+    at_most("polygon vertices", vertices, MAX_MAP_VERTICES)
+}
+
+impl crate::State {
+    /// Whether a state someone sent holds no more than a map may have and a match can reach. Its map objects have the
+    /// limits of [`MapData::from_code`]; what moves is far under these numbers in the busiest real matches.
+    pub fn check_limits(&self) -> Result<(), MapError> {
+        check_shapes(self.bodies.values().map(|b| &*b.def))?;
+        at_most("turrets", self.turrets.values().count(), MAX_TURRETS)?;
+        at_most("capture points", self.caps.len(), MAX_CAPS)?;
+        at_most("spawns", self.spawns.values().count(), MAX_SPAWNS)?;
+        at_most("joints", self.joints.values().count(), MAX_JOINTS)?;
+        at_most("grapple points", self.grapples.values().count(), MAX_GRAPPLES)?;
+        at_most("pickups", self.pickups.values().count(), MAX_PICKUPS)?;
+        at_most("pushes", self.bodies.values().map(|b| b.push_from.values().count()).max().unwrap_or(0), MAX_PUSH_FROM)?;
+        at_most("players", self.players.values().count(), 256)?;
+        at_most("player records", self.round.players.values().count(), 4096)?;
+        at_most("bat hits", self.players.values().map(|p| p.bat_hits.len()).max().unwrap_or(0), 256)?;
+        at_most("projectiles", self.projectiles.values().count(), 4096)?;
+        at_most("effects", self.effects.values().count(), 1024)?;
+        at_most("sounds", self.sounds.len(), 4096)
+    }
+}
 
 #[derive(Debug)]
 pub enum MapError {
     TooLarge,
-    /// More shapes or vertices than [`MAX_MAP_SHAPES`] / [`MAX_MAP_VERTICES`].
+    /// More of something than a map may have (see [`MAX_MAP_SHAPES`] and the limits after it).
     TooComplex { what: &'static str, count: usize, limit: usize },
     BadEncoding(&'static str),
     BadJson(String),
@@ -838,6 +889,7 @@ fn decode_body(mut o: Map<String, Value>) -> Result<(f64, MapBody), MapError> {
     }
     let mut push_from = Vec::new();
     if let Some(Value::Array(pf)) = o.get(k::PUSH_FROM) {
+        at_most("pushes on one body", pf.len() / 2, MAX_PUSH_FROM)?;
         let mut i = 0;
         while i + 1 < pf.len() {
             let key = to_number(&pf[i]);
@@ -1042,40 +1094,42 @@ impl MapData {
             let (id, body) = decode_body(obj(b)?)?;
             // JS stores `pl[id] = body`: non-index ids are not iterated.
             if id >= 0.0 && id.fract() == 0.0 && id <= MAX_OBJECT_ID {
-                let id = id as u32;
-                match map.bodies.binary_search_by_key(&id, |e| e.0) {
-                    Ok(i) => map.bodies[i].1 = body,
-                    Err(i) => map.bodies.insert(i, (id, body)),
-                }
+                map.bodies.push((id as u32, body));
             } else if id >= 0.0 && id.fract() == 0.0 {
                 return Err(MapError::BadStructure("body id too large"));
             }
         }
-        let shapes: usize = map.bodies.iter().map(|b| b.1.def.shapes.len()).sum();
-        if shapes > MAX_MAP_SHAPES {
-            return Err(MapError::TooComplex { what: "shapes", count: shapes, limit: MAX_MAP_SHAPES });
-        }
-        let vertices: usize = map.bodies.iter().flat_map(|b| &b.1.def.shapes).map(|s| s.points.len()).sum();
-        if vertices > MAX_MAP_VERTICES {
-            return Err(MapError::TooComplex { what: "polygon vertices", count: vertices, limit: MAX_MAP_VERTICES });
-        }
-        for j in list(&mut root, top::JOINTS, true)? {
+        // ascending by id; of several bodies with one id the last counts
+        map.bodies.sort_by_key(|b| b.0);
+        map.bodies.dedup_by(|later, kept| {
+            let same = later.0 == kept.0;
+            if same {
+                std::mem::swap(later, kept);
+            }
+            same
+        });
+        check_shapes(map.bodies.iter().map(|b| &*b.1.def))?;
+        let mut objects = |key, required, what, limit| {
+            let rows = list(&mut root, key, required)?;
+            at_most(what, rows.len(), limit).map(|()| rows)
+        };
+        for j in objects(top::JOINTS, true, "joints", MAX_JOINTS)? {
             map.joints.push(decode_joint(obj(j)?));
         }
-        for s in list(&mut root, top::SPAWNS, true)? {
+        for s in objects(top::SPAWNS, true, "spawns", MAX_SPAWNS)? {
             map.spawns.push(decode_spawn(obj(s)?));
         }
-        map.pickups = list(&mut root, top::PICKUPS, false)?;
-        for t in list(&mut root, top::TURRETS, false)? {
+        map.pickups = objects(top::PICKUPS, false, "pickups", MAX_PICKUPS)?;
+        for t in objects(top::TURRETS, false, "turrets", MAX_TURRETS)? {
             map.turrets.push(decode_turret(obj(t)?));
         }
-        map.team_cores = list(&mut root, top::TEAM_CORES, false)?;
-        for g in list(&mut root, top::GRAPPLES, false)? {
+        for g in objects(top::GRAPPLES, false, "grapple points", MAX_GRAPPLES)? {
             map.grapples.push(decode_grapple(obj(g)?));
         }
-        for c in list(&mut root, top::CAPS, false)? {
+        for c in objects(top::CAPS, false, "capture points", MAX_CAPS)? {
             map.caps.push(decode_cap(obj(c)?));
         }
+        map.team_cores = list(&mut root, top::TEAM_CORES, false)?;
         map.settings = match root.get_mut(top::SETTINGS).map(Value::take) {
             Some(Value::Object(o)) => decode_settings(o)?,
             _ => return Err(MapError::BadStructure("missing settings")),
