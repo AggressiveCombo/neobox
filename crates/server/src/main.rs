@@ -24,6 +24,7 @@ mod qa_events;
 mod room;
 mod rotation;
 mod rtc;
+mod season;
 mod share;
 mod status;
 mod ticket;
@@ -113,7 +114,7 @@ async fn spa_fallback(uri: Uri, index: PathBuf) -> Response {
     if last.rsplit_once('.').is_some_and(|(_, ext)| ASSET_EXTS.iter().any(|known| known.eq_ignore_ascii_case(ext))) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")], Html(include_str!("not_found.html"))).into_response()
+    (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")], Html(season::page(include_str!("not_found.html")))).into_response()
 }
 
 /// Unknown `/api` paths answer 404 JSON, never the web shell.

@@ -5,6 +5,7 @@
 use crate::api::{db, Kept};
 use crate::cluster;
 use crate::hub::Hub;
+use crate::season;
 use axum::extract::State;
 use axum::http::header;
 use axum::response::{Html, IntoResponse};
@@ -24,7 +25,7 @@ pub fn router() -> Router<Arc<Hub>> {
 }
 
 async fn page() -> impl IntoResponse {
-    ([(header::CACHE_CONTROL, "no-store")], Html(include_str!("status.html")))
+    ([(header::CACHE_CONTROL, "no-store")], Html(season::page(include_str!("status.html"))))
 }
 
 async fn script() -> impl IntoResponse {

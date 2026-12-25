@@ -1,0 +1,249 @@
+/* Christmas on the pages the server writes itself, 404 and /status: linked by crates/server/src/season.rs while it lasts.
+   The colours and the artwork are the game's (client/src/ui/season.css). These pages run no script for it, so the snow is two
+   pictures that move. */
+
+:root {
+  --ground: #d3e2f0;
+  --surface: #c3d6e8;
+  --surface-2: #b3c9de;
+  --surface-3: #a2bcd4;
+  --muted: #3f4a56;
+  --line: rgb(16 38 64 / 0.16);
+  --line-strong: rgb(16 38 64 / 0.4);
+  --accent: #0063ca;
+  --accent-hover: #0054ad;
+  --danger: #8a1610;
+  --good: #0c4c2a;
+  --warn: #6b4300;
+  --cap: url("/season/cap.svg");
+  --lights: url("/season/lights.svg");
+  --land: url("/season/village-light.svg") left bottom / 2400px 300px repeat-x, url("/season/land-light.svg") left bottom / 2400px 300px repeat-x;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ground: #080d18;
+    --surface: #121a2a;
+    --surface-2: #1b2538;
+    --surface-3: #27344b;
+    --ink: #f1f5fb;
+    --muted: #a3afc2;
+    --line: rgb(214 230 250 / 0.14);
+    --line-strong: rgb(214 230 250 / 0.34);
+    --accent: #006fe0;
+    --accent-hover: #005fc4;
+    --danger: #ff7a6e;
+    --good: #5fd08c;
+    --warn: #f0b840;
+    --cap: url("/season/cap-dark.svg");
+    --lights: url("/season/lights-dark.svg");
+    --land: url("/season/village-dark.svg") left bottom / 2400px 300px repeat-x, url("/season/land-dark.svg") left bottom / 2400px 300px repeat-x;
+  }
+}
+
+:root[data-theme="dark"] {
+  --ground: #080d18;
+  --surface: #121a2a;
+  --surface-2: #1b2538;
+  --surface-3: #27344b;
+  --ink: #f1f5fb;
+  --muted: #a3afc2;
+  --line: rgb(214 230 250 / 0.14);
+  --line-strong: rgb(214 230 250 / 0.34);
+  --accent: #006fe0;
+  --accent-hover: #005fc4;
+  --danger: #ff7a6e;
+  --good: #5fd08c;
+  --warn: #f0b840;
+  --cap: url("/season/cap-dark.svg");
+  --lights: url("/season/lights-dark.svg");
+  --land: url("/season/village-dark.svg") left bottom / 2400px 300px repeat-x, url("/season/land-dark.svg") left bottom / 2400px 300px repeat-x;
+}
+
+body {
+  background: var(--land), var(--ground);
+}
+
+/* ---- the string of lights along the top ---- */
+
+html::before,
+html::after {
+  content: "";
+  position: fixed;
+  z-index: 4;
+  inset: 0 0 auto;
+  height: 28px;
+  background: var(--lights) center top / 480px 28px repeat-x;
+  pointer-events: none;
+}
+
+html::after {
+  background-image: url("/season/lights-on.svg");
+  animation: lights 5s ease-in-out infinite alternate;
+}
+
+@keyframes lights {
+  0%,
+  20% {
+    opacity: 0.15;
+  }
+
+  80%,
+  100% {
+    opacity: 1;
+  }
+}
+
+/* ---- falling snow: each picture moves by its own height, so it goes on without an end ---- */
+
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  z-index: 5;
+  inset: -640px 0 0 -160px;
+  background: url("/season/snow-far.svg") 0 0 / 640px 640px;
+  pointer-events: none;
+  animation: snow-far 34s linear infinite;
+}
+
+body::after {
+  inset: -860px 0 0 -160px;
+  background: url("/season/snow-near.svg") 0 0 / 860px 860px;
+  animation: snow-near 21s linear infinite;
+}
+
+@keyframes snow-far {
+  to {
+    transform: translate3d(0, 640px, 0);
+  }
+}
+
+@keyframes snow-near {
+  50% {
+    transform: translate3d(70px, 430px, 0);
+  }
+
+  to {
+    transform: translate3d(0, 860px, 0);
+  }
+}
+
+/* ---- snow caps ---- */
+
+.panel,
+.kpi,
+.banner,
+.button.primary {
+  position: relative;
+}
+
+.panel::before,
+.kpi::before,
+.banner::before {
+  content: "";
+  position: absolute;
+  top: -14px;
+  left: -4px;
+  right: -4px;
+  height: 24px;
+  border-radius: 22px 22px 9px 9px / 13px 13px 9px 9px;
+  background: var(--cap) 0 0 / 2400px 24px;
+  pointer-events: none;
+}
+
+.kpi:nth-child(2n)::before,
+.panel:nth-child(2n)::before {
+  background-position-x: -700px;
+}
+
+.button.primary::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: -2px;
+  right: -2px;
+  height: 13px;
+  border-radius: 12px 12px 5px 5px / 7px 7px 5px 5px;
+  background: url("/season/cap-small.svg") 0 0 / 600px 13px;
+  pointer-events: none;
+}
+
+.page-head {
+  background: none;
+  padding-top: calc(34px + env(safe-area-inset-top));
+}
+
+/* ---- the name, white and red in turn, standing in the snow; by day its letters have sides, as in the game ---- */
+
+.wordmark {
+  position: relative;
+  isolation: isolate;
+  padding-bottom: 5px;
+  font-size: 2.5rem;
+  letter-spacing: -0.03em;
+}
+
+.wordmark::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  bottom: 1px;
+  left: -4px;
+  right: -5px;
+  height: 11px;
+  border-radius: 10px 10px 4px 4px / 6px 6px 4px 4px;
+  background: var(--cap) 0 0 / auto 100%;
+  pointer-events: none;
+}
+
+.brand-name > * {
+  position: relative;
+  color: #ff2b3a;
+  text-shadow: var(--sides, none);
+}
+
+.brand-name > :nth-child(odd) {
+  color: #ffffff;
+}
+
+@media (prefers-color-scheme: light) {
+  .brand-name > * {
+    --side: #94101b;
+    --sides: 0.013em 0.015em var(--side), 0.026em 0.03em var(--side), 0.038em 0.044em var(--side);
+  }
+
+  .brand-name > :nth-child(odd) {
+    --side: #2c5c8f;
+  }
+
+  .brand-name > :nth-child(odd)::before {
+    content: "o";
+    content: "o" / "";
+    position: absolute;
+    z-index: -1;
+    left: 0;
+    color: #4a78a6;
+    text-shadow: none;
+    -webkit-text-stroke: 0.03em #4a78a6;
+  }
+
+  .brand-name > :first-child::before {
+    content: "n";
+    content: "n" / "";
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html::after,
+  body::before,
+  body::after {
+    animation: none;
+  }
+}
+
+:root[data-motion="reduce"]::after,
+:root[data-motion="reduce"] body::before,
+:root[data-motion="reduce"] body::after {
+  animation: none;
+}

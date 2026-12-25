@@ -7,7 +7,7 @@
 
 use crate::hub::{Hub, ROOM_CODE_CHARS};
 use crate::room::RoomSummary;
-use crate::admin;
+use crate::{admin, season};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, Uri};
 use axum::middleware::Next;
@@ -46,7 +46,7 @@ pub async fn preview(State(hub): State<Arc<Hub>>, req: Request, next: Next) -> R
     let origin = site_origin(&hub, peer, req.headers());
     let page = format!("{origin}{}", req.uri().path());
     let html = match tokio::fs::read_to_string(hub.cfg.static_dir.join("index.html")).await {
-        Ok(template) => render(&template, card.as_ref(), &origin, &page),
+        Ok(template) => render(&template, card.as_ref(), &origin, &page, season::preview_image()),
         Err(_) => None,
     };
     match html {
@@ -155,11 +155,11 @@ fn card_for(room: &RoomSummary) -> Option<Card> {
     Some(Card { title: format!("{name} · neobox"), description })
 }
 
-/// `template` with an absolute `og:image` (`origin`), an `og:url` and canonical
-/// link (`page`) and, given a `card`, the text between its preview markers
-/// replaced by it. Everything inserted is escaped. `None` if the markers are
-/// missing.
-fn render(template: &str, card: Option<&Card>, origin: &str, page: &str) -> Option<String> {
+/// `template` with an absolute `og:image` (`image` at `origin`), an `og:url` and
+/// canonical link (`page`) and, given a `card`, the text between its preview
+/// markers replaced by it. Everything inserted is escaped. `None` if the markers
+/// are missing.
+fn render(template: &str, card: Option<&Card>, origin: &str, page: &str, image: &str) -> Option<String> {
     let start = template.find(START)? + START.len();
     let end = start + template[start..].find(END)?;
     let page = escape(page);
@@ -176,7 +176,7 @@ fn render(template: &str, card: Option<&Card>, origin: &str, page: &str) -> Opti
         }
         None => format!("{}{url}\n    ", template[start..end].trim_end()),
     };
-    let rest = template[end..].replacen(IMAGE, &format!("content=\"{}/og.png\"", escape(origin)), 1);
+    let rest = template[end..].replacen(IMAGE, &format!("content=\"{}{image}\"", escape(origin)), 1);
     Some(format!("{}{block}{rest}", &template[..start]))
 }
 
@@ -251,7 +251,7 @@ mod tests {
     fn render_escapes_and_keeps_the_rest() {
         let template = "<head><title>neobox</title>\n<!-- share:start --><title>x</title><!-- share:end --><meta property=\"og:image\" content=\"/og.png\"></head>";
         let card = Card { title: "A & <b>".into(), description: "d \"q\"".into() };
-        let out = render(template, Some(&card), "https://n.example", "https://n.example/ABCDEF").unwrap();
+        let out = render(template, Some(&card), "https://n.example", "https://n.example/ABCDEF", "/og.png").unwrap();
         assert!(out.starts_with("<head><title>neobox</title>\n<!-- share:start -->"));
         assert!(out.contains("<title>A &amp; &lt;b&gt;</title>"));
         assert!(out.contains("content=\"d &quot;q&quot;\""));
@@ -259,16 +259,16 @@ mod tests {
         assert!(out.contains("<meta property=\"og:url\" content=\"https://n.example/ABCDEF\" />"));
         assert!(out.contains("<link rel=\"canonical\" href=\"https://n.example/ABCDEF\" />"));
         assert!(out.ends_with("<!-- share:end --><meta property=\"og:image\" content=\"https://n.example/og.png\"></head>"));
-        assert_eq!(render("<head></head>", Some(&card), "o", "p"), None);
+        assert_eq!(render("<head></head>", Some(&card), "o", "p", "/og.png"), None);
     }
 
     #[test]
     fn generic_shell_keeps_its_text_and_gets_absolute_links() {
         let template = "<!-- share:start --><title>neobox</title><!-- share:end --><meta property=\"og:image\" content=\"/og.png\">";
-        let out = render(template, None, "http://localhost:8080", "http://localhost:8080/").unwrap();
+        let out = render(template, None, "http://localhost:8080", "http://localhost:8080/", "/og-christmas.png").unwrap();
         assert!(out.contains("<title>neobox</title>"));
         assert!(out.contains("og:url\" content=\"http://localhost:8080/\""));
-        assert!(out.contains("og:image\" content=\"http://localhost:8080/og.png\""));
+        assert!(out.contains("og:image\" content=\"http://localhost:8080/og-christmas.png\""));
     }
 
     #[test]
