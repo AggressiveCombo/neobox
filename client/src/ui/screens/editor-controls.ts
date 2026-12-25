@@ -4,7 +4,7 @@
 
 import type { EditorController } from "../../editor/controller";
 import { colorHex, hexColor } from "../../editor/schema";
-import { h, setText } from "../dom";
+import { h, setHidden, setText } from "../dom";
 import { icon, type IconName } from "../icons";
 import { iconButton, uid } from "../kit";
 
@@ -182,14 +182,15 @@ export function canvasControls(ctrl: EditorController): CanvasControls {
     setAttr(zoomLevel, "aria-label", `Zoom, ${level}`);
     setDisabled(zoomSelection, !selected);
     const shape = ctrl.drawing;
-    drawing.hidden = !shape;
+    setHidden(drawing, !shape);
     if (shape) {
-      next.hidden = !shape.next;
-      undoPoint.hidden = finish.hidden = !!shape.next;
+      setHidden(next, !shape.next);
+      setHidden(undoPoint, !!shape.next);
+      setHidden(finish, !!shape.next);
       setText(next, shape.next ?? "");
       setDisabled(finish, !shape.canFinish);
     }
-    nudge.hidden = !(coarse.matches && selected && !shape && ctrl.tool === "select");
+    setHidden(nudge, !(coarse.matches && selected && !shape && ctrl.tool === "select"));
   }
 
   return {

@@ -32,6 +32,7 @@ const NEWS: NewsEntry[] = [
       "Shift+Tab in the match chat goes to the names, and Enter opens the profile. All keys are listed in Settings > Controls.",
       "Arrow keys and Space scroll pages. Until now they did nothing there.",
       "On phones, pages no longer slide sideways.",
+      "Map editor: on big maps, zooming and dragging follow the mouse sooner. The snow holds still while you do either.",
     ],
   },
   {

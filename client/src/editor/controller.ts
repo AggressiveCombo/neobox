@@ -3,6 +3,7 @@
 // Gestures show their work live (history.live) and settle once on release.
 
 import { h } from "../ui/dom";
+import { restSnow } from "../ui/season";
 import { type AlignEdge, type Axis, type Box, type Pt, boxOf, convexParts, nearestEdge, rotatePt, unionBox } from "./geom";
 import { History } from "./history";
 import {
@@ -964,6 +965,7 @@ export class EditorController {
   // Pointer handling
 
   private onDown(e: PointerEvent): void {
+    restSnow();
     if (this.paused) return;
     this.canvas.setPointerCapture(e.pointerId);
     const p = this.pos(e);
@@ -1272,6 +1274,7 @@ export class EditorController {
   private onMove(e: PointerEvent): void {
     const p = this.pos(e);
     if (this.pointers.has(e.pointerId)) this.pointers.set(e.pointerId, p);
+    if (this.gesture || this.pinch) restSnow();
     if (this.pinch && this.pointers.size >= 2) {
       const [a, b] = [...this.pointers.values()] as [Pt, Pt];
       const pn = this.pinch;
@@ -2062,6 +2065,7 @@ export class EditorController {
 
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
+    restSnow();
     const { w, h } = this.size();
     // Some browsers report wheel deltas in lines or pages; scale them to pixels so a notch zooms the same everywhere.
     const px = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 16 : e.deltaMode === WheelEvent.DOM_DELTA_PAGE ? e.deltaY * h : e.deltaY;

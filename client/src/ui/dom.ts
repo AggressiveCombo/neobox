@@ -50,10 +50,19 @@ function append(el: Node, children: readonly Child[]): void {
 
 /**
  * Writes only a changed value. An unchanged write still dirties style and layout, and in a live region a screen reader
- * reads it again.
+ * reads it again. The text node stays: `textContent` replaces it, and rules that ask `:has(:empty)` then restyle
+ * everything around.
  */
 export function setText(el: Element, text: string): void {
-  if (el.textContent !== text) el.textContent = text;
+  if (el.textContent === text) return;
+  const node = el.firstChild;
+  if (text !== "" && node instanceof Text && node === el.lastChild) node.data = text;
+  else el.textContent = text;
+}
+
+/** Writes only a change, as setText does: rules that ask `:has(:not([hidden]))` restyle everything around on any write. */
+export function setHidden(el: HTMLElement, hide: boolean): void {
+  if (el.hidden !== hide) el.hidden = hide;
 }
 
 /** Remove all children of a node. */

@@ -44,7 +44,7 @@ import { showPostGame } from "./ui/postgame";
 import { prefs } from "./prefs";
 import { music } from "./music";
 import type { XpAward } from "./protocol";
-import { h, setText } from "./ui/dom";
+import { h, setHidden, setText } from "./ui/dom";
 import { buildId } from "./version";
 import { LOOP_GUARD_MS, newVersionOut } from "./sw-update";
 import { openedAs, openPage, readSeat, writeSeat, type Seat } from "./versions";
@@ -322,9 +322,9 @@ export function start(): Store<AppState> {
   const syncSurround = (): void => {
     if (lingering) return;
     const shown = !backdrop && (viewShown || inGame());
+    snowInGame(shown || mounted === "editor");
     if (shown === surroundShown) return;
     surroundShown = shown;
-    snowInGame(shown);
     stageSurround.style.visibility = shown ? "" : "hidden";
   };
   const setViewShown = (shown: boolean): void => {
@@ -815,11 +815,11 @@ export function start(): Store<AppState> {
   // An attempt in progress shows as one: the button reads "Retrying…" and is disabled until it settles. Offline, no attempt
   // can succeed, so the button goes and the banner says why; the online and offline events resync it.
   const syncBanner = (): void => {
-    banner.hidden = !store.state.reconnecting;
+    setHidden(banner, !store.state.reconnecting);
     const trying = store.state.connection === "connecting";
     const offline = !navigator.onLine;
     retry.disabled = trying;
-    retry.hidden = offline;
+    setHidden(retry, offline);
     setText(retry, trying ? "Retrying…" : "Try again now");
     setText(bannerText, offline ? "You are offline. Reconnecting when the network returns…" : "Connection lost. Reconnecting…");
   };

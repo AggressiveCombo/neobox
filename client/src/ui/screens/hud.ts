@@ -15,7 +15,7 @@ import { objectiveLabel, objectiveProgress } from "../../render/overlay";
 import type { AppState, ChatLine, Stats } from "../../state";
 import { chatDraft, chatPlaceholder, endRecall, keepDraft, recallLine, sendLine } from "../chat";
 import { commandList } from "../commands";
-import { h } from "../dom";
+import { h, setText } from "../dom";
 import { icon, type IconName } from "../icons";
 import { openJukebox } from "../jukebox";
 import { confirmDialog, contrastRatio, menuKeys } from "../kit";
@@ -648,13 +648,13 @@ export const hudScreen: HudFactory = (ctx) => {
     rttHist.push(rtt);
     if (fpsHist.length > GRAPH_SAMPLES) fpsHist.shift();
     if (rttHist.length > GRAPH_SAMPLES) rttHist.shift();
-    statsRows.transport.value.textContent = s.transport === "udp" ? "WebRTC" : "WebSocket";
-    statsRows.fps.value.textContent = String(fps);
-    statsRows.rtt.value.textContent = s.rttMs < 0 ? "-" : `${rtt} ms`;
-    statsRows.predDepth.value.textContent = `${s.predDepth} ticks`;
-    statsRows.rollbacks.value.textContent = `${s.rollbacksPerSec.toFixed(1)}/s`;
-    statsRows.rollbackP95.value.textContent = `${s.rollbackDepthP95} ticks`;
-    statsRows.desync.value.textContent = s.netDesync;
+    setText(statsRows.transport.value, s.transport === "udp" ? "WebRTC" : "WebSocket");
+    setText(statsRows.fps.value, String(fps));
+    setText(statsRows.rtt.value, s.rttMs < 0 ? "-" : `${rtt} ms`);
+    setText(statsRows.predDepth.value, `${s.predDepth} ticks`);
+    setText(statsRows.rollbacks.value, `${s.rollbacksPerSec.toFixed(1)}/s`);
+    setText(statsRows.rollbackP95.value, `${s.rollbackDepthP95} ticks`);
+    setText(statsRows.desync.value, s.netDesync);
     drawStatsGraph();
   }
 
@@ -731,8 +731,9 @@ export const hudScreen: HudFactory = (ctx) => {
   }
 
   function renderLink(s: Stats): void {
-    linkEl.title = `Ping over ${s.transport === "udp" ? "WebRTC" : "WebSocket"}`;
-    linkPing.textContent = s.rttMs < 0 ? "- ms" : `${Math.round(s.rttMs)} ms`;
+    const over = `Ping over ${s.transport === "udp" ? "WebRTC" : "WebSocket"}`;
+    if (linkEl.title !== over) linkEl.title = over;
+    setText(linkPing, s.rttMs < 0 ? "- ms" : `${Math.round(s.rttMs)} ms`);
     linkEl.classList.toggle("hud-link-bad", s.rttMs > BAD_PING_MS);
   }
 

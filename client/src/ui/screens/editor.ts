@@ -20,7 +20,7 @@ import { TEST_PLAY_DEFAULT_MODE, startTestPlay, type TestPlay } from "../../edit
 import { engineLoader } from "../../engine-loader";
 import { GAME_MODES, type RoomState } from "../../protocol";
 import type { AppState, Screen } from "../../state";
-import { h, setText } from "../dom";
+import { h, setHidden, setText } from "../dom";
 import { engineStatus, type EngineStatus } from "../engine-status";
 import { icon, type IconName } from "../icons";
 import { confirmDialog, iconButton, openModal, uid } from "../kit";
@@ -255,13 +255,13 @@ export const editorScreen: ScreenFactory = (ctx) => {
     const scope = ctrl.scope;
     // The prompt asks for a drawing tool; once one is picked it would only sit under the taps that draw.
     const showEmpty = !scope && ctrl.tool === "select" && isEmptyDoc(ctrl.doc);
-    if (emptyEl.hidden === showEmpty) emptyEl.hidden = !showEmpty;
-    if (scopeBar.hidden !== !scope) scopeBar.hidden = !scope;
+    setHidden(emptyEl, !showEmpty);
+    setHidden(scopeBar, !scope);
     setText(scopeText, scope ? `Editing the shapes of ${objectLabel(ctrl.doc, { kind: "body", i: scope.index }).text}.` : "");
     const shapes = ctrl.physicsShapes;
     const verdict = lagVerdict(shapes);
     // Only a map that may lag says so over the canvas; "no lag expected" was a permanent notice about nothing.
-    lagEl.hidden = verdict === "no lag expected";
+    setHidden(lagEl, verdict === "no lag expected");
     setText(lagEl, `${shapes.all} physics ${shapes.all === 1 ? "shape" : "shapes"}: ${verdict}`);
     setText(hintEl, ctrl.message || ctrl.hint);
     if (document.activeElement !== nameInput && nameInput.value !== (doc.name ?? "")) nameInput.value = doc.name ?? "";

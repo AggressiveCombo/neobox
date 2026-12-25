@@ -13,12 +13,14 @@ import { reducedMotion } from "./a11y";
 /** Flakes on a full-HD window; others get as many as their area takes, up to MAX_FLAKES. */
 const FLAKES = 340;
 const MAX_FLAKES = 580;
-/** The part of the flakes that falls over a match: players and rockets have to stay easy to see. */
+/** The part of the flakes that falls over a match or the map editor: what is on the canvas has to stay easy to see. */
 const IN_GAME = 0.45;
-/** Without a graphics card the processor draws the snow as well: a picture this often, and none over a match. */
+/** Without a graphics card the processor draws the snow as well: a picture this often, and none over a match or the editor. */
 const SOFTWARE_FRAME_MS = 45;
 /** Sharper than this nobody sees on a snowflake, and a phone's screen has three times the pixels. */
 const MAX_SCALE = 2;
+/** The snow falls on this long after the last restSnow(). */
+const REST_MS = 400;
 /** Seconds the snow takes to thicken or thin out between a page and a match. */
 const EASE_S = 1.6;
 /** Where the clock starts, so that the first frame already has flakes everywhere, each at its own place in its sway. */
@@ -157,6 +159,8 @@ interface Snow {
 }
 
 let snow: Snow | null = null;
+/** Until then the snow holds still (performance.now()). */
+let restUntil = 0;
 let inGame = false;
 
 function makeSnow(): Snow | null {
@@ -199,6 +203,7 @@ function makeSnow(): Snow | null {
   let amount = goal();
   let last = 0;
   let frame = 0;
+  let resting = 0;
 
   const resize = (): void => {
     const [w, h] = [window.innerWidth, window.innerHeight];
@@ -225,6 +230,13 @@ function makeSnow(): Snow | null {
     canvas.style.display = amount === 0 ? "none" : "";
   };
   const step = (now: number): void => {
+    const rest = restUntil - now;
+    if (rest > 0) {
+      frame = 0;
+      window.clearTimeout(resting);
+      resting = window.setTimeout(fall, rest);
+      return;
+    }
     if (amount === 0 && goal() === 0) {
       frame = 0;
       show();
@@ -277,6 +289,7 @@ function makeSnow(): Snow | null {
     fall,
     stop: () => {
       cancelAnimationFrame(frame);
+      window.clearTimeout(resting);
       window.removeEventListener("resize", onResize);
       theme.disconnect();
       canvas.remove();
@@ -304,12 +317,20 @@ export function raiseSnow(): void {
   canvas.showPopover();
 }
 
-/** A match, practice or replay is on screen (or no longer is): less snow falls over it. */
+/** A match, practice, a replay or the map editor is on screen (or no longer is): less snow falls over it. */
 export function snowInGame(playing: boolean): void {
   if (playing === inGame) return;
   inGame = playing;
   if (reducedMotion()) snow?.refresh();
   else snow?.fall();
+}
+
+/**
+ * The snow holds still for a moment. Something else that moves on the page makes the browser show what the pointer does
+ * a frame or two late, which is felt while dragging and zooming.
+ */
+export function restSnow(): void {
+  restUntil = performance.now() + REST_MS;
 }
 
 /** Whether the game is dressed for Christmas now: the players' names wear hats (render/overlay.ts). */
