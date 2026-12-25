@@ -64,6 +64,12 @@ const RTC_STALL_RETRY_MS = 5_000;
 const RTC_STALL_RETRY_MAX_MS = 60_000;
 /** A channel that worked this long before it stalled starts the doubling afresh. */
 const RTC_HEALTHY_MS = 60_000;
+/** The server sends every tick, so a data channel quiet for this long has lost several in a row: we send both ways from then on. */
+const RTC_QUIET_MS = 120;
+/** How long we go on sending both ways after the server last did. */
+const RTC_BOTH_MS = 500;
+/** Game data that comes over the WebSocket alone for this long: the data channel has stopped delivering. */
+const RTC_DEAD_MS = 3_000;
 /** Max time to wait for ICE gathering before sending the offer with candidates gathered so far. */
 const GATHER_TIMEOUT_MS = 3_000;
 /** Grace period before tearing down a temporarily disconnected ICE/peer connection. */
@@ -80,6 +86,7 @@ const PROBE_GRACE_MS = 1_500;
 const CONNECT_MS = 8_000;
 /** Tags of the app-level ping and its pong (crates/net protocol.rs). */
 const C_PING = 2;
+const S_BATCH = 0x81;
 const S_PONG = 0x82;
 /** Close code of a deliberate leave (tab closed, navigated away, or the player disconnected): the server removes a lobby seat at once on it (crates/server conn.rs LEAVE_CODE). Any other close holds the seat for a reconnect. */
 const PAGE_LEAVE_CODE = 4000;
@@ -92,6 +99,11 @@ export class Net {
   /** Stalls in a row, and when the current channel opened. */
   private rtcStalls = 0;
   private rtcOpenedAt = 0;
+  /** When the data channel last brought something, and since when the server's ticks have come over the socket instead. */
+  private rtcHeard = 0;
+  private socketTicksSince: number | null = null;
+  /** Until then game data goes out over the socket as well. */
+  private bothUntil = 0;
   private rtcRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private watch: number | null = null;
   private lastInbound = 0;
@@ -168,7 +180,9 @@ export class Net {
         }
         this.handlers.onMessage(msg);
       } else if (ev.data instanceof ArrayBuffer) {
-        this.inBinary(new Uint8Array(ev.data), ev.timeStamp);
+        const data = new Uint8Array(ev.data);
+        if (data[0] === S_BATCH && this.transport === "udp") this.socketTick();
+        this.inBinary(data, ev.timeStamp);
       }
     };
     ws.onclose = (ev: CloseEvent) => {
@@ -187,15 +201,32 @@ export class Net {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
-  /** Send a binary frame over the data channel if open, else the WebSocket. Both copy synchronously. */
+  /**
+   * Send a binary frame over the data channel if open, else the WebSocket; over both while the channel is quiet or the
+   * server uses both. What arrives twice counts once. Both copy synchronously.
+   */
   sendBinary(data: Uint8Array): void {
     if (data.byteLength === 0) return;
     const dc = this.rtc?.dc;
     if (dc?.readyState === "open") {
       dc.send(data as Uint8Array<ArrayBuffer>); // WASM memory is never SharedArrayBuffer
-    } else if (this.ws?.readyState === WebSocket.OPEN) {
+      const now = performance.now();
+      if (now >= this.bothUntil && now - this.rtcHeard <= RTC_QUIET_MS) return;
+    }
+    if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(data as Uint8Array<ArrayBuffer>); // WASM memory is never SharedArrayBuffer
     }
+  }
+
+  /** The server sent a tick over the socket although the data channel is open: it hears nothing from us there, or has not switched yet. */
+  private socketTick(): void {
+    const now = performance.now();
+    // after a pause (another match, a page that was busy) the count of time starts afresh
+    if (this.socketTicksSince === null || now >= this.bothUntil) this.socketTicksSince = now;
+    this.bothUntil = now + RTC_BOTH_MS;
+    if (now - this.socketTicksSince <= RTC_DEAD_MS) return;
+    this.rtcStalled();
+    this.dropRtc(true);
   }
 
   close(): void {
@@ -248,11 +279,15 @@ export class Net {
       };
       dc.onopen = () => {
         if (this.rtc !== cur) return;
-        this.rtcOpenedAt = performance.now();
+        this.rtcOpenedAt = this.rtcHeard = performance.now();
+        this.socketTicksSince = null;
         clearDisconnectGrace();
       };
       dc.onmessage = (ev: MessageEvent<unknown>) => {
-        if (this.rtc === cur && ev.data instanceof ArrayBuffer) this.inBinary(new Uint8Array(ev.data), ev.timeStamp);
+        if (this.rtc !== cur || !(ev.data instanceof ArrayBuffer)) return;
+        this.rtcHeard = performance.now();
+        this.socketTicksSince = null;
+        this.inBinary(new Uint8Array(ev.data), ev.timeStamp);
       };
       dc.onclose = () => {
         if (this.rtc === cur) this.dropRtc(true);

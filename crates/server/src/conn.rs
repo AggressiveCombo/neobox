@@ -482,7 +482,8 @@ impl Session {
         }
     }
 
-    fn binary(&mut self, b: &[u8]) {
+    /// A binary frame; `udp`: it came over the data channel.
+    fn binary(&mut self, b: &[u8], udp: bool) {
         let Ok(frame) = ClientFrame::decode(b) else { return };
         match frame {
             // answered here, never by the room actor: a busy room must not make a healthy link look silent
@@ -492,7 +493,7 @@ impl Session {
             }
             frame => {
                 if let Some((r, id)) = &self.room {
-                    if r.tx.send(RoomCmd::Frame { player: *id, frame, out: self.out.clone() }).is_err() {
+                    if r.tx.send(RoomCmd::Frame { player: *id, frame, udp, out: self.out.clone() }).is_err() {
                         self.room = None;
                     }
                 }
@@ -614,6 +615,7 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
             info!(conn = conn_id, %ip, "client stopped reading: disconnecting");
             break;
         }
+        let mut udp = false;
         let msg = tokio::select! {
             m = stream.next() => match m {
                 Some(Ok(m)) => m,
@@ -625,7 +627,10 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
                 }
                 None => break,
             },
-            Some(b) = rtc_rx.recv() => Message::Binary(b.into()),
+            Some(b) = rtc_rx.recv() => {
+                udp = true;
+                Message::Binary(b.into())
+            }
             Some(reason) = evicted.recv() => {
                 if let Some(reason) = reason {
                     s.send(&ServerMsg::Kicked { reason });
@@ -677,7 +682,7 @@ async fn run(hub: &Arc<Hub>, socket: WebSocket, ip: IpAddr, conn_id: u64, accoun
                     closing = Some(close::TOO_BIG);
                     break;
                 }
-                s.binary(&b);
+                s.binary(&b, udp);
             }
             Message::Pong(p) => {
                 if p.len() == 8 {
@@ -832,7 +837,7 @@ pub(crate) mod tests {
             rtc_offered: None,
             budget: Budget::new(),
         };
-        s.binary(&ClientFrame::Ping { client_time: 1.5 }.encode());
+        s.binary(&ClientFrame::Ping { client_time: 1.5 }.encode(), false);
         match out_rx.try_recv() {
             Ok(Out::WsBinary(b)) => {
                 assert_eq!(ServerFrame::decode(&b).unwrap(), ServerFrame::Pong { client_time: 1.5, server_tick: 0, tick_phase: 0.0 });
@@ -863,7 +868,7 @@ pub(crate) mod tests {
             rtc_offered: None,
             budget: Budget::new(),
         };
-        s.binary(&ClientFrame::Ping { client_time: 2.5 }.encode());
+        s.binary(&ClientFrame::Ping { client_time: 2.5 }.encode(), false);
         match out_rx.try_recv() {
             Ok(Out::WsBinary(b)) => {
                 assert_eq!(ServerFrame::decode(&b).unwrap(), ServerFrame::Pong { client_time: 2.5, server_tick: 0, tick_phase: 0.0 });

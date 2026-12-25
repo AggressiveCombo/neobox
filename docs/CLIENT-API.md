@@ -24,6 +24,8 @@ optional WebRTC data channel for the binary hot path.
   over it in both directions; otherwise over the WebSocket. Both directions
   tolerate loss: the client resends unacknowledged input changes and the
   server resends every tick the client has not confirmed.
+  When the channel goes quiet for 120 ms in a match, both sides send over the
+  WebSocket as well until it is back; what arrives twice counts once.
 
 Typical flow: connect → send `hello` → `welcome` → `list_rooms`/`rooms` →
 `create_room` or `join_room` → `joined` (your player id in the room) →

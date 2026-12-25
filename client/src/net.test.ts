@@ -98,3 +98,80 @@ test("a background tab throttled to one tick a minute is not dropped when it run
   l.at(60_000);
   expect(l.statuses).not.toContain("closed");
 });
+
+/** A connected socket with an open data channel, opened at t=0. */
+function channel() {
+  const dc = {
+    readyState: "open",
+    sent: 0,
+    onopen: null as (() => void) | null,
+    onmessage: null as ((ev: { data: unknown }) => void) | null,
+    send: () => void dc.sent++,
+    close: () => void (dc.readyState = "closed"),
+  };
+  Object.assign(globalThis, {
+    RTCPeerConnection: class {
+      createDataChannel = () => dc;
+      createOffer = () => new Promise(() => {});
+      close() {}
+    },
+  });
+  const net = new Net({ onMessage() {}, onBinary() {}, onStatus() {} });
+  net.connect("ws://test/ws");
+  const ws = socket as FakeSocket;
+  ws.readyState = FakeSocket.OPEN;
+  ws.onopen?.();
+  ws.onmessage?.({ data: JSON.stringify({ t: "welcome", version: 1, server: "test", rtc: true, region: "" }) });
+  dc.onopen?.();
+  const tick = new Uint8Array([0x81]).buffer;
+  return {
+    net,
+    /** The server's tick arrives at time `t` over the channel, the socket or both. */
+    tick(t: number, ...ways: ("udp" | "ws")[]) {
+      clock = t;
+      for (const way of ways) (way === "udp" ? dc : ws).onmessage?.({ data: tick });
+    },
+    /** Sends one frame at time `t` and says over what it went. */
+    send(t: number): string {
+      clock = t;
+      const before = [dc.sent, ws.sent.length];
+      net.sendBinary(new Uint8Array([1]));
+      return [dc.sent > before[0] && "udp", ws.sent.length > before[1] && "ws"].filter(Boolean).join("+");
+    },
+  };
+}
+
+test("game data goes over the socket as well while the data channel is quiet, and only then", () => {
+  const c = channel();
+  c.tick(1000, "udp");
+  expect(c.send(1010)).toBe("udp");
+  expect(c.send(1200)).toBe("udp+ws");
+  // the channel is back
+  c.tick(1210, "udp");
+  expect(c.send(1220)).toBe("udp");
+  // it brings the server's ticks, but the server hears nothing on it and uses the socket too
+  c.tick(1300, "udp", "ws");
+  expect(c.send(1310)).toBe("udp+ws");
+  c.tick(1780, "udp");
+  c.tick(1880, "udp");
+  expect(c.send(1890)).toBe("udp");
+});
+
+test("a data channel that stays silent while the socket brings every tick is given up", () => {
+  const c = channel();
+  c.tick(1000, "udp");
+  for (let t = 1033; t < 3900; t += 33) c.tick(t, "ws");
+  expect(c.net.transport).toBe("udp");
+  for (let t = 3900; t < 4200; t += 33) c.tick(t, "ws");
+  expect(c.net.transport).toBe("ws");
+});
+
+test("the first ticks of a match, which come over the socket, do not cost the data channel after a long lobby", () => {
+  const c = channel();
+  c.tick(1000, "ws");
+  // that match ended at once; the next one starts a minute later
+  c.tick(61_000, "ws");
+  c.tick(61_033, "ws");
+  c.tick(61_066, "udp");
+  expect(c.net.transport).toBe("udp");
+});

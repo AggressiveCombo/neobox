@@ -29,12 +29,16 @@ const HISTORY: usize = 256;
 const MAX_CATCHUP: u32 = 90;
 /// Least time between two snapshots to one player: each encodes and compresses the whole state.
 const SNAPSHOT_GAP: Duration = Duration::from_millis(500);
-/// A data channel on which nothing is confirmed for this long, plus two round trips, has stopped delivering.
-const UDP_STALL: Duration = Duration::from_millis(500);
-/// The longest [`udp_stall_limit`], whatever the round trip.
-const UDP_STALL_MAX: Duration = Duration::from_millis(1500);
-/// The limit before the first tick is confirmed: the page may still be loading the map.
-const UDP_STALL_FIRST: Duration = Duration::from_secs(4);
+/// A client confirms every tick, so a data channel that confirms nothing for this long has lost several in a row: the
+/// socket carries the ticks as well from then on.
+const UDP_QUIET: Duration = Duration::from_millis(120);
+/// How long the socket goes on carrying them after the channel was last quiet.
+const UDP_BOTH: Duration = Duration::from_secs(2);
+/// A client that sends both ways and has this many frames in a row (a second of them) come over the socket alone has a data
+/// channel that stopped delivering.
+const UDP_DEAD: u32 = 30;
+/// Nothing confirmed on either way for this long: the page starts over on the socket. It may only be loading the map.
+const UDP_SILENT: Duration = Duration::from_secs(4);
 /// A player whose connection dropped unexpectedly keeps their slot this long.
 const LOST_LIMIT: Duration = Duration::from_secs(60);
 /// Reports on one player within this window count towards an auto-mute.
@@ -101,7 +105,8 @@ pub enum RoomCmd {
     Lost { player: u32, out: mpsc::UnboundedSender<Out>, leaving: bool },
     /// Chat or a game command. `out` identifies the connection; a stale one changes nothing (see `Leave`).
     Msg { player: u32, msg: ClientMsg, out: mpsc::UnboundedSender<Out> },
-    Frame { player: u32, frame: ClientFrame, out: mpsc::UnboundedSender<Out> },
+    /// `udp`: it came over the data channel.
+    Frame { player: u32, frame: ClientFrame, udp: bool, out: mpsc::UnboundedSender<Out> },
     Admin(AdminCmd),
     View { reply: oneshot::Sender<Option<(Vec<u8>, bool)>> },
     /// What a report keeps of the room; `player` is the one reported, `reporter` who filed it.
@@ -305,6 +310,10 @@ struct RPlayer {
     /// Newest tick sent over the WebSocket since then (it arrives, in order). Ticks sent over the data channel may be
     /// lost, so they never count.
     ws_sent: Option<u32>,
+    /// Input frames that came over the WebSocket since the last one over the data channel.
+    socket_alone: u32,
+    /// The data channel was quiet lately: until then ticks go out both ways.
+    both_until: Option<Instant>,
     /// The client sent an input frame since its last snapshot. A frozen page sends none, and gets no second snapshot.
     heard: bool,
     /// A snapshot owed for another reason than lagging; it goes out once [`SNAPSHOT_GAP`] allows.
@@ -355,19 +364,12 @@ impl RPlayer {
         self.margin_frame = 0;
     }
 
-    /// The data channel is open but has confirmed nothing for longer than a working one can take. ICE does not see
-    /// this: after a network blip SCTP retries on a timer that doubles up to a minute, while the WebSocket is fine.
-    fn udp_stalled(&self, rtt: Duration, now: Instant) -> bool {
-        match self.acked_at {
-            Some(at) => now.duration_since(at) > udp_stall_limit(rtt),
-            None => now.duration_since(self.ack_from) > UDP_STALL_FIRST,
-        }
+    /// The data channel is open, but only the socket brings anything (the client answers on it once ticks go out both
+    /// ways). ICE does not see this: after a network blip SCTP retries on a timer that doubles up to a minute. Frames
+    /// are counted, not time: a page that was busy for a second sent nothing on either way, and its channel is fine.
+    fn udp_stalled(&self, now: Instant) -> bool {
+        self.socket_alone >= UDP_DEAD || now.duration_since(self.acked_at.unwrap_or(self.ack_from)) > UDP_SILENT
     }
-}
-
-/// How long a data channel may confirm nothing, at round trip `rtt`, before it counts as stalled.
-fn udp_stall_limit(rtt: Duration) -> Duration {
-    (UDP_STALL + 2 * rtt).min(UDP_STALL_MAX)
 }
 
 /// Why a client needs a snapshot; the log tells a desync from a player who went to spectate and back.
@@ -914,9 +916,9 @@ impl Room {
                     }
                 }
             }
-            RoomCmd::Frame { player, frame, out } => {
+            RoomCmd::Frame { player, frame, udp, out } => {
                 if self.is_live_as(player, &out) {
-                    self.frame(player, frame);
+                    self.frame(player, frame, udp);
                 }
             }
             RoomCmd::Admin(a) => self.admin(a),
@@ -1221,6 +1223,8 @@ impl Room {
             acked_at: None,
             ack_from: Instant::now(),
             ws_sent: None,
+            socket_alone: 0,
+            both_until: None,
             heard: false,
             wanted: None,
             snapshot_at: None,
@@ -2343,7 +2347,7 @@ impl Room {
         self.room_changed();
     }
 
-    fn frame(&mut self, id: u32, frame: ClientFrame) {
+    fn frame(&mut self, id: u32, frame: ClientFrame, udp: bool) {
         match frame {
             // pings are answered by the connection (conn.rs binary), never queued behind the room
             ClientFrame::Ping { .. } => {}
@@ -2351,26 +2355,33 @@ impl Room {
                 let Some(g) = self.game.as_mut() else { return };
                 let Some(p) = self.players.iter_mut().find(|p| p.id == id) else { return };
                 p.heard = true;
+                let now = Instant::now();
                 if f.ack > p.ack {
                     p.ack = f.ack;
-                    p.acked_at = Some(Instant::now());
+                    p.acked_at = Some(now);
                 }
-                let to_next = g.next_tick.saturating_duration_since(Instant::now()).as_secs_f64() * self.tick_hz;
+                p.socket_alone = if udp { 0 } else { p.socket_alone + 1 };
+                // a frame that came both ways, or after a newer one, has nothing new to say about the clock
+                let newer = f.frame > p.margin_frame;
+                let to_next = g.next_tick.saturating_duration_since(now).as_secs_f64() * self.tick_hz;
+                let mut measured = |margin: i64| {
+                    if newer {
+                        // fraction of the current tick already elapsed counts against the margin
+                        let precise = margin as f64 - (1.0 - to_next.clamp(0.0, 1.0));
+                        p.margin16 = (precise * 16.0).round().clamp(-30000.0, 30000.0) as i32;
+                        p.margin_frame = f.frame;
+                    }
+                };
                 if !p.in_match {
                     // Spectators still need clock margin feedback so their TickClock tracks the server and interpolates smoothly.
-                    let precise = (f.now as i64 - g.m.tick as i64) as f64 - (1.0 - to_next.clamp(0.0, 1.0));
-                    p.margin16 = (precise * 16.0).round().clamp(-30000.0, 30000.0) as i32;
-                    p.margin_frame = f.frame;
+                    measured(f.now as i64 - g.m.tick as i64);
                     return;
                 }
-                if !f.changes.is_empty() {
-                    p.active = Instant::now();
-                }
                 let receipt = g.m.submit(id, &f);
-                // fraction of the current tick already elapsed counts against the margin
-                let precise = receipt.margin as f64 - (1.0 - to_next.clamp(0.0, 1.0));
-                p.margin16 = (precise * 16.0).round().clamp(-30000.0, 30000.0) as i32;
-                p.margin_frame = f.frame;
+                measured(receipt.margin);
+                if !f.changes.is_empty() {
+                    p.active = now;
+                }
                 // peers learn each accepted change now rather than with the next batch
                 for &(tick, mask) in &receipt.taken {
                     for q in self.players.iter().filter(|q| q.id != id && q.in_match) {
@@ -2621,8 +2632,11 @@ impl Room {
             // held slots get nothing until their connection resumes
             let Some(c) = p.live() else { continue };
             let mut udp = c.stats.udp.load(Ordering::Relaxed);
-            if udp && p.udp_stalled(Duration::from_millis(c.stats.rtt().into()), now) {
-                info!(room = %self.code, player = p.id, "data channel stalled: back to the WebSocket");
+            if !udp {
+                // a channel that opens later starts its count afresh
+                p.socket_alone = 0;
+            } else if p.udp_stalled(now) {
+                info!(room = %self.code, player = p.id, rtt = c.stats.rtt(), alone = p.socket_alone, "data channel stalled: back to the WebSocket");
                 c.stats.udp.store(false, Ordering::Relaxed);
                 c.send(Out::DropUdp);
                 udp = false;
@@ -2630,12 +2644,14 @@ impl Room {
             // until the first confirmed tick, batches follow the start or snapshot message on the socket: over the data
             // channel they would overtake it and read as a gap in the client's old session
             let udp = udp && p.acked_at.is_some();
+            if udp && p.acked_at.is_some_and(|at| now.duration_since(at) > UDP_QUIET) {
+                p.both_until = Some(now + UDP_BOTH);
+            }
+            let ws = !udp || p.both_until.is_some_and(|t| now < t);
             // over the unreliable data channel every unconfirmed tick is resent (a few bytes each), so a lost packet
             // costs nothing; the socket gets each tick once
-            let from = match p.ws_sent {
-                Some(s) if !udp => (s + 1).max(p.ack),
-                _ => p.ack,
-            };
+            let from = p.ack;
+            let ws_from = p.ws_sent.map_or(from, |s| (s + 1).max(from));
             // measured from what the client confirmed, on either path: a frozen page confirms nothing, and batches for
             // it would pile up on the socket
             let behind = from < first_kept || latest.saturating_sub(p.ack) > MAX_CATCHUP;
@@ -2656,18 +2672,20 @@ impl Room {
                 }
                 continue;
             }
-            if from >= latest {
-                continue;
+            let check = checksum.map(|hash| ServerFrame::Checksum { tick: latest, hash }.encode());
+            for (over, from, way) in [(udp, from, Out::Binary as fn(Vec<u8>) -> Out), (ws, ws_from, Out::WsBinary)] {
+                if !over || from >= latest {
+                    continue;
+                }
+                // the history holds consecutive ticks
+                let ticks: Vec<TickData> = g.history.range((from - first_kept) as usize..).cloned().collect();
+                let batch = ServerFrame::Batch { ticks, input_ack: g.m.input_ack(p.id), margin16: p.margin16, margin_frame: p.margin_frame };
+                p.send(way(batch.encode()));
+                if let Some(c) = &check {
+                    p.send(way(c.clone()));
+                }
             }
-            // the history holds consecutive ticks
-            let ticks: Vec<TickData> = g.history.range((from - first_kept) as usize..).cloned().collect();
-            let batch = ServerFrame::Batch { ticks, input_ack: g.m.input_ack(p.id), margin16: p.margin16, margin_frame: p.margin_frame };
-            let check = checksum.map(|hash| ServerFrame::Checksum { tick: latest, hash });
-            for frame in std::iter::once(batch).chain(check) {
-                let bytes = frame.encode();
-                p.send(if udp { Out::Binary(bytes) } else { Out::WsBinary(bytes) });
-            }
-            p.ws_sent = (!udp).then_some(latest - 1);
+            p.ws_sent = ws.then_some(latest - 1);
         }
     }
 
@@ -2896,9 +2914,32 @@ mod tests {
         (room, id, host, rx)
     }
 
+    /// The client confirms the ticks below `ack`, over the way its connection uses.
     fn confirm(room: &RoomHandle, player: u32, info: &ConnInfo, ack: u32) {
+        confirm_over(room, player, info, ack, info.stats.udp.load(Ordering::Relaxed));
+    }
+
+    fn confirm_over(room: &RoomHandle, player: u32, info: &ConnInfo, ack: u32, udp: bool) {
         let frame = ClientFrame::Input(InputFrame { ack, now: ack, frame: ack.max(1), changes: Vec::new() });
-        let _ = room.tx.send(RoomCmd::Frame { player, frame, out: info.out.clone() });
+        let _ = room.tx.send(RoomCmd::Frame { player, frame, udp, out: info.out.clone() });
+    }
+
+    /// What went out since the last look: the channel was given up, frames over it, and the ticks sent over the socket.
+    fn sent(rx: &mut mpsc::UnboundedReceiver<Out>) -> (bool, usize, Vec<u32>) {
+        let (mut dropped, mut udp, mut ws) = (false, 0, Vec::new());
+        while let Ok(o) = rx.try_recv() {
+            match o {
+                Out::DropUdp => dropped = true,
+                Out::Binary(_) => udp += 1,
+                Out::WsBinary(b) => {
+                    if let Ok(ServerFrame::Batch { ticks, .. }) = ServerFrame::decode(&b) {
+                        ws.extend(ticks.iter().map(|t| t.tick));
+                    }
+                }
+                _ => {}
+            }
+        }
+        (dropped, udp, ws)
     }
 
     #[tokio::test]
@@ -2912,27 +2953,44 @@ mod tests {
         // a tick may run before the room reads the confirmation: what it sent on the socket is not what follows it
         settle(&room).await;
         drain(&mut rx);
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        // a client that keeps confirming is served over the channel alone
+        for ack in 4..=8 {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            confirm(&room, id, &info, ack);
+        }
+        settle(&room).await;
         let (dropped, _, udp, ws) = drain(&mut rx);
         assert!(!dropped && udp > 0 && ws == 0, "dropped {dropped}, udp {udp}, ws {ws}");
-        // then nothing is confirmed any more: the channel goes, and the socket carries every unconfirmed tick
-        tokio::time::sleep(UDP_STALL + Duration::from_millis(400)).await;
-        let mut dropped = false;
-        let mut first = None;
-        while let Ok(o) = rx.try_recv() {
-            match o {
-                Out::DropUdp => dropped = true,
-                Out::WsBinary(b) if first.is_none() => {
-                    if let Ok(ServerFrame::Batch { ticks, .. }) = ServerFrame::decode(&b) {
-                        first = ticks.first().map(|t| t.tick);
-                    }
-                }
-                _ => {}
-            }
+        // then nothing is confirmed any more: the socket carries every unconfirmed tick as well, each once, and the channel stays
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        let (dropped, udp, ws) = sent(&mut rx);
+        assert!(!dropped && udp > 0, "dropped {dropped}, udp {udp}");
+        assert_eq!(ws.first(), Some(&8), "the socket must start at the first unconfirmed tick");
+        assert!(ws.windows(2).all(|w| w[1] == w[0] + 1), "each tick once: {ws:?}");
+        // the client answers, but over the socket alone: it is the channel that is dead
+        for ack in 9..9 + UDP_DEAD {
+            confirm_over(&room, id, &info, ack, false);
         }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let (dropped, ..) = sent(&mut rx);
         assert!(dropped, "the stalled channel was kept");
-        assert_eq!(first, Some(3), "the socket must start at the first unconfirmed tick");
         assert!(!info.stats.udp.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn a_busy_page_keeps_its_data_channel() {
+        let (hub, _) = start().await;
+        let (room, id, info, mut rx) = running_match(hub).await;
+        info.stats.udp.store(true, Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        confirm(&room, id, &info, 3);
+        // two seconds without a word on either way, then it answers on both
+        tokio::time::sleep(Duration::from_millis(2000)).await;
+        confirm(&room, id, &info, 50);
+        confirm_over(&room, id, &info, 50, false);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let (dropped, udp, _) = sent(&mut rx);
+        assert!(!dropped && udp > 0, "dropped {dropped}, udp {udp}");
     }
 
     #[tokio::test]
