@@ -321,7 +321,7 @@ All settings are environment variables (in `/etc/neobox.env`).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `NEOBOX_ADMIN_PASSWORD` | (empty: admin page disabled) | Admin page password. |
+| `NEOBOX_ADMIN_PASSWORD` | (empty: admin page disabled) | Admin page password, 12 characters or more. A shorter one, or the example one, leaves the admin page off. |
 | `NEOBOX_BIND` | `127.0.0.1:8080` | HTTP address (Caddy forwards to it). |
 | `NEOBOX_STATIC` | `client` | Web client directory. |
 | `NEOBOX_MAPS` | `maps` | Built-in maps directory. |
@@ -337,7 +337,7 @@ All settings are environment variables (in `/etc/neobox.env`).
 | `NEOBOX_LOCATION` | (empty) | This server's `latitude,longitude`; room list distances are measured to it. |
 | `NEOBOX_REGION` | (empty) | Region name shown in the room list when there are game nodes. |
 | `NEOBOX_PUBLIC_URL` | (empty) | Base URL browsers reach this server at. Required on game nodes. |
-| `NEOBOX_CLUSTER_SECRET` | (empty: no nodes) | Secret shared by the main server and its game nodes. |
+| `NEOBOX_CLUSTER_SECRET` | (empty: no nodes) | Secret shared by the main server and its game nodes, 32 characters or more (`openssl rand -hex 32`). With a shorter one the server does not start. |
 | `NEOBOX_MAIN` | (empty: this is the main server) | On a game node: the main server's base URL. |
 | `NEOBOX_ALLOWED_ORIGINS` | (empty) | Extra origins (`https://host`, comma separated) allowed to open the game socket and call the API from a browser. The server's own host, `NEOBOX_PUBLIC_URL` and `NEOBOX_MAIN` are always allowed; a request with another `Origin` gets 403. Requests without an `Origin` (scripts, bots) are not checked. |
 | `RUST_LOG` | `info` | Log detail (`debug` for more). |
@@ -349,7 +349,7 @@ On your PC (Windows, macOS or Linux) with Rust and Bun installed:
 ```sh
 bash deploy/build.sh
 cd dist-server
-NEOBOX_ADMIN_PASSWORD=dev ./neobox-server      # Windows PowerShell: $env:NEOBOX_ADMIN_PASSWORD="dev"; .\neobox-server.exe
+NEOBOX_ADMIN_PASSWORD=local-development ./neobox-server      # Windows PowerShell: $env:NEOBOX_ADMIN_PASSWORD="local-development"; .\neobox-server.exe
 ```
 
 Open `http://127.0.0.1:8080` (game) and `http://127.0.0.1:8080/admin`.
