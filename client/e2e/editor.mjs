@@ -829,7 +829,8 @@ async function editorReplaceKeeps(s) {
   await dialog.getByRole("radio", { name: "Private", exact: true, checked: true }).waitFor();
   await dialog.getByLabel("Description", { exact: true }).fill("Two\tcolumns\n\tof text");
   await button(dialog, "Replace it").click();
-  await toast(page, "Saved to your library");
+  // the toast of the save before can still be up; the dialog closes once this one is done
+  await dialog.waitFor({ state: "hidden" });
   const sketch = await myMap(user, s.base, "Sketch");
   check(sketch.visibility === "private" && sketch.description === "Two columns of text", `Sketch after replacing: ${JSON.stringify(sketch)}`);
   return "a public map replaced from a new draft stays public with its time; a private one stays private";
