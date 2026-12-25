@@ -13,7 +13,7 @@ import { MatchLoop, type SnapshotBytes } from "./game";
 import { Input, padButton } from "./input";
 import { Net, type CloseNotice, type NetStatus } from "./net";
 import { NAME_RE, PROTOCOL_VERSION, type ClientMsg, type MatchStart, type RoomState, type ServerMsg } from "./protocol";
-import { createRenderer, type Renderer } from "./render";
+import { createRenderer, type Renderer } from "./render/webgl2";
 import { Overlay } from "./render/overlay";
 import { Store, appendChat, initialState, type AppState, type Pending, type Screen } from "./state";
 import { NAME_STORAGE_KEY, SEAT_STORAGE_KEY } from "./storage-keys";
@@ -206,7 +206,6 @@ export function start(): Store<AppState> {
 
   let engine: Engine | null = null;
   let renderer: Renderer | null = null;
-  let rendererP: Promise<void> | null = null;
   /** Set once the game could not be drawn: no further attempts. The dialog says so once; game screens entered later toast it. */
   let rendererFailed = false;
   /** The failure has been said on the current screen (ensureRenderer); reset on every screen change. */
@@ -355,8 +354,8 @@ export function start(): Store<AppState> {
     if (!fb) return null;
     if (lingering) releaseView();
     ensureRenderer(chrome);
-    // The renderer is created asynchronously: until it exists nothing is drawn, so the view stays hidden and the caller
-    // is told nothing was shown (a clip's first frame would otherwise go live as an empty page-colour square).
+    // Without a renderer nothing is drawn, so the view stays hidden and the caller is told nothing was shown (a clip's
+    // first frame would otherwise go live as an empty page-colour square).
     if (!renderer) return null;
     const scene = readScene(fb);
     syncSurround();
@@ -794,37 +793,35 @@ export function start(): Store<AppState> {
     return namesMap;
   }
 
-  /** Renderer creation is async (WebGPU or WebGL2 init); the loop skips drawing until it is ready. */
+  /** Create the renderer unless it exists or could not be created before. */
   function ensureRenderer(chrome: boolean): void {
-    if (renderer || rendererP) return;
+    if (renderer) return;
     if (rendererFailed) {
       // Drawn frames would be empty: say so on the first call on each screen (the dialog covered the first failure).
       if (chrome && !failureSaid) {
         failureSaid = true;
-        toast("This browser cannot draw the game: WebGPU and WebGL 2 are unavailable.", "error");
+        toast("This browser cannot draw the game: WebGL 2 is unavailable.", "error");
       }
       return;
     }
-    rendererP = createRenderer(glHost, onRendererLost).then(
-      (r) => {
-        renderer = r;
-        document.documentElement.dataset.renderer = r.kind;
-        resizeAll();
-      },
-      (err: unknown) => {
-        rendererP = null;
-        graphicsFailed(errText(err));
-      },
-    );
+    try {
+      renderer = createRenderer(glHost, onRendererLost);
+    } catch (err) {
+      rendererFailed = true;
+      failureSaid = true;
+      // The caller may be entering a screen: the dialog opens over it once it is there.
+      queueMicrotask(() => graphicsFailed(errText(err)));
+      return;
+    }
+    document.documentElement.dataset.renderer = "webgl2";
+    resizeAll();
   }
 
   /**
-   * Neither WebGPU nor WebGL 2 is available, so the game cannot be drawn. Say so once, in a dialog, rather than
+   * WebGL 2 is not available, so the game cannot be drawn. Say so once, in a dialog, rather than
    * on every frame. Back leaves the game screen for the nearest one that needs no graphics.
    */
   function graphicsFailed(detail: string): void {
-    rendererFailed = true;
-    failureSaid = true;
     let m: { close(): void } | null = null;
     const back = h(
       "button",
@@ -846,7 +843,7 @@ export function start(): Store<AppState> {
     m = openModal({
       title: "This browser cannot draw the game",
       body: [
-        h("p", null, `Neobox draws with WebGPU or WebGL 2, and this browser offers neither (${detail}).`),
+        h("p", null, `Neobox draws with WebGL 2, and this browser does not offer it (${detail}).`),
         h("p", null, "Turn on hardware acceleration in the browser's settings and reload, or open the game in another browser."),
       ],
       actions: [back],
@@ -860,7 +857,6 @@ export function start(): Store<AppState> {
   function onRendererLost(): void {
     renderer?.destroy();
     renderer = null;
-    rendererP = null;
     toast("Graphics context lost.", "error");
     if (store.state.inMatch) ensureRenderer(true);
   }

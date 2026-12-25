@@ -2,7 +2,7 @@
 
 Browser client for neobox. neobox is an independent fan project inspired by Hitbox.io. It is not made by, affiliated with or endorsed by Chaz, the developer of Hitbox.io.
 
-Game logic runs in Rust compiled to WASM (`neobox.wasm`, built from `crates/wasm`). This directory is the TypeScript shell: screens, input, rendering (WebGPU with WebGL2 fallback), audio and networking.
+Game logic runs in Rust compiled to WASM (`neobox.wasm`, built from `crates/wasm`). This directory is the TypeScript shell: screens, input, rendering (WebGL2), audio and networking.
 
 ## Layout
 
@@ -11,7 +11,7 @@ Game logic runs in Rust compiled to WASM (`neobox.wasm`, built from `crates/wasm
 - `src/game.ts`: per-frame match loop (engine step, render, overlay, sounds, HUD, stats).
 - `src/engine.ts`: typed wrapper over the WASM exports (`docs/CLIENT-API.md`).
 - `src/net.ts`: WebSocket control channel and optional WebRTC data channel for gameplay.
-- `src/render/`: WebGPU and WebGL2 backends, shared geometry, debug overlay, map preview.
+- `src/render/`: WebGL2 renderer and its geometry, debug overlay, map preview.
 - `src/ui/`: DOM screens (menu, browser, room, HUD, settings, account, friends, library, practice, replay, map editor, about) and toasts.
 - `src/editor/`: map editor model, view, tools, undo history, drafts (IndexedDB) and test play.
 - `src/input.ts`: keyboard, touch and gamepad to the input bitmask.

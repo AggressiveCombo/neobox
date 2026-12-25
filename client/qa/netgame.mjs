@@ -8,7 +8,6 @@
 // also jit, loss, lat), JN_DUR (play window ms, default 30000), JN_PROBE (optional page probe
 // script (sets window.__jnProbe.summary()/reset(); the summary lands in res.probe), NEOBOX_DIST (client build),
 // JN_CPU_RATE (chromium only: CDP CPU throttle factor, default 1: no throttle).
-// Chromium runs webgpu and webgl2; firefox and webkit run webgl2 (no WebGPU there).
 //
 // Proxy: HTTP passes through untouched. A WebSocket upgrade is then split into whole frames, and
 // each direction is one FIFO released strictly in order, so a lost frame stalls every later one
@@ -417,17 +416,12 @@ function statNum(rows, label) {
 // Snapshot row: "none" when in sync, else "gap a-b" or "hash t" (game.ts desync reason).
 const isDesync = (v) => typeof v === "string" && /^(gap|hash)\b/.test(v);
 
-function setupScenario(browser, env, name, renderer) {
+function setupScenario(browser, env, name) {
   const s = new Scenario(name, { browser, base: env.base, output: env.output });
   const openOrig = s.open.bind(s);
   s.open = async (label, opts) => {
     const h = await openOrig(label, opts);
     if (PROBE_JS) await h.context.addInitScript({ path: PROBE_JS });
-    if (renderer === "webgl2") {
-      await h.context.addInitScript(() => {
-        Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
-      });
-    }
     return h;
   };
   return s;
@@ -471,12 +465,12 @@ async function play(host, guest, dur) {
   return samples;
 }
 
-async function netRun(browser, renderer, cond) {
-  const tag = `${engine}-${renderer}-${cond.id}`;
+async function netRun(browser, cond) {
+  const tag = `${engine}-${cond.id}`;
   const server = await startServer();
   const proxy = await startDelayProxy(cond, server.port);
-  const s = setupScenario(browser, { base: proxy.base, output: server.output }, `net-${tag}`, renderer);
-  const res = { mode: "net", engine, renderer, cond: cond.id, rtt: cond.rtt, jitter: cond.jitter, loss: cond.loss };
+  const s = setupScenario(browser, { base: proxy.base, output: server.output }, `net-${tag}`);
+  const res = { mode: "net", engine, cond: cond.id, rtt: cond.rtt, jitter: cond.jitter, loss: cond.loss };
   try {
     const { host, guest, code } = await matchWithGuest(s, { clipboard: false, objectiveLimit: NET_OBJECTIVE_LIMIT });
     res.code = code;
@@ -647,13 +641,12 @@ async function netRun(browser, renderer, cond) {
 
 const browser = await launchEngine(engine);
 try {
-  const renderers = engine === "chromium" ? ["webgpu", "webgl2"] : ["webgl2"];
   const conds = (process.env.JN_CONDS ?? "rtt0,rtt100,impair").split(",").map((k) => {
     const c = CONDS[k];
     if (!c) throw new Error(`unknown condition ${k}`);
     return c;
   });
-  for (const renderer of renderers) for (const cond of conds) await netRun(browser, renderer, cond);
+  for (const cond of conds) await netRun(browser, cond);
 } finally {
   await runCleanups();
 }

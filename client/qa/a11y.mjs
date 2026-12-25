@@ -101,7 +101,7 @@ async function runEngine(engine, base) {
     console.log(`${verdict.toUpperCase()} a11y/${engine}/${id} ${JSON.stringify(metrics).slice(0, 300)}`);
   };
   const browser = await launchEngine(engine);
-  const cap = { engine, theme: "dark", row: rowById("T1-M"), axis: "none", renderer: null };
+  const cap = { engine, theme: "dark", row: rowById("T1-M"), axis: "none" };
   const scen = () => new QaScenario("a11y", { base, browser }, cap);
   try {
     // ---- Settings: Accessibility > Readable font

@@ -1,4 +1,4 @@
-// CPU geometry shared by every backend. One interleaved vertex format:
+// CPU geometry for the renderer. One interleaved vertex format:
 // position f32 x, f32 y, then colour u8 r, g, b, a (12 bytes: float32x2 + unorm8x4).
 // Vertices are built into reused typed arrays that grow by doubling and never
 // shrink, so steady-state frames allocate nothing here.

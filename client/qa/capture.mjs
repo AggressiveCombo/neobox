@@ -1,5 +1,5 @@
-// One capture: a page state at one (engine, theme, viewport row, axis, renderer). Writes
-// <out>/<engine>/<theme>/<row>[-<axis>][-<renderer>]/<state>.png and .json with the metrics named in
+// One capture: a page state at one (engine, theme, viewport row, axis). Writes
+// <out>/<engine>/<theme>/<row>[-<axis>]/<state>.png and .json with the metrics named in
 // thresholds.json. measureState() is the whole measurement; the validate.mjs self-test runs the same
 // code on fixtures.
 
@@ -28,9 +28,6 @@ export const THEMES = {
  * Palette pref. "none" is the plain capture.
  */
 export const AXES = ["none", "reduce", "forced", "more", "palette-deuteranopia", "palette-protanopia", "palette-tritanopia", "readable"];
-
-/** Renderers for canvas screens. webgl2 hides navigator.gpu before the app boots; webgpu is chromium only. */
-export const RENDERERS = ["webgpu", "webgl2"];
 
 /** Relative font-size growth the textScale pass must reach (html font-size 200%). */
 const MIN_FONT_RATIO = 1.9;
@@ -76,8 +73,8 @@ export function trackPage(page, handle) {
   return handle;
 }
 
-/** Init-script arguments for a capture: app prefs, WebGL-only renderer and the gamepad mock. */
-function initArgs({ name, theme, axis, renderer, row }) {
+/** Init-script arguments for a capture: app prefs and the gamepad mock. */
+function initArgs({ name, theme, axis, row }) {
   const prefs = {};
   if (THEMES[theme].pref) prefs.theme = THEMES[theme].pref;
   if (axis.startsWith("palette-")) prefs.palette = axis.slice("palette-".length);
@@ -85,14 +82,13 @@ function initArgs({ name, theme, axis, renderer, row }) {
   return {
     guest: name ?? null,
     prefs: Object.keys(prefs).length ? prefs : null,
-    noGpu: renderer === "webgl2",
     gamepad: row.input === "G",
   };
 }
 
 /**
- * A Scenario whose contexts take the capture's viewport row, colour scheme, settings axis, renderer
- * and input. `cap` = { engine, theme, row, axis, renderer }.
+ * A Scenario whose contexts take the capture's viewport row, colour scheme, settings axis
+ * and input. `cap` = { engine, theme, row, axis }.
  */
 export class QaScenario extends Scenario {
   constructor(name, env, cap) {
@@ -101,10 +97,9 @@ export class QaScenario extends Scenario {
   }
 
   async open(label, { name, ip: forcedIp, clipboard = false, serviceWorkers } = {}) {
-    const { engine, theme, row, axis, renderer } = this.cap;
+    const { engine, theme, row, axis } = this.cap;
     if (!THEMES[theme]) throw new Error(`unknown theme "${theme}" (known: ${Object.keys(THEMES).join(", ")})`);
     if (!AXES.includes(axis)) throw new Error(`unknown axis "${axis}" (known: ${AXES.join(", ")})`);
-    if (renderer === "webgpu" && engine !== "chromium") throw new Error(`webgpu is unavailable on ${engine}`);
     if (row.notch && engine !== "chromium") throw new Error(`notch row ${row.id} needs chromium (safe-area override)`);
     const ip = forcedIp ?? nextClientIp();
     const touch = isTouch(row);
@@ -142,7 +137,6 @@ export class QaScenario extends Scenario {
     await context.addInitScript((args) => {
       if (args.guest && localStorage.getItem("neobox.name") === null) localStorage.setItem("neobox.name", args.guest);
       if (args.prefs && localStorage.getItem("neobox.prefs") === null) localStorage.setItem("neobox.prefs", JSON.stringify(args.prefs));
-      if (args.noGpu) Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
       if (args.gamepad) {
         const pad = {
           id: "neobox-qa Mock Gamepad",
@@ -155,7 +149,7 @@ export class QaScenario extends Scenario {
         };
         Object.defineProperty(navigator, "getGamepads", { value: () => [pad], configurable: true });
       }
-    }, initArgs({ name, theme, axis, renderer, row }));
+    }, initArgs({ name, theme, axis, row }));
     const page = await context.newPage();
     const handle = trackPage(page, { label, context, ip, problems: [] });
     if (row.notch) {
@@ -175,7 +169,6 @@ export class QaScenario extends Scenario {
  * The list is documented in client/qa/README.md; a line that only contains these words is app code and counts.
  */
 const BROWSER_WARNINGS = [
-  /^\[JavaScript Warning: "WebGPU is disabled by blocklist\." \{file: "[^"]*" line: \d+\}\]$/,
   /^\[JavaScript Warning: "The execution of microtasks on this page was reordered to avoid unsafe execution\." \{file: "[^"]*" line: \d+\}\]$/,
   /^\[JavaScript Warning: "Request for fullscreen was denied because requesting element is not in the currently focused tab\." \{file: "[^"]*" line: \d+\}\]$/,
   /^Service Worker registration blocked by Playwright$/,
@@ -420,9 +413,9 @@ async function settle(page) {
   await nextFrames(page);
 }
 
-/** The metric-free folder name for one capture: row, then axis and renderer when they are not the default. */
-export function captureDir(outRoot, { engine, theme, row, axis = "none", renderer = null }) {
-  const name = [row.id, axis !== "none" ? axis : null, renderer].filter(Boolean).join("-");
+/** The metric-free folder name for one capture: row, then axis when it is not the default. */
+export function captureDir(outRoot, { engine, theme, row, axis = "none" }) {
+  const name = [row.id, axis !== "none" ? axis : null].filter(Boolean).join("-");
   return path.join(outRoot, engine, theme, name);
 }
 
@@ -433,8 +426,8 @@ export const INFRA_ERROR = /ERR_CONNECTION|ECONNREFUSED|ECONNRESET|socket hang u
  * Captures one state. Never throws: a failure is written into the record as `error`, so one
  * broken state does not stop a sweep. Returns the record.
  */
-export async function captureOne({ base, browser, engine, theme, row, state, outRoot, axis = "none", renderer = null }) {
-  const dir = captureDir(outRoot, { engine, theme, row, axis, renderer });
+export async function captureOne({ base, browser, engine, theme, row, state, outRoot, axis = "none" }) {
+  const dir = captureDir(outRoot, { engine, theme, row, axis });
   mkdirSync(dir, { recursive: true });
   const profile = profileOf(row);
   const record = {
@@ -442,7 +435,6 @@ export async function captureOne({ base, browser, engine, theme, row, state, out
     theme,
     row: row.id,
     axis,
-    renderer,
     viewport: { W: row.W, H: row.H },
     dsf: row.dsf,
     profile,
@@ -453,7 +445,7 @@ export async function captureOne({ base, browser, engine, theme, row, state, out
     details: {},
     info: {},
   };
-  const s = new QaScenario(state.id, { base, browser }, { engine, theme, row, axis, renderer });
+  const s = new QaScenario(state.id, { base, browser }, { engine, theme, row, axis });
   // Wall-clock per phase (ms), so sweep throughput can be read per cell.
   const timing = {};
   let mark = performance.now();
@@ -470,7 +462,6 @@ export async function captureOne({ base, browser, engine, theme, row, state, out
     lap("settle");
     await assertViewport(h.page, row);
     lap("viewport");
-    record.navigatorGpu = await h.page.evaluate(() => Boolean(navigator.gpu));
     // The app's own theme is the resolved scheme: "system" follows the emulated OS scheme.
     const expectTheme = theme === "system" ? THEMES.system.scheme : theme;
     const m = await measureState(h.page, { row, fit: state.fit, dialog: state.dialog, handles: s.handles, axis, expectTheme, lap, evidenceDir: path.join(dir, state.id) });

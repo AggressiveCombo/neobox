@@ -27,8 +27,6 @@ function captureContext(ctx: AppCtx): { screen: string; context: string; name: s
     }
     if (s.inMatch) parts.push("in_match=true");
   }
-  const renderer = document.documentElement.dataset.renderer;
-  if (renderer) parts.push(`renderer=${renderer}`);
   parts.push(`viewport=${window.innerWidth}x${window.innerHeight}`);
   if (buildId) parts.push(`build=${buildId.slice(0, 12)}`);
 

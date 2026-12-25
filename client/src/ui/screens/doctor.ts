@@ -1,10 +1,9 @@
-// Doctor (/doctor): what this browser and device do that can change how the game plays: how it draws (WebGPU, the
-// WebGL 2 fallback, software rendering), how game data travels (WebRTC or the WebSocket fallback), the distance to
-// the server, the display's frame rate, storage and sound. Copy report puts the lines on the clipboard for a bug report.
+// Doctor (/doctor): what this browser and device do that can change how the game plays: what draws it (a graphics card
+// or software), how game data travels (WebRTC or the WebSocket fallback), the distance to the server, the display's
+// frame rate, storage and sound. Copy report puts the lines on the clipboard for a bug report.
 
 import type { AppCtx, ScreenFactory } from "../../ctx";
 import { prefs } from "../../prefs";
-import { gpuApi } from "../../render/webgpu";
 import { buildId } from "../../version";
 import { h } from "../dom";
 import { icon } from "../icons";
@@ -25,32 +24,16 @@ const SOFTWARE_GPU = /swiftshader|llvmpipe|softpipe|software|basic render/i;
 /** Round trips to the server above this are far enough to feel. */
 const FAR_MS = 150;
 
-async function graphics(): Promise<Finding> {
-  let kind = document.documentElement.dataset.renderer;
-  if (kind === undefined) {
-    const adapter = await gpuApi()?.requestAdapter().catch(() => null);
-    kind = adapter ? "webgpu" : document.createElement("canvas").getContext("webgl2") ? "webgl2" : "none";
-  }
-  if (kind === "webgpu") return { label: "Graphics", value: "WebGPU", level: "ok", note: "" };
-  if (kind === "webgl2") {
+function graphics(): Finding {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  if (!gl) {
     return {
-      label: "Graphics",
-      value: "WebGL 2 (fallback)",
-      level: "note",
-      note: "WebGPU is not available in this browser, so the game draws with WebGL 2. The picture is the same.",
+      label: "Graphics card",
+      value: "Unavailable",
+      level: "warn",
+      note: "This browser cannot draw the game. Update it, or turn on hardware acceleration in its settings.",
     };
   }
-  return {
-    label: "Graphics",
-    value: "Unavailable",
-    level: "warn",
-    note: "This browser cannot draw the game. Update it, or turn on hardware acceleration in its settings.",
-  };
-}
-
-function gpuName(): Finding | null {
-  const gl = document.createElement("canvas").getContext("webgl2");
-  if (!gl) return null;
   const info = gl.getExtension("WEBGL_debug_renderer_info");
   const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
   gl.getExtension("WEBGL_lose_context")?.loseContext();
@@ -182,9 +165,8 @@ function version(): Finding {
 }
 
 async function examine(ctx: AppCtx): Promise<Finding[]> {
-  const [gfx, server, fps] = await Promise.all([graphics(), latency(), frameRate()]);
-  const card = gpuName();
-  return [gfx, ...(card ? [card] : []), connection(ctx), server, fps, renderScale(), storage(), sound(), device(), version()];
+  const [server, fps] = await Promise.all([latency(), frameRate()]);
+  return [graphics(), connection(ctx), server, fps, renderScale(), storage(), sound(), device(), version()];
 }
 
 const LEVEL_ICON = { ok: "circle-check", note: "info", warn: "triangle-alert" } as const;

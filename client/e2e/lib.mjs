@@ -974,7 +974,7 @@ export function installProbe() {
       sample();
     });
   };
-  // Both renderers draw synchronously inside the frame callback: WebGL2 through drawArrays, WebGPU through queue.submit.
+  // The renderer draws synchronously inside the frame callback, through drawArrays.
   const glProto = WebGL2RenderingContext.prototype;
   const drawArrays = glProto.drawArrays;
   glProto.drawArrays = function (...args) {
@@ -982,14 +982,6 @@ export function installProbe() {
     if (this.canvas.parentElement?.id === "gl-host") sampleAfterDraw();
     return result;
   };
-  if (typeof GPUQueue !== "undefined") {
-    const submit = GPUQueue.prototype.submit;
-    GPUQueue.prototype.submit = function (...args) {
-      const result = submit.apply(this, args);
-      sampleAfterDraw();
-      return result;
-    };
-  }
 }
 
 export async function ensureProbe(page) {

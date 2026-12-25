@@ -423,9 +423,8 @@ async function hudOverlap(s) {
   let worstVoid = 0;
   for (const id of ["replay-loaded", "practice-running"]) {
     const h = await stateById(id).prepare(traced(s));
-    // The game view is drawn once the renderer exists (app.ts ensureRenderer, async), so the camera can publish after
-    // .offline.playing. Settle from the first live camera frame: voidPx reads frames 500 ms after it. A view that never
-    // draws (frozen render) times out here and fails.
+    // The camera publishes with the first drawn frame, which can come after .offline.playing. Settle from the first live
+    // camera frame: voidPx reads frames 500 ms after it. A view that never draws (frozen render) times out here and fails.
     const live = await h.page.waitForFunction(() => window.__qaTrace.frames.some((x) => x.play && x.w > 0), null, { timeout: 20000 }).then(() => true, () => false);
     if (!live) return { pass: false, detail: `${id}: no camera frames within 20 s` };
     await sleep(600);

@@ -22,7 +22,7 @@ async function openMatch(s, base, prefs) {
     ({ key, value }) => localStorage.setItem(key, JSON.stringify(value)),
     { key: PREFS_KEY, value: prefs },
   );
-  await startPractice(h, base, null, { pixels: false });
+  await startPractice(h, base, { pixels: false, waitRenderer: false });
   return h;
 }
 

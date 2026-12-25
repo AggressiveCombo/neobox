@@ -400,7 +400,7 @@ const TOUR = [
       { id: "invite", rule: "none", target: "button:has-text('Invite')", run: (c) => button(c.page, "Invite").click({ timeout: 3000 }) },
     ],
   },
-  { id: "practice-play", reach: (c) => startPractice(c.h, c.base, null, { pixels: false }) },
+  { id: "practice-play", reach: (c) => startPractice(c.h, c.base, { pixels: false, waitRenderer: false }) },
   {
     id: "offline",
     // Last on the tour: the network stays off. Its failed requests are the state under test, not problems (see runSurfaces).

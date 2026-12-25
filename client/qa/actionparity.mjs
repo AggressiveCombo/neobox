@@ -46,7 +46,7 @@ const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } })
 const page = await ctx.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
-await startPractice({ page }, srv.base, null, { pixels: false });
+await startPractice({ page }, srv.base, { pixels: false, waitRenderer: false });
 await sleep(3000);
 
 // One frame: the vertex count per RGB and the player records (rocket charge < 0 when idle).
@@ -152,7 +152,7 @@ async function rocketFlight(pg) {
 const flightCtx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
 const flightPage = await flightCtx.newPage();
 flightPage.on("pageerror", (e) => errors.push(String(e).slice(0, 200)));
-await startPractice({ page: flightPage }, srv.base, null, { pixels: false });
+await startPractice({ page: flightPage }, srv.base, { pixels: false, waitRenderer: false });
 await sleep(3000);
 const flight = await rocketFlight(flightPage);
 await flightCtx.close();
@@ -388,7 +388,7 @@ for (let t = 0, last = -1, still = 0; t < 100 && still < 5; t++) {
 const stamina1 = await staminaOn(page);
 const ctx3 = await browser.newContext({ viewport: { width: 1366, height: 768 }, deviceScaleFactor: 3 });
 const page3 = await ctx3.newPage();
-await startPractice({ page: page3 }, srv.base, null, { pixels: false });
+await startPractice({ page: page3 }, srv.base, { pixels: false, waitRenderer: false });
 await sleep(3000);
 const stamina3 = await staminaOn(page3);
 await ctx3.close();
@@ -488,7 +488,7 @@ for (const palette of ["deuteranopia", "protanopia", "tritanopia"]) {
   // PREFS_KEY (src/storage-keys.ts) holds the prefs JSON; missing keys take their defaults.
   await ctxP.addInitScript((value) => localStorage.setItem("neobox.prefs", value), JSON.stringify({ palette }));
   const pageP = await ctxP.newPage();
-  await startPractice({ page: pageP }, srv.base, null, { pixels: false });
+  await startPractice({ page: pageP }, srv.base, { pixels: false, waitRenderer: false });
   await sleep(3000);
   cvd[palette] = await corpseOf(pageP, palette);
   await ctxP.close();

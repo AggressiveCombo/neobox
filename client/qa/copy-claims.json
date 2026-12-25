@@ -3,29 +3,29 @@
   "claims": [
     {
       "id": "app-webgl-unavailable",
-      "text": "This browser cannot draw the game: WebGPU and WebGL 2 are unavailable.",
+      "text": "This browser cannot draw the game: WebGL 2 is unavailable.",
       "basis": "code",
       "source": { "file": "client/src/app.ts" },
       "truth": {
-        "check": "The toast runs when rendererFailed is set, after createRenderer has tried WebGPU and then WebGL2 (render/index.ts) and both failed.",
+        "check": "The toast runs when rendererFailed is set, after createRenderer (render/webgl2.ts) has thrown: WebGL 2 or its shaders are unavailable.",
         "value": true,
         "evidence": [
-          { "file": "client/src/render/index.ts", "contains": "createWebGl2Renderer(glCanvas" },
-          { "file": "client/src/app.ts", "contains": "rendererFailed" }
+          { "file": "client/src/render/webgl2.ts", "contains": "if (!gl) throw new Error(\"WebGL2 not available\")" },
+          { "file": "client/src/app.ts", "contains": "rendererFailed = true;" }
         ]
       }
     },
     {
       "id": "app-renderer-chain",
-      "text": "Neobox draws with WebGPU or WebGL 2",
+      "text": "Neobox draws with WebGL 2, and this browser does not offer it",
       "basis": "code",
       "source": { "file": "client/src/app.ts" },
       "truth": {
-        "check": "createRenderer tries WebGPU, then WebGL2; the template names both renderers the code uses.",
+        "check": "The dialog opens only when createRenderer threw, and the only renderer it makes is the WebGL 2 one.",
         "value": true,
         "evidence": [
-          { "file": "client/src/render/index.ts", "contains": "createWebGpuRenderer(gpuCanvas" },
-          { "file": "client/src/render/index.ts", "contains": "createWebGl2Renderer(glCanvas" }
+          { "file": "client/src/app.ts", "contains": "import { createRenderer, type Renderer } from \"./render/webgl2\";" },
+          { "file": "client/src/app.ts", "contains": "renderer = createRenderer(glHost, onRendererLost);" }
         ]
       }
     },
@@ -115,28 +115,6 @@
         "check": "The WebGL2 setup throws this when no context is obtained from either getContext attempt.",
         "value": true,
         "evidence": [{ "file": "client/src/render/webgl2.ts", "contains": "if (!gl) throw" }]
-      }
-    },
-    {
-      "id": "webgpu-no-adapter",
-      "text": "no WebGPU adapter",
-      "basis": "code",
-      "source": { "file": "client/src/render/webgpu.ts" },
-      "truth": {
-        "check": "The WebGPU setup throws this when requestAdapter returns null.",
-        "value": true,
-        "evidence": [{ "file": "client/src/render/webgpu.ts", "contains": "if (!adapter) throw" }]
-      }
-    },
-    {
-      "id": "webgpu-no-canvas-context",
-      "text": "no WebGPU canvas context",
-      "basis": "code",
-      "source": { "file": "client/src/render/webgpu.ts" },
-      "truth": {
-        "check": "The WebGPU setup throws this when the canvas does not return a usable webgpu context.",
-        "value": true,
-        "evidence": [{ "file": "client/src/render/webgpu.ts", "contains": "if (!isCanvasContext(context)) throw" }]
       }
     },
     {
@@ -830,31 +808,6 @@
       }
     },
     {
-      "id": "doctor-webgl2",
-      "text": "WebGL 2 (fallback)",
-      "basis": "code",
-      "source": { "file": "client/src/ui/screens/doctor.ts" },
-      "truth": {
-        "check": "createRenderer tries WebGPU first and uses WebGL 2 only when WebGPU fails; Doctor reads the renderer the game made (data-renderer).",
-        "value": true,
-        "evidence": [
-          { "file": "client/src/render/index.ts", "contains": "return createWebGl2Renderer(glCanvas, onLost, prefs.value.antialias);" },
-          { "file": "client/src/app.ts", "contains": "document.documentElement.dataset.renderer = r.kind;" }
-        ]
-      }
-    },
-    {
-      "id": "doctor-webgl2-same",
-      "text": "so the game draws with WebGL 2. The picture is the same.",
-      "basis": "code",
-      "source": { "file": "client/src/ui/screens/doctor.ts" },
-      "truth": {
-        "check": "Both backends draw the one vertex stream render/geometry.ts builds (background, world, players) behind the same Renderer interface.",
-        "value": true,
-        "evidence": [{ "file": "client/src/render/index.ts", "contains": "Build geometry from scene.view and draw background, world, then players." }]
-      }
-    },
-    {
       "id": "doctor-no-webrtc",
       "text": "This browser has no WebRTC, so game data goes over WebSocket",
       "basis": "design",
@@ -931,20 +884,6 @@
         "check": "When storage throws, storage.ts keeps values in memory for the page's lifetime.",
         "value": true,
         "evidence": [{ "file": "client/src/storage.ts", "contains": "kept in memory for this page's lifetime" }]
-      }
-    },
-    {
-      "id": "news-doctor",
-      "text": "such as the WebGL 2 graphics fallback",
-      "basis": "code",
-      "source": { "file": "client/src/ui/news.ts" },
-      "truth": {
-        "check": "The Doctor screen reports the renderer (WebGPU or the WebGL 2 fallback), software rendering and the game data transport, each with a note on what to do.",
-        "value": true,
-        "evidence": [
-          { "file": "client/src/ui/screens/doctor.ts", "contains": "value: \"WebGL 2 (fallback)\"" },
-          { "file": "crates/server/src/share.rs", "contains": "const SHELL_PAGES: &[&str] = &[\"DOCTOR\"];" }
-        ]
       }
     },
     {

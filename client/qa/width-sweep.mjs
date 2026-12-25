@@ -25,7 +25,7 @@ const cells = [];
 for (const state of states)
   for (const engine of engines)
     for (const theme of themes)
-      for (const row of rows) cells.push({ tier: "W", state, engine, theme, row, axis: "none", renderer: null });
+      for (const row of rows) cells.push({ tier: "W", state, engine, theme, row, axis: "none" });
 
 const results = await runSweep({ cells, jobs, outRoot });
 const passed = results.filter((r) => r.failures.length === 0).length;

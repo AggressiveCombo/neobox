@@ -117,7 +117,6 @@ async function runState(engine, browser, base, stateId) {
     theme,
     row: PORTRAIT.id,
     axis: "none",
-    renderer: null,
     viewport: { W: PORTRAIT.W, H: PORTRAIT.H },
     dsf: PORTRAIT.dsf,
     state: state.id,
@@ -128,7 +127,7 @@ async function runState(engine, browser, base, stateId) {
   let P0 = null;
   let L = null;
   let P1 = null;
-  const cap = { engine, theme, row: PORTRAIT, axis: "none", renderer: null };
+  const cap = { engine, theme, row: PORTRAIT, axis: "none" };
   const s = new QaScenario(state.id, { base, browser }, cap);
   try {
     const page = await prepareOn(state, s, PORTRAIT);

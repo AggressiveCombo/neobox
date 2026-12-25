@@ -24,20 +24,20 @@ Outputs: `<QA_OUT>/perf-<engine>.{json,md}` and `<QA_OUT>/evidence/perf-<engine>
 
 | Case | Engines | Notes |
 | --- | --- | --- |
-| `probe` | all | navigator.gpu, CDP availability, `PerformanceObserver.supportedEntryTypes`, user agent |
-| `load.none.webgpu`, `load.none.webgl2` | all | 3 cold loads each; banded on chromium only |
+| `probe` | all | CDP availability, `PerformanceObserver.supportedEntryTypes`, user agent |
+| `load.none` | all | 3 cold loads; banded on chromium only |
 | `load.fast3g` | chromium (CDP) | measured, not banded |
 | `load.slow3g` | chromium (CDP) | banded: interactive <= 8000 ms |
-| `fps.{practice,match}.{webgpu,webgl2}` | all | pctDisplay and dropped frames banded on chromium |
+| `fps.{practice,match}` | all | pctDisplay and dropped frames banded on chromium |
 | `fps.*.cpu4x` | chromium (CDP) | median fps >= 30 at 4x CPU throttle |
 | `soak.t1m.run{1..3}` | chromium (CDP) | 10 min each, normal CPU |
 | `soak.t3t4x.run{1..3}` | chromium (CDP) | 10 min each, 4x CPU |
-| `load.cpu4x.webgpu` | chromium (CDP) | 4x CPU cold load; CLS banded (T3-T row) |
+| `load.cpu4x` | chromium (CDP) | 4x CPU cold load; CLS banded (T3-T row) |
 | `ui.{room,start,createRoom,openSettings,saveEditorMap}.{t1m,t3t4x}` | chromium (CDP) | `ui.actionMs.p95.<action>` from ACTION_N trigger-to-confirmation samples each |
 | `ui.inp.{t1m,t3t4x}` | chromium (CDP) | `perf.inp.ms`: p75 over 30 keydown interactions (menu name box and room chat) |
 | `ui.ready.{t1m,t3t4x}` | chromium (CDP) | N/A: the product has no ready action (room start is host-only) |
 
-A case that depends on a missing capability records `N/A` with the probe value: no `navigator.gpu` means WebGPU is N/A; no CDP session means throttling, network, heap and soak are N/A.
+A case that depends on a missing capability records `N/A` with the probe value: no CDP session means throttling, network, heap and soak are N/A.
 
 ## Measurements
 
@@ -48,7 +48,7 @@ A case that depends on a missing capability records `N/A` with the probe value: 
 - **Frames**: `requestAnimationFrame` deltas over `QA_FPS_MS`. `perf.displayHz` is the idle rAF median (2 s) before input or throttling. `fps.median = 1000 / median(delta)`; `fps.pctDisplay = fps.median / displayHz`; `droppedFrames.pct` is the share of deltas above 1.5 frame intervals.
 - **Long tasks**: `longtask` observer, counted over the match sample (chromium only; `null` where unsupported).
 - **Heap soak**: `Performance.getMetrics` after a forced GC every 5 s, while the player walks left and right; no e2e pixel probe runs in the soak. `perf.heapMB.slope` is the least-squares regression of JS heap MB against minutes over the whole soak window. `endMinusStartPct` compares the median of the first 3 samples at or after the warm-up (60 s, or a fifth of the soak if shorter; `perf.heapMB.warmupS`) with the median of the last 3 samples, so JIT warm-up does not count as retention. `perf.heapMB.start`/`end` are those two medians. A soak with fewer samples than the warm-up plus both windows fails.
-- **Renderer**: `document.documentElement.dataset.renderer` for each case; the case fails if it is not the renderer the case asked for.
+- **Renderer ready**: the app sets `document.documentElement.dataset.renderer` once the renderer exists; the load, fps and soak cases wait for it and fail if it never appears.
 - **Actions** (`ui.actionMs.p95.<action>`): `timedClick` runs the click inside the page and reads `performance.now()` before and after it; the time ends when the first visible confirmation (`room-title` for joinRoom and createRoom, `Browse rooms` for leave, `.room-starting` for start, the Settings heading, the save dialog) is visible. p95 over ACTION_N samples per action per cell; every sample is kept in the record. Fewer than 20 samples fails the case.
 - **INP** (`perf.inp.ms`): Event Timing (`durationThreshold` 16) keydown entries, grouped by interaction id (worst duration per interaction). 15 keypresses in the menu name box and 15 in room chat; interactions Event Timing does not report count as 16 ms. The value is the p75 over the 30.
 
@@ -61,7 +61,7 @@ A case that depends on a missing capability records `N/A` with the probe value: 
 | `perf.transferKB` | <= 600 KB |
 | `perf.cls.load` | <= 0.1 |
 | `load.slow3g.interactiveMs` | <= 8000 ms |
-| `perf.fps.pctDisplay` (practice and match, both renderers) | >= 92 |
+| `perf.fps.pctDisplay` (practice and match) | >= 92 |
 | `perf.droppedFrames.pct` | <= 1 |
 | `fps.*.cpu4x` `perf.fps.median` | >= 30 |
 | `perf.longTasks` (match, 30 s) | 0 |

@@ -2743,15 +2743,14 @@ async function libraryPickBack(s) {
   return `picked ${name} from Library in the room; Back left the room`;
 }
 
-/** No WebGPU or WebGL 2: the first game screen gets the dialog, a later one gets a toast instead of a silent empty arena. */
+/** No WebGL 2: the first game screen gets the dialog, a later one gets a toast instead of a silent empty arena. */
 async function rendererGone(s) {
   const h = await s.open("no graphics", { name: uniqueName("ng") });
   const { page } = h;
   await page.addInitScript(() => {
-    Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
     const getContext = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
-      return /webgl|webgpu/.test(String(type)) ? null : getContext.call(this, type, ...rest);
+      return /webgl/.test(String(type)) ? null : getContext.call(this, type, ...rest);
     };
   });
   await page.goto(s.base);
@@ -2763,7 +2762,7 @@ async function rendererGone(s) {
   await dialog.waitFor({ state: "detached" });
   await navTo(page, "Practice");
   await button(page, "Start").click();
-  await page.getByText("WebGPU and WebGL 2 are unavailable", { exact: false }).waitFor();
+  await page.getByText("WebGL 2 is unavailable", { exact: false }).waitFor();
   await button(page, "Leave").click();
   await back(page).click();
   await menuName(page).waitFor();

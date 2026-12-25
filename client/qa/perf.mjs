@@ -1,9 +1,7 @@
 // Performance instrument (rubric D12): load time and LCP/CLS, frame pacing in a practice run and
-// a live match (normal CPU and 4x CPU throttle, both renderers), network profiles, and a heap soak.
+// a live match (normal CPU and 4x CPU throttle), network profiles, and a heap soak.
 // Every engine runs the frame and load cases; CDP-only parts (throttling, network profiles, heap,
 // long tasks, CLS) run on chromium and record N/A on the others with the probe value.
-// Renderers: WebGPU (default) and WebGL2 (navigator.gpu hidden before the app boots). WebGPU is
-// N/A where the probe finds no navigator.gpu.
 //
 // Run: cd client && QA_OUT=<dir> bun qa/perf.mjs            (QA_ENGINES=chromium to limit engines)
 // Env: QA_SOAK_MS (default 600000 = 10 min), QA_SOAK_RUNS (default 3), QA_FPS_MS (default 30000), QA_FRAME_RUNS (default 3),
@@ -30,6 +28,7 @@ import {
   outDir,
   percentile,
   rel,
+  rendererReady,
   rollDrum,
   runCleanups,
   selectedEngines,
@@ -71,7 +70,6 @@ const GATE = {
   frameThread4xP95: 16.7,
   inpMs: 200,
 };
-const RENDERERS = ["webgpu", "webgl2"];
 const FPS_MS = Number(process.env.QA_FPS_MS ?? 30000);
 const FRAME_RUNS = Number(process.env.QA_FRAME_RUNS ?? 3);
 const FRAME_TRACE_MS = 6000;
@@ -95,10 +93,9 @@ const max = (values) => (values.some((v) => v === null) ? null : Math.max(...val
 
 /**
  * Runs in every page before app code: records LCP entries, the first input time and layout
- * shifts. `hideGpu` hides navigator.gpu so the app takes the WebGL2 path.
+ * shifts.
  */
-function perfInit(hideGpu) {
-  if (hideGpu) Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
+function perfInit() {
   const q = (window.__qaPerf = { lcp: [], shifts: [], events: [], inputAt: null, menuAt: null, lcpSupported: false, clsSupported: false, eventSupported: false });
   for (const type of ["keydown", "pointerdown", "mousedown", "touchstart"]) {
     addEventListener(type, () => { if (q.inputAt === null) q.inputAt = performance.now(); }, { capture: true, passive: true });
@@ -125,11 +122,11 @@ function perfInit(hideGpu) {
 }
 
 /** Adds the init script to every context the case opens. */
-function prepare(s, renderer) {
+function prepare(s) {
   const openOriginal = s.open.bind(s);
   s.open = async (label, opts) => {
     const h = await openOriginal(label, opts);
-    await h.context.addInitScript(perfInit, renderer === "webgl2");
+    await h.context.addInitScript(perfInit);
     watchPage(h);
     return h;
   };
@@ -218,7 +215,7 @@ function worstOf(runs) {
 
 /**
  * One page load (cold context): home interactive (the init script's menuAt, performance.now() of the page), LCP,
- * transfer, CLS and the renderer. `net` is a NET_PROFILES key; `cpu` throttles the CPU to CPU_RATE.
+ * transfer and CLS. `net` is a NET_PROFILES key; `cpu` throttles the CPU to CPU_RATE. Fails when the renderer never comes.
  */
 async function loadOnce(s, base, label, { net, cpu }) {
   const h = await s.open(label);
@@ -237,7 +234,7 @@ async function loadOnce(s, base, label, { net, cpu }) {
   );
   // The renderer is created on the first engine frame, which a slow network can delay past the window; wait for it
   // (the wait does not change loadMs, which is already measured).
-  await h.page.waitForFunction(() => !!document.documentElement.dataset.renderer, null, { timeout: 60000 }).catch(() => undefined);
+  await rendererReady(h.page, 60000);
   const info = await h.page.evaluate(
     ({ loadMs, lcpWindow, clsAfter }) => {
       const q = window.__qaPerf;
@@ -252,8 +249,6 @@ async function loadOnce(s, base, label, { net, cpu }) {
         // Sum of layout-shift values up to the window end (no session-window grouping).
         cls: q.clsSupported ? q.shifts.filter(([t]) => t <= clsEnd).reduce((a, [, v]) => a + v, 0) : null,
         transferKB: bytes / 1024,
-        renderer: document.documentElement.dataset.renderer ?? null,
-        gpu: !!navigator.gpu,
       };
     },
     { loadMs, lcpWindow: LCP_WINDOW_MS, clsAfter: CLS_AFTER_MS },
@@ -266,11 +261,9 @@ async function loadOnce(s, base, label, { net, cpu }) {
  * LOAD_RUNS cold loads; the worst run is reported and banded. `cpu` runs them at CPU_RATE, where only CLS is banded
  * (rubric D12 T3-T row).
  */
-async function loadCase(s, base, { net, renderer, gated, cpu = false }) {
+async function loadCase(s, base, { net, gated, cpu = false }) {
   const runs = [];
   for (let i = 0; i < LOAD_RUNS; i++) runs.push(await loadOnce(s, base, `load${i}`, { net, cpu }));
-  const wrong = runs.find((r) => renderer && r.renderer !== renderer);
-  if (wrong) throw new Error(`renderer is ${wrong.renderer}, expected ${renderer}`);
   const loadMs = max(runs.map((r) => r.loadMs));
   const lcpMs = max(runs.map((r) => r.lcpMs));
   const cls = max(runs.map((r) => r.cls));
@@ -284,7 +277,6 @@ async function loadCase(s, base, { net, renderer, gated, cpu = false }) {
         "load.cpu4x.runs": runs.map((r) => round(r.loadMs, 0)),
         "perf.lcpMs.cpu4x": round(lcpMs, 0),
         "perf.cls.load.cpu4x": round(cls, 3),
-        "perf.renderer": runs[0].renderer,
         cpu4x: true,
       },
       detail: problems.length ? problems.join("; ") : `9-band: cls.load<=${GATE.clsLoad} (4x CPU)`,
@@ -297,8 +289,6 @@ async function loadCase(s, base, { net, renderer, gated, cpu = false }) {
     "perf.lcpMs.runs": runs.map((r) => round(r.lcpMs, 0)),
     "perf.cls.load": round(cls, 3),
     "perf.transferKB": round(transferKB, 0),
-    "perf.renderer": runs[0].renderer,
-    "perf.gpu": runs[0].gpu,
     network: net ?? "none",
   };
   if (net === "slow3g") {
@@ -323,16 +313,15 @@ async function loadCase(s, base, { net, renderer, gated, cpu = false }) {
  * One frame-pacing case: a practice run or a live match, normal or 4x CPU. FRAME_RUNS windows run on one page;
  * the worst of them is banded (rubric section 1 rule 8).
  */
-async function frameCase(s, base, ctx, { kind, renderer, cpu }) {
+async function frameCase(s, base, ctx, { kind, cpu }) {
   let page;
   if (kind === "practice") {
     const h = await s.open("practice");
-    await startPractice(h, base, renderer);
+    await startPractice(h, base);
     page = h.page;
   } else {
     const { host } = await matchWithGuest(s, { clipboard: false });
-    const got = await host.page.evaluate(() => document.documentElement.dataset.renderer ?? null);
-    if (got !== renderer) throw new Error(`renderer is ${got}, expected ${renderer}`);
+    await rendererReady(host.page);
     page = host.page;
   }
   const displayHz = await measureDisplayHz(page);
@@ -352,8 +341,8 @@ async function frameCase(s, base, ctx, { kind, renderer, cpu }) {
     await page.keyboard.up("ArrowRight").catch(() => undefined);
     if (cdp) await setCpu(cdp, 1).catch(() => undefined);
   }
-  const file = await shot(page, path.join(outDir(), "evidence", `perf-${ctx.engine}`, `fps-${kind}-${renderer}${cpu ? "-cpu4x" : ""}.png`));
-  const metrics = { ...worstOf(runs), kind, renderer, cpu4x: cpu, "perf.renderer": renderer };
+  const file = await shot(page, path.join(outDir(), "evidence", `perf-${ctx.engine}`, `fps-${kind}${cpu ? "-cpu4x" : ""}.png`));
+  const metrics = { ...worstOf(runs), kind, cpu4x: cpu };
   if (threadP95.length) metrics["perf.frameThreadMs.p95"] = round(Math.max(...threadP95), 2);
   const problems = [];
   if (cpu) {
@@ -382,7 +371,7 @@ async function frameCase(s, base, ctx, { kind, renderer, cpu }) {
 async function soakCase(s, base, { cpu }) {
   const h = await s.open("soak");
   // The soak needs no e2e pixel probe (its changes log grows with every frame); the game is checked by .offline.playing and the renderer.
-  await startPractice(h, base, "webgpu", { pixels: false });
+  await startPractice(h, base, { pixels: false });
   const cdp = await cdpOf(h.page);
   if (cpu) await setCpu(cdp, CPU_RATE);
   if (selfTestMode() === "leak") {
@@ -1161,12 +1150,11 @@ async function inpCase(s, base, { cpu }) {
   };
 }
 
-/** Probe values that decide N/A: navigator.gpu, CDP session, supported entry types. */
+/** Probe values that decide N/A: CDP session, supported entry types. */
 async function probeEngine(s, base) {
   const h = await s.open("probe");
   await h.page.goto(base, { waitUntil: "load" });
   const env = await h.page.evaluate(() => ({
-    gpu: !!navigator.gpu,
     entryTypes: [...(PerformanceObserver.supportedEntryTypes ?? [])],
     userAgent: navigator.userAgent,
   }));
@@ -1180,7 +1168,6 @@ async function probeEngine(s, base) {
   }
   return {
     metrics: {
-      "probe.navigatorGpu": env.gpu,
       "probe.cdp": cdp,
       "probe.cdpError": cdpError,
       "probe.entryTypes": env.entryTypes,
@@ -1189,12 +1176,11 @@ async function probeEngine(s, base) {
       "probe.clsSupported": env.entryTypes.includes("layout-shift"),
       "probe.userAgent": env.userAgent,
     },
-    detail: `navigator.gpu=${env.gpu}, CDP=${cdp}`,
+    detail: `CDP=${cdp}`,
   };
 }
 
 const naFor = (reason) => ({ info: true, detail: `N/A: ${reason}`, metrics: { "na.reason": reason } });
-const naGpu = (ctx) => naFor(`WebGPU path unavailable: probe navigator.gpu=${ctx.gpu} on ${ctx.engine}`);
 const naCdp = (ctx) => naFor(`CDP-only metric: probe found no CDPSession on ${ctx.engine}`);
 
 const engines = selectedEngines();
@@ -1208,28 +1194,25 @@ for (const engine of engines) {
   const runCase = results.case.bind(results);
   results.case = (id, fn, opts) => (id === "probe" || !only || only.test(id) ? runCase(id, fn, opts) : Promise.resolve(undefined));
   const probe = await results.case("probe", (s) => probeEngine(s, base), { browser, base, info: true });
-  const ctx = { engine, gpu: probe.metrics["probe.navigatorGpu"] === true, cdp: probe.metrics["probe.cdp"] === true };
+  const ctx = { engine, cdp: probe.metrics["probe.cdp"] === true };
   // Banded on chromium (T1-M); firefox and webkit load cases are measured and not banded (rubric D12 table).
   const gated = engine === "chromium";
 
-  for (const renderer of RENDERERS) {
-    await results.case(
-      `load.none.${renderer}`,
-      async (s) => {
-        if (renderer === "webgpu" && !ctx.gpu) return naGpu(ctx);
-        prepare(s, renderer);
-        return loadCase(s, base, { renderer, gated });
-      },
-      { browser, base, info: !gated },
-    );
-  }
+  await results.case(
+    "load.none",
+    async (s) => {
+      prepare(s);
+      return loadCase(s, base, { gated });
+    },
+    { browser, base, info: !gated },
+  );
   if (ctx.cdp) {
     for (const net of ["fast3g", "slow3g"]) {
       await results.case(
         `load.${net}`,
         async (s) => {
-          prepare(s, "webgpu");
-          return loadCase(s, base, { net, renderer: "webgpu", gated: net === "slow3g" });
+          prepare(s);
+          return loadCase(s, base, { net, gated: net === "slow3g" });
         },
         { browser, base, info: net === "fast3g" },
       );
@@ -1239,32 +1222,28 @@ for (const engine of engines) {
   }
   // 4x CPU cold load: CLS is banded on T3-T (rubric D12 table).
   await results.case(
-    "load.cpu4x.webgpu",
+    "load.cpu4x",
     async (s) => {
       if (!ctx.cdp) return naCdp(ctx);
-      if (!ctx.gpu) return naGpu(ctx);
-      prepare(s, "webgpu");
-      return loadCase(s, base, { renderer: "webgpu", gated: true, cpu: true });
+      prepare(s);
+      return loadCase(s, base, { gated: true, cpu: true });
     },
     { browser, base },
   );
 
-  // Frame pacing, practice and match, both renderers; 4x CPU is chromium only.
+  // Frame pacing, practice and match; 4x CPU is chromium only.
   for (const cpu of [false, true]) {
-    for (const renderer of RENDERERS) {
-      for (const kind of ["practice", "match"]) {
-        const id = `fps.${kind}.${renderer}${cpu ? ".cpu4x" : ""}`;
-        await results.case(
-          id,
-          async (s) => {
-            if (cpu && !ctx.cdp) return naCdp(ctx);
-            if (renderer === "webgpu" && !ctx.gpu) return naGpu(ctx);
-            prepare(s, renderer);
-            return frameCase(s, base, ctx, { kind, renderer, cpu });
-          },
-          { browser, base },
-        );
-      }
+    for (const kind of ["practice", "match"]) {
+      const id = `fps.${kind}${cpu ? ".cpu4x" : ""}`;
+      await results.case(
+        id,
+        async (s) => {
+          if (cpu && !ctx.cdp) return naCdp(ctx);
+          prepare(s);
+          return frameCase(s, base, ctx, { kind, cpu });
+        },
+        { browser, base },
+      );
     }
   }
 
@@ -1276,7 +1255,7 @@ for (const engine of engines) {
         id,
         async (s) => {
           if (!ctx.cdp) return naCdp(ctx);
-          prepare(s, "webgpu");
+          prepare(s);
           return soakCase(s, base, { cpu });
         },
         { browser, base },
@@ -1303,7 +1282,7 @@ for (const engine of engines) {
         await results.case(
           `ui.${name}.${tag}`,
           async (s) => {
-            prepare(s, "webgpu");
+            prepare(s);
             return fn(s, base, { cpu });
           },
           { browser, base },
@@ -1319,7 +1298,7 @@ for (const engine of engines) {
   await results.case(
     "drum.roll.t3t4x",
     async (s) => {
-      prepare(s, "webgpu");
+      prepare(s);
       return drumRollCase(s, base);
     },
     { browser, base },

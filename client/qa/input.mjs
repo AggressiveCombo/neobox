@@ -480,7 +480,7 @@ function prepare(s, extra = [], viewport) {
 async function practiceDesktop(s, base, extra) {
   prepare(s, extra);
   const h = await s.open("practice");
-  await startPractice(h, base, null);
+  await startPractice(h, base, { waitRenderer: false });
   await sleep(LEVEL_SETTLE_MS);
   await h.page.evaluate(() => document.activeElement?.blur());
   return h;
@@ -1020,7 +1020,7 @@ async function rebindCase(s, base) {
   const shownRight = await bindRow(page, "Right").locator(".bind-slot").count();
   checks.reloaded = shownLeft === (after?.left?.length ?? -1) && shownRight === (after?.right?.length ?? -1);
 
-  await startPractice(h, base, null);
+  await startPractice(h, base, { waitRenderer: false });
   await sleep(LEVEL_SETTLE_MS);
   await page.evaluate(() => document.activeElement?.blur());
   const walk = SETUP.left?.walk;
@@ -1130,7 +1130,7 @@ async function chatLeakCase(s, base) {
  * In-page probe for input.latency, installed once after the match starts. It reads back the full game canvas only while
  * a sample needs it: `settle` until the scene has been still for 500 ms, then `watch`, which compares every frame with that
  * rest frame. A change before the trusted keydown is a control flip and returns the probe to `settle`. The first change
- * after the keydown is the presented frame. Readbacks follow the draws (WebGL drawArrays, WebGPU queue.submit) through a
+ * after the keydown is the presented frame. Readbacks follow the draws (WebGL drawArrays) through a
  * microtask, as in e2e/lib.mjs installProbe: a rAF callback can read a drawing buffer the browser has already cleared.
  * rAF only times the frames: every interval is recorded with whether a readback phase was active in it, so the probe's
  * own cost shows in input.rafMs.on against input.rafMs.off.
@@ -1198,14 +1198,6 @@ const PIXEL_PROBE = () => {
     if (this.canvas.parentElement?.id === "gl-host") sampleAfterDraw();
     return result;
   };
-  if (typeof GPUQueue !== "undefined") {
-    const submit = GPUQueue.prototype.submit;
-    GPUQueue.prototype.submit = function (...args) {
-      const result = submit.apply(this, args);
-      sampleAfterDraw();
-      return result;
-    };
-  }
   const step = () => {
     const t = performance.now();
     const on = p.phase === "settle" || p.phase === "watch";

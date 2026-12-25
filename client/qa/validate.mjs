@@ -558,7 +558,7 @@ const FIXTURES = [
   {
     name: "console.warnings browser",
     keys: [],
-    html: doc(main(`<h1>Browser notice</h1>`)) + `<script>console.warn('[JavaScript Warning: "WebGPU is disabled by blocklist." {file: "chunk.js" line: 1}]')</script>`,
+    html: doc(main(`<h1>Browser notice</h1>`)) + `<script>console.warn('[JavaScript Warning: "The execution of microtasks on this page was reordered to avoid unsafe execution." {file: "chunk.js" line: 1}]')</script>`,
   },
   {
     name: "page.errors",

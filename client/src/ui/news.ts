@@ -22,6 +22,13 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-25",
     items: [
+      "The game is lighter on your device: preparing each picture takes the game's code about half as long as before.",
+      "In Chrome, your graphics card does about 30% less work, and the first picture appears about 0.17 seconds sooner.",
+    ],
+  },
+  {
+    date: "2026-12-25",
+    items: [
       "Online matches feel more direct on networks that block neobox's fast connection, as some schools and offices do: what the others do reaches you about 15 milliseconds sooner.",
       "On a phone's connection, the game is ready to play about 0.2 seconds sooner.",
     ],
@@ -117,7 +124,7 @@ const NEWS: NewsEntry[] = [
     date: "2026-12-01",
     items: [
       "Notifications: signed-in players can get messages from the neobox team, for example a question about a suggestion you sent. The bell at the top right of the main menu shows how many are new.",
-      "Doctor (About, or neobox.aggressivecombo.com/doctor): checks what in your browser and device can change how the game plays, such as the WebGL 2 graphics fallback, drawing without a graphics card, or game data falling back to WebSocket, and says what to do. Copy report adds it to a bug report.",
+      "Doctor (About, or neobox.aggressivecombo.com/doctor): checks what in your browser and device can change how the game plays, such as drawing without a graphics card, or game data falling back to WebSocket, and says what to do. Copy report adds it to a bug report.",
       "The Bug and Suggest buttons at the top are bigger.",
       "Piles of static shapes no longer slow the game down, even with a player standing on them: the physics keeps them from one frame to the next instead of rebuilding them.",
       "Map editor: the lag estimate is measured again for the faster physics: a map of up to 3000 static shapes now says no lag expected, and falling shapes have their own limits instead of counting double.",

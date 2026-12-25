@@ -6,7 +6,7 @@
 // them last gets the KO (sim player.rs post_step: attacker_timer credit). Nothing here depends on random walking.
 //
 // Metrics:
-// - gameplay.hitbox.agree (per cell, 1 = pass): two clients and the server. The swings are tick-timed: HITBOX_SWINGS
+// - gameplay.hitbox.agree (per engine, 1 = pass): two clients and the server. The swings are tick-timed: HITBOX_SWINGS
 //   rounds, one swing per round, alternating swingers. Round i presses KeyC at engine tick base + i * ROUND_TICKS
 //   (read from the swinger's own client) and holds it HOLD_TICKS ticks, so each round lands one hit and the
 //   press stagger between clients cannot change the count (crates/net/tests/bat_rounds.rs checks the schedule).
@@ -18,12 +18,12 @@
 //   the second KO), both players keep swinging until "Back to room" (or PLAY_MS, then End match). The replay is
 //   played to the end without seeking. Pass: its KO order (.hud-events li " KO ") equals the server's KO order,
 //   its scoreboard kills equal the server's final kills per player, the replay board equals the live board, the
-//   live host and guest agree, and at least one KO happened. Per cell, `replay.<renderer>.summary` reports
+//   live host and guest agree, and at least one KO happened. Per engine, `replay.summary` reports
 //   replay.fidelity = 1 only when every match passed.
 // - replay.log.match (per match, reported): the full ordered event log (kills and hits) equals live.
 //
-// Cells (RUBRIC D23): chromium webgpu and webgl2, firefox webgl2, webkit webgl2. QA_ENGINES and
-// QA_RENDERERS (comma lists) narrow them. QA_REPLAY_MATCHES (default 3), QA_REPLAY_MS (default 60000).
+// Cells (RUBRIC D23): chromium, firefox and webkit. QA_ENGINES (comma list) narrows them.
+// QA_REPLAY_MATCHES (default 3), QA_REPLAY_MS (default 60000).
 //
 // Run: cd client && NEOBOX_DIST=<build dir> QA_OUT=<dir> bun qa/gameplay.mjs
 // Self-tests (QA_SELF_TEST; only that case runs and it must FAIL):
@@ -43,6 +43,7 @@ import {
   menuName,
   navTo,
   probeChanges,
+  rendererReady,
   roomTitle,
   runCleanups,
   selectedEngines,
@@ -85,14 +86,6 @@ const FIXTURE_MAP = JSON.stringify({
   set: { 3: 40, 15: 40, 16: 25 },
 });
 
-/** RUBRIC D23 cells. */
-const CELLS = [
-  { engine: "chromium", renderer: "webgpu" },
-  { engine: "chromium", renderer: "webgl2" },
-  { engine: "firefox", renderer: "webgl2" },
-  { engine: "webkit", renderer: "webgl2" },
-];
-const RENDERERS = process.env.QA_RENDERERS?.split(",").map((s) => s.trim());
 const ONLY = process.env.QA_ONLY ?? null; // "hitbox" or "replay": runs one case type
 
 /** Scoreboard rows as text: name|team|kills|wins|lives (status omitted: it counts down). */
@@ -114,8 +107,6 @@ const KOS_JS = () =>
     .map((li) => `${li.dataset.tick}|${li.textContent.trim()}`)
     .sort();
 
-const RENDERER_JS = () => document.documentElement.dataset.renderer ?? null;
-
 /** Reads a scoreboard with Tab held (the HUD shows the board while Tab is down). */
 async function readBoard(page, scope = "body") {
   await page.keyboard.down("Tab");
@@ -126,26 +117,11 @@ async function readBoard(page, scope = "body") {
   }
 }
 
-/** The app sets the renderer attribute once it is ready; fails when it is not the cell's renderer. */
-async function checkRenderer(page, renderer) {
-  await page.waitForFunction(RENDERER_JS, null, { timeout: 30000 });
-  const got = await page.evaluate(RENDERER_JS);
-  if (got !== renderer) throw new Error(`renderer is ${got}, expected ${renderer}`);
-}
-
-/**
- * Wraps s.open for one cell: webgl2 cells hide navigator.gpu before the app boots, and every page
- * counts resync messages sent and checksum frames received (binary frames starting 0x83).
- */
-function instrument(s, renderer) {
+/** Wraps s.open so that every page counts resync messages sent and checksum frames received (binary frames starting 0x83). */
+function instrument(s) {
   const openOrig = s.open.bind(s);
   s.open = async (label, opts) => {
     const h = await openOrig(label, opts);
-    if (renderer === "webgl2") {
-      await h.context.addInitScript(() => {
-        Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
-      });
-    }
     h.n = { resync: 0, checksum: 0 };
     h.page.on("websocket", (ws) => {
       ws.on("framesent", (e) => {
@@ -229,10 +205,10 @@ async function fixtureMatch(s, killLimit) {
  * clients' hit and KO logs are equal and equal the server's own record of the match, the server recorded
  * HITBOX_SWINGS hits, and the scoreboards agree.
  */
-async function hitboxCase(s, renderer, out, logFile) {
+async function hitboxCase(s, out, logFile) {
   const { host, guest, code, hostName, guestName } = await fixtureMatch(s, 99);
-  await checkRenderer(host.page, renderer);
-  await checkRenderer(guest.page, renderer);
+  await rendererReady(host.page);
+  await rendererReady(guest.page);
   await ensureProbe(host.page);
   await ensureProbe(guest.page);
   await waitForPixels(host, "host canvas");
@@ -306,7 +282,7 @@ async function hitboxCase(s, renderer, out, logFile) {
     ["host", host],
     ["guest", guest],
   ]) {
-    const file = path.join(out.evidenceDir, `hitbox-${renderer}-${who}.png`);
+    const file = path.join(out.evidenceDir, `hitbox-${who}.png`);
     await h.page.screenshot({ path: file }).then(() => shots.push(file), () => {});
   }
   return {
@@ -318,9 +294,9 @@ async function hitboxCase(s, renderer, out, logFile) {
 }
 
 /** Replay case: one live match to KO_LIMIT kills, its saved replay played to the end, both read from the DOM. */
-async function replayCase(s, renderer, n, out, logFile) {
+async function replayCase(s, n, out, logFile) {
   const { host, guest, code } = await fixtureMatch(s, KO_LIMIT);
-  await checkRenderer(host.page, renderer);
+  await rendererReady(host.page);
   await waitForPixels(host, "host canvas");
   await waitForPixels(guest, "guest canvas");
   await sleep(3000); // spawn grace before a bat can hit
@@ -365,7 +341,7 @@ async function replayCase(s, renderer, n, out, logFile) {
   const save = button(host.page, "Save replay");
   await save.waitFor();
   const [download] = await Promise.all([host.page.waitForEvent("download"), save.click()]);
-  const file = path.join(out.evidenceDir, `replay-${renderer}-${n}.nbreplay`);
+  const file = path.join(out.evidenceDir, `replay-${n}.nbreplay`);
   await download.saveAs(file);
 
   await host.page.goto(s.base);
@@ -398,7 +374,7 @@ async function replayCase(s, renderer, n, out, logFile) {
     board: await readBoard(host.page, ".replay-board"),
     events: await host.page.evaluate(EVENTS_JS, ".replay-board"),
   };
-  const shot = path.join(out.evidenceDir, `replay-${renderer}-${n}-end.png`);
+  const shot = path.join(out.evidenceDir, `replay-${n}-end.png`);
   await host.page.screenshot({ path: shot }).catch(() => {});
 
   const koLive = live.events.filter((t) => t.includes(" KO "));
@@ -438,8 +414,6 @@ async function replayCase(s, renderer, n, out, logFile) {
 
 async function main() {
   for (const engine of selectedEngines()) {
-    const cells = CELLS.filter((c) => c.engine === engine && (!RENDERERS || RENDERERS.includes(c.renderer)));
-    if (cells.length === 0) continue;
     const results = new Results("gameplay", engine);
     const browser = await launchEngine(engine);
     // Runs one case on its own server, which records its match to a log the case reads as the server's truth;
@@ -464,33 +438,31 @@ async function main() {
       }
     };
     try {
-      for (const { renderer } of cells) {
-        const out = { evidenceDir: results.evidenceDir };
-        if (SELF === "hitbox" || (SELF === null && ONLY !== "replay")) {
-          await runCase(`hitbox.${renderer}`, (s, logFile) => {
-            instrument(s, renderer);
-            return hitboxCase(s, renderer, out, logFile);
+      const out = { evidenceDir: results.evidenceDir };
+      if (SELF === "hitbox" || (SELF === null && ONLY !== "replay")) {
+        await runCase("hitbox", (s, logFile) => {
+          instrument(s);
+          return hitboxCase(s, out, logFile);
+        });
+      }
+      if (SELF === "replay" || (SELF === null && ONLY !== "hitbox")) {
+        const count = SELF === "replay" ? 1 : MATCHES;
+        for (let n = 1; n <= count; n++) {
+          await runCase(`replay.${n}`, (s, logFile) => {
+            instrument(s);
+            return replayCase(s, n, out, logFile);
           });
         }
-        if (SELF === "replay" || (SELF === null && ONLY !== "hitbox")) {
-          const count = SELF === "replay" ? 1 : MATCHES;
-          for (let n = 1; n <= count; n++) {
-            await runCase(`replay.${renderer}.${n}`, (s, logFile) => {
-              instrument(s, renderer);
-              return replayCase(s, renderer, n, out, logFile);
-            });
-          }
-          if (SELF === null && ONLY === null) {
-            const matches = results.cases.filter((c) => c.id.startsWith(`replay.${renderer}.`) && c.metrics?.["replay.fidelity"] !== undefined);
-            const passed = matches.filter((c) => c.metrics["replay.fidelity"] === 1).length;
-            const all = matches.length === MATCHES && passed === MATCHES;
-            results.cases.push({
-              id: `replay.${renderer}.summary`,
-              verdict: all ? "pass" : "fail",
-              detail: `${passed} of ${MATCHES} matches reproduced`,
-              metrics: { "replay.fidelity": all ? 1 : 0, "replay.fidelity.matches": passed },
-            });
-          }
+        if (SELF === null && ONLY === null) {
+          const matches = results.cases.filter((c) => c.id.startsWith("replay.") && c.metrics?.["replay.fidelity"] !== undefined);
+          const passed = matches.filter((c) => c.metrics["replay.fidelity"] === 1).length;
+          const all = matches.length === MATCHES && passed === MATCHES;
+          results.cases.push({
+            id: "replay.summary",
+            verdict: all ? "pass" : "fail",
+            detail: `${passed} of ${MATCHES} matches reproduced`,
+            metrics: { "replay.fidelity": all ? 1 : 0, "replay.fidelity.matches": passed },
+          });
         }
       }
     } finally {

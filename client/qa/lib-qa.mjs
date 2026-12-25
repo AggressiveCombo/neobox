@@ -60,11 +60,15 @@ export function engineNoise(engine, text) {
   return (ENGINE_NOISE[engine] ?? []).some((re) => re.test(text));
 }
 
+/** Resolves once the app has made its renderer: app.ts ensureRenderer sets `data-renderer`. */
+export const rendererReady = (page, timeout = 30000) => page.waitForFunction(() => !!document.documentElement.dataset.renderer, null, { timeout });
+
 /**
- * Opens the practice mode from the menu, starts a run and checks the renderer path. Returns the renderer.
+ * Opens the practice mode from the menu and starts a run.
  * `pixels: false` skips the canvas colour wait, which installs the e2e pixel probe (its change log grows per frame).
+ * `waitRenderer: false` returns without waiting for the renderer.
  */
-export async function startPractice(h, base, renderer, { timeout = 15000, pixels = true } = {}) {
+export async function startPractice(h, base, { timeout = 15000, pixels = true, waitRenderer = true } = {}) {
   await h.page.goto(base);
   await menuName(h.page).waitFor({ timeout });
   await navTo(h.page, "Practice");
@@ -72,11 +76,7 @@ export async function startPractice(h, base, renderer, { timeout = 15000, pixels
   await button(h.page, "Start").click({ timeout });
   await h.page.locator(".offline.playing").waitFor({ timeout });
   if (pixels) await waitForPixels(h, "practice", 3, timeout * 2);
-  // The renderer is created asynchronously (app.ts ensureRenderer); the attribute is set once it is ready.
-  if (renderer !== null) await h.page.waitForFunction(() => !!document.documentElement.dataset.renderer, null, { timeout: timeout * 2 });
-  const got = await h.page.evaluate(() => document.documentElement.dataset.renderer ?? null);
-  if (renderer !== null && got !== renderer) throw new Error(`renderer is ${got}, expected ${renderer}`);
-  return got;
+  if (waitRenderer) await rendererReady(h.page, timeout * 2);
 }
 
 /** Output directory for every instrument (QA_OUT overrides). */

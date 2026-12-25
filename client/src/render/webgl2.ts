@@ -1,11 +1,11 @@
-// WebGL2 backend: one interleaved VBO (position vec2, colour vec4 normalised u8), one
+// The game's renderer, on WebGL2: one interleaved VBO (position vec2, colour vec4 normalised u8), one
 // uniform transform per draw, alpha blending. Draw order: background, world, players, projectiles and effects.
 
 import type { Camera } from "../camera";
 import { worldXf } from "../camera";
 import type { Scene } from "../frame";
-import type { Renderer } from "./index";
 import { prefs } from "../prefs";
+import { h } from "../ui/dom";
 import { Geometry, VOID_RGB, VERTEX_BYTES, mapRect, scaledSize, type Span, type Xf } from "./geometry";
 
 const POS_LOCATION = 0;
@@ -33,19 +33,22 @@ void main() {
 }
 `;
 
-/** Create a WebGL2 renderer on `canvas`. Throws when WebGL2 or its shaders are unavailable. MSAA follows `antialias` when the browser offers it. */
-export function createWebGl2Renderer(canvas: HTMLCanvasElement, onLost: () => void, antialias: boolean): Renderer {
+/** Create the renderer and its canvas inside `host`. Throws when WebGL2 or its shaders are unavailable. `onLost` fires when the GPU context is lost. */
+export function createRenderer(host: HTMLElement, onLost: () => void): Renderer {
+  const canvas = h("canvas", { class: "game-canvas" });
   // Multisampled default framebuffer when the browser offers it (the driver picks the count, typically 4).
   const attrs = { alpha: false, depth: false, stencil: false };
+  const { antialias } = prefs.value;
   const gl =
     canvas.getContext("webgl2", { ...attrs, antialias }) ??
     (antialias ? canvas.getContext("webgl2", { ...attrs, antialias: false }) : null);
   if (!gl) throw new Error("WebGL2 not available");
-  return new WebGl2Renderer(canvas, gl, onLost);
+  const renderer = new Renderer(canvas, gl, onLost);
+  host.append(canvas);
+  return renderer;
 }
 
-class WebGl2Renderer implements Renderer {
-  readonly kind: "webgl2" = "webgl2";
+export class Renderer {
   private readonly geo = new Geometry();
   private readonly program: WebGLProgram;
   private readonly vao: WebGLVertexArrayObject;
@@ -90,6 +93,7 @@ class WebGl2Renderer implements Renderer {
     this.unsubPrefs = prefs.subscribe(() => this.applySize());
   }
 
+  /** Build geometry from scene.view and draw background, world, players, then projectiles and effects. */
   draw(scene: Scene, cam: Camera): void {
     const { gl, geo } = this;
     geo.build(scene, cam);
@@ -118,6 +122,7 @@ class WebGl2Renderer implements Renderer {
     }
   }
 
+  /** Backing-store size in device pixels. */
   resize(widthPx: number, heightPx: number): void {
     this.size = [widthPx, heightPx];
     this.applySize();
@@ -132,6 +137,7 @@ class WebGl2Renderer implements Renderer {
     this.gl.viewport(0, 0, w, h);
   }
 
+  /** Release GPU objects and remove the canvas. */
   destroy(): void {
     this.alive = false;
     this.unsubPrefs();

@@ -26,6 +26,7 @@ import {
   joinByInvite,
   launchEngine,
   nextClientIp,
+  rendererReady,
   runCleanups,
   selectedEngines,
   selfTestMode,
@@ -88,7 +89,6 @@ const rowOf = (id) => {
  * draw of the frame the camera published. Constants are inlined: this function is serialised into the page.
  */
 function playfieldInit(cfg) {
-  if (cfg.hideGpu) Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
   // Merge, do not overwrite: the page's other saved settings survive this init script's palette pick.
   const savedPrefs = JSON.parse(localStorage.getItem("neobox.prefs") ?? "null") ?? {};
   localStorage.setItem("neobox.prefs", JSON.stringify({ ...savedPrefs, palette: cfg.palette }));
@@ -305,14 +305,6 @@ function playfieldInit(cfg) {
     if (this.canvas.parentElement?.id === "gl-host") afterDraw();
     return result;
   };
-  if (typeof GPUQueue !== "undefined") {
-    const submit = GPUQueue.prototype.submit;
-    GPUQueue.prototype.submit = function (...args) {
-      const result = submit.apply(this, args);
-      afterDraw();
-      return result;
-    };
-  }
 }
 
 /**
@@ -522,7 +514,7 @@ async function openPage(s, browser, engine, row, cfg, opened) {
     extraHTTPHeaders: { "X-Forwarded-For": ip },
   });
   await stripThirdPartyForwardedFor(context);
-  await context.addInitScript(playfieldInit, { hideGpu: cfg.renderer !== "webgpu", palette: cfg.palette, name: cfg.name, selfTest: cfg.selfTest, sampleMs: SAMPLE_MS });
+  await context.addInitScript(playfieldInit, { palette: cfg.palette, name: cfg.name, selfTest: cfg.selfTest, sampleMs: SAMPLE_MS });
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
   const handle = { label: cfg.label, context, page, ip, problems: [] };
@@ -540,11 +532,9 @@ async function openPage(s, browser, engine, row, cfg, opened) {
   return handle;
 }
 
-async function waitMatch(page, renderer) {
+async function waitMatch(page) {
   await page.waitForFunction(() => window.__qaPF?.latest?.localLive === true, null, { timeout: 30000 });
-  await page.waitForFunction(() => !!document.documentElement.dataset.renderer, null, { timeout: 30000 });
-  const got = await page.evaluate(() => document.documentElement.dataset.renderer);
-  if (got !== renderer) throw new Error(`renderer is ${got}, expected ${renderer}`);
+  await rendererReady(page);
 }
 
 /** Random key holds on every page for `ms` (moves, jumps, bat and push): exercises the camera and produces hits. */
@@ -562,29 +552,27 @@ async function drive(pages, ms) {
   }
 }
 /** Practice from the menu as lib-qa's startPractice does, without probing pixels (the tier cell reads none). */
-async function startPracticeHere(h, base, renderer) {
+async function startPracticeHere(h, base) {
   await h.page.goto(base);
   await menuName(h.page).waitFor({ timeout: 15000 });
   await navTo(h.page, "Practice");
   await h.page.locator(".offline-list .offline-choice").first().click({ timeout: 15000 });
   await button(h.page, "Start").click({ timeout: 15000 });
   await h.page.locator(".offline.playing").waitFor({ timeout: 15000 });
-  await h.page.waitForFunction(() => !!document.documentElement.dataset.renderer, null, { timeout: 30000 });
-  const got = await h.page.evaluate(() => document.documentElement.dataset.renderer ?? null);
-  if (got !== renderer) throw new Error(`renderer is ${got}, expected ${renderer}`);
+  await rendererReady(h.page);
 }
 
 /** One tier cell: a practice match (the local player alone; no room, no second client) at the tier's viewport and palette; HUD overlap and (T1-M, T5-T) sprite contrast. */
-async function tierCell(results, browser, engine, base, tier, palette, renderer, selfTest) {
+async function tierCell(results, browser, engine, base, tier, palette, selfTest) {
   const row = rowOf(tier);
-  const id = `${tier}.${palette}.${renderer}`;
+  const id = `${tier}.${palette}`;
   const opened = [];
   const contrastOn = CONTRAST_TIERS.includes(tier);
   const out = await results.case(
     id,
     async (s) => {
-      const h = await openPage(s, browser, engine, row, { label: `player-${tier}`, renderer, palette, name: uniqueName("pf"), selfTest }, opened);
-      await startPracticeHere(h, base, renderer);
+      const h = await openPage(s, browser, engine, row, { label: `player-${tier}`, palette, name: uniqueName("pf"), selfTest }, opened);
+      await startPracticeHere(h, base);
       await h.page.waitForFunction(() => window.__qaPF?.latest?.localLive === true, null, { timeout: 30000 });
       await h.page.evaluate((on) => {
         const a = window.__qaPF;
@@ -651,18 +639,15 @@ async function tierCell(results, browser, engine, base, tier, palette, renderer,
   return out;
 }
 
-/** The renderer each engine can run here: WebGPU on chromium only, WebGL2 elsewhere. */
-const rendererFor = (engine) => (engine === "chromium" ? "webgpu" : "webgl2");
-
 /** Two clients in one room on `mapName` (or the room default), running random inputs for `ms`. */
-async function pairMatch(s, browser, engine, base, { mapName = null, mapJson = null, selfTest, renderer = rendererFor(engine), palette = "default" }, opened) {
+async function pairMatch(s, browser, engine, base, { mapName = null, mapJson = null, selfTest, palette = "default" }, opened) {
   const row = rowOf("T1-M");
   const roomName = uniqueName("room");
   const hostName = uniqueName("host");
   const guestName = uniqueName("guest");
-  const host = await openPage(s, browser, engine, row, { label: "host", renderer, palette, name: hostName, selfTest }, opened);
+  const host = await openPage(s, browser, engine, row, { label: "host", palette, name: hostName, selfTest }, opened);
   const code = await createRoom(host, base, roomName, { isPublic: true });
-  const guest = await openPage(s, browser, engine, row, { label: "guest", renderer, palette, name: guestName, selfTest }, opened);
+  const guest = await openPage(s, browser, engine, row, { label: "guest", palette, name: guestName, selfTest }, opened);
   await joinByInvite(guest, base, code, roomName);
   if (mapName || mapJson) {
     await host.page.getByRole("button", { name: "Change map", exact: true }).click();
@@ -679,8 +664,8 @@ async function pairMatch(s, browser, engine, base, { mapName = null, mapJson = n
     }
   }
   await startMatch(host, [guest]);
-  await waitMatch(host.page, renderer);
-  await waitMatch(guest.page, renderer);
+  await waitMatch(host.page);
+  await waitMatch(guest.page);
   return { host, guest };
 }
 
@@ -809,8 +794,7 @@ async function feedbackCase(results, browser, engine, base) {
   const out = await results.case(
     "feedback.hit.frames",
     async (s) => {
-      const renderer = rendererFor(engine);
-      const fixture = { base, open: (label, o) => openPage(s, browser, engine, rowOf("T1-M"), { label, renderer, palette: "default", name: o.name, selfTest: null }, opened) };
+      const fixture = { base, open: (label, o) => openPage(s, browser, engine, rowOf("T1-M"), { label, palette: "default", name: o.name, selfTest: null }, opened) };
       const { host, guest } = await fixtureMatch(fixture, 99);
       await sleep(3000); // spawn grace before a bat can hit (sim SPAWN_GRACE)
       await host.page.evaluate(() => {
@@ -871,12 +855,9 @@ if (mode === "feedback") {
   for (const engine of selectedEngines()) {
     const browser = await launchEngine(engine);
     const results = new Results("playfield", engine);
-    const renderers = engine === "chromium" ? ["webgpu", "webgl2"] : ["webgl2"];
     if (mode === null) {
       for (const tier of wantCase("tier") ? TIERS : []) {
-        for (const palette of PALETTES) {
-          for (const renderer of renderers) await tierCell(results, browser, engine, base, tier, palette, renderer, null);
-        }
+        for (const palette of PALETTES) await tierCell(results, browser, engine, base, tier, palette, null);
       }
       for (const map of wantCase("camera") ? REFERENCE_MAPS : []) {
         await cameraCase(results, browser, engine, base, map, null);
@@ -885,7 +866,7 @@ if (mode === "feedback") {
       if (wantCase("camera")) await chipContrastCase(results);
       if (engine === "chromium" && wantCase("feedback")) await feedbackCase(results, browser, engine, base);
     } else if (mode === "hud" || mode === "contrast") {
-      await tierCell(results, browser, engine, base, "T1-M", "default", renderers[0], mode);
+      await tierCell(results, browser, engine, base, "T1-M", "default", mode);
     } else if (mode === "camera") {
       await cameraCase(results, browser, engine, base, REFERENCE_MAPS[0], mode);
     }

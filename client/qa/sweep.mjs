@@ -7,7 +7,7 @@
 // Its passing runs are copied into --out and marked carried in summary.json, so --out holds the full plan.
 // --dist (or NEOBOX_DIST) is required: there is no default build. --plan prints the coverage per tier
 // against the rubric counts and runs nothing. Default out: neobox-scratch/qa/capture/<dist basename>.
-// Cells the engine cannot run (notch rows, webgpu) are never planned; see plan.mjs.
+// Cells the engine cannot run (notch rows) are never planned; see plan.mjs.
 
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -35,7 +35,7 @@ export function requireDist() {
 
 /**
  * Captures every distinct run of `cells` (cells sharing a run capture once) and validates each record.
- * Returns one result per run: { tiers, engine, theme, row, axis, renderer, state, failures }.
+ * Returns one result per run: { tiers, engine, theme, row, axis, state, failures }.
  */
 export async function runSweep({ cells, jobs = 3, outRoot, resume = false }) {
   const { startServer, runCleanups, launchEngine } = await import("../e2e/lib.mjs");
@@ -71,8 +71,8 @@ export async function runSweep({ cells, jobs = 3, outRoot, resume = false }) {
     const worker = async () => {
       while (next < runs.length) {
         const run = runs[next++];
-        const { engine, theme, row, axis, renderer, state, tiers } = run;
-        const file = path.join(captureDir(outRoot, { engine, theme, row, axis, renderer }), `${state}.json`);
+        const { engine, theme, row, axis, state, tiers } = run;
+        const file = path.join(captureDir(outRoot, { engine, theme, row, axis }), `${state}.json`);
         let record = resume && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
         if (!record || record.error) {
           const capture = async () =>
@@ -85,17 +85,16 @@ export async function runSweep({ cells, jobs = 3, outRoot, resume = false }) {
               state: stateById(state),
               outRoot,
               axis,
-              renderer,
             });
           record = await capture();
           // A lost connection is the rig, not the page: retry once; a second loss stays on the record as infra.
           if (record.infra) record = await capture();
         }
         const failures = validateRecord(record);
-        const label = [tiers.join("+"), engine, theme, row.id, axis !== "none" ? axis : null, renderer, state]
+        const label = [tiers.join("+"), engine, theme, row.id, axis !== "none" ? axis : null, state]
           .filter(Boolean)
           .join(" ");
-        results.push({ tiers, engine, theme, row: row.id, axis, renderer, state, failures });
+        results.push({ tiers, engine, theme, row: row.id, axis, state, failures });
         console.log(`${failures.length === 0 ? "PASS" : "FAIL"} ${label}${failures.length ? `: ${failures.join("; ")}` : ""}`);
       }
     };
@@ -123,7 +122,7 @@ function coverage(cells, results) {
 }
 
 /** Identity of one run: a summary.json result and a planned cell give the same key (used by --rerun-failed). */
-const runKey = (r) => [r.engine, r.theme, r.row?.id ?? r.row, r.axis ?? "none", r.renderer ?? "", r.state].join("|");
+const runKey = (r) => [r.engine, r.theme, r.row?.id ?? r.row, r.axis ?? "none", r.state].join("|");
 
 /**
  * Copies the carried-over passes of a --rerun-failed source into outRoot, so the merged summary reads one tree.
@@ -132,7 +131,7 @@ const runKey = (r) => [r.engine, r.theme, r.row?.id ?? r.row, r.axis ?? "none", 
 async function carryOver(fromRoot, outRoot, carried) {
   const { captureDir } = await import("./capture.mjs");
   return carried.map((r) => {
-    const opts = { engine: r.engine, theme: r.theme, row: { id: r.row?.id ?? r.row }, axis: r.axis, renderer: r.renderer };
+    const opts = { engine: r.engine, theme: r.theme, row: { id: r.row?.id ?? r.row }, axis: r.axis };
     const src = captureDir(fromRoot, opts);
     const dst = captureDir(outRoot, opts);
     mkdirSync(dst, { recursive: true });

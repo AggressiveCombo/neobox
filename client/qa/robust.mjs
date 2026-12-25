@@ -86,18 +86,13 @@ const gateSocket = async (ws) => {
   server.onMessage((msg) => ws.send(msg));
 };
 
-/** Hides navigator.gpu for the WebGL2 path, records sockets when asked, and watches every page. */
-function prepare(s, renderer = "webgpu") {
+/** Records sockets when asked and watches every page. */
+function prepare(s) {
   const openOriginal = s.open.bind(s);
   s.open = async (label, opts) => {
     const h = await openOriginal(label, opts);
     await muteAudio(h.context);
-    if (renderer === "webgl2") {
-      await h.context.addInitScript(() => {
-        Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
-      });
-    }
-    // Self-test faults (QA_SELF_TEST): boot.clean.webgl2 must FAIL on either.
+    // Self-test faults (QA_SELF_TEST): boot.clean must FAIL on either.
     if (MODE === "console") await h.context.addInitScript(() => console.error("qa self-test: injected console error"));
     if (MODE === "request") await h.context.addInitScript(() => fetch("http://127.0.0.1:1/qa-selftest").catch(() => undefined));
     if (trackSockets) await h.context.addInitScript(TRACK_SOCKETS);
@@ -194,26 +189,24 @@ async function holdViewport(context) {
   });
 }
 
-async function bootCase(s, base, renderer) {
-  prepare(s, renderer);
+async function bootCase(s, base) {
+  prepare(s);
   // The product registers its service worker; the Scenario default ("block") makes Playwright log its own warning.
   const h = await s.open("boot", { serviceWorkers: "allow" });
-  await startPractice(h, base, renderer);
-  // The webgl2 case hides navigator.gpu on purpose, so the app's WebGPU-unavailable notice is expected there.
-  const all = warningsOf(s);
-  const warnings = all.filter((w) => !(renderer === "webgl2" && /WebGPU unavailable/.test(w)));
+  await startPractice(h, base);
+  const warnings = warningsOf(s);
   return {
     pass: warnings.length === 0,
-    metrics: { "console.warnings": warnings.length, "console.expectedWarnings": all.length - warnings.length },
+    metrics: { "console.warnings": warnings.length },
     detail: warnings.length ? `${warnings.length} console warnings` : undefined,
   };
 }
 
-async function refreshPracticeCase(s, base, renderer) {
-  prepare(s, renderer);
+async function refreshPracticeCase(s, base) {
+  prepare(s);
   const h = await s.open("refresh");
   h.page.setDefaultTimeout(LOAD_TIMEOUT_MS);
-  await startPractice(h, base, renderer);
+  await startPractice(h, base);
   await h.page.reload();
   await menuName(h.page).waitFor({ timeout: LOAD_TIMEOUT_MS });
   return { pass: true };
@@ -232,8 +225,8 @@ async function refreshRoomCase(s, base) {
   return { pass: true, metrics: { "refresh.room.createMs": createMs } };
 }
 
-async function backForwardCase(s, base, renderer) {
-  prepare(s, renderer);
+async function backForwardCase(s, base) {
+  prepare(s);
   const h = await s.open("nav");
   await h.page.goto(base);
   await menuName(h.page).waitFor();
@@ -252,12 +245,12 @@ async function backForwardCase(s, base, renderer) {
   };
 }
 
-async function slowNetCase(s, base, renderer) {
-  prepare(s, renderer);
+async function slowNetCase(s, base) {
+  prepare(s);
   const h = await s.open("slow3g");
   await setNetwork(await cdpOf(h.page), "slow3g");
   const t0 = Date.now();
-  await startPractice(h, base, renderer, { timeout: SLOW_TIMEOUT_MS });
+  await startPractice(h, base, { timeout: SLOW_TIMEOUT_MS });
   return { pass: true, metrics: { "net.slow3g.readyMs": Date.now() - t0 } };
 }
 
@@ -659,7 +652,7 @@ async function resizeMatchCase(s) {
 }
 
 async function rotatePhoneCase(s, base, engine) {
-  prepare(s, "webgpu");
+  prepare(s);
   if (engine === "firefox") return rotatePhoneSplit(s, base);
   const h = await s.open("phone", { phone: true, name: uniqueName("ph") });
   await startPhonePractice(h.page, base);
@@ -831,27 +824,16 @@ for (const engine of engines) {
 
   if (MODE) {
     if (MODE === "badroom") await runCase(results, "badroom", (s) => badRoomCase(s, base), { ...opts, ignore: [CONSOLE_OFFLINE] });
-    else await runCase(results, "boot.clean.webgl2", (s) => bootCase(s, base, "webgl2"), opts);
+    else await runCase(results, "boot.clean", (s) => bootCase(s, base), opts);
     results.save();
     await browser.close().catch(() => undefined);
     continue;
   }
 
-  const gpu = cdp ? "webgpu" : "webgl2";
-  if (cdp) {
-    await runCase(results, "boot.clean.webgpu", (s) => bootCase(s, base, "webgpu"), opts);
-  } else {
-    await runCase(
-      results,
-      "boot.clean.webgpu",
-      () => ({ detail: "skipped: WebGPU is chromium-only here; boot.clean.webgl2 covers the fallback" }),
-      { ...opts, info: true },
-    );
-  }
-  await runCase(results, "boot.clean.webgl2", (s) => bootCase(s, base, "webgl2"), opts);
-  await runCase(results, "refresh.practice", (s) => refreshPracticeCase(s, base, gpu), opts);
+  await runCase(results, "boot.clean", (s) => bootCase(s, base), opts);
+  await runCase(results, "refresh.practice", (s) => refreshPracticeCase(s, base), opts);
   await runCase(results, "refresh.room", (s) => refreshRoomCase(s, base), opts);
-  await runCase(results, "nav.backForward", (s) => backForwardCase(s, base, gpu), opts);
+  await runCase(results, "nav.backForward", (s) => backForwardCase(s, base), opts);
   await runCase(results, "resize.match", (s) => resizeMatchCase(s), opts);
   await runCase(results, "rotate.phone.practice", (s) => rotatePhoneCase(s, base, engine), opts);
   await runCase(results, "tab.switch.match", (s) => tabSwitchCase(s), opts);
@@ -868,7 +850,7 @@ for (const engine of engines) {
   await runCase(results, "app.closed.room", (s) => appClosedCase(s), opts);
 
   if (cdp) {
-    await runCase(results, "net.slow3g.practice", (s) => slowNetCase(s, base, "webgpu"), opts);
+    await runCase(results, "net.slow3g.practice", (s) => slowNetCase(s, base), opts);
   } else {
     await runCase(
       results,
