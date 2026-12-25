@@ -1,6 +1,6 @@
 // Minimal observable store for app-level state (screen, identity, room, stats).
 
-import type { QuickQueue, RoomInfo, RoomState, XpAward } from "./protocol";
+import type { PlayerInfo, QuickQueue, RoomInfo, RoomState, XpAward } from "./protocol";
 import type { NetStatus, Transport } from "./net";
 
 export type Screen =
@@ -75,6 +75,8 @@ export interface AppState {
   /** The viewer's country (ISO alpha-2) from the room list: km or miles, and the flag column. Null if unknown. */
   country: string | null;
   room: RoomState | null;
+  /** Everyone who has been in the room since we came, by id, as last seen: their chat lines stay when they leave. */
+  people: ReadonlyMap<number, PlayerInfo>;
   chat: ChatLine[];
   /** Set while a match is running (from match_start or snapshot). */
   inMatch: boolean;
@@ -149,6 +151,7 @@ export function initialState(): AppState {
     rooms: [],
     country: null,
     room: null,
+    people: new Map(),
     chat: [],
     inMatch: false,
     tickHz: 0,

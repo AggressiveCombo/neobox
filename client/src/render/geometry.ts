@@ -94,15 +94,13 @@ export function setPlayerColors(colours: ReadonlyMap<number, number>): void {
   playerColours = new Map(colours);
 }
 
-/** Team colour (red, blue) or the per-id FFA colour, from the palette pref, as 0xRRGGBB. */
-export function playerRgb(team: number, id: number): number {
+/** Team colour (red, blue) or the per-id FFA colour, from the palette pref, as 0xRRGGBB. `own` is the colour the room gave
+ *  the player, for one who has left it. */
+export function playerRgb(team: number, id: number, own = playerColours.get(id)): number {
   const c = PALETTES[prefs.value.palette];
   if (team === TEAM_RED) return c.red;
   if (team === TEAM_BLUE) return c.blue;
-  if (team === TEAM_FFA && prefs.value.palette === "default") {
-    const own = playerColours.get(id);
-    if (own !== undefined) return own;
-  }
+  if (team === TEAM_FFA && prefs.value.palette === "default" && own !== undefined) return own;
   return c.ffa[id % c.ffa.length];
 }
 /** QA hook (like __qaCam): the client's colour for a player, so instruments can check the frame's corpse colour against it. */

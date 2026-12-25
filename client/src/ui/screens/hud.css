@@ -583,24 +583,34 @@
   background: rgb(0 0 0 / 0.35);
 }
 
+/* The whole chat, of which about eight lines show. The mouse wheel and a finger scroll it over any line. */
 .hud-chat-log {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  max-height: 24vh;
-  overflow: hidden;
-  justify-content: flex-end;
+  max-height: min(24vh, calc(8 * (1.35em + 6px)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   max-width: 100%;
   transition: opacity 400ms var(--ease);
 }
 
-.hud-chat-log.is-idle {
-  opacity: 0;
-  pointer-events: none;
+/* With the chat box open: a scrollbar, beside the lines so that they do not wrap anew (ui/scrollbars.ts). */
+.hud-chat-log.is-open {
+  max-width: calc(100% + var(--thin-scrollbar, 0px));
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hud-faint) var(--hud-solid);
+  pointer-events: auto;
 }
 
-.hud-chat-log.is-idle .hud-chat-line {
+.hud-chat-log.is-idle {
+  opacity: 0;
+}
+
+.hud-chat-log.is-idle * {
   pointer-events: none;
 }
 
@@ -617,6 +627,24 @@
 
 .hud-chat-name {
   font-weight: 500;
+}
+
+/* A name that opens the player's profile: text of its line, not a chip. */
+.hud-root button.hud-chat-profile {
+  --hud-solid: transparent;
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.hud-root button.hud-chat-profile:hover {
+  box-shadow: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .hud-chat-system {

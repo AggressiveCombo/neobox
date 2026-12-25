@@ -1020,6 +1020,7 @@ export function start(): Store<AppState> {
       serverName: "",
       rooms: [],
       room: null,
+      people: new Map(),
       chat: [],
       inMatch: false,
       tickHz: 0,
@@ -1048,6 +1049,7 @@ export function start(): Store<AppState> {
       // With the room, as in resetToMenu.
       reconnecting: false,
       room: null,
+      people: new Map(),
       chat: [],
       inMatch: false,
       tickHz: 0,
@@ -1353,6 +1355,7 @@ export function start(): Store<AppState> {
         sfx.room(store.state.room, msg.room, store.state.myId);
         store.set({
           room: msg.room,
+          people: new Map([...(sameRoom ? store.state.people : []), ...msg.room.players.map((p) => [p.id, p] as const)]),
           chat,
           invite: null,
           pending: null,

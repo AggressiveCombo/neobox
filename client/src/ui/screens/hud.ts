@@ -9,7 +9,7 @@ import type { Scene } from "../../frame";
 import { BIT } from "../../input";
 import { filterProfanity } from "../../profanity";
 import { TOUCH_SLOTS, muteMusic, prefs, type TouchAction, type TouchSlot } from "../../prefs";
-import { MAX_CHAT_LEN, TEAM_BLUE, TEAM_RED, TEAM_SPECTATOR, isTeamMode, type PlayerInfo, type XpAward } from "../../protocol";
+import { MAX_CHAT_LEN, TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR, isTeamMode, roomMode, type PlayerInfo, type XpAward } from "../../protocol";
 import { cssHex, mixRgb, playerRgb, setPlayerColors } from "../../render/geometry";
 import { objectiveLabel, objectiveProgress } from "../../render/overlay";
 import type { AppState, ChatLine, Stats } from "../../state";
@@ -19,11 +19,11 @@ import { h } from "../dom";
 import { icon, type IconName } from "../icons";
 import { openJukebox } from "../jukebox";
 import { confirmDialog, contrastRatio } from "../kit";
+import { showProfile } from "../profile";
 import { createScoreboard } from "../scoreboard";
 import { stickBits, stickOctant } from "../../touch-stick";
 
 const SCORE_INTERVAL_MS = 100;
-const CHAT_SHOWN = 8;
 /** A player counts as typing this long after their last typing signal. */
 const TYPING_MS = 3000;
 /** Minimum gap between our own typing signals. */
@@ -34,15 +34,20 @@ const XP_SHOW_MS = 3000;
 /** Ping above this turns the connection chip red. */
 const BAD_PING_MS = 150;
 
-/** The chat's ground (`--hud-solid`, hud.css). */
-const HUD_SOLID = 0x0a0a0a;
-/** A player's name colour as text: the palette colour lifted toward white until it reads at 4.5:1 on the chat ground. */
+/** The chat's ground at its lightest: a line's 90 % ink (hud.css) over a white map. */
+const CHAT_GROUND = 0x232323;
+/**
+ * A player's colour as a name in the chat, as light as 4.5:1 on its ground asks for. First brighter at the same hue and
+ * saturation, so that a dark colour stays recognisable, and toward white only from there.
+ */
 function nameText(rgb: number): number {
-  let t = 0;
-  while (t < 1 && contrastRatio(mixRgb(rgb, 0xffffff, t), HUD_SOLID) < 4.5) t += 0.02;
-  return mixRgb(rgb, 0xffffff, Math.min(t, 1));
+  const reads = (c: number): boolean => contrastRatio(c, CHAT_GROUND) >= 4.5;
+  const brightest = 255 / Math.max(1, rgb >>> 16, (rgb >>> 8) & 0xff, rgb & 0xff);
+  for (let k = 1; k < brightest; k += 0.02) if (reads(mixRgb(0, rgb, k))) return mixRgb(0, rgb, k);
+  const bright = mixRgb(0, rgb, brightest);
+  for (let t = 0; t < 1; t += 0.02) if (reads(mixRgb(bright, 0xffffff, t))) return mixRgb(bright, 0xffffff, t);
+  return 0xffffff;
 }
-
 
 /** What each touch action looks like and feeds the engine. Settings draws the same icons. */
 export const TOUCH_BUTTONS: Record<TouchAction, { bit: number; label: string; icon: IconName }> = {
@@ -348,7 +353,8 @@ export const hudScreen: HudFactory = (ctx) => {
   scoresEl.addEventListener("click", () => ctx.store.set({ showScores: false }));
 
   // Chat.
-  const chatLog = h("div", { class: "hud-chat-log", "aria-live": "polite" });
+  // Out of the Tab order, where Firefox puts what scrolls: the keyboard scrolls it from the chat box.
+  const chatLog = h("div", { class: "hud-chat-log", "aria-live": "polite", tabindex: "-1" });
   const typingEl = h("div", { class: "hud-typing", hidden: true });
   const chatInput = h("input", {
     class: "hud-chat-input",
@@ -550,7 +556,10 @@ export const hudScreen: HudFactory = (ctx) => {
     }
   }
   menuPanel.addEventListener("keydown", onMenuKey);
-  const unsubPrefs = prefs.subscribe(() => syncMenu());
+  const unsubPrefs = prefs.subscribe(() => {
+    syncMenu();
+    tintNames();
+  });
   document.addEventListener("fullscreenchange", syncMenu);
 
   const endBtn = h("button", { type: "button", class: "hud-end", hidden: true, onclick: endMatch }, icon("circle-stop", 16), h("span", { class: "hud-chip-label" }, "End match"));
@@ -728,11 +737,46 @@ export const hudScreen: HudFactory = (ctx) => {
     board.render(scene, roomNames, state.myId ?? -1, state.tickHz);
   }
 
+  /**
+   * The colours of the names in the chat, as custom properties of the log: a change reaches every line, those of players
+   * who left too. A player has the team's colour while the mode has teams, else their own.
+   */
+  function tintNames(): void {
+    const { room, people } = ctx.store.state;
+    const teams = room !== null && isTeamMode(roomMode(room) ?? -1);
+    for (const p of people.values()) {
+      const team = teams && p.team !== TEAM_SPECTATOR ? p.team : TEAM_FFA;
+      chatLog.style.setProperty(`--player-${p.id}`, cssHex(nameText(playerRgb(team, p.id, p.color))));
+    }
+  }
+
+  /** The name of a line's player. With an account it opens their profile, as in the lobby. */
+  function chatName(line: ChatLine): HTMLElement {
+    const player = line.from === null ? undefined : ctx.store.state.people.get(line.from);
+    const style = `color:var(--player-${line.from})`;
+    if (player?.account !== true) return h("span", { class: "hud-chat-name", style }, line.name);
+    return h(
+      "button",
+      {
+        type: "button",
+        class: "hud-chat-name hud-chat-profile",
+        style,
+        title: "View profile",
+        // a full log would put 200 names in the Tab order: the lobby has the same profiles for the keyboard
+        tabindex: "-1",
+        // the chat box keeps the focus, for when the profile closes
+        onmousedown: (e: Event) => e.preventDefault(),
+        onclick: () => showProfile(ctx, player.name),
+      },
+      line.name,
+    );
+  }
+
   /** One chat line. Others' text is masked when the profanity filter pref is on; our own is not. */
   function chatElement(line: ChatLine, host: boolean): HTMLElement {
     // the host loads a suggested map in the lobby, between matches: here it is only read
     if (line.map !== undefined) {
-      return h("div", { class: "hud-chat-line" }, line.map.offer === null ? `${line.name} suggests ${line.map.title} by ${line.map.author}` : `${line.name} suggests their map ${line.map.title}`);
+      return h("div", { class: "hud-chat-line" }, chatName(line), line.map.offer === null ? ` suggests ${line.map.title} by ${line.map.author}` : ` suggests their map ${line.map.title}`);
     }
     if (line.suggest !== undefined) {
       const sug = line.suggest;
@@ -740,7 +784,7 @@ export const hudScreen: HudFactory = (ctx) => {
         "div",
         { class: "hud-chat-line hud-chat-suggest" },
         icon("music", 14),
-        h("span", null, `${line.name} suggests ${sug.title}`),
+        h("span", null, chatName(line), ` suggests ${sug.title}`),
         host
           ? h(
               "button",
@@ -758,12 +802,7 @@ export const hudScreen: HudFactory = (ctx) => {
     const mine = line.from !== null && line.from === ctx.store.state.myId;
     const text = prefs.value.filterProfanity && line.from !== null && !mine ? filterProfanity(line.text) : line.text;
     const el = h("div", { class: line.from === null ? "hud-chat-line hud-chat-system" : "hud-chat-line" });
-    if (line.name !== "") {
-      const player = line.from === null ? undefined : roomPlayers.get(line.from);
-      const name = h("span", { class: "hud-chat-name" }, `${line.name}: `);
-      if (player !== undefined) name.style.color = cssHex(nameText(playerRgb(player.team, player.id)));
-      el.append(name);
-    }
+    if (line.name !== "") el.append(chatName(line), ": ");
     el.append(text === " " ? "\u00A0" : text);
     return el;
   }
@@ -772,10 +811,32 @@ export const hudScreen: HudFactory = (ctx) => {
   let chatFadeTimer: number | undefined;
   let chatIdle = false;
 
-  function scheduleChatFade(): void {
+  /** The log follows its newest line: the player has not scrolled back. */
+  let chatFollows = true;
+  chatLog.addEventListener(
+    "scroll",
+    () => {
+      const atNewest = chatLog.scrollHeight - chatLog.clientHeight - chatLog.scrollTop <= 24;
+      if (atNewest && chatFollows) return;
+      chatFollows = atNewest;
+      fitChat();
+      scheduleChatFade();
+    },
+    { passive: true },
+  );
+
+  /** Shows the faded log again, at its newest line. */
+  function wakeChat(): void {
     clearTimeout(chatFadeTimer);
+    if (!chatIdle) return;
     chatIdle = false;
     chatLog.classList.remove("is-idle");
+    chatFollows = true;
+    fitChat();
+  }
+
+  function scheduleChatFade(): void {
+    wakeChat();
     if (chatOpen) return;
     chatFadeTimer = window.setTimeout(() => {
       chatFadeTimer = undefined;
@@ -786,34 +847,51 @@ export const hudScreen: HudFactory = (ctx) => {
     }, CHAT_FADE_MS);
   }
 
-  /** The shown lines' elements, and what they were built with. The log is a live region: a kept line stays in place, so
+  /** The lines' elements, and what they were built with. The log is a live region: a kept line stays in place, so
    *  only new ones are read out. */
   let chatEls = new Map<ChatLine, HTMLElement>();
   let chatBuilt = "";
 
   function renderChat(lines: readonly ChatLine[]): void {
-    const recent = lines.slice(-CHAT_SHOWN);
     const host = isRoomHost();
     const built = `${host}|${prefs.value.filterProfanity}`;
     if (built !== chatBuilt) {
       chatBuilt = built;
-      chatEls.clear();
-      chatLog.replaceChildren();
+      // only the lines that change with it, or a screen reader would read the whole chat again
+      for (const line of chatEls.keys()) if (line.suggest !== undefined || filterProfanity(line.text) !== line.text) chatEls.delete(line);
     }
-    chatEls = new Map(recent.map((line) => [line, chatEls.get(line) ?? chatElement(line, host)]));
+    chatEls = new Map(lines.map((line) => [line, chatEls.get(line) ?? chatElement(line, host)]));
     const shown = new Set<Element>(chatEls.values());
     for (const el of Array.from(chatLog.children)) if (!shown.has(el)) el.remove();
-    for (const el of chatEls.values()) if (!el.isConnected) chatLog.append(el);
+    let next = chatLog.firstElementChild;
+    for (const el of chatEls.values()) {
+      if (el === next) next = next.nextElementSibling;
+      else chatLog.insertBefore(el, next);
+    }
+    if (lines.length > 0) scheduleChatFade();
     fitChat();
-    if (recent.length > 0) scheduleChatFade();
   }
 
-  /** Hides older lines the log's height would cut through: half a sentence at its top reads as a glitch. */
+  /** The line hidden by fitChat. */
+  let cutLine: HTMLElement | null = null;
+
+  /**
+   * Keeps the newest line in view, unless the player has scrolled back, and hides the one the log's top would cut
+   * through: half a sentence there reads as a glitch.
+   */
   function fitChat(): void {
-    const top = chatLog.offsetTop;
-    for (const el of chatLog.children as HTMLCollectionOf<HTMLElement>) {
-      el.style.visibility = el !== chatLog.lastElementChild && el.offsetTop < top ? "hidden" : "";
-    }
+    if (cutLine !== null) cutLine.style.visibility = "";
+    cutLine = null;
+    if (!chatFollows) return;
+    chatLog.scrollTop = chatLog.scrollHeight;
+    const lines = chatLog.children as HTMLCollectionOf<HTMLElement>;
+    // offsets are whole pixels, the scroll position need not be
+    const top = chatLog.offsetTop + chatLog.scrollTop - 1;
+    let i = lines.length - 1;
+    while (i >= 0 && lines[i].offsetTop >= top) i--;
+    if (i < 0 || i === lines.length - 1 || lines[i].offsetTop + lines[i].offsetHeight <= top) return;
+    cutLine = lines[i];
+    cutLine.style.visibility = "hidden";
   }
 
   /** Who is typing now (not us), from the server's typing signals. */
@@ -879,9 +957,8 @@ export const hudScreen: HudFactory = (ctx) => {
 
   function openChat(): void {
     chatOpen = true;
-    clearTimeout(chatFadeTimer);
-    chatIdle = false;
-    chatLog.classList.remove("is-idle");
+    wakeChat();
+    chatLog.classList.add("is-open");
     chatForm.hidden = false;
     chatBtn.setAttribute("aria-expanded", "true");
     chatInput.focus();
@@ -893,6 +970,9 @@ export const hudScreen: HudFactory = (ctx) => {
     chatInput.value = "";
     chatInput.blur();
     chatForm.hidden = true;
+    chatLog.classList.remove("is-open");
+    chatFollows = true;
+    fitChat();
     chatBtn.setAttribute("aria-expanded", "false");
     if (!chatIdle && chatLog.childElementCount > 0) scheduleChatFade();
   }
@@ -977,6 +1057,7 @@ export const hudScreen: HudFactory = (ctx) => {
     else if (e.key === "Escape") closeChat();
     else if (e.key === "ArrowUp") recallLine(chatInput, 1);
     else if (e.key === "ArrowDown") recallLine(chatInput, -1);
+    else if (e.key === "PageUp" || e.key === "PageDown") chatLog.scrollBy(0, (e.key === "PageUp" ? -0.8 : 0.8) * chatLog.clientHeight);
     else return;
     e.preventDefault();
     e.stopPropagation();
@@ -989,6 +1070,7 @@ export const hudScreen: HudFactory = (ctx) => {
       roomPlayers = new Map((state.room?.players ?? []).map((p): [number, PlayerInfo] => [p.id, p]));
       roomNames = new Map([...roomPlayers].map(([id, p]): [number, string] => [id, p.name]));
       setPlayerColors(new Map([...roomPlayers].map(([id, p]): [number, number] => [id, p.color])));
+      tintNames();
     }
     if (!same("showStats")) statsEl.hidden = !state.showStats;
     if (state.showStats && (!same("showStats") || !same("stats"))) renderStats(state.stats);
