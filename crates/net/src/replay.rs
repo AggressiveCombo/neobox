@@ -4,7 +4,7 @@
 //! their own client (they receive every confirmed tick anyway) and watch
 //! recordings with [`ReplayPlayer`].
 
-use crate::protocol::{valid_name, valid_tick_hz, DecodeError, MatchStart, Reader, TickData, TickEvent, Writer};
+use crate::protocol::{name_shape, valid_tick_hz, DecodeError, MatchStart, Reader, TickData, TickEvent, Writer};
 use crate::timeline::{checksum, decode_state, encode_state, load_maps, to_events, InputLog, MatchError};
 use base64::Engine;
 use neobox_sim::map::{MAX_MAP_SHAPES, MAX_MAP_VERTICES};
@@ -533,7 +533,8 @@ pub fn verify_clip(replay: &Replay, mut on_time: impl FnMut() -> bool) -> Result
     if !replay.checkpoints.is_empty() {
         return bad("unexpected checkpoints");
     }
-    if replay.names.len() > MAX_CLIP_JOINS || !replay.names.iter().all(|(_, name)| valid_name(name)) {
+    // recordings hold the names players have, old ones too
+    if replay.names.len() > MAX_CLIP_JOINS || !replay.names.iter().all(|(_, name)| name_shape(name)) {
         return bad("bad player names");
     }
     let ticks = replay.decode_ticks()?;

@@ -32,13 +32,20 @@ pub const TEAM_FFA: u8 = 1;
 pub const TEAM_RED: u8 = 2;
 pub const TEAM_BLUE: u8 = 3;
 
-/// A player name: 1 to 15 letters, digits, spaces or underscores, with no
-/// leading or trailing space (callers trim before they check).
-pub fn valid_name(name: &str) -> bool {
+/// A name as a player can have it: 1 to 15 letters, digits, spaces or
+/// underscores, with no leading or trailing space (callers trim before they
+/// check). Accounts keep such a name even where it could not be chosen now.
+pub fn name_shape(name: &str) -> bool {
     let n = name.chars().count();
     (1..=MAX_NAME_LEN).contains(&n)
         && name.trim() == name
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '_')
+}
+
+/// A name that can be chosen: also no two spaces in a row, which show as one
+/// and so pass for another player's name.
+pub fn valid_name(name: &str) -> bool {
+    name_shape(name) && !name.contains("  ")
 }
 
 /// Characters that must not reach other players: control characters (C0,
@@ -579,7 +586,7 @@ impl ClientFrame {
                 let mut changes = Vec::with_capacity(n);
                 for _ in 0..n {
                     let seq = r.var32()?;
-                    let t = now as i64 + r.svar()?;
+                    let t = (now as i64).checked_add(r.svar()?).ok_or(DecodeError)?;
                     let t = u32::try_from(t).map_err(|_| DecodeError)?;
                     changes.push((seq, t, r.u8()?));
                 }
@@ -727,6 +734,15 @@ mod tests {
         assert_eq!(ServerFrame::decode(&h.encode()).unwrap(), h);
         assert!(ClientFrame::decode(&[1, 0x80]).is_err());
     }
+
+    /// A tick offset at the end of the number range is refused, not added up past it.
+    #[test]
+    fn an_input_change_cannot_overflow_the_tick() {
+        let mut frame = vec![C_INPUT, 0, 1, 1, 1, 0];
+        // the largest offset as a zigzag varint, then the mask
+        frame.extend([0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01, 0]);
+        assert!(ClientFrame::decode(&frame).is_err());
+    }
 }
 
 #[cfg(test)]
@@ -785,7 +801,13 @@ mod clean_tests {
 
 #[cfg(test)]
 mod name_tests {
-    use super::valid_name;
+    use super::{name_shape, valid_name};
+
+    #[test]
+    fn two_spaces_in_a_row_cannot_be_chosen_but_an_old_name_keeps_them() {
+        assert!(!valid_name("John  Smith"));
+        assert!(name_shape("John  Smith"));
+    }
 
     #[test]
     fn names_must_not_start_or_end_with_space() {
