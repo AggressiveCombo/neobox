@@ -23,7 +23,7 @@ const NEWS: NewsEntry[] = [
     date: "2026-12-26",
     items: [
       "Windows such as Report a bug and Upload a map stay open when you select text with the mouse and let go outside them. They used to close, and what you had typed was gone.",
-      "Clicks no longer get lost when a list changes under the mouse, such as the players in a lobby, your friends or the maps you search.",
+      "Clicks and taps no longer get lost when a list changes under them, such as the players in a lobby, your friends or the maps you search.",
     ],
   },
   {
