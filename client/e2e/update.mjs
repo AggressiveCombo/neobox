@@ -132,15 +132,25 @@ const KEEP_SOCKET = () => {
 };
 
 /**
- * Pages of `s` as players have them, with the service worker, and `sockets` on their handles: every game socket so far
- * with the version it names, whether it closed, and the longest silence on it since `gap` was last set to 0.
+ * Runs in the page: it draws four times a second. Without a graphics card five games share some 24 frames a second, and
+ * a page that opens its canvas waits for all of them, for 20 s and more.
  */
-function watchSockets(s) {
+const DRAW_RARELY = () => {
+  window.requestAnimationFrame = (draw) => setTimeout(() => draw(performance.now()), 250);
+  window.cancelAnimationFrame = (id) => clearTimeout(id);
+};
+
+/**
+ * Pages of `s` as players have them, with the service worker and `scripts` run in them first, and `sockets` on their
+ * handles: every game socket so far with the version it names, whether it closed, and the longest silence on it since
+ * `gap` was last set to 0.
+ */
+function watchSockets(s, ...scripts) {
   const open = s.open.bind(s);
   s.open = async (label, opts) => {
     const h = await open(label, { ...opts, serviceWorkers: "allow", route: false });
     h.sockets = [];
-    await h.context.addInitScript(KEEP_SOCKET);
+    for (const script of [KEEP_SOCKET, ...scripts]) await h.context.addInitScript(script);
     h.page.on("websocket", (ws) => {
       const url = new URL(ws.url());
       if (url.pathname !== "/ws") return;
@@ -177,7 +187,7 @@ const connected = async (base, code) => (await adminRoom(base, code)).players.fi
 
 async function updateMidMatch(s) {
   const world = worlds.get(s.base);
-  watchSockets(s);
+  watchSockets(s, DRAW_RARELY);
   const { host, guest, code, roomName, hostName, guestName } = await matchWithGuest(s, { objectiveLimit: 50 });
   const [first] = world.versions;
   const old = first.build;
