@@ -34,6 +34,7 @@ const NEWS: NewsEntry[] = [
       "Arrow keys and Space scroll pages. Until now they did nothing there.",
       "On phones, pages no longer slide sideways.",
       "Capture zones with letters are taken in order: Red starts at A, Blue at the last letter. If you stand on one your team can't take yet, the game now tells you which one comes first and where it is.",
+      "When you spectate, you see exactly what happened. Players used to run past a turn and get pulled back when their keys arrived late. For that, the picture is about a quarter of a second behind the players, on a bad connection a little more.",
       "Map editor: on big maps, zooming and dragging follow the mouse sooner. The snow holds still while you do either.",
       "Map editor: big maps open sooner, and Save opens its dialog at once instead of waiting for the server.",
     ],

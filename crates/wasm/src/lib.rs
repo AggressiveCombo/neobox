@@ -234,7 +234,7 @@ fn begin(a: &mut App, mut session: ClientSession, now_ms: f64) {
     let tick = session.head() as f64;
     // start ahead of the server by half a round trip plus a small margin
     let lead = (a.rtt.rtt().unwrap_or(0.0) / 2000.0) * hz + 2.0;
-    let mut clock = TickClock::new(hz, tick, lead);
+    let mut clock = if session.local.is_some() { TickClock::new(hz, tick, lead) } else { TickClock::watching(hz, tick) };
     clock.continue_frames(a.frames_sent);
     a.clock = Some(clock);
     a.warm_ms = Some(0.0);
@@ -334,7 +334,12 @@ pub unsafe extern "C" fn nb_server_frame(ptr: u32, len: u32, now_ms: f64) -> i32
                 a.last_feed_ms = now_ms;
                 if let Some(s) = a.session.as_mut() {
                     let was = s.desync.is_some();
+                    let known = s.known;
                     a.frame.ease.apply(s, |s| s.on_ticks(&ticks));
+                    // a batch comes twice when both ways are in use: only the first says when its tick arrived
+                    if let Some(c) = a.clock.as_mut().filter(|_| s.known > known) {
+                        c.on_batch((s.known - 1) as f64, (now_ms - a.last_now) / 1000.0);
+                    }
                     if let Some(r) = a.recorder.as_mut() {
                         r.push(&ticks);
                         r.capture(s.base, s.confirmed_state());
@@ -621,18 +626,20 @@ pub extern "C" fn nb_frame(now_ms: f64, mask: u32) -> u32 {
         // what the player sees and hears at once (sounds, bat hit visuals), which a rollback may undo
         a.feed.clear();
         let new_head = s.head();
-        s.drain_confirmed(|tick, prev, cur| a.feed.add_confirmed(tick, prev, cur));
-        s.drain_predicted(|tick, prev, cur| a.feed.add_predicted(tick, prev, cur));
+        // someone who watches is drawn behind the newest tick: its events wait until it is on screen
+        let drawn = if s.local.is_some() { u32::MAX } else { target + 1 };
+        s.drain_confirmed(drawn, |tick, prev, cur| a.feed.add_confirmed(tick, prev, cur));
+        s.drain_predicted(drawn, |tick, prev, cur| a.feed.add_predicted(tick, prev, cur));
         a.feed.forget_before(s.base);
         a.frame.ease.frame(s, tick_f, dt);
         let (prev, cur, alpha) = s.pair_at(tick_f);
         // others' keys as last confirmed; the page draws the local player's from its own input
         if cur.round.intro > -1.0 && s.known > 0 {
             let others = cur.players.iter().map(|(id, _)| id).filter(|&id| s.local != Some(id));
-            a.frame.fire_held.extend(others.filter(|&id| s.local_mask_at(id, s.known - 1) & FIRE_KEYS != 0));
+            a.frame.fire_held.extend(others.filter(|&id| s.local_mask_at(id, (s.known - 1).min(target)) & FIRE_KEYS != 0));
         }
         let meta = Meta {
-            tick: new_head,
+            tick: new_head.min(drawn),
             local: s.local.map_or(-1, |l| l as i32),
             prediction: (new_head.saturating_sub(s.known)) as f32,
             rollbacks_per_s: a.rollback_rate,

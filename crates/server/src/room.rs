@@ -2780,9 +2780,10 @@ impl Room {
                 if !f.changes.is_empty() {
                     p.active = now;
                 }
-                // everyone else, spectators too, learns each accepted change now rather than with the next batch
+                // the other players learn each accepted change now rather than with the next batch, as they predict;
+                // spectators see only what is confirmed
                 for &(tick, mask) in &receipt.taken {
-                    for q in self.players.iter().filter(|q| q.id != id) {
+                    for q in self.players.iter().filter(|q| q.id != id && q.in_match) {
                         q.send(Out::Binary(ServerFrame::Hint { player: id, tick, mask }.encode()));
                     }
                 }
@@ -3423,14 +3424,16 @@ mod tests {
         assert!(!dropped && udp > 0, "dropped {dropped}, udp {udp}");
     }
 
-    /// Spectators predict like players do, so a key change that reached them with its batch alone was corrected later.
+    /// Players predict, so a key change that reached them with its batch alone would be corrected later. Spectators do not.
     #[tokio::test]
-    async fn a_key_change_goes_ahead_of_its_batch_to_spectators_too() {
+    async fn a_key_change_goes_ahead_of_its_batch_to_the_other_players() {
         let (hub, _) = start().await;
         let (room, id, host, mut host_rx) = running_match(hub).await;
         let (guest, mut rx) = conn("Guest", "10.0.0.2");
-        let watching = join(&room, guest.clone()).await;
-        send(&room, watching, &guest, ClientMsg::SetTeam { team: TEAM_SPECTATOR });
+        join(&room, guest).await;
+        let (watcher, mut watcher_rx) = conn("Watcher", "10.0.0.3");
+        let watching = join(&room, watcher.clone()).await;
+        send(&room, watching, &watcher, ClientMsg::SetTeam { team: TEAM_SPECTATOR });
         settle(&room).await;
         let frame = ClientFrame::Input(InputFrame { ack: 0, now: 0, frame: 1, changes: vec![(1, 0, 5)] });
         let _ = room.tx.send(RoomCmd::Frame { player: id, frame, udp: false, out: host.out.clone() });
@@ -3447,6 +3450,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(hints(&mut rx), [(id, 5)]);
+        assert_eq!(hints(&mut watcher_rx), []);
         assert_eq!(hints(&mut host_rx), [], "the sender knows its own keys");
     }
 

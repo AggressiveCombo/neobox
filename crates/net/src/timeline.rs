@@ -606,11 +606,11 @@ impl ClientSession {
         self.feed = Some(FeedCursor { confirmed: self.base, predicted: self.base });
     }
 
-    /// Feed the pairs of the confirmed ticks not drained yet. Confirmed states never change again,
+    /// Feed the pairs of the confirmed ticks up to `drawn` not drained yet. Confirmed states never change again,
     /// so their events agree on every client.
-    pub fn drain_confirmed(&mut self, mut f: impl FnMut(u32, &State, &State)) {
+    pub fn drain_confirmed(&mut self, drawn: u32, mut f: impl FnMut(u32, &State, &State)) {
         let Some(c) = self.feed else { return };
-        let to = self.known;
+        let to = self.known.min(drawn).max(c.confirmed);
         let mut logged = None;
         for (t, p, q) in self.pairs_between(c.confirmed, to) {
             if t % CLIENT_HASH_INTERVAL == 0 {
@@ -626,11 +626,11 @@ impl ClientSession {
         }
     }
 
-    /// Feed the pairs of the predicted ticks not drained yet. Presentation only: a rollback may undo them,
+    /// Feed the pairs of the predicted ticks up to `drawn` not drained yet. Presentation only: a rollback may undo them,
     /// and then the recomputed ticks are fed again (the consumer keeps what it has fed, see [`FedKeys`]).
-    pub fn drain_predicted(&mut self, mut f: impl FnMut(u32, &State, &State)) {
+    pub fn drain_predicted(&mut self, drawn: u32, mut f: impl FnMut(u32, &State, &State)) {
         let Some(c) = self.feed else { return };
-        let to = self.head();
+        let to = self.head().min(drawn).max(c.predicted);
         for (t, p, q) in self.pairs_between(c.predicted, to) {
             f(t, p, q);
         }
@@ -1052,10 +1052,22 @@ pub struct TickClock {
     floor: u32,
     /// newest frame a margin was taken from
     last_frame: u32,
+    /// Someone who only watches: the clock runs behind the confirmed ticks instead of ahead of the server, so nothing
+    /// drawn has to be corrected. The margin is then how many ticks are confirmed past the drawn one when a batch arrives.
+    watching: bool,
+    /// ticks of time passed, at the plain tick rate: against the clock itself, its own changes of speed would count as spread
+    passed: f64,
+    /// the newest arrival since the last update: `passed` and `tick` measured against its confirmed tick
+    arrived: Option<(f64, f64)>,
     stats: ClockStats,
 }
 
 impl TickClock {
+    /// A clock for someone who only watches, fed by [`Self::on_batch`].
+    pub fn watching(hz: f64, confirmed: f64) -> TickClock {
+        TickClock { watching: true, ..TickClock::new(hz, confirmed, -2.0) }
+    }
+
     pub fn new(hz: f64, start_tick: f64, lead: f64) -> TickClock {
         TickClock {
             hz,
@@ -1068,6 +1080,9 @@ impl TickClock {
             frames: 0,
             floor: 1,
             last_frame: 0,
+            watching: false,
+            passed: 0.0,
+            arrived: None,
             stats: ClockStats::default(),
         }
     }
@@ -1103,6 +1118,10 @@ impl TickClock {
     /// sent before the last correction: such a margin still shows the offset
     /// that correction removed, and would correct it again.
     pub fn on_margin(&mut self, frame: u32, margin_ticks: f64) {
+        // someone who watches has no inputs that must be on time
+        if self.watching {
+            return;
+        }
         if frame < self.floor || frame <= self.last_frame {
             self.stats.stale += 1;
             if (margin_ticks - self.target_margin).abs() > 8.0 {
@@ -1110,18 +1129,36 @@ impl TickClock {
             }
             return;
         }
-        self.stats.margins += 1;
         self.last_frame = frame;
         self.spread.push(margin_ticks);
+        self.take_margin(margin_ticks);
+    }
+
+    /// The batch of tick `newest` arrived `since` seconds after the last [`Self::update`]. Of several between two frames
+    /// the last one counts: after an outage they arrive all at once, and how late the first ones were is over.
+    pub fn on_batch(&mut self, newest: f64, since: f64) {
+        if self.watching {
+            let at = newest - since * self.hz;
+            self.arrived = Some((at - self.passed, at - self.tick));
+        }
+    }
+
+    /// Move the clock by `margin` ticks of arrival margin: forward for a player, back for someone who watches.
+    fn shift(&mut self, margin: f64) {
+        self.tick += if self.watching { -margin } else { margin };
+        self.stats.corrections += 1;
+        self.restart_feedback();
+    }
+
+    fn take_margin(&mut self, margin_ticks: f64) {
+        self.stats.margins += 1;
         self.target_margin = (1.0 + 2.0 * self.spread.get()).clamp(1.0, MAX_TARGET_MARGIN);
         if !self.have_margin {
             self.margin = margin_ticks;
             self.have_margin = true;
             // large errors are corrected immediately
             if (margin_ticks - self.target_margin).abs() > 8.0 {
-                self.tick += self.target_margin - margin_ticks;
-                self.stats.corrections += 1;
-                self.restart_feedback();
+                self.shift(self.target_margin - margin_ticks);
                 self.have_margin = false;
             }
         } else {
@@ -1129,9 +1166,7 @@ impl TickClock {
             self.smoothed += 1;
             let lasting = self.smoothed >= Self::SETTLED && (self.margin - self.target_margin).abs() > Self::MAX_SLEW;
             if lasting || (margin_ticks - self.target_margin).abs() > 15.0 {
-                self.tick += self.target_margin - if lasting { self.margin } else { margin_ticks };
-                self.stats.corrections += 1;
-                self.restart_feedback();
+                self.shift(self.target_margin - if lasting { self.margin } else { margin_ticks });
                 self.margin = self.target_margin;
             }
         }
@@ -1161,9 +1196,20 @@ impl TickClock {
     /// clock stepped: the clock resyncs at once to the server's `confirmed` tick
     /// plus the target lead, instead of running ahead or behind for seconds.
     pub fn update(&mut self, dt: f64, confirmed: f64) -> f64 {
+        if let Some((arrival, margin)) = self.arrived.take() {
+            self.spread.push(arrival);
+            self.take_margin(margin);
+        }
+        self.passed += dt * self.hz;
+        // someone who watches is behind the confirmed tick by the margin, and by up to one tick more after a batch
+        let (resync, behind) = if self.watching {
+            (confirmed - self.target_margin - 0.5, confirmed - self.target_margin - 1.0 - self.tick)
+        } else {
+            (confirmed + self.target_margin, confirmed - self.tick)
+        };
         if !(0.0..=Self::MAX_GAP_S).contains(&dt) {
             self.stats.gap_resets += 1;
-            self.tick = confirmed + self.target_margin;
+            self.tick = resync;
             self.margin = self.target_margin;
             self.have_margin = false;
             self.restart_feedback();
@@ -1171,16 +1217,16 @@ impl TickClock {
         }
         // If the local clock fell behind the server's confirmed tick, catch up quickly so interpolation
         // never clamps to a stale tick (which would visually lock rendering to the 30 Hz server rate).
-        let behind = confirmed - self.tick;
         if behind > 3.0 {
-            self.tick = confirmed + self.target_margin;
+            self.tick = resync;
             self.stats.corrections += 1;
             self.margin = self.target_margin;
             self.have_margin = false;
             self.restart_feedback();
             return self.tick;
         }
-        let err = if self.have_margin { self.target_margin - self.margin } else { 0.0 };
+        let short = if self.have_margin { self.target_margin - self.margin } else { 0.0 };
+        let err = if self.watching { -short } else { short };
         let mut rate = 1.0 + (err * 0.03).clamp(-0.1, 0.1);
         if behind > 0.5 {
             rate = rate.max(1.0 + (behind * 0.1).clamp(0.06, 0.25));
@@ -1386,24 +1432,24 @@ mod tests {
         reference.attach_feed();
         reference.on_ticks(&ticks);
         let mut want = Vec::new();
-        reference.drain_confirmed(|_, _, cur| want.push(checksum(cur)));
+        reference.drain_confirmed(u32::MAX, |_, _, cur| want.push(checksum(cur)));
 
         // predicts player 0 idle; the server holds it left from tick 0
         let mut c = ClientSession::new(start(), Some(0)).unwrap();
         c.attach_feed();
         c.advance_to(PREDICTION_CAP);
         let mut predicted = Vec::new();
-        c.drain_predicted(|_, _, cur| predicted.push(checksum(cur)));
+        c.drain_predicted(u32::MAX, |_, _, cur| predicted.push(checksum(cur)));
         c.on_ticks(&ticks);
         assert!(c.rollbacks > 0);
         let mut got = Vec::new();
-        c.drain_confirmed(|_, _, cur| got.push(checksum(cur)));
+        c.drain_confirmed(u32::MAX, |_, _, cur| got.push(checksum(cur)));
         // the rollback rewinds the predicted feed to its first tick: all predicted ticks come round again,
         // while the confirmed feed has nothing left
         let mut refed = 0;
-        c.drain_predicted(|_, _, _| refed += 1);
+        c.drain_predicted(u32::MAX, |_, _, _| refed += 1);
         let mut again = 0;
-        c.drain_confirmed(|_, _, _| again += 1);
+        c.drain_confirmed(u32::MAX, |_, _, _| again += 1);
         assert_eq!(predicted.len(), PREDICTION_CAP as usize);
         assert_eq!(refed, ticks.len());
         assert_ne!(predicted, want);
@@ -1731,7 +1777,88 @@ mod tests {
             feed(&mut c, 2.0);
             let t = c.update(step, 100.0);
             assert_eq!(t, 100.0 + c.target_margin);
+            let mut c = TickClock::watching(HZ, 0.0);
+            let t = c.update(step, 100.0);
+            assert!((96.0..=99.0).contains(&t), "someone who watches is at {t}");
         }
+    }
+
+    /// What someone who watches sees: for each 60 Hz frame the drawn tick and the confirmed one. `arrives` is when the
+    /// batch of a tick arrives, in ms.
+    fn watched(secs: f64, arrives: impl Fn(u32) -> f64) -> Vec<(f64, f64)> {
+        let mut c = TickClock::watching(HZ, 0.0);
+        let (mut known, mut last, mut out) = (0, 0.0, Vec::new());
+        for i in 1..(secs * 60.0) as u32 {
+            let t = i as f64 * FRAME_MS;
+            while arrives(known) <= t {
+                c.on_batch(known as f64, (arrives(known) - last) / 1000.0);
+                known += 1;
+            }
+            out.push((c.update((t - last) / 1000.0, known as f64), known as f64));
+            last = t;
+        }
+        out
+    }
+
+    /// Fails unless every frame shows only confirmed ticks (it draws towards the next one), at most four behind, and time
+    /// passes evenly.
+    fn assert_smooth(frames: &[(f64, f64)]) {
+        for (i, w) in frames.windows(2).enumerate() {
+            let ((was, _), (tick, known)) = (w[0], w[1]);
+            assert!(tick + 1.0 <= known && known - tick <= 4.0, "frame {i}: tick {tick:.2} of {known}");
+            assert!((0.44..0.56).contains(&(tick - was)), "frame {i}: a step of {:.2} ticks", tick - was);
+        }
+    }
+
+    /// Batches up to 20 ms late: nothing drawn is a prediction, so nothing has to be corrected.
+    #[test]
+    fn who_watches_sees_only_confirmed_ticks() {
+        let frames = watched(30.0, |tick| tick as f64 * 1000.0 / HZ + 50.0 + (tick * 7919 % 21) as f64);
+        assert_smooth(&frames[120..]);
+    }
+
+    /// Batches held up for 600 ms arrive all at once: two seconds later the view runs as before.
+    #[test]
+    fn who_watches_recovers_from_an_outage() {
+        let frames = watched(12.0, |tick| {
+            let at = tick as f64 * 1000.0 / HZ + 50.0;
+            if (5000.0..5600.0).contains(&at) { 5600.0 } else { at }
+        });
+        assert_smooth(&frames[120..290]);
+        assert_smooth(&frames[456..]);
+        let back = frames.windows(2).map(|w| w[0].0 - w[1].0).fold(0.0, f64::max);
+        assert!(back <= 1.0, "the view went back {back:.2} ticks");
+    }
+
+    /// Someone who watches is drawn behind the newest tick: the events of a tick wait until it is drawn, and the states
+    /// around it are still there then.
+    #[test]
+    fn what_is_not_drawn_yet_waits() {
+        let mut server = ServerMatch::new(start()).unwrap();
+        server.submit(0, &InputFrame { ack: 0, now: 0, frame: 0, changes: vec![(1, 0, LEFT)] });
+        let ticks: Vec<TickData> = (0..20).map(|_| server.step()).collect();
+        let mut all = ClientSession::new(start(), None).unwrap();
+        all.attach_feed();
+        all.on_ticks(&ticks);
+        let mut want = vec![checksum(ClientSession::new(start(), None).unwrap().state())];
+        all.drain_confirmed(u32::MAX, |_, _, cur| want.push(checksum(cur)));
+
+        let mut c = ClientSession::new(start(), None).unwrap();
+        c.attach_feed();
+        let mut fed = Vec::new();
+        for (i, t) in ticks.iter().enumerate() {
+            c.on_ticks(std::slice::from_ref(t));
+            // three ticks behind; a frame can still show the pair of the one before after the next batch
+            for drawn in (i as u32).saturating_sub(3)..=(i as u32).saturating_sub(2) {
+                c.drain_confirmed(drawn, |tick, _, cur| fed.push((tick, checksum(cur))));
+                c.drain_predicted(drawn, |_, _, _| {});
+                if drawn > 0 {
+                    let (prev, cur, part) = c.pair_at(drawn as f64 - 0.25);
+                    assert_eq!((checksum(prev), checksum(cur), part), (want[drawn as usize - 1], want[drawn as usize], 0.75));
+                }
+            }
+        }
+        assert_eq!(fed, (1..=17).map(|t| (t, want[t as usize])).collect::<Vec<_>>());
     }
 
     /// Ordinary frames still advance the clock.
@@ -1841,7 +1968,7 @@ mod tests {
             let bat = |r: &std::ops::Range<u32>| if r.contains(&t) { BAT } else { 0 };
             c.local_input(t, if who == 0 { bat(&predict) } else { 0 });
             c.advance_to(t + 1);
-            c.drain_predicted(|tick, prev, cur| {
+            c.drain_predicted(u32::MAX, |tick, prev, cur| {
                 for h in bat_hits_between(tick, prev, cur) {
                     if fed.first(h.0, (h.1, h.2, h.3)) {
                         predicted.push(h);
@@ -1852,13 +1979,13 @@ mod tests {
             in_flight.push_back(server.step());
             if in_flight.len() > lag {
                 c.on_ticks(&[in_flight.pop_front().unwrap()]);
-                c.drain_confirmed(|tick, prev, cur| confirmed.extend(bat_hits_between(tick, prev, cur)));
+                c.drain_confirmed(u32::MAX, |tick, prev, cur| confirmed.extend(bat_hits_between(tick, prev, cur)));
             }
         }
         for d in in_flight {
             c.on_ticks(&[d]);
         }
-        c.drain_confirmed(|tick, prev, cur| confirmed.extend(bat_hits_between(tick, prev, cur)));
+        c.drain_confirmed(u32::MAX, |tick, prev, cur| confirmed.extend(bat_hits_between(tick, prev, cur)));
         (predicted, confirmed)
     }
 

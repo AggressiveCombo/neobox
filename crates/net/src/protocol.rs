@@ -548,7 +548,7 @@ pub enum ServerFrame {
     Batch { ticks: Vec<TickData>, input_ack: u32, margin16: i32, margin_frame: u32 },
     Pong { client_time: f64, server_tick: u32, tick_phase: f64 },
     Checksum { tick: u32, hash: u64 },
-    /// A change the server accepted for `player`, sent ahead of the batch of its tick.
+    /// A change the server accepted for `player`, sent to the other players ahead of the batch of its tick.
     Hint { player: u32, tick: u32, mask: u8 },
 }
 

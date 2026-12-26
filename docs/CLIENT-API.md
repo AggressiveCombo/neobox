@@ -86,7 +86,7 @@ Strings are UTF-8. Every call is synchronous and cheap except where noted.
 | `nb_alloc` | `(len: u32) -> u32` | Allocate `len` bytes for passing input data. |
 | `nb_free` | `(ptr: u32, len: u32)` | Free a buffer from `nb_alloc`. |
 | `nb_error_ptr`/`nb_error_len` | `() -> u32` | Last error message (after a call returned `< 0`). |
-| `nb_match_start` | `(json: u32, json_len: u32, local: i32, now_ms: f64) -> i32` | Start a session from the `start` object of a `match_start` message (JSON text). `local` = your player id, or `-1` to spectate. 0 = ok. |
+| `nb_match_start` | `(json: u32, json_len: u32, local: i32, now_ms: f64) -> i32` | Start a session from the `start` object of a `match_start` message (JSON text). `local` = your player id, or `-1` to spectate: the match is then drawn a little behind the newest confirmed tick instead of predicted, and its sounds and events come with it. 0 = ok. |
 | `nb_match_snapshot` | `(json: u32, json_len: u32, local: i32, tick: u32, snap: u32, snap_len: u32, now_ms: f64) -> i32` | Same, from a `snapshot` message (`state` is base64: decode it to bytes first). |
 | `nb_match_end` | `()` | Drop the session. |
 | `nb_server_frame` | `(ptr: u32, len: u32, now_ms: f64) -> i32` | Feed one binary server frame received at `now_ms` (`performance.now()`, the clock pings are stamped with). Returns 0, or 1 if a resync is needed (send `{"t":"resync"}`). |
@@ -111,11 +111,11 @@ Little-endian. Word = 4 bytes. View it as both `Uint32Array` and
 `Float32Array` over `memory.buffer` at `nb_frame_ptr()` (re-create the views
 if `memory.buffer` changed).
 
-Header (words 0..51):
+Header (words 0..54):
 
 | Word | Type | Field |
 | --- | --- | --- |
-| 0 | u32 | layout version (12) |
+| 0 | u32 | layout version (13) |
 | 1 | u32 | world vertex count |
 | 2 | u32 | world vertex offset (words) |
 | 3 | u32 | player count |
@@ -164,6 +164,8 @@ Header (words 0..51):
 | 49 | u32 | projectile count |
 | 50 | u32 | projectile offset (words) |
 | 51 | u32 | first world vertex drawn over the players (projectiles, their trails and effects); those before it are drawn under them |
+| 52 | u32 | the local player stands on a capture zone its team cannot take yet: the number of the zone to take first, plus one (0 none) |
+| 53, 54 | f32 | that zone's x and y |
 
 World vertices: 3 words each `x f32, y f32, colour u32`; the colour's bytes
 in memory are R, G, B, A (i.e. `r | g << 8 | b << 16 | a << 24`, ready for a
