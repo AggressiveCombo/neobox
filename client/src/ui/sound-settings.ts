@@ -50,8 +50,8 @@ function flag(label: string, hint: string | null, read: (p: Prefs) => boolean, w
   };
 }
 
-/** The Sound panel's body, kept in step with prefs whenever they change. */
-export function soundSettingsSection(): HTMLElement {
+/** The Sound panel's body, kept in step with prefs whenever they change until `destroy`. */
+export function soundSettingsSection(): { el: HTMLElement; destroy(): void } {
   const master = level("Volume", (v) => prefs.set({ volume: v / 100 }));
   const music = level("Music volume", (v) => prefs.set({ musicVolume: v / 100 }));
   const effects = level("Effects volume", (v) => prefs.set({ sfxVolume: v / 100 }));
@@ -70,14 +70,12 @@ export function soundSettingsSection(): HTMLElement {
   );
   const youtubeBox = youtube.querySelector("input");
   if (!youtubeBox) throw new Error("toggle without a switch");
-  const unsubscribe = onYouTubeAllowed((on) => {
+  const unsubYouTube = onYouTubeAllowed((on) => {
     youtubeBox.checked = on;
-    // The Sound panel is built each time Settings opens: stop listening once it has left the page.
-    if (!root.isConnected) unsubscribe();
   });
 
   // What silences everything first, the other switches and the one that is about privacy; the levels beside them.
-  const root = h(
+  const el = h(
     "div",
     { class: "sound-settings" },
     h("div", { class: "settings-item" }, muteAll.el, ...switches.map((s) => s.el), h("div", { class: "settings-field" }, youtube, youtubeLegalLinks())),
@@ -92,12 +90,12 @@ export function soundSettingsSection(): HTMLElement {
     for (const s of [muteAll, ...switches]) s.set(p);
   };
   sync(prefs.value);
-  const unsubPrefs = prefs.subscribe((p) => {
-    if (!root.isConnected) {
+  const unsubPrefs = prefs.subscribe(sync);
+  return {
+    el,
+    destroy() {
+      unsubYouTube();
       unsubPrefs();
-      return;
-    }
-    sync(p);
-  });
-  return root;
+    },
+  };
 }

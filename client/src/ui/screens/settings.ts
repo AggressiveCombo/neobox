@@ -683,6 +683,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
     h("div", { class: "settings-columns" }, item(touchSize.el, touchPreview, leftHanded.el), touchLayout),
   );
 
+  const sound = soundSettingsSection();
   const el = page(
     "settings-page",
     pageHead({
@@ -698,7 +699,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
         "div",
         { class: "settings-body" },
         LISTED[0].id === "touch" ? [touchSection, controlsSection] : [controlsSection, touchSection],
-        section("sound", "Sound", null, soundSettingsSection()),
+        section("sound", "Sound", null, sound.el),
         section(
           "display",
           "Display",
@@ -772,6 +773,7 @@ export const settingsScreen: ScreenFactory = (ctx) => {
       stopCapture();
       closePicker?.();
       unsubscribe();
+      sound.destroy();
       el.remove();
     },
   };

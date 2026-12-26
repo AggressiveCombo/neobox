@@ -732,6 +732,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
       window.removeEventListener("pagehide", flushDraft);
       document.removeEventListener("visibilitychange", flushDraft);
       window.removeEventListener("beforeunload", onBeforeUnload);
+      // the browser keeps the query for as long as it has a listener, and with it this whole screen
+      portraitPhone.removeEventListener("change", placeRail);
       observer.disconnect();
       controls.destroy();
       if (testing) {
