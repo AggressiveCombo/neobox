@@ -24,6 +24,7 @@ const NEWS: NewsEntry[] = [
     items: [
       "Votes and stars on maps show the moment you press them, however far you are from the server.",
       "Friend requests, blocking and saving your own maps show their result twice as fast.",
+      "A map you upload is in your list sooner, with its picture. A map code you paste shows its preview at once, and the preview no longer moves the button away while you press it.",
     ],
   },
   {

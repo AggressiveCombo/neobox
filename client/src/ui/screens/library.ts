@@ -981,12 +981,17 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       setFieldError(input, valid ? null : "That is not a valid map code.");
       return valid;
     };
-    input.addEventListener("input", () => {
+    input.addEventListener("input", (e) => {
       clearTimeout(previewTimer);
-      previewTimer = window.setTimeout(() => {
-        previewTimer = undefined;
-        void check();
-      }, PREVIEW_DELAY_MS);
+      const pasted = (e as InputEvent).inputType === "insertFromPaste";
+      previewTimer = window.setTimeout(
+        () => {
+          previewTimer = undefined;
+          // the preview moves the buttons below it: not under a press
+          afterPress(() => void check());
+        },
+        pasted ? 0 : PREVIEW_DELAY_MS,
+      );
     });
     return { input, nodes, check };
   }

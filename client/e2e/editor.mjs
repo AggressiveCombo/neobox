@@ -694,6 +694,7 @@ async function libraryCleanUp(s) {
   await detail.locator("summary").click();
   await detail.getByLabel("Name", { exact: true }).fill("Keep");
   await detail.getByLabel("map code", { exact: true }).fill(second.code);
+  await detail.locator(".map-preview").waitFor(); // it moves the button when it comes
   await button(detail, "Save changes").click();
   await toast(page, "Map saved.");
   const renamed = page.getByRole("dialog", { name: "Keep", exact: true });

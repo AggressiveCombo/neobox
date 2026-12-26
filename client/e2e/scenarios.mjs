@@ -3196,11 +3196,11 @@ async function heldPresses(s) {
   await form.getByLabel("map code", { exact: true }).fill(map.code);
   await page.mouse.move(...(await middle(button(form, "Upload map"))));
   await page.mouse.down();
-  await form.locator(".map-preview").waitFor();
+  await page.waitForTimeout(600);
+  check(await form.locator(".map-preview").isHidden(), "the preview moved the button under the press");
   await page.mouse.up();
-  check(await form.isVisible(), "the preview moved the button under the press, and the dialog closed");
-  await page.mouse.click(20, 400);
   await form.waitFor({ state: "detached" });
+  await page.locator("ul[aria-label=maps] li").filter({ hasText: "half typed name" }).waitFor();
   await back(page).click();
 
   const roomName = uniqueName("press");
