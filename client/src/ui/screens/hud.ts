@@ -348,7 +348,7 @@ export const hudScreen: HudFactory = (ctx) => {
   const linkPing = h("span", { class: "hud-link-ping" });
   const linkEl = h("span", { class: "hud-link" }, icon("wifi", 16), linkPing);
 
-  // Scoreboard and kill/hit log (shared with the replay viewer).
+  // Scoreboard and kill log (shared with the replay viewer).
   const board = createScoreboard();
   const scoresEl = board.el;
   scoresEl.addEventListener("click", () => ctx.store.set({ showScores: false }));
@@ -699,7 +699,7 @@ export const hudScreen: HudFactory = (ctx) => {
         const left = cutOff();
         if (left === moreEl.textContent) return;
         if (!crowded) break;
-        moreEl.textContent = left;
+        setText(moreEl, left);
       }
       if (crowded) return;
     }
@@ -711,7 +711,7 @@ export const hudScreen: HudFactory = (ctx) => {
       const left = cutOff();
       if (left === "") return;
       if (pass === 0) objectiveBody.classList.add("is-crowded");
-      else moreEl.textContent = left;
+      else setText(moreEl, left);
     }
   }
 
@@ -724,6 +724,8 @@ export const hudScreen: HudFactory = (ctx) => {
     const pct = progress !== null ? Math.round(progress * 100) : -1;
     if (scene.mode === 1) {
       // Lives mode: show every player's colour swatch, name, and remaining lives right in the top bar (no hearts on nameplates).
+      // The viewer comes first, then the most lives. That order is the flex `order` of each: in the page they stay by id, so
+      // a death restyles one of them and moves none (every element put in anew restyles others around it).
       const rows = scene.scores
         .filter((r) => r.team !== TEAM_SPECTATOR)
         .map((r) => ({
@@ -733,7 +735,7 @@ export const hudScreen: HudFactory = (ctx) => {
           name: roomNames.get(r.id) ?? `#${r.id}`,
           lives: Math.max(0, Math.round(r.lives)),
         }))
-        .sort((a, b) => Number(b.local) - Number(a.local) || b.lives - a.lives || a.id - b.id);
+        .sort((a, b) => a.id - b.id);
       const key = `1|${round}|${pct}|${rows.map((r) => `${r.id}:${r.name}:${r.lives}:${r.team}`).join(",")}`;
       if (key === lastObjectiveKey) return;
       lastObjectiveKey = key;
@@ -751,6 +753,7 @@ export const hudScreen: HudFactory = (ctx) => {
           item = { el: h("span", { class: cls }, swatch, h("span", { class: "hud-life-name" }, r.name), num), num, look };
         }
         setText(item.num, String(r.lives));
+        item.el.style.order = String(r.local ? -1_000_000 : -r.lives);
         lifeItems.set(r.id, item);
         return item.el;
       });
