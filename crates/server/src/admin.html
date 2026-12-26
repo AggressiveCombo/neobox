@@ -157,7 +157,8 @@ form.panel:not(#sayallform) { max-width: 44rem; }
 .done { padding: 12px 16px; background: var(--surface); color: var(--good); font-weight: 500; }
 
 /* ---- tables; .is-cards turns the rows into cards when the table's box is too narrow (admin.js fits them) ---- */
-.table { min-width: 0; background: var(--surface); padding: 4px 16px; }
+.table { position: relative; min-width: 0; background: var(--surface); padding: 4px 16px; }
+.ruler { position: absolute; inset: 0 0 auto; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 10px 14px 10px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
 th:last-child, td:last-child { padding-right: 0; }

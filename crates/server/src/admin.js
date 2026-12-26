@@ -252,13 +252,19 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && $("#app").classList.contains("nav-open")) { setMenu(false); $("#menu").focus(); }
 });
 
-// A table turns into cards when its box is narrower than its columns need.
+// A table turns into cards when its box is narrower than its columns need. Cards change the size of the box itself,
+// so a line across it is measured: only the width of the page changes that one.
 const tableSizes = new ResizeObserver((entries) => {
   for (const { target, contentRect } of entries) {
-    if (contentRect.width) target.classList.toggle("is-cards", contentRect.width + (target.classList.contains("is-cards") ? 0 : 32) < Number(target.dataset.cards));
+    const box = target.parentElement;
+    if (contentRect.width) box.classList.toggle("is-cards", contentRect.width < Number(box.dataset.cards));
   }
 });
-for (const box of document.querySelectorAll(".table[data-cards]")) tableSizes.observe(box);
+for (const box of document.querySelectorAll(".table[data-cards]")) {
+  const ruler = h("div", { className: "ruler" });
+  box.prepend(ruler);
+  tableSizes.observe(ruler);
+}
 
 // ---- table rows ----
 // Reconciles rows by key, so rows and focused controls survive the refreshes; a note keeps the place of a row that left.
