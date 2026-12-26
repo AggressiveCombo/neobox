@@ -2,8 +2,8 @@
 // on its heading and with the focus nowhere, each arrow is pressed and what it changes is recorded: focus, scroll, a value.
 // A key that does nothing although there is a control or more to read that way is a dead end, and fails.
 // Usage: bun qa/arrows.mjs [state ...]   (QA_ENGINES=chromium,firefox,webkit; QA_VIEW=1000x460 for a low window, where the
-// dialogs scroll; QA_JOBS pages at once, 3; NEOBOX_DIST for the build). Matches, training, practice and replays are left out:
-// there the arrows are the game's.
+// dialogs scroll; QA_JOBS pages at once, 3; QA_EVERY=1 to try every control, also of those that look alike; NEOBOX_DIST for
+// the build). Matches, training, practice and replays are left out: there the arrows are the game's.
 
 import {
   ADMIN_PASSWORD,
@@ -34,7 +34,7 @@ const JOBS = Number(process.env.QA_JOBS ?? 3);
 const KEYS = ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"];
 const BACK = { ArrowDown: "ArrowUp", ArrowUp: "ArrowDown", ArrowRight: "ArrowLeft", ArrowLeft: "ArrowRight" };
 /** Of controls that look alike and stand together, the first two and the last are tried. */
-const ALIKE = 3;
+const ALIKE = process.env.QA_EVERY ? Infinity : 3;
 
 /** The arrows are the game's here, or the state is another one's page scrolled to a part of it. */
 const LEFT_OUT = /^(match-(running|hud|start-chat|kicked|full|disconnected)|scoreboard|offline-match|rotate-prompt|training|practice-running|settings-.*)$/;
@@ -587,6 +587,7 @@ async function checkState(engine, base, browser, id, prepare) {
       if (await at.isVisible().catch(() => false)) await at.click({ timeout: 2000 }).catch(() => {});
     };
     const list = await page.evaluate(([n, only]) => window.__arrows.list(n, only), [ALIKE, ONLY_IN[id]]);
+    if (process.env.QA_EVERY) console.log(`${id}: ${list.length} controls`);
     const starts = ONLY_IN[id] !== undefined || PANS.test(id) ? list : [["open", "as it opens"], ["nowhere", "focus nowhere"], ["click", "after a click on the heading"], ...list];
     if (list.length === 0) throw new Error("no control to start from");
     let signature = await page.evaluate(() => window.__arrows.signature());
