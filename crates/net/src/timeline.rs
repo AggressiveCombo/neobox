@@ -750,6 +750,14 @@ impl ClientSession {
 
     /// Apply confirmed ticks (in order; already-known ticks are ignored).
     pub fn on_ticks(&mut self, ticks: &[TickData]) {
+        self.take_ticks(ticks);
+        self.settle();
+    }
+
+    /// Note confirmed ticks without computing anything: the states stay as they are until [`Self::settle`]. A page takes
+    /// in all that arrived since its last frame and settles once. Settling after each message, a slow computer in a full
+    /// room fell behind, rolled back further each time for it, and never caught up.
+    pub fn take_ticks(&mut self, ticks: &[TickData]) {
         for t in ticks {
             if t.tick < self.known {
                 continue;
@@ -781,13 +789,18 @@ impl ClientSession {
         }
         self.drop_settled_inputs();
         self.drop_settled_hints();
-        self.settle();
     }
 
     /// A remote player's change the server accepted but has not confirmed yet, sent on arrival
     /// ahead of the batch of its tick. It is predicted from now on and the batch confirms it; a
     /// change that disagrees with a prediction already made rolls back at its tick.
     pub fn on_hint(&mut self, player: u32, tick: u32, mask: u8) {
+        self.take_hint(player, tick, mask);
+        self.resimulate();
+    }
+
+    /// Note a forwarded change without computing anything (see [`Self::take_ticks`]).
+    pub fn take_hint(&mut self, player: u32, tick: u32, mask: u8) {
         if self.local == Some(player) || tick < self.known {
             return;
         }
@@ -808,7 +821,6 @@ impl ClientSession {
             if differs {
                 self.remote_dirty = true;
                 self.mark_dirty(tick);
-                self.resimulate();
             }
         }
     }
@@ -842,7 +854,7 @@ impl ClientSession {
 
     /// Resimulate if needed, then drop states no longer needed (keeping the
     /// newest final state as the rollback base).
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         self.resimulate();
         while self.head() < self.known {
             self.step_one();
@@ -1455,6 +1467,34 @@ mod tests {
         assert_ne!(predicted, want);
         assert_eq!(got, want);
         assert_eq!(again, 0);
+    }
+
+    /// What several messages change is computed once when they are settled together, and comes out as it does settled
+    /// after each: the work of a page that is behind does not grow with the messages waiting for it.
+    #[test]
+    fn messages_settled_together_cost_one_rollback() {
+        let mut server = ServerMatch::new(start()).unwrap();
+        let session = || ClientSession::new(start(), Some(0)).unwrap();
+        let (mut each, mut together) = (session(), session());
+        for c in [&mut each, &mut together] {
+            c.advance_to(PREDICTION_CAP);
+        }
+        for (seq, tick, mask) in [(1, 2, RIGHT), (2, 4, LEFT), (3, 6, RIGHT)] {
+            server.submit(1, &InputFrame { ack: 0, now: 0, frame: 0, changes: vec![(seq, tick, mask)] });
+            each.on_hint(1, tick, mask);
+            together.take_hint(1, tick, mask);
+        }
+        for _ in 0..8 {
+            let data = [server.step()];
+            each.on_ticks(&data);
+            together.take_ticks(&data);
+        }
+        assert_eq!((together.rollbacks, together.head()), (0, PREDICTION_CAP));
+        together.settle();
+        assert_eq!((together.rollbacks, each.rollbacks), (1, 3));
+        assert_eq!((together.base, together.known, together.head()), (each.base, each.known, each.head()));
+        assert_eq!(checksum(together.confirmed_state()), server.checksum());
+        assert_eq!(checksum(together.state()), checksum(each.state()));
     }
 
     /// A batch that starts beyond the next tick needed is a real gap on an

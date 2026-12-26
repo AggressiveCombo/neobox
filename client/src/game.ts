@@ -27,6 +27,8 @@ const STATS_MS = 250;
 const FPS_WINDOW_MS = 1000;
 /** Longest gap between animation frames before the page counts as hidden, ms. */
 const STALL_MS = 250;
+/** How often the engine runs on a hidden page, ms: as often as every message, a slow computer would never be done with them. */
+const HIDDEN_STEP_MS = 100;
 
 /** Stats text for the desync reason: "gap <expected>-<received>" or "hash <tick>". */
 function describeDesync(n: { kind: number; a: number; b: number }): string {
@@ -66,6 +68,7 @@ export class MatchLoop {
   private fps = 0;
   private lastScene: Scene | null = null;
   private lastStep = 0;
+  private lastHiddenStep = 0;
   /** The engine instance holding the session. */
   private instance: Engine["x"] | null = null;
 
@@ -97,7 +100,8 @@ export class MatchLoop {
       const now = performance.now();
       // With no animation frames (hidden page) nothing else acknowledges the
       // server's ticks, and the server would resend a snapshot every few seconds.
-      if (now - this.lastStep > STALL_MS) {
+      if (now - this.lastStep > STALL_MS && now - this.lastHiddenStep >= HIDDEN_STEP_MS) {
+        this.lastHiddenStep = now;
         this.d.net.sendBinary(this.d.engine.frame(now, this.d.input.mask()));
         // the frame drained the feed: the HUD still records the kills and bat hits it carried
         const fb = this.d.engine.framebuffer();

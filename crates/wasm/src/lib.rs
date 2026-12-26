@@ -21,6 +21,10 @@ const DEPTH_WARMUP_MS: f64 = 3000.0;
 /// distance past the confirmed tick (see `ClientSession::set_feed_silent`).
 const FEED_SILENT_MS: f64 = 50.0;
 
+/// A frame this long after the last one (s) comes from a page that cannot keep up, or is hidden: its feed is late because
+/// nobody read it. The outage distance would make its next frame longer still.
+const SLOW_FRAME_S: f64 = 0.1;
+
 /// Most unacknowledged input changes sent per packet (the rest follow in
 /// later packets, oldest first, so none is ever skipped).
 const MAX_RESEND: usize = 32;
@@ -56,6 +60,10 @@ struct App {
     last_now: f64,
     /// match time of the last server batch (the feed's age sets prediction while it is silent)
     last_feed_ms: f64,
+    /// ticks or forwarded changes came since the last frame: the next one settles them
+    fed: bool,
+    /// the page has been told that the session lost sync
+    desync_told: bool,
     last_mask: u8,
     /// keys pressed during the tick in progress (a tap shorter than a tick
     /// still counts for that tick)
@@ -243,6 +251,8 @@ fn begin(a: &mut App, mut session: ClientSession, now_ms: f64) {
     a.sent_seq = 0;
     a.last_now = now_ms;
     a.last_feed_ms = now_ms;
+    a.fed = false;
+    a.desync_told = false;
     a.latch = 0;
     a.input_tick = session.head();
     if a.cap > 0 {
@@ -333,45 +343,41 @@ pub unsafe extern "C" fn nb_server_frame(ptr: u32, len: u32, now_ms: f64) -> i32
             ServerFrame::Batch { ticks, input_ack, margin16, margin_frame } => {
                 a.last_feed_ms = now_ms;
                 if let Some(s) = a.session.as_mut() {
-                    let was = s.desync.is_some();
                     let known = s.known;
-                    a.frame.ease.apply(s, |s| s.on_ticks(&ticks));
+                    s.take_ticks(&ticks);
+                    a.fed = true;
                     // a batch comes twice when both ways are in use: only the first says when its tick arrived
                     if let Some(c) = a.clock.as_mut().filter(|_| s.known > known) {
                         c.on_batch((s.known - 1) as f64, (now_ms - a.last_now) / 1000.0);
                     }
                     if let Some(r) = a.recorder.as_mut() {
                         r.push(&ticks);
-                        r.capture(s.base, s.confirmed_state());
                     }
                     s.input_ack(input_ack);
                     if let Some(c) = a.clock.as_mut() {
                         c.on_margin(margin_frame, margin16 as f64 / 16.0);
                     }
-                    return (!was && s.desync.is_some()) as i32;
                 }
-                0
             }
             ServerFrame::Hint { player, tick, mask } => {
                 if let Some(s) = a.session.as_mut() {
-                    a.frame.ease.apply(s, |s| s.on_hint(player, tick, mask));
+                    s.take_hint(player, tick, mask);
+                    a.fed = true;
                 }
-                0
             }
             ServerFrame::Checksum { tick, hash } => {
                 if let Some(s) = a.session.as_mut() {
-                    let was = s.desync.is_some();
                     s.on_checksum(tick, hash);
-                    return (!was && s.desync.is_some()) as i32;
                 }
-                0
             }
             ServerFrame::Pong { client_time, .. } => {
                 let rtt = (now_ms - client_time).max(0.0);
                 a.rtt.sample(rtt);
-                0
             }
         }
+        // told once, and with the next message when it was a frame that found a wrong checksum
+        let lost = a.session.as_ref().is_some_and(|s| s.desync.is_some());
+        (lost && !std::mem::replace(&mut a.desync_told, true)) as i32
     })
 }
 
@@ -562,6 +568,13 @@ pub extern "C" fn nb_frame(now_ms: f64, mask: u32) -> u32 {
                 a.stall = StallStats::default();
             }
         }
+        // what arrived since the last frame, in one rollback; what that moves goes on from where it is on screen
+        if std::mem::take(&mut a.fed) {
+            a.frame.ease.apply(s, ClientSession::settle);
+            if let Some(r) = a.recorder.as_mut() {
+                r.capture(s.base, s.confirmed_state());
+            }
+        }
         let tick_f = clock.update(dt, s.known as f64);
         let target = tick_f.floor().max(0.0) as u32;
         // The input applies to the tick in progress (`target`), whose result
@@ -583,7 +596,7 @@ pub extern "C" fn nb_frame(now_ms: f64, mask: u32) -> u32 {
         let feed_age = now_ms - a.last_feed_ms;
         // silent feed, or a clock lead the cap would hold back (the feed late, not silent)
         let lead = tick_f - s.known as f64;
-        s.set_feed_silent(feed_age > FEED_SILENT_MS || lead > s.prediction_cap() as f64);
+        s.set_feed_silent(dt < SLOW_FRAME_S && (feed_age > FEED_SILENT_MS || lead > s.prediction_cap() as f64));
         let stalled = s.advance_to(target + 1);
         if a.warm_ms.is_none() {
             let st = &mut a.stall;

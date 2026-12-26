@@ -22,6 +22,12 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-26",
     items: [
+      "Full rooms run on slower computers and phones too. With many players, the game there could get slower and slower until the picture almost stood still. On fast computers, full rooms take less work.",
+    ],
+  },
+  {
+    date: "2026-12-26",
+    items: [
       "Joining is quicker, most of all if you live far from the server: Browse rooms, Quick play and invite links connect while you are still pointing at the button or typing your name.",
       "If you open an invite link on a slow connection, the match appears much sooner. The game itself now loads first, and the music and sounds follow.",
       "Firefox: on Browse rooms, opening a bookmark or typing another address works again. You used to end up in the main menu instead.",
