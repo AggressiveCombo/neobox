@@ -107,7 +107,7 @@ const VIEW_IDLE_MS = 250;
 /** Room codes: 6 characters from the server's alphabet (no I, O, 0 or 1). */
 const ROOM_CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 /** Delays before each reconnect attempt after an unexpected drop; the last one repeats. */
-const RECONNECT_DELAYS_MS = [0, 500, 1000, 2000, 4000, 8000];
+const RECONNECT_DELAYS_MS = [0, 500, 1000, 2000];
 /** After a second drop this soon, the first attempt waits too: a server that keeps dropping the seat is not hammered. */
 const DROPPED_AGAIN_MS = 5_000;
 /** Stop retrying this long after the first drop. */
