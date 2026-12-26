@@ -782,6 +782,12 @@ export function button(scope, name) {
   return scope.getByRole("button", { name, exact: true });
 }
 
+/** Presses Upload map in the open upload dialog once the code's preview shows: the preview moves the button when it comes. */
+export async function pressUpload(page) {
+  await page.locator(".map-form .map-preview").waitFor();
+  await button(page, "Upload map").click();
+}
+
 /** The home destinations drum (menu-drum.ts): one option per destination, in the "Destinations" listbox. */
 export function drumOption(page, label) {
   return page.getByRole("listbox", { name: "Destinations", exact: true }).getByRole("option", { name: label, exact: true });

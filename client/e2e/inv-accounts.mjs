@@ -14,11 +14,13 @@ import {
   ipIn,
   menuName,
   navTo,
+  pressUpload,
   roomTitle,
   signedIn,
   signUp,
   sleep,
   uniqueName,
+  waitStable,
 } from "./lib.mjs";
 
 const check = (ok, message) => {
@@ -496,7 +498,7 @@ async function libraryFlow(s) {
   await page.getByPlaceholder("Map name", { exact: true }).fill(name);
   await page.getByLabel("map code", { exact: true }).fill(map.code);
   await page.getByRole("radiogroup", { name: "Visibility", exact: true }).getByRole("radio", { name: "Public", exact: true }).click();
-  await button(page, "Upload map").click();
+  await pressUpload(page);
   const pending = page.locator("ul[aria-label=maps] li").filter({ hasText: name });
   await pending.waitFor();
   check(await pending.getByText("Awaiting approval", { exact: false }).isVisible(), "pending card lacks Awaiting approval");
@@ -964,6 +966,8 @@ async function modalCloseThenNavigate(s) {
   const cdp = page.context().browser()?.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
   const throttle = (rate) => cdp?.send("Emulation.setCPUThrottlingRate", { rate });
   for (let i = 0; i < 8; i++) {
+    // the page scrolls smoothly to the section: a button that moves under the press gets no click
+    await waitStable(button(page, "Choose colour"));
     await button(page, "Choose colour").click();
     await page.getByRole("radiogroup", { name: "Colour", exact: true }).waitFor();
     await throttle(50);

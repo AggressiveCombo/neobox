@@ -4,7 +4,7 @@
 
 import os from "node:os";
 import { deflateSync } from "node:zlib";
-import { ADMIN_PASSWORD, PASSWORD, adminRoom, answerInvite, button, createRoom, drumOption, freePort, gotoApp, ipIn, joinByInvite, matchWithGuest, menuName, navTo, playFromMenu, regionServers, roomCode, roomTitle, signedIn, sleep, startMatch, startServer, uniqueName } from "./lib.mjs";
+import { ADMIN_PASSWORD, PASSWORD, adminRoom, answerInvite, button, createRoom, drumOption, freePort, gotoApp, ipIn, joinByInvite, matchWithGuest, menuName, navTo, playFromMenu, pressUpload, regionServers, roomCode, roomTitle, signedIn, sleep, startMatch, startServer, uniqueName } from "./lib.mjs";
 
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -1259,7 +1259,7 @@ async function uploadApprovedMap(s, user, code, name) {
   await page.getByPlaceholder("Map name", { exact: true }).fill(name);
   await page.getByLabel("map code", { exact: true }).fill(code);
   await page.getByRole("radiogroup", { name: "Visibility", exact: true }).getByRole("radio", { name: "Public", exact: true }).click();
-  await button(page, "Upload map").click();
+  await pressUpload(page);
   await page.locator("ul[aria-label=maps] li").filter({ hasText: name }).waitFor();
   const admin = await s.open("admin");
   await gotoApp(admin.page, `${s.base}/admin#maps`);

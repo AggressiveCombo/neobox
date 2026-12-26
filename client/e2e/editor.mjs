@@ -17,6 +17,7 @@ import {
   navTo,
   PASSWORD,
   regionServers,
+  pressUpload,
   signedIn,
   signUp,
   sleep,
@@ -1078,7 +1079,7 @@ async function editorHitboxCredit(s) {
   await form.getByPlaceholder("Map name", { exact: true }).fill("Copied fort");
   await form.getByLabel("map code", { exact: true }).fill(await page.evaluate(() => navigator.clipboard.readText()));
   await form.getByRole("radio", { name: "Private", exact: true, checked: true }).waitFor();
-  await button(form, "Upload map").click();
+  await pressUpload(page);
   await toast(page, "Map uploaded.");
   const copied = await myMap(user, s.base, "Copied fort");
   check(copied.visibility === "private" && copied.description === credit, `copied code: ${JSON.stringify(copied)}`);

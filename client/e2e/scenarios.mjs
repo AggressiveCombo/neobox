@@ -27,6 +27,7 @@ import {
   waitQuiet,
   roomCode,
   allowYouTube,
+  pressUpload,
   roomTitle,
   signedIn,
   sleep,
@@ -277,7 +278,7 @@ async function library(s) {
   await page.getByPlaceholder("Map name", { exact: true }).fill(name);
   await page.getByLabel("map code", { exact: true }).fill(map.code);
   await page.getByRole("radiogroup", { name: "Visibility", exact: true }).getByRole("radio", { name: "Public", exact: true }).click();
-  await page.getByRole("button", { name: "Upload map", exact: true }).click();
+  await pressUpload(page);
   await page.locator("ul[aria-label=maps] li").filter({ hasText: name }).waitFor();
   // Not in public Browse until an admin approves it. The owner sees their own pending map
   // there too, so look from another visitor's browser.
@@ -352,7 +353,7 @@ async function mapLink(s) {
   await page.getByPlaceholder("Map name", { exact: true }).fill(name);
   await page.getByLabel("map code", { exact: true }).fill(map.code);
   await page.getByRole("radiogroup", { name: "Visibility", exact: true }).getByRole("radio", { name: "Unlisted", exact: true }).click();
-  await button(page, "Upload map").click();
+  await pressUpload(page);
   await page.locator("ul[aria-label=maps] li").filter({ hasText: name }).locator(".map-card").click();
   const own = page.getByRole("dialog", { name, exact: true });
   await button(own, "Copy link").click();
@@ -3149,7 +3150,7 @@ async function libraryPickBack(s) {
   await page.getByRole("button", { name: "Upload a map", exact: true }).click();
   await page.getByPlaceholder("Map name", { exact: true }).fill(name);
   await page.getByLabel("map code", { exact: true }).fill(maps[0].code);
-  await page.getByRole("button", { name: "Upload map", exact: true }).click();
+  await pressUpload(page);
   await page.locator("ul[aria-label=maps] li").filter({ hasText: name }).waitFor();
   await back(page).click();
   const roomName = uniqueName("pickback");
@@ -3164,6 +3165,73 @@ async function libraryPickBack(s) {
   await page.goBack();
   await roomTitle(page, roomName).waitFor({ state: "detached" });
   return `picked ${name} from Library in the room; Back left the room`;
+}
+
+/**
+ * What happens under a held mouse button: text selected with the release outside a dialog leaves it open, and so does a
+ * button that moves away; a roster that changes meanwhile keeps the button under the press, also when that press closes
+ * another player's menu.
+ */
+async function heldPresses(s) {
+  const host = await signedIn(s, "presser");
+  const { page } = host;
+  const [map] = await builtinMaps(s.base);
+  await navTo(page, "Library");
+  await page.getByRole("tab", { name: "Mine", exact: true }).click();
+  await button(page, "Upload a map").click();
+  const form = page.getByRole("dialog", { name: "Upload a map", exact: true });
+  const nameField = form.getByPlaceholder("Map name", { exact: true });
+  await nameField.fill("half typed name");
+  const middle = async (el) => {
+    const box = await el.boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const [x, y] = await middle(nameField);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(20, y, { steps: 5 });
+  await page.mouse.up();
+  check(await form.isVisible(), "selecting text with the release outside closed the dialog");
+  check((await nameField.inputValue()) === "half typed name", "the typed name is gone");
+  await form.getByLabel("map code", { exact: true }).fill(map.code);
+  await page.mouse.move(...(await middle(button(form, "Upload map"))));
+  await page.mouse.down();
+  await form.locator(".map-preview").waitFor();
+  await page.mouse.up();
+  check(await form.isVisible(), "the preview moved the button under the press, and the dialog closed");
+  await page.mouse.click(20, 400);
+  await form.waitFor({ state: "detached" });
+  await back(page).click();
+
+  const roomName = uniqueName("press");
+  const code = await createRoom(host, s.base, roomName, { isPublic: true });
+  const names = [uniqueName("pa"), uniqueName("pb")];
+  const guests = [];
+  for (const name of names) {
+    const guest = await s.open(name, { name });
+    await joinByInvite(guest, s.base, code, roomName);
+    guests.push(guest);
+  }
+  const actions = (name) => button(page, `Actions for ${name}`);
+  const menu = (name) => page.getByRole("menu", { name: `Actions for ${name}`, exact: true });
+  // the lower row's menu: it opens downwards and leaves the upper row's button free
+  await actions(names[1]).click();
+  await menu(names[1]).waitFor();
+  await page.mouse.move(...(await middle(actions(names[0]))));
+  await page.mouse.down();
+  await page.mouse.up();
+  await menu(names[0]).waitFor({ timeout: 3000 });
+  await page.keyboard.press("Escape");
+  await menu(names[0]).waitFor({ state: "detached" });
+  await page.mouse.move(...(await middle(actions(names[1]))));
+  await page.mouse.down();
+  await guests[0].page.locator(".room-team-pick").getByText("Spectate", { exact: true }).click();
+  await guests[0].page.getByRole("heading", { name: "Spectating (1)", exact: true }).waitFor();
+  await sleep(300);
+  await page.mouse.up();
+  await menu(names[1]).waitFor({ timeout: 3000 });
+  await page.getByRole("heading", { name: "Spectating (1)", exact: true }).waitFor();
+  return "dialog kept through a text selection and a moved button; roster menus open through a roster change";
 }
 
 /** No WebGL 2: the first game screen gets the dialog, a later one gets a toast instead of a silent empty arena. */
@@ -3264,6 +3332,7 @@ export const scenarios = [
   { name: "socket ahead", run: socketAhead },
   { name: "webrtc match", run: rtcMatch, topology: rtcServer },
   { name: "resync keeps map", run: resyncKeepsMap, topology: rtcServer, webrtc: true },
+  { name: "held presses", run: heldPresses },
   { name: "sounds", run: sounds },
   { name: "sounds in a match", run: matchSounds },
   ...editorScenarios,
