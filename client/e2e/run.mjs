@@ -6,8 +6,9 @@
 //   --engines a,b,c    run every scenario on each engine, one browser per engine (env NEOBOX_ENGINE, default chromium)
 //   --shard K/N        run the Kth of N equal shares of the work: shards 1/N to N/N cover the suite on N machines
 // Scenarios that bind WebRTC to the LAN (rtcServer share one fixed executable path), assert timing budgets, steer a player in
-// real time or watch every frame (on a busy machine they would see fewer, and miss a jump) are `serial`: they run alone, after
-// the others. `wire` ones open no page and mostly wait on a socket: they start at once and run beside all of them.
+// real time, watch every frame (on a busy machine they would see fewer, and miss a jump) or go fullscreen (Firefox refuses it
+// beside other windows) are `serial`: they run alone, after the others. `wire` ones open no page and mostly wait on a socket:
+// they start at once and run beside all of them.
 // Exit status: 0 when every scenario passed or was skipped, 1 on any failure, 2 on bad usage.
 
 import { existsSync } from "node:fs";

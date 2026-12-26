@@ -167,7 +167,8 @@ function watchSockets(s, ...scripts) {
   };
 }
 
-const inMatch = (h) => h.page.locator(".hud-leave").waitFor({ state: "visible", timeout: 20_000 });
+/** Long, as up to five game pages draw in software beside each other here. */
+const inMatch = (h) => h.page.locator(".hud-leave").waitFor({ state: "visible", timeout: 40_000 });
 const buildOf = (h) => h.sockets.at(-1)?.build;
 
 /** Waits until `h` has a game socket to the version `build`. */

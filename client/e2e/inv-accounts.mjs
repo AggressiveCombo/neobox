@@ -1023,7 +1023,7 @@ export const accountsInvScenarios = [
   { name: "inv accounts sign out with a pending save", inv: ["account-create", "account-signed-in", "account-signout"], run: signOutWithPendingSave },
   { name: "inv accounts login limit", inv: ["acct-login-limit"], run: expectStatuses([401, 429], loginLimit) },
   { name: "inv accounts security and delete", inv: ["acct-pw-wrong-change", "acct-pw-short-change", "acct-change-password-collapsed", "acct-delete-wrong", "acct-delete-wrong-password"], run: expectStatuses([400, 401, 403], accountSecurity) },
-  { name: "inv accounts menu buttons", inv: ["menu-news-btn", "news-modal", "menu-mute-btn", "menu-fullscreen-btn", "menu-clips"], run: menuButtons },
+  { name: "inv accounts menu buttons", inv: ["menu-news-btn", "news-modal", "menu-mute-btn", "menu-fullscreen-btn", "menu-clips"], run: menuButtons, serial: true },
   { name: "inv accounts clips failure", inv: ["menu-clips-failure"], run: expectStatuses([500], menuClipsFailure) },
   { name: "inv accounts friends", inv: ["friends-signed-out", "friends-signed-in", "friends-add-errors", "friends-send-request-and-cancel", "friends-requests-accept-decline", "friends-list-and-profile", "friends-join-and-remove"], run: expectStatuses([400, 404, 409], friendsFlow) },
   { name: "inv accounts profile states", inv: ["profile-modal", "profile-modal-loading", "profile-modal-error", "profile-modal-empty"], run: expectStatuses([404, 500], profileStates) },

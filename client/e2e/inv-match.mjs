@@ -1802,7 +1802,7 @@ async function matchPostgame(s) {
 }
 
 export const matchInvScenarios = [
-  { name: "inv match hud and menu", inv: ["hud-main", "hud-menu", "hud-menu (Volume)", "hud-menu (Mute music)", "hud-menu (Fullscreen)", "hud-menu (Change controls)", "hud-stats", "hud-scores", "hud-end (host End match)"], run: matchHudMenu },
+  { name: "inv match hud and menu", inv: ["hud-main", "hud-menu", "hud-menu (Volume)", "hud-menu (Mute music)", "hud-menu (Fullscreen)", "hud-menu (Change controls)", "hud-stats", "hud-scores", "hud-end (host End match)"], run: matchHudMenu, serial: true },
   { name: "inv match menu lobby", inv: ["hud-menu (Show lobby)"], run: matchMenuLobby },
   { name: "inv match leave", inv: ["hud-leave"], run: matchLeave },
   { name: "inv match back asks", inv: ["hud-menu (Show lobby)"], run: matchBackAsks },

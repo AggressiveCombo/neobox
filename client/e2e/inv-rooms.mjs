@@ -1386,7 +1386,7 @@ async function inviteLan(s) {
 
 // sys-no-map is NOT-REACHABLE (see chatTeams).
 export const roomsInvScenarios = [
-  { name: "inv rooms menu home", inv: ["menu-home", "menu-news-btn", "menu-mute-btn", "menu-fullscreen-btn"], run: menuHome },
+  { name: "inv rooms menu home", inv: ["menu-home", "menu-news-btn", "menu-mute-btn", "menu-fullscreen-btn"], run: menuHome, serial: true },
   { name: "inv rooms quick empty", inv: ["quick-empty"], run: quickEmpty },
   { name: "inv rooms quick error", inv: ["quick-error"], run: quickError },
   { name: "inv rooms quick page", inv: ["quick-page", "quick-mode-card"], run: quickPage },
