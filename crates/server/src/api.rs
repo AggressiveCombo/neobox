@@ -532,14 +532,14 @@ struct StatsJson {
     counts: HashMap<String, usize>,
 }
 
-/// Connections, rooms and players per kind of room, for the menus.
+/// Players online, rooms and players per kind of room, for the menus.
 async fn stats(State(hub): State<Arc<Hub>>) -> Json<StatsJson> {
     // it copies every room: once a second is enough for a crowd of menus
     if let Some(stats) = STATS.get(Duration::from_secs(1)) {
         return Json(stats);
     }
     let mut rooms = hub.summaries();
-    let mut online = hub.conns.load(Ordering::Relaxed);
+    let mut online = hub.greeted.load(Ordering::Relaxed);
     for node in cluster::live_nodes(&hub) {
         online += node.conns;
         rooms.extend(node.rooms);

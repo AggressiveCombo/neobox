@@ -97,6 +97,8 @@ const PING_AFTER_MS = 1_000;
 const SILENT_MS = 2_500;
 /** A probe (the network changed) leaves this much of the silence limit to run out. */
 const PROBE_GRACE_MS = 1_500;
+/** How long a socket opened ahead (`warm`) waits for its connect(). */
+const SPARE_MS = 20_000;
 /** A socket still connecting after this long is abandoned. */
 const CONNECT_MS = 8_000;
 /** Tags of the app-level ping and its pong (crates/net protocol.rs). */
@@ -108,6 +110,8 @@ const PAGE_LEAVE_CODE = 4000;
 
 export class Net {
   private ws: WebSocket | null = null;
+  /** A socket opened ahead (`warm`), until connect() takes it or its time is up. */
+  private spare: { ws: WebSocket; url: string; timer: number } | null = null;
   private rtc: Rtc | null = null;
   private rtcEnabled = false;
   private rtcRetryAt = 0;
@@ -139,6 +143,7 @@ export class Net {
 
   /** Drop the socket without a status change: the page is unloading. */
   private leavePage(): void {
+    this.dropSpare();
     const ws = this.ws;
     if (ws === null) return;
     this.ws = null;
@@ -151,12 +156,45 @@ export class Net {
     return this.rtc?.dc.readyState === "open" ? "udp" : "ws";
   }
 
+  /**
+   * Opens a socket to `url` ahead of a connect() that is likely to come: that one then need not wait for the handshakes,
+   * three round trips to the server. Asked again, it keeps the socket for longer.
+   */
+  warm(url: string): void {
+    const spare = this.spare;
+    // one that failed or was refused is not tried again before its time is up
+    if (spare?.url === url && spare.ws.readyState > WebSocket.OPEN) return;
+    const ws = this.takeSpare(url) ?? new WebSocket(url);
+    this.spare = { ws, url, timer: window.setTimeout(() => this.dropSpare(), SPARE_MS) };
+  }
+
+  /** The socket opened ahead, if it goes to `url` and is still good. */
+  private takeSpare(url: string): WebSocket | null {
+    const spare = this.spare;
+    if (spare === null) return null;
+    if (spare.url !== url || spare.ws.readyState > WebSocket.OPEN) {
+      this.dropSpare();
+      return null;
+    }
+    clearTimeout(spare.timer);
+    this.spare = null;
+    return spare.ws;
+  }
+
+  /** Closes the socket opened ahead: it is no longer wanted, or was opened as somebody else (the cookie of its request counts). */
+  dropSpare(): void {
+    if (this.spare === null) return;
+    clearTimeout(this.spare.timer);
+    this.spare.ws.close();
+    this.spare = null;
+  }
+
   connect(url: string): void {
     this.close();
     // Fresh connection (including regional redirects and reconnects) gets an immediate WebRTC attempt.
     this.rtcRetryAt = 0;
     this.rtcEnabled = false;
-    const ws = new WebSocket(url);
+    const ws = this.takeSpare(url) ?? new WebSocket(url);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     this.setStatus("connecting");
@@ -167,12 +205,15 @@ export class Net {
     this.pings = [];
     this.lastPing = Number.NEGATIVE_INFINITY;
     this.watch = window.setInterval(() => this.tick(ws), LIVE_TICK_MS);
-    ws.onopen = () => {
+    const opened = (): void => {
       if (this.ws === ws) {
         this.lastInbound = performance.now();
         this.setStatus("open");
       }
     };
+    ws.onopen = opened;
+    // Opened ahead, its open event is over. The caller hears of it as of any other: after this call.
+    if (ws.readyState === WebSocket.OPEN) queueMicrotask(opened);
     ws.onmessage = (ev: MessageEvent<unknown>) => {
       if (this.ws !== ws) return;
       this.lastInbound = performance.now();

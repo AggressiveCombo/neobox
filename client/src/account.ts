@@ -504,6 +504,7 @@ function setAccountState(ctx: AppCtx, account: Account | null): void {
  * and the browser comes back. Inside a match the change waits for the next connect.
  */
 export function applyAccount(ctx: AppCtx, account: Account | null): void {
+  ctx.net.dropSpare();
   setAccountState(ctx, account);
   const { connection, inMatch } = ctx.store.state;
   if (connection === "closed") return;

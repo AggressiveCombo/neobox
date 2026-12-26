@@ -2946,6 +2946,59 @@ async function inviteSignedIn(s) {
   return "a signed-in player without a saved guest name joined from the invite link";
 }
 
+/**
+ * The page opens its socket ahead of the click: pointing at Browse rooms opens one, which counts nobody as online, and the
+ * click uses it and asks for the rooms without waiting for the welcome. After signing in from an invite's prompt, the
+ * socket opened there as a guest is not used: the player joins as the account.
+ */
+async function socketAhead(s) {
+  const online = async () => (await (await fetch(`${s.base}/api/stats`)).json()).online;
+  const h = await s.open("ahead", { name: uniqueName("ah") });
+  const { page } = h;
+  const sockets = [];
+  page.on("websocket", (ws) => {
+    const told = [];
+    sockets.push(told);
+    for (const [event, dir] of [["framesent", ">"], ["framereceived", "<"]]) {
+      ws.on(event, ({ payload }) => typeof payload === "string" && told.push(`${dir} ${JSON.parse(payload).t}`));
+    }
+  });
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  await rollDrum(page, "Browse rooms");
+  check(sockets.length === 0, "a socket is open before the player points at anything online");
+  const before = await online();
+  await page.mouse.move(5, 5);
+  await drumOption(page, "Browse rooms").hover();
+  for (let i = 0; i < 40 && sockets.length === 0; i++) await sleep(50);
+  check(sockets.length === 1, `pointing at Browse rooms opened ${sockets.length} sockets`);
+  await sleep(1200); // the stats are kept for a second
+  check((await online()) === before, "a socket that has not said hello counts as a player online");
+  await drumOption(page, "Browse rooms").click();
+  await button(page, "New room").waitFor();
+  for (let i = 0; i < 40 && !sockets[0].includes("< rooms"); i++) await sleep(50);
+  check(sockets.length === 1, `the click opened another socket (${sockets.length})`);
+  check(sockets[0].slice(0, 3).join(", ") === "> hello, > list_rooms, < welcome", `the page said: ${sockets[0].join(", ")}`);
+
+  const host = await s.open("ahead-host", { name: uniqueName("ahh") });
+  const roomName = uniqueName("ahead");
+  const code = await createRoom(host, s.base, roomName, { isPublic: false });
+  const name = uniqueName("aacc");
+  await signUp(await s.open("ahead-account"), s.base, name);
+  const guest = await s.open("ahead-guest");
+  await gotoApp(guest.page, `${s.base}/${code}`);
+  const prompt = guest.page.getByRole("dialog", { name: /^Join room / });
+  await button(prompt, "Sign in").click();
+  await guest.page.locator(".account-form").getByLabel("name", { exact: true }).fill(name);
+  await guest.page.getByLabel("password", { exact: true }).fill(PASSWORD);
+  await button(guest.page, "Sign in").click();
+  await roomTitle(guest.page, roomName).waitFor();
+  const row = playerRow(host.page, name);
+  await row.waitFor();
+  check(!/guest/i.test(await row.innerText()), "the player who signed in from the invite is in the room as a guest");
+  return "one socket from pointing to the room list, uncounted until its hello; a sign-in from an invite joins as the account";
+}
+
 /** Waits until both players of room `code` have their game data on `transport` (`udp`: the data channel). */
 async function waitForTransports(s, code, transport) {
   const end = Date.now() + 15_000;
@@ -3192,6 +3245,7 @@ export const scenarios = [
   { name: "regions", run: regionRooms, topology: regionServers },
   { name: "regions account", run: regionAccount, topology: regionServers },
   { name: "invite signed in", run: inviteSignedIn },
+  { name: "socket ahead", run: socketAhead },
   { name: "webrtc match", run: rtcMatch, topology: rtcServer },
   { name: "resync keeps map", run: resyncKeepsMap, topology: rtcServer, webrtc: true },
   { name: "sounds", run: sounds },

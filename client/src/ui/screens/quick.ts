@@ -150,7 +150,7 @@ export const quickScreen: ScreenFactory = (ctx) => {
         const count = h("p", { class: "quick-count num" }, "");
         const playButton = h(
           "button",
-          { type: "button", class: "primary quick-choose", onclick: () => choose(mode.id) },
+          { type: "button", class: "primary quick-choose", "data-online": true, onclick: () => choose(mode.id) },
           icon("play", 18),
           `Play ${mode.title}`,
         );
@@ -252,6 +252,7 @@ export const quickScreen: ScreenFactory = (ctx) => {
     store.set({ screen: store.state.connection === "open" ? "browse" : "menu" });
   }
 
+  ctx.prepare();
   void quickModes().then(
     (modes) => {
       if (!destroyed) buildCards(modes);

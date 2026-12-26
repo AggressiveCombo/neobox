@@ -71,7 +71,7 @@ async fn api_status(State(hub): State<Arc<Hub>>) -> impl IntoResponse {
         return ([(header::CACHE_CONTROL, "no-store")], Json(body));
     }
     let local_rooms = hub.summaries();
-    let local_online = hub.conns.load(Ordering::Relaxed);
+    let local_online = hub.greeted.load(Ordering::Relaxed);
     let local_matches = local_rooms.iter().filter(|r| r.in_match).count();
     let local_in_rooms: usize = local_rooms.iter().map(|r| r.players.len()).sum();
 

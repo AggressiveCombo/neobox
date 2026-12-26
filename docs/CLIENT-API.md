@@ -33,6 +33,11 @@ Typical flow: connect → send `hello` → `welcome` → `list_rooms`/`rooms` �
 `match_start` (or `snapshot` when joining a running match) → binary frames
 both ways → `match_end` → back to lobby (`room`).
 
+The client does not wait for `welcome`: what the connection is for (`list_rooms`, `join_room`, `quick_play`) follows
+`hello` at once, which saves a round trip. When the server refuses the hello, its `error` comes first and each of these is
+answered with `no_hello`, which the client ignores. The client may also open the socket before the player clicks: it counts
+as a player online, and shows its account to friends as online, from its `hello` on.
+
 `hello` carries `build`: the client's build id (the `build-id.txt` written next to its files; `null` in dev runs). A server with a build id (its static dir's `build-id.txt`) refuses a hello whose `build` is missing or differs: it sends `error` with code `outdated` (message "A new version of neobox is out. Reload to play.") and closes the socket with reason `outdated`. Every other message needs a hello first, so no game connection of another build gets in, and a client never shares a room with another build. A server without `build-id.txt` (dev runs, tests) checks nothing.
 
 `hello` carries `key` (optional): 128 random bits as 32 hex digits, which the client makes once per browser and keeps in

@@ -4,7 +4,7 @@ use crate::api::Shares;
 use crate::backend::NAME_TAKEN;
 use crate::geo::distance_km;
 use crate::cluster::{self, Site};
-use crate::hub::{browser_key, close, AccountRef, Close, ConnInfo, ConnStats, Hub, Out, Presence, RoomHandle, BUSY, TOO_MANY_JOINS};
+use crate::hub::{browser_key, close, AccountRef, Close, ConnInfo, ConnStats, Greeted, Hub, Out, Presence, RoomHandle, BUSY, TOO_MANY_JOINS};
 use crate::room::{json, quick_seats_taken, RoomCmd};
 use crate::wire::{self, Socket, PIECE};
 use futures_util::{Sink, SinkExt, StreamExt};
@@ -226,7 +226,8 @@ struct Session {
     ip: IpAddr,
     conn_id: u64,
     account: Option<AccountRef>,
-    /// Keeps the signed-in account online while this socket is open.
+    /// Since its hello: counts this socket among the players online, and shows its account to friends as online.
+    greeted: Option<Greeted>,
     presence: Option<Presence>,
     /// data received on the WebRTC channel
     rtc_in: mpsc::Sender<Vec<u8>>,
@@ -498,6 +499,7 @@ impl Session {
                 if self.account.is_none() && self.hub.backend.name_registered(&name).await == Ok(true) {
                     return self.error("bad_name", NAME_TAKEN);
                 }
+                self.greeted.get_or_insert_with(|| self.hub.greet());
                 self.info = Some(ConnInfo {
                     xp,
                     name: name.clone(),
@@ -699,8 +701,6 @@ async fn run(hub: &Arc<Hub>, socket: Socket, ip: IpAddr, conn_id: u64, account: 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Out>();
     let (rtc_tx, mut rtc_rx) = mpsc::channel::<Vec<u8>>(RTC_IN_QUEUE);
     let stats = Arc::new(ConnStats::default());
-    // friends see the account online while any of its sockets is open
-    let presence = account.as_ref().map(|a| hub.presence(a.id));
     let (evict_tx, mut evicted) = mpsc::unbounded_channel::<Option<String>>();
     let account_id = account.as_ref().map(|a| a.id);
     hub.add_socket(conn_id, ip, account_id, evict_tx);
@@ -713,7 +713,8 @@ async fn run(hub: &Arc<Hub>, socket: Socket, ip: IpAddr, conn_id: u64, account: 
         ip,
         conn_id,
         account,
-        presence,
+        greeted: None,
+        presence: None,
         rtc_in: rtc_tx,
         rtc_offered: None,
         budget: Budget::new(),
@@ -1028,6 +1029,7 @@ pub(crate) mod tests {
             ip: "127.0.0.1".parse().unwrap(),
             conn_id: 1,
             account,
+            greeted: None,
             presence: None,
             rtc_in,
             rtc_offered: None,
@@ -1194,6 +1196,23 @@ pub(crate) mod tests {
             s.text(&json(&hello)).await;
             assert_eq!(s.info.map(|i| i.name).as_deref(), Some(welcomed));
         }
+    }
+
+    #[tokio::test]
+    async fn a_socket_counts_as_a_player_online_from_its_hello_on() {
+        let (hub, _) = start().await;
+        let al = AccountRef { id: 7, name: "Al".into() };
+        let (mut s, _rx) = session(hub.clone(), Some(al));
+        let seen = || (hub.greeted.load(Ordering::Relaxed), hub.is_online(7));
+        assert_eq!(seen(), (0, false), "it is only open");
+        // a second hello (a new name) is the same player
+        for name in ["Al", "Al"] {
+            let hello = neobox_net::ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.into(), color: None, ticket: None, build: None, key: None };
+            s.text(&json(&hello)).await;
+        }
+        assert_eq!(seen(), (1, true));
+        drop(s);
+        assert_eq!(seen(), (0, false));
     }
 
     #[tokio::test]

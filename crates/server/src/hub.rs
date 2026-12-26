@@ -575,7 +575,10 @@ pub struct Hub {
     pub rooms: Mutex<HashMap<String, RoomHandle>>,
     pub next_conn: AtomicU64,
     pub started: Instant,
+    /// Open sockets, whoever holds them: what the limits count.
     pub conns: AtomicUsize,
+    /// Sockets that have said hello: the players online. A page opens its socket before the click it is for.
+    pub greeted: AtomicUsize,
     pub ip_conns: Mutex<HashMap<IpAddr, usize>>,
     pub admin_sessions: Mutex<HashMap<String, Instant>>,
     /// Admin sign-in attempts per IP.
@@ -652,6 +655,7 @@ impl Hub {
             next_conn: AtomicU64::new(1),
             started: Instant::now(),
             conns: AtomicUsize::new(0),
+            greeted: AtomicUsize::new(0),
             ip_conns: Mutex::new(HashMap::new()),
             admin_sessions: Mutex::new(HashMap::new()),
             admin_login: IpLimiter::new(5, Duration::from_secs(60)),
@@ -847,6 +851,12 @@ impl Hub {
         }
     }
 
+    /// Count a socket among the players online while the returned guard lives.
+    pub fn greet(self: &Arc<Self>) -> Greeted {
+        self.greeted.fetch_add(1, Ordering::Relaxed);
+        Greeted { hub: self.clone() }
+    }
+
     /// Mark an account online while the returned guard lives.
     pub fn presence(self: &Arc<Self>, id: i64) -> Presence {
         *self.online.lock().unwrap().entry(id).or_insert(0) += 1;
@@ -858,7 +868,18 @@ impl Hub {
     }
 }
 
-/// Keeps an account online while one of its WebSockets is open.
+/// Keeps a socket that has said hello among the players online.
+pub struct Greeted {
+    hub: Arc<Hub>,
+}
+
+impl Drop for Greeted {
+    fn drop(&mut self) {
+        self.hub.greeted.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Keeps an account online while one of its WebSockets that has said hello is open.
 pub struct Presence {
     hub: Arc<Hub>,
     id: i64,

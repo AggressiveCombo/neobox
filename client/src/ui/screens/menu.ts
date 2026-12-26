@@ -555,7 +555,7 @@ export const menuScreen: ScreenFactory = (ctx) => {
     },
     ...ABOVE.map(place),
     { id: "quick", label: "Quick play", icon: "zap", hint: "Jump into a match now.", run: () => store.set({ screen: "quick" }) },
-    { id: "browse", label: "Browse rooms", icon: "door-open", hint: "Pick a room to join, or start one.", run: () => go() },
+    { id: "browse", label: "Browse rooms", icon: "door-open", hint: "Pick a room to join, or start one.", online: true, run: () => go() },
     ...BELOW.map(place),
   ];
   const drum = mountDrum(

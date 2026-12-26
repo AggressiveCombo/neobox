@@ -131,7 +131,7 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     const where = f.online ? (room ? `in ${room.name}` : "online") : "offline";
     const actions: Child[] = [];
     if (room) {
-      actions.push(h("button", { type: "button", class: "ink friend-join", onclick: () => ctx.joinRoom(room.code) }, icon("door-open", 18), "Join"));
+      actions.push(h("button", { type: "button", class: "ink friend-join", "data-online": true, onclick: () => ctx.joinRoom(room.code) }, icon("door-open", 18), "Join"));
     }
     actions.push(iconButton("user-minus", "Remove friend", () => void act(() => removeFriend(f.name), `Removed ${f.name}.`), "friend-remove"), blockButton(f));
     return row(

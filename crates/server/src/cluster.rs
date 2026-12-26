@@ -432,7 +432,7 @@ pub fn beat(hub: &Hub) -> Beat {
         country: hub.server_country(),
         url: hub.cfg.public_url.clone(),
         location: hub.cfg.location.map(|(lat, lon)| [lat, lon]),
-        conns: hub.conns.load(Ordering::Relaxed),
+        conns: hub.greeted.load(Ordering::Relaxed),
         rooms: hub.summaries(),
         online: hub.online.lock().unwrap().iter().filter(|(_, n)| **n > 0).map(|(id, _)| *id).collect(),
         build: hub.cfg.run_dir.as_ref().and(hub.cfg.build_id.clone()),

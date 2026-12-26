@@ -18,6 +18,8 @@ export interface DrumItem {
   hint: string;
   /** Opens the option. */
   run: () => void;
+  /** The option connects to the server (see AppCtx.prepare). */
+  online?: boolean;
   /** Extra content inside the option (a badge or a dot). */
   extra?: HTMLElement;
 }
@@ -117,6 +119,7 @@ export function mountDrum(
         id: `home-drum-${item.id}`,
         role: "option",
         "aria-selected": "false",
+        "data-online": item.online,
         onclick: () => {
           if (i === front) open();
           else select(i);

@@ -223,7 +223,7 @@ export function start(): Store<AppState> {
   let failureSaid = false;
   let mapsP: Promise<BuiltinMap[]> | null = null;
   let pendingName: string | null = null;
-  /** Room to join once the server has welcomed us (invite links, friends), with the password it was given. */
+  /** Room to join as soon as we have said hello (invite links, friends), with the password it was given. */
   let pendingJoin: { room: string; password: string | null } | null = null;
   /** The screen a join was started from: Back or Cancel on its pending state returns there. */
   let joinFrom: Screen = "browse";
@@ -250,8 +250,10 @@ export function start(): Store<AppState> {
   let resuming = false;
   /** Base URL of the game server this connection is on; null = the home server (the page's own origin). */
   let server: string | null = null;
-  /** Message to send once the server we were redirected to has welcomed us (the redirect's `then`). */
+  /** Message to send behind the hello to the server we were redirected to (the redirect's `then`). */
   let pendingThen: ClientMsg | null = null;
+  /** What went out behind the last hello (sendWish), so its welcome knows what goes on. */
+  let wish: "resume" | "then" | "join" | "rooms" = "rooms";
   /** Bumped whenever the connection changes, so an async hello from the old connection is dropped. */
   let linkSeq = 0;
   /** Set while the app itself closes and reopens the socket: that close is not a lost connection. */
@@ -472,6 +474,7 @@ export function start(): Store<AppState> {
       net.send(msg);
     },
     toast,
+    prepare,
     play,
     joinRoom,
     cancelJoin: () => abandonJoin(joinFrom),
@@ -556,6 +559,12 @@ export function start(): Store<AppState> {
   const invite = inviteFromUrl();
   // A map link's key leaves the address at once: nothing that reads the address later gets to see it.
   if (invite !== null && "map" in invite) history.replaceState(history.state, "", "/");
+  if (invite !== null && "code" in invite) prepare();
+  for (const type of ["pointerover", "input"]) {
+    document.addEventListener(type, (e) => {
+      if (e.target instanceof Element && e.target.closest("[data-online]") !== null) prepare();
+    }, { passive: true });
+  }
   startAccountSync(ctx, () => {
     // after the session, so the library knows whose map it is
     if (invite !== null && "map" in invite) return openMapLink(invite.map);
@@ -1187,26 +1196,50 @@ export function start(): Store<AppState> {
     const ticket = server === null || store.state.account === null ? null : await fetchTicket();
     if (seq !== linkSeq || net.status !== "open") return;
     net.send({ t: "hello", version: PROTOCOL_VERSION, name, color: prefs.value.color, ticket, build: buildId ?? null, key: browserKey() });
+    sendWish();
+  }
+
+  /**
+   * Sends what this connection is for right behind its hello: waiting for the welcome would cost a round trip. A server
+   * that refuses the hello says why first, and answers these with `no_hello` (see handleServer).
+   */
+  function sendWish(): void {
+    // A reconnect rejoins the room with its resume token; the screen stays where it was.
+    if (store.state.reconnecting && roomCode !== null && resumeToken !== null) {
+      wish = "resume";
+      net.send({ t: "join_room", room: roomCode, password: null, resume: resumeToken });
+      return;
+    }
+    // A redirected connection: the server we were sent to runs the action we asked for.
+    if (pendingThen !== null) {
+      wish = "then";
+      net.send(pendingThen);
+      pendingThen = null;
+      return;
+    }
+    const join = pendingJoin;
+    pendingJoin = null;
+    wish = join !== null ? "join" : "rooms";
+    // Before the list: a version that has been replaced answers nobody outside its rooms.
+    if (join !== null) sendJoin(join.room, join.password);
+    net.send({ t: "list_rooms" });
+    if (join === null && store.state.intent !== null) quickPlay(store.state.intent);
   }
 
   function handleServer(msg: ServerMsg): void {
     switch (msg.t) {
       case "welcome": {
         inviteJoin = null;
-        // A reconnect rejoins the room with its resume token; the screen stays where it was.
-        if (store.state.reconnecting && roomCode !== null && resumeToken !== null) {
+        if (wish === "resume") {
           resuming = true;
-          net.send({ t: "join_room", room: roomCode, password: null, resume: resumeToken });
           return;
         }
-        // A redirected connection: the server we were sent to runs the action we asked for.
-        if (pendingThen !== null) {
-          const then = pendingThen;
-          pendingThen = null;
+        if (wish === "then") {
           store.set({ serverName: msg.server });
-          net.send(then);
           return;
         }
+        // A join on a game server resumes this tab's seat (see joinRoom): if that fails, the server is gone.
+        if (wish === "join") resuming = server !== null;
         const queue = store.state.intent;
         // A join in progress keeps its screen; Account / Settings / Friends / Library keep their screen too.
         const joining = store.state.pending?.kind === "room";
@@ -1221,16 +1254,6 @@ export function start(): Store<AppState> {
         store.set({ serverName: msg.server, screen: queue !== null ? "quick" : stayOn ? store.state.screen : "browse", intent: null });
         // The offline page for Browse waits on this welcome: mount the list now that the socket is open.
         if (offlineShown) mount(store.state.screen);
-        const join = pendingJoin;
-        pendingJoin = null;
-        if (join !== null) {
-          // A join on a game server resumes this tab's seat (see joinRoom): if that fails, the server is gone.
-          resuming = server !== null;
-          // Before the list: a version that has been replaced answers nobody outside its rooms.
-          sendJoin(join.room, join.password);
-        }
-        net.send({ t: "list_rooms" });
-        if (join === null && queue !== null) quickPlay(queue);
         return;
       }
       case "joined":
@@ -1245,6 +1268,8 @@ export function start(): Store<AppState> {
         }
         return;
       case "error": {
+        // The answer to what went out behind a refused hello: the refusal itself has just been handled.
+        if (msg.code === "no_hello") return;
         if (msg.code === "outdated") {
           versionRefused();
           return;
@@ -1597,6 +1622,11 @@ export function start(): Store<AppState> {
     } else if (notice?.text && !offlineBrowse) toast(notice.text, "error");
   }
 
+  /** See AppCtx.prepare. */
+  function prepare(): void {
+    if (net.status === "closed" && navigator.onLine) net.warm(wsUrl());
+  }
+
   /** Connect if needed, then say hello with `name`. The welcome message moves the app to the browser. */
   function play(name: string): void {
     store.set({ name });
@@ -1616,6 +1646,7 @@ export function start(): Store<AppState> {
    */
   function promptInvite(code: string, name: string, error?: string): void {
     history.replaceState(history.state, "", "/");
+    prepare();
     openInvitePrompt({
       code,
       name,
@@ -1637,7 +1668,7 @@ export function start(): Store<AppState> {
   /**
    * Join room `code` (with `password` if it needs one). The screen moves to the room's pending state at once; the
    * server answers later. A room we hold a seat in lives on that seat's server, any other on the home server (which
-   * redirects to the right one). Connects first when needed; the welcome then sends the join.
+   * redirects to the right one). Connects first when needed; the join then follows the hello.
    */
   function joinRoom(code: string, password: string | null = null): void {
     if (!navigator.onLine) {

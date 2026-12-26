@@ -42,6 +42,11 @@ export interface AppCtx {
   send(msg: ClientMsg): void;
   /** Short message at the bottom of the screen. */
   toast(text: string, kind?: "info" | "error"): void;
+  /**
+   * The player is about to go online: opens the connection ahead of the click. Pointing at a control marked `data-online`,
+   * or typing in one, does the same.
+   */
+  prepare(): void;
   /** Connect if needed, say hello with `name`, then show the room browser. */
   play(name: string): void;
   /**

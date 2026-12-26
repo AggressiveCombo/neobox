@@ -32,7 +32,7 @@ export function openInvitePrompt(opts: InvitePromptOptions): void {
     spellcheck: "false",
     enterkeyhint: "go",
   });
-  const form = h("form", { class: "invite-form", id: formId, novalidate: true }, field("Your name", input, "1 to 15 letters, numbers, spaces or _."));
+  const form = h("form", { class: "invite-form", id: formId, novalidate: true, "data-online": true }, field("Your name", input, "1 to 15 letters, numbers, spaces or _."));
   setFieldError(input, opts.error ?? null);
   input.addEventListener("input", () => {
     // Once a problem shows, it follows the text as it is typed.
@@ -64,7 +64,7 @@ export function openInvitePrompt(opts: InvitePromptOptions): void {
     "Sign in",
   );
   // Outside the form, joined to it by its id: Enter in the field submits the form through this button.
-  const join = h("button", { type: "submit", class: "primary", form: formId }, "Join");
+  const join = h("button", { type: "submit", class: "primary", form: formId, "data-online": true }, "Join");
 
   const modal = openModal({ title: `Join room ${opts.code}`, body: [form], actions: [cancel, signIn, join] });
   modal.dialog.classList.add("invite-dialog");
