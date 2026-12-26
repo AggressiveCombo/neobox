@@ -22,6 +22,13 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-26",
     items: [
+      "Firefox: on Browse rooms, opening a bookmark or typing another address works again. You used to end up in the main menu instead.",
+      "The game takes less memory if you open the map editor or Settings many times without reloading the page.",
+    ],
+  },
+  {
+    date: "2026-12-26",
+    items: [
       "The arrow keys work on every page and in every dialog, also when nothing is selected. Up and Down scroll what does not fit on the screen, and go on from the last button, list or slider.",
       "In the menu of a match, the arrow keys also reach the buttons of the top bar. In a replay, Up and Down go through the controls.",
       "Map editor: with the keyboard on a button or field, the arrow keys go along the controls. With an object selected they still move it.",

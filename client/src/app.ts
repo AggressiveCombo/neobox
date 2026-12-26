@@ -12,6 +12,7 @@ import { CLASSIC_ASPECT } from "./map-aspect";
 import { MatchLoop, type SnapshotBytes } from "./game";
 import { Input, padButton } from "./input";
 import { browserKey, Net, type CloseNotice, type NetStatus } from "./net";
+import { onceStaying, pageLeaving } from "./page-leave";
 import { NAME_RE, PROTOCOL_VERSION, type ClientMsg, type MatchStart, type RoomState, type ServerMsg } from "./protocol";
 import { createRenderer, type Renderer } from "./render/webgl2";
 import { Overlay } from "./render/overlay";
@@ -1538,6 +1539,14 @@ export function start(): Store<AppState> {
   }
 
   function onStatus(status: NetStatus, notice: CloseNotice | undefined, unexpected: boolean): void {
+    // Firefox closes the socket as soon as it starts to leave the page. The step back in the history that a lost
+    // connection can bring would cancel the reload or the address the player asked for.
+    if (status === "closed" && pageLeaving()) {
+      onceStaying(() => {
+        if (net.status === "closed") onStatus(status, notice, unexpected);
+      });
+      return;
+    }
     store.set({ connection: status, connectDetail: notice?.label ?? "" });
     if (switching) return;
     if (status === "open") {

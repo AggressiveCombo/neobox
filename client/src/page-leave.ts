@@ -6,6 +6,8 @@
 
 const live = new Set<AbortController>();
 let leaving = false;
+/** What `onceStaying` was given. */
+const waiting: (() => void)[] = [];
 
 function abortLive(): void {
   for (const ctl of live) ctl.abort();
@@ -14,6 +16,7 @@ function abortLive(): void {
 
 function onBack(): void {
   leaving = false;
+  for (const go of waiting.splice(0)) go();
 }
 
 window.addEventListener("beforeunload", () => {
@@ -28,6 +31,11 @@ window.addEventListener("keydown", onBack, { capture: true });
 /** True from beforeunload until the page is shown again or the user acts: the page should start no new requests. */
 export function pageLeaving(): boolean {
   return leaving;
+}
+
+/** While the page is leaving (see `pageLeaving`): calls `go` if it stays after all. */
+export function onceStaying(go: () => void): void {
+  waiting.push(go);
 }
 
 /**
