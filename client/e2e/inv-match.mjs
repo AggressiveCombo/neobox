@@ -373,7 +373,7 @@ async function matchChatHistory(s) {
     }
     throw new Error(`chat: ${what}`);
   };
-  const profile = page.locator("dialog.profile-dialog");
+  const profile = page.locator("dialog.profile-dialog[open]");
   const name = () => line("the first words").getByRole("button", { name: pal.userName, exact: true });
 
   // a line brings the faded log back, at its end
@@ -483,7 +483,7 @@ async function matchKeyboard(s) {
   await page.keyboard.press("ArrowUp");
   check(await focused(name("words one")), "ArrowUp does not lead to the name before");
   await page.keyboard.press("Enter");
-  const profile = page.locator("dialog.profile-dialog");
+  const profile = page.locator("dialog.profile-dialog[open]");
   await profile.getByText(pal.userName).first().waitFor();
   await page.keyboard.press("Escape");
   await profile.waitFor({ state: "hidden" });
