@@ -9,7 +9,7 @@ use crate::collision::broadphase::BroadPhase;
 use crate::collision::shapes::{MassData, Shape, ShapeType};
 use crate::common::math::{Transform, Vec2, subtract_vv};
 use crate::dynamics::contact::Contact;
-use crate::dynamics::store::Store;
+use crate::dynamics::store::{Store, MAX_WORK};
 use crate::ids::{BodyId, FixtureId};
 
 /// `b2FilterData`. Defaults: category 1, mask 0xFFFF, group 0.
@@ -181,7 +181,8 @@ impl Fixture {
     /// `b2Fixture.prototype.CreateProxy(broadPhase, xf)`. `mover`: the body is dynamic (see `BroadPhase::create_proxy`).
     pub fn create_proxy(&mut self, bp: &mut BroadPhase, xf: &Transform, id: FixtureId, mover: bool) {
         self.shape.compute_aabb(&mut self.aabb, xf);
-        self.proxy_id = Some(bp.create_proxy(self.aabb, id, mover));
+        // past the limit the fixture stays out of the tree and meets nothing
+        self.proxy_id = (bp.work() <= MAX_WORK).then(|| bp.create_proxy(self.aabb, id, mover));
     }
 
     /// `b2Fixture.prototype.DestroyProxy(broadPhase)`.

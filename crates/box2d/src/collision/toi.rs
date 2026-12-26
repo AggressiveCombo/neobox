@@ -27,6 +27,8 @@ pub struct TOIInput<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TOIOutput {
     pub t: f64,
+    /// How often both shapes were gone through for it.
+    pub looks: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,8 +163,10 @@ pub fn time_of_impact(output: &mut TOIOutput, input: &TOIInput<'_>) {
     let mut xf_a = Transform::default();
     let mut xf_b = Transform::default();
     let mut dist_out = DistanceOutput::default();
+    let mut looks = 0usize;
 
     loop {
+        let before = cache;
         sweep_a.get_transform(&mut xf_a, c);
         sweep_b.get_transform(&mut xf_b, c);
         let dist_in = DistanceInput {
@@ -173,6 +177,7 @@ pub fn time_of_impact(output: &mut TOIOutput, input: &TOIInput<'_>) {
             use_radii: false,
         };
         distance(&mut dist_out, &mut cache, &dist_in);
+        looks += dist_out.iterations + 2;
         if dist_out.distance <= 0.0 {
             c = 1.0;
             break;
@@ -238,8 +243,14 @@ pub fn time_of_impact(output: &mut TOIOutput, input: &TOIInput<'_>) {
                 break;
             }
         }
+        looks += root_iter;
 
         if u < (1.0 + 100.0 * MIN_VALUE) * c {
+            break;
+        }
+        // Not in the original: the round began where it ended (no root was found, as when a position is NaN), so all the
+        // rounds left would do the same and end with this `c`. They took a millisecond for one contact.
+        if u == c && h > 0 && cache.same(&before) {
             break;
         }
         c = u;
@@ -250,4 +261,5 @@ pub fn time_of_impact(output: &mut TOIOutput, input: &TOIInput<'_>) {
     }
 
     output.t = c;
+    output.looks = looks;
 }

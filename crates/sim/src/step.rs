@@ -161,8 +161,8 @@ impl Sim {
         Sim { world }
     }
 
-    /// The last step hit the physics engine's pair/contact limit (maps far
-    /// beyond what the original can run; see `neobox_box2d` `MAX_PAIRS`).
+    /// The last step hit a limit of the physics engine on pairs, contacts or
+    /// work (maps far beyond what the original can run; see `neobox_box2d` `MAX_PAIRS`).
     /// Deterministic: every peer sees the same value.
     pub fn overloaded(&self) -> bool {
         self.world.overloaded()

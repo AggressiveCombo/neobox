@@ -74,6 +74,31 @@ fn stacked_shapes_hit_the_pair_limit_instead_of_exhausting_memory() {
 }
 
 #[test]
+fn no_map_holds_up_one_tick_for_long() {
+    let square = json!({ "p": [-0.25, -0.25, 0.25, -0.25, 0.25, 0.25, -0.25, 0.25] });
+    let first_tick = |count: usize, body: &dyn Fn(usize) -> serde_json::Value| {
+        let map = json!({ "b": (0..count).map(body).collect::<Vec<_>>(), "j": [], "s": [], "set": {} });
+        let lobby = State::from_map(&MapData::from_json(&map).expect("within the import limits"));
+        let gs = GameSettings::default();
+        let state = match_start(&lobby, 1, &[(0, 1.0)], &gs, false, false);
+        let mut sim = Sim::new();
+        let started = std::time::Instant::now();
+        let (next, _) = advance(&mut sim, &state, &[0], None, &gs, &[lobby.clone()]);
+        assert!(started.elapsed().as_secs() < 10, "{count} bodies took {:?}", started.elapsed());
+        assert!(sim.overloaded(), "{count} bodies");
+        // a sim that has stepped before keeps the start of its tree, and still counts the same
+        let (again, _) = advance(&mut sim, &state, &[0], None, &gs, &[lobby]);
+        assert!(sim.overloaded());
+        assert_eq!(format!("{next:?}"), format!("{again:?}"));
+    };
+    // places that are no number: every two bodies meet, and each time of impact went round 1000 times (minutes)
+    first_tick(1200, &|i| json!({ "1": i, "2": 5, "3": [], "14": if i % 2 == 0 { 0 } else { 2 }, "s": [square] }));
+    // a pile: every shape put into the tree went past all the others (half a minute)
+    first_tick(60_000, &|i| json!({ "1": i, "2": 20.0 + i as f64 * 1e-3, "3": 12, "14": 2, "s": [square] }));
+    first_tick(60_000, &|i| json!({ "1": i, "2": 20.0 + i as f64 * 1e-3, "3": 12, "14": 0, "s": [square] }));
+}
+
+#[test]
 fn stacked_static_shapes_cost_no_pairs() {
     // the same stack, static: no two of its shapes can collide, so the broadphase skips their pairs and the step
     // stays far below the limit (it used to report ~1.2 million pairs and overload)

@@ -70,17 +70,24 @@ fn is_format(c: char) -> bool {
 /// (a joiner only when another character follows it too).
 pub fn clean_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        let attached = matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0020}'..='\u{E007F}');
-        if attached {
-            let follows = out.chars().next_back().is_some_and(|p| !p.is_whitespace());
-            let joins = c != '\u{200D}' || chars.peek().is_some_and(|n| !n.is_whitespace());
-            if follows && joins {
+    let follows = |out: &str| out.chars().next_back().is_some_and(|p| !p.is_whitespace());
+    // a joiner waits for the character it joins: what comes after it may be removed as well
+    let mut joiner = false;
+    for c in s.chars() {
+        match c {
+            '\u{200D}' => joiner = follows(&out),
+            '\u{FE00}'..='\u{FE0F}' | '\u{E0020}'..='\u{E007F}' => {
+                if follows(&out) {
+                    out.push(c);
+                }
+            }
+            _ if is_format(c) => {}
+            _ => {
+                if std::mem::take(&mut joiner) && !c.is_whitespace() {
+                    out.push('\u{200D}');
+                }
                 out.push(c);
             }
-        } else if !is_format(c) {
-            out.push(c);
         }
     }
     out
@@ -676,7 +683,7 @@ impl ServerFrame {
                 let margin_frame = r.var32()?;
                 let first = r.var32()?;
                 let n = r.var()? as usize;
-                if n > 4096 {
+                if n > 4096 || first.checked_add(n as u32).is_none() {
                     return Err(DecodeError);
                 }
                 let mut ticks = Vec::with_capacity(n);
@@ -792,6 +799,9 @@ mod clean_tests {
         assert_eq!(clean_text("\u{200D}hi"), "hi");
         assert_eq!(clean_text("\u{FE0F}"), "");
         assert_eq!(clean_text("hi \u{200D} there"), "hi  there");
+        // nor one that is left alone when what it joined is removed
+        assert_eq!(clean_text("hi\u{200D}\u{202E}"), "hi");
+        assert_eq!(clean_text("hi\u{200D}\u{200D} there"), "hi there");
     }
 
     #[test]

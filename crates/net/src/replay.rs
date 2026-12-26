@@ -18,6 +18,8 @@ pub const REPLAY_VERSION: u32 = 2;
 pub const KEYFRAME_INTERVAL: u32 = 150;
 /// Longest accepted recording (ticks): 10 hours at 30 Hz.
 pub const MAX_REPLAY_TICKS: usize = 30 * 60 * 60 * 10;
+/// Player ids of a recording stay below this. A room counts them up from 0, and every one below the highest takes memory.
+pub const MAX_REPLAY_PLAYERS: u32 = 1 << 20;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
@@ -124,7 +126,7 @@ pub fn encode_ticks(ticks: &[TickData]) -> Vec<u8> {
 pub fn decode_ticks(b: &[u8], first: u32) -> Result<Vec<TickData>, DecodeError> {
     let mut r = Reader::new(b);
     let n = r.var()? as usize;
-    if n > MAX_REPLAY_TICKS {
+    if n > MAX_REPLAY_TICKS || first.checked_add(n as u32).is_none() {
         return Err(DecodeError);
     }
     let mut ticks = Vec::with_capacity(n);
@@ -135,7 +137,11 @@ pub fn decode_ticks(b: &[u8], first: u32) -> Result<Vec<TickData>, DecodeError> 
         }
         let mut changes = Vec::with_capacity(nc);
         for _ in 0..nc {
-            changes.push((r.var32()?, r.u8()?));
+            let player = r.var32()?;
+            if player >= MAX_REPLAY_PLAYERS {
+                return Err(DecodeError);
+            }
+            changes.push((player, r.u8()?));
         }
         let ne = r.var()? as usize;
         if ne > 4096 {
@@ -303,6 +309,9 @@ impl ReplayPlayer {
         };
         let first = replay.first_tick;
         let mut inputs = InputLog::default();
+        if replay.held.iter().any(|h| h.0 >= MAX_REPLAY_PLAYERS) {
+            return Err(ReplayError::Format("bad player id".into()));
+        }
         for &(p, m) in &replay.held {
             inputs.record(p, first.saturating_sub(1), m);
         }
@@ -536,6 +545,23 @@ mod tests {
         assert!(state.settings.wide);
         let back = decode_state(&encode_state(&state)).unwrap();
         assert_eq!(back.settings.view_aspect(), state.settings.view_aspect());
+    }
+
+    /// Not even in a file someone made to be bad: one number asked for 88 GB, others ended past the last tick.
+    #[test]
+    fn numbers_no_recording_has_are_refused() {
+        let whole = |held: Vec<(u32, u8)>, first_tick: u32, change: (u32, u8)| {
+            let ticks = [TickData { tick: 0, changes: vec![change], events: vec![] }, TickData::default()];
+            let replay = Replay { version: REPLAY_VERSION, start: start(), names: vec![], first_tick, snapshot: None, held, ticks: B64.encode(encode_ticks(&ticks)), checkpoints: vec![] };
+            ReplayPlayer::new(replay).map(|mut p| p.seek(p.end_tick()))
+        };
+        assert!(whole(vec![(1, 3)], 0, (0, 1)).is_ok());
+        assert!(whole(vec![(u32::MAX, 3)], 0, (0, 1)).is_err(), "a held key");
+        assert!(whole(vec![], 0, (u32::MAX, 1)).is_err(), "a change");
+        assert!(whole(vec![], u32::MAX - 1, (0, 1)).is_err(), "the first tick");
+        // a list of a state with its ids out of order: the game would not find them again
+        assert!(postcard::from_bytes::<neobox_sim::state::Sparse<u8>>(&[2, 1, 7, 0, 7]).is_err());
+        assert!(postcard::from_bytes::<neobox_sim::state::Sparse<u8>>(&[2, 0, 7, 1, 7]).is_ok());
     }
 
     #[test]

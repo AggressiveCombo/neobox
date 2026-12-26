@@ -49,6 +49,11 @@ impl<'a> DistanceProxy<'a> {
         self.vertices[self.get_support(d)]
     }
 
+    /// What it costs to turn both shapes and go through their corners once (see `MAX_WORK`).
+    pub fn look(&self, other: &DistanceProxy) -> usize {
+        40 + self.count + other.count
+    }
+
     /// `b2DistanceProxy.prototype.GetVertexCount()`.
     pub fn get_vertex_count(&self) -> usize {
         self.count
@@ -67,6 +72,13 @@ pub struct SimplexCache {
     pub count: usize,
     pub index_a: [usize; 3],
     pub index_b: [usize; 3],
+}
+
+impl SimplexCache {
+    /// Whether a GJK call that starts with `other` goes as one that starts with this. A metric that is NaN is one too.
+    pub fn same(&self, other: &SimplexCache) -> bool {
+        (self.count, self.index_a, self.index_b) == (other.count, other.index_a, other.index_b) && self.metric.to_bits() == other.metric.to_bits()
+    }
 }
 
 /// `b2DistanceInput`.

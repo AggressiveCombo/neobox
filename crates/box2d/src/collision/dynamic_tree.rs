@@ -46,11 +46,13 @@ pub struct DynamicTree {
     root: u32,
     free_list: u32,
     path: u32,
+    /// Nodes passed by every insert and removal so far (see `MAX_WORK`). Not part of the tree: a copy has its own count.
+    pub(crate) steps: u64,
 }
 
 impl Clone for DynamicTree {
     fn clone(&self) -> Self {
-        DynamicTree { nodes: self.nodes.clone(), root: self.root, free_list: self.free_list, path: self.path }
+        DynamicTree { nodes: self.nodes.clone(), root: self.root, free_list: self.free_list, path: self.path, steps: 0 }
     }
 
     /// Reuses `self`'s node storage.
@@ -69,6 +71,7 @@ impl DynamicTree {
             root: NULL_NODE,
             free_list: NULL_NODE,
             path: 0,
+            steps: 0,
         }
     }
 
@@ -194,24 +197,27 @@ impl DynamicTree {
         self.query_with_stack(&mut stack, callback, aabb);
     }
 
-    /// `Query` using a caller-owned traversal stack (cleared on entry), to avoid per-call allocation.
+    /// `Query` using a caller-owned traversal stack (cleared on entry), to avoid per-call allocation. Returns how many
+    /// nodes it passed.
     pub fn query_with_stack(
         &self,
         stack: &mut Vec<u32>,
         callback: &mut dyn FnMut(u32) -> bool,
         aabb: AABB,
-    ) {
+    ) -> u64 {
+        let mut passed = 0;
         if self.root == NULL_NODE {
-            return;
+            return passed;
         }
         stack.clear();
         stack.push(self.root);
         while let Some(id) = stack.pop() {
+            passed += 1;
             let node = &self.nodes[id as usize];
             if node.aabb.test_overlap(&aabb) {
                 if node.is_leaf() {
                     if !callback(id) {
-                        return;
+                        break;
                     }
                 } else {
                     stack.push(node.child1);
@@ -219,22 +225,25 @@ impl DynamicTree {
                 }
             }
         }
+        passed
     }
 
     /// `query_with_stack` for a querying leaf that is not a mover: subtrees with no mover leaf are skipped, since none of
     /// their pairs with it can collide. The mover leaves are reported in the order `query_with_stack` reports them.
-    pub fn query_movers_with_stack(&self, stack: &mut Vec<u32>, callback: &mut dyn FnMut(u32) -> bool, aabb: AABB) {
+    pub fn query_movers_with_stack(&self, stack: &mut Vec<u32>, callback: &mut dyn FnMut(u32) -> bool, aabb: AABB) -> u64 {
+        let mut passed = 0;
         if self.root == NULL_NODE {
-            return;
+            return passed;
         }
         stack.clear();
         stack.push(self.root);
         while let Some(id) = stack.pop() {
+            passed += 1;
             let node = &self.nodes[id as usize];
             if node.mover && node.aabb.test_overlap(&aabb) {
                 if node.is_leaf() {
                     if !callback(id) {
-                        return;
+                        break;
                     }
                 } else {
                     stack.push(node.child1);
@@ -242,6 +251,7 @@ impl DynamicTree {
                 }
             }
         }
+        passed
     }
 
     /// The mover leaves into `out`, in the order the queries report them (`child2`'s subtree before `child1`'s). A
@@ -384,6 +394,7 @@ impl DynamicTree {
             loop {
                 let s = self.nodes[e as usize].child1;
                 let r = self.nodes[e as usize].child2;
+                self.steps += 1;
                 e = if center_distance(&self.nodes[s as usize].aabb, o)
                     < center_distance(&self.nodes[r as usize].aabb, o)
                 {
@@ -443,6 +454,7 @@ impl DynamicTree {
                 let a1 = self.nodes[c1 as usize].aabb;
                 let a2 = self.nodes[c2 as usize].aabb;
                 self.nodes[a as usize].aabb.combine_from(&a1, &a2);
+                self.steps += 1;
                 l = a;
                 a = self.nodes[a as usize].parent;
             }
@@ -483,6 +495,7 @@ impl DynamicTree {
                 let a1 = self.nodes[c1 as usize].aabb;
                 let a2 = self.nodes[c2 as usize].aabb;
                 self.nodes[n as usize].aabb = AABB::combine(&a1, &a2);
+                self.steps += 1;
                 if s.contains(&self.nodes[n as usize].aabb) {
                     break;
                 }

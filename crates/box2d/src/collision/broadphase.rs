@@ -4,6 +4,7 @@
 use crate::collision::aabb::{AABB, RayCastInput};
 use crate::collision::dynamic_tree::DynamicTree;
 use crate::common::math::Vec2;
+use crate::dynamics::store::{MAX_WORK, STEP_WORK};
 use crate::ids::FixtureId;
 
 pub const NULL_PROXY: u32 = u32::MAX;
@@ -31,12 +32,13 @@ const FLAT_MOVERS: usize = 32;
 /// the first few shapes on.
 const MIN_RUN: usize = 4;
 
-/// One non-mover proxy creation of a run: its box, fixture and the proxy id the tree gave it.
+/// One non-mover proxy creation of a run: its box, fixture and the proxy id the tree gave it, and the nodes the insert passed.
 #[derive(Clone, Copy, Debug)]
 struct Created {
     aabb: AABB,
     user: FixtureId,
     id: u32,
+    steps: u64,
 }
 
 impl Created {
@@ -55,6 +57,9 @@ pub struct BroadPhase {
     pair_buffer: Vec<Pair>,
     pair_count: usize,
     proxy_count: usize,
+    /// Nodes of the tree passed since `clear`, those of the inserts the cache spares too: peers whose caches differ count
+    /// the same.
+    steps: u64,
     stack: Vec<u32>,
     /// The tree's mover proxies in query order, gathered once per `update_pairs` (see [`FLAT_MOVERS`]).
     movers: Vec<u32>,
@@ -80,6 +85,7 @@ impl BroadPhase {
             pair_buffer: Vec::new(),
             pair_count: 0,
             proxy_count: 0,
+            steps: 0,
             stack: Vec::new(),
             movers: Vec::new(),
             run: Vec::new(),
@@ -103,10 +109,10 @@ impl BroadPhase {
     pub fn create_proxy(&mut self, aabb: AABB, user: FixtureId, mover: bool) -> u32 {
         let proxy = if self.run_open && !mover {
             let k = self.run.len();
-            let id = match self.cache.get(k) {
+            let (id, steps) = match self.cache.get(k) {
                 Some(c) if !self.settled && c.is(&aabb, user) => {
                     self.taken += 1;
-                    c.id
+                    (c.id, c.steps)
                 }
                 _ => {
                     self.settle();
@@ -114,14 +120,19 @@ impl BroadPhase {
                         self.repeating = false;
                         self.remember_run(k);
                     }
-                    self.tree.create_proxy(aabb, user, false)
+                    let before = self.tree.steps;
+                    (self.tree.create_proxy(aabb, user, false), self.tree.steps - before)
                 }
             };
-            self.run.push(Created { aabb, user, id });
+            self.steps += steps;
+            self.run.push(Created { aabb, user, id, steps });
             id
         } else {
             self.close_run();
-            self.tree.create_proxy(aabb, user, mover)
+            let before = self.tree.steps;
+            let id = self.tree.create_proxy(aabb, user, mover);
+            self.steps += self.tree.steps - before;
+            id
         };
         self.proxy_count += 1;
         self.buffer_move(proxy);
@@ -203,15 +214,19 @@ impl BroadPhase {
         self.close_run();
         self.unbuffer_move(proxy);
         self.proxy_count -= 1;
+        let before = self.tree.steps;
         self.tree.destroy_proxy(proxy);
+        self.steps += self.tree.steps - before;
     }
 
     /// `b2DynamicTreeBroadPhase.prototype.MoveProxy`.
     pub fn move_proxy(&mut self, proxy: u32, aabb: AABB, displacement: Vec2) {
         self.close_run();
+        let before = self.tree.steps;
         if self.tree.move_proxy(proxy, aabb, displacement) {
             self.buffer_move(proxy);
         }
+        self.steps += self.tree.steps - before;
     }
 
     /// `b2DynamicTreeBroadPhase.prototype.TestOverlap`: overlap of the two fat AABBs.
@@ -234,11 +249,21 @@ impl BroadPhase {
         self.proxy_count
     }
 
+    /// What going through the tree has cost since `clear` (see [`MAX_WORK`]).
+    pub(crate) fn work(&self) -> u64 {
+        self.steps * STEP_WORK
+    }
+
+    /// The pairs the last [`BroadPhase::update_pairs`] found, those that can never collide too.
+    pub fn pair_count(&self) -> usize {
+        self.pair_count
+    }
+
     /// `b2DynamicTreeBroadPhase.prototype.UpdatePairs`. Each moved proxy queries the tree with
     /// its fat AABB; found pairs are recorded as `(moved, found)` (the JS object comparisons
     /// make `proxyA` always the moved proxy), then adjacent duplicates are collapsed and
     /// `callback(userA, userB)` is invoked once per distinct pair in buffer order.
-    /// Collection stops at [`MAX_PAIRS`]; returns whether it did.
+    /// Collection stops at [`MAX_PAIRS`] or [`MAX_WORK`]; returns whether it did.
     ///
     /// Not in the original: a moved proxy whose body is not dynamic skips the tree's subtrees without a dynamic proxy, or
     /// with few dynamic proxies scans them in query order. Their pairs can never collide (two non-dynamic bodies), and
@@ -250,6 +275,10 @@ impl BroadPhase {
         let mut overflow = false;
         let mut movers_known = false;
         for i in 0..self.move_buffer.len() {
+            if self.work() > MAX_WORK {
+                overflow = true;
+                break;
+            }
             let moved = self.move_buffer[i];
             let fat = self.tree.get_fat_aabb(moved);
             let mover = self.tree.is_mover(moved);
@@ -278,17 +307,18 @@ impl BroadPhase {
                 *pair_count += 1;
                 true
             };
-            if mover {
-                tree.query_with_stack(&mut self.stack, &mut found_cb, fat);
+            self.steps += if mover {
+                tree.query_with_stack(&mut self.stack, &mut found_cb, fat)
             } else if self.movers.len() <= FLAT_MOVERS {
                 for &m in &self.movers {
                     if tree.get_fat_aabb(m).test_overlap(&fat) && !found_cb(m) {
                         break;
                     }
                 }
+                1
             } else {
-                tree.query_movers_with_stack(&mut self.stack, &mut found_cb, fat);
-            }
+                tree.query_movers_with_stack(&mut self.stack, &mut found_cb, fat)
+            };
             drop(found_cb);
             if overflow {
                 break;
@@ -344,6 +374,7 @@ impl BroadPhase {
         self.pair_buffer.clear();
         self.pair_count = 0;
         self.proxy_count = 0;
+        self.steps = 0;
         self.run.clear();
         self.run_open = true;
         self.taken = 0;

@@ -10,7 +10,7 @@
 use crate::collision::broadphase::BroadPhase;
 use crate::dynamics::body::{should_collide, BodyType};
 use crate::dynamics::contact::{self, Contact, ContactListener};
-use crate::dynamics::store::Store;
+use crate::dynamics::store::{Store, CONTACT_WORK, MAX_WORK, PAIR_WORK};
 use crate::ids::{ContactId, FixtureId};
 use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -63,7 +63,7 @@ pub struct ContactManager {
     /// Fixture pairs that have a contact (`AddPair`'s duplicate test without
     /// walking a body's whole contact list, which is quadratic on dense maps).
     pairs: HashSet<(u32, u32), BuildHasherDefault<PairHasher>>,
-    /// A pair or contact limit was hit since the last reset.
+    /// A limit on pairs, contacts or work was hit since the last reset.
     pub(crate) overloaded: bool,
 }
 
@@ -112,6 +112,14 @@ impl ContactManager {
         self.overloaded = false;
     }
 
+    /// Whether the step has done all the work it may (see [`MAX_WORK`]), which it then reports.
+    #[inline]
+    pub(crate) fn is_spent(&mut self, store: &Store) -> bool {
+        let spent = store.work + self.broad_phase.work() > MAX_WORK;
+        self.overloaded |= spent;
+        spent
+    }
+
     /// `b2ContactManager.AddPair`: creates a contact for a proxy pair unless the
     /// pair is already in contact, the bodies may not collide, or the filter rejects it.
     pub fn add_pair(&mut self, store: &mut Store, fixture_a: FixtureId, fixture_b: FixtureId) {
@@ -133,6 +141,7 @@ impl ContactManager {
             return;
         }
 
+        store.work += CONTACT_WORK;
         let id = contact::create(store, fixture_a, fixture_b);
         // The factory may swap the fixtures; link using the contact's own order.
         let (fa, fb) = {
@@ -166,7 +175,11 @@ impl ContactManager {
         }) {
             self.overloaded = true;
         }
+        store.work += self.broad_phase.pair_count() as u64 * PAIR_WORK;
         for i in 0..self.pair_buf.len() {
+            if self.is_spent(store) {
+                break;
+            }
             let (a, b) = self.pair_buf[i];
             self.add_pair(store, a, b);
         }
@@ -206,6 +219,9 @@ impl ContactManager {
         loop {
             let n = self.contact_seq.partition_point(|&s| s < bound);
             if n == 0 {
+                break;
+            }
+            if self.is_spent(store) {
                 break;
             }
             let idx = n - 1;

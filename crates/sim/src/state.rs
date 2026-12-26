@@ -12,8 +12,16 @@ use std::sync::Arc;
 /// Sparse id-indexed storage with ascending-id iteration (a JS array with
 /// holes). Ids are small; lookups are binary searches.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(bound(deserialize = "T: serde::Deserialize<'de>"))]
 pub struct Sparse<T> {
+    #[serde(deserialize_with = "ascending")]
     items: Vec<(u32, T)>,
+}
+
+/// The items of a [`Sparse`]. Out of order they would not be found again.
+fn ascending<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(d: D) -> Result<Vec<(u32, T)>, D::Error> {
+    let items: Vec<(u32, T)> = serde::Deserialize::deserialize(d)?;
+    if items.is_sorted_by(|a, b| a.0 < b.0) { Ok(items) } else { Err(serde::de::Error::custom("ids out of order")) }
 }
 
 impl<T> Default for Sparse<T> {

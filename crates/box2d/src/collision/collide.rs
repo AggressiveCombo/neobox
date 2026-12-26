@@ -88,8 +88,10 @@ fn find_max_separation(
     xf1: &Transform,
     poly2: &PolygonShape,
     xf2: &Transform,
+    work: &mut u64,
 ) -> (usize, f64) {
     let count1 = poly1.vertex_count;
+    *work += (count1 + 3 * poly2.vertex_count) as u64;
     let a = xf2.r;
     let r = poly2.centroid;
     let mut cx = xf2.position.x + (a.col1.x * r.x + a.col2.x * r.y);
@@ -139,6 +141,7 @@ fn find_max_separation(
             0
         };
         sep = edge_separation(poly1, xf1, x, poly2, xf2);
+        *work += poly2.vertex_count as u64;
         if sep > best_sep {
             best_i = x;
             best_sep = sep;
@@ -232,14 +235,15 @@ pub fn collide_polygons(
     xf_a: &Transform,
     poly_b: &PolygonShape,
     xf_b: &Transform,
+    work: &mut u64,
 ) {
     manifold.point_count = 0;
     let total_radius = poly_a.radius + poly_b.radius;
-    let (edge_a, sep_a) = find_max_separation(poly_a, xf_a, poly_b, xf_b);
+    let (edge_a, sep_a) = find_max_separation(poly_a, xf_a, poly_b, xf_b, work);
     if sep_a > total_radius {
         return;
     }
-    let (edge_b, sep_b) = find_max_separation(poly_b, xf_b, poly_a, xf_a);
+    let (edge_b, sep_b) = find_max_separation(poly_b, xf_b, poly_a, xf_a, work);
     if sep_b > total_radius {
         return;
     }

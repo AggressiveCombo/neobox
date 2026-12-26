@@ -156,6 +156,7 @@ impl World {
         for _ in 0..100 {
             let mut min_contact: Option<ContactId> = None;
             let mut min_toi = 1.0_f64;
+            self.store.work += self.contact_manager.contact_list.len() as u64;
             for ci in (0..self.contact_manager.contact_list.len()).rev() {
                 let cid = self.contact_manager.contact_list[ci];
                 let c = self.store.contact(cid);
@@ -192,12 +193,10 @@ impl World {
                         self.store.body_mut(aid).sweep.advance(d);
                     }
 
-                    let t = contact::compute_toi(
-                        &self.store,
-                        cid,
-                        &self.store.body(sid).sweep,
-                        &self.store.body(aid).sweep,
-                    );
+                    if self.contact_manager.is_spent(&self.store) {
+                        return;
+                    }
+                    let t = contact::compute_toi(&mut self.store, cid);
                     let t = if t > 0.0 && t < 1.0 {
                         let t = (1.0 - t) * d + t;
                         if t > 1.0 { 1.0 } else { t }

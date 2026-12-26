@@ -101,6 +101,7 @@ impl World {
         self.store.joints.clear();
         self.bodies.clear();
         self.joints.clear();
+        self.store.work = 0;
         self.contact_manager.reset();
         self.island.clear();
         self.stack.clear();
@@ -329,7 +330,7 @@ impl World {
         self.flags &= !E_LOCKED;
     }
 
-    /// A pair or contact limit was hit since the last [`World::reset`]: some
+    /// A limit on pairs, contacts or work was hit since the last [`World::reset`]: some
     /// collisions were skipped (identically on every peer). See
     /// [`crate::collision::broadphase::MAX_PAIRS`].
     pub fn overloaded(&self) -> bool {

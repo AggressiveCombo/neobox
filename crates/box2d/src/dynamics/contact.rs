@@ -7,9 +7,9 @@ use crate::collision::distance::{DistanceInput, DistanceOutput, DistanceProxy, S
 use crate::collision::manifold::{Manifold, WorldManifold};
 use crate::collision::shapes::Shape;
 use crate::collision::toi::{TOIInput, TOIOutput, time_of_impact};
-use crate::common::math::{MIN_VALUE, Sweep, Transform};
+use crate::common::math::{MIN_VALUE, Transform};
 use crate::common::settings::LINEAR_SLOP;
-use crate::dynamics::store::Store;
+use crate::dynamics::store::{Store, UPDATE_WORK};
 use crate::ids::{BodyId, ContactId, FixtureId};
 
 /// `b2ContactImpulse`: per-point impulses reported to `post_solve`.
@@ -175,20 +175,20 @@ pub fn destroy(store: &mut Store, id: ContactId) {
 /// `b2Contact.Evaluate` dispatched on the shape pair. The polygon is always
 /// fixture A for a circle/polygon contact, so the circle-first pairing is
 /// unreachable.
-fn evaluate(manifold: &mut Manifold, shape_a: &Shape, xf_a: &Transform, shape_b: &Shape, xf_b: &Transform) {
+fn evaluate(manifold: &mut Manifold, shape_a: &Shape, xf_a: &Transform, shape_b: &Shape, xf_b: &Transform, work: &mut u64) {
     match (shape_a, shape_b) {
         (Shape::Circle(a), Shape::Circle(b)) => collide_circles(manifold, a, xf_a, b, xf_b),
         (Shape::Polygon(a), Shape::Circle(b)) => {
             collide_polygon_and_circle(manifold, a, xf_a, b, xf_b)
         }
-        (Shape::Polygon(a), Shape::Polygon(b)) => collide_polygons(manifold, a, xf_a, b, xf_b),
+        (Shape::Polygon(a), Shape::Polygon(b)) => collide_polygons(manifold, a, xf_a, b, xf_b, work),
         (Shape::Circle(_), Shape::Polygon(_)) => {}
     }
 }
 
 /// `b2Shape.TestOverlap`: distance query with radii; overlapping when the
 /// distance is effectively zero.
-fn shapes_overlap(shape_a: &Shape, xf_a: &Transform, shape_b: &Shape, xf_b: &Transform) -> bool {
+fn shapes_overlap(shape_a: &Shape, xf_a: &Transform, shape_b: &Shape, xf_b: &Transform, work: &mut u64) -> bool {
     let proxy_a = DistanceProxy::new(shape_a);
     let proxy_b = DistanceProxy::new(shape_b);
     let input = DistanceInput {
@@ -201,6 +201,7 @@ fn shapes_overlap(shape_a: &Shape, xf_a: &Transform, shape_b: &Shape, xf_b: &Tra
     let mut cache = SimplexCache::default();
     let mut out = DistanceOutput::default();
     distance(&mut out, &mut cache, &input);
+    *work += (out.iterations * proxy_a.look(&proxy_b)) as u64;
     out.distance < 10.0 * MIN_VALUE
 }
 
@@ -212,8 +213,10 @@ fn refresh(store: &mut Store, id: ContactId) -> (bool, bool, bool, Option<(BodyI
         bodies,
         fixtures,
         contacts,
+        work,
         ..
     } = store;
+    *work += UPDATE_WORK;
     let c = contacts.get_mut(id.0);
     std::mem::swap(&mut c.manifold, &mut c.old_manifold);
     c.flags |= Contact::ENABLED_FLAG;
@@ -231,7 +234,7 @@ fn refresh(store: &mut Store, id: ContactId) -> (bool, bool, bool, Option<(BodyI
     let mut wake = None;
     if sensor {
         if aabb_overlap {
-            touching = shapes_overlap(&fa.shape, &ba.xf, &fb.shape, &bb.xf);
+            touching = shapes_overlap(&fa.shape, &ba.xf, &fb.shape, &bb.xf, work);
         }
         c.manifold.point_count = 0;
     } else {
@@ -241,7 +244,7 @@ fn refresh(store: &mut Store, id: ContactId) -> (bool, bool, bool, Option<(BodyI
             c.flags &= !Contact::CONTINUOUS_FLAG;
         }
         if aabb_overlap {
-            evaluate(&mut c.manifold, &fa.shape, &ba.xf, &fb.shape, &bb.xf);
+            evaluate(&mut c.manifold, &fa.shape, &ba.xf, &fb.shape, &bb.xf, work);
             touching = c.manifold.point_count > 0;
             let old = &c.old_manifold;
             let new = &mut c.manifold;
@@ -304,8 +307,10 @@ pub fn world_manifold(store: &Store, id: ContactId) -> WorldManifold {
 
 /// `b2Contact.ComputeTOI`: time of impact of the two fixtures over the given
 /// sweeps, returned as the fraction `t`.
-pub fn compute_toi(store: &Store, id: ContactId, sweep_a: &Sweep, sweep_b: &Sweep) -> f64 {
+pub fn compute_toi(store: &mut Store, id: ContactId) -> f64 {
     let c = store.contact(id);
+    let sweep_a = &store.body(store.fixture(c.fixture_a).body).sweep;
+    let sweep_b = &store.body(store.fixture(c.fixture_b).body).sweep;
     let proxy_a = DistanceProxy::new(&store.fixture(c.fixture_a).shape);
     let proxy_b = DistanceProxy::new(&store.fixture(c.fixture_b).shape);
     let input = TOIInput {
@@ -317,5 +322,7 @@ pub fn compute_toi(store: &Store, id: ContactId, sweep_a: &Sweep, sweep_b: &Swee
     };
     let mut out = TOIOutput::default();
     time_of_impact(&mut out, &input);
+    let looks = (out.looks * proxy_a.look(&proxy_b)) as u64;
+    store.work += UPDATE_WORK + looks;
     out.t
 }
