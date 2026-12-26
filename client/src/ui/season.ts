@@ -60,10 +60,6 @@ function makeSnow(): Snow | null {
   const heard = (what: FromSnow): void => {
     // from a canvas that has been replaced since
     if (snow !== null && snow.canvas !== canvas) return;
-    if (what === "shown" || what === "gone") {
-      canvas.style.display = what === "gone" ? "none" : "";
-      return;
-    }
     stopSnow();
     if (what === "none") {
       // a canvas once given away cannot be drawn on here: the page starts with a new one
@@ -74,7 +70,7 @@ function makeSnow(): Snow | null {
       window.setTimeout(sync, 2000);
     }
   };
-  const fall = snowWorker(canvas, heard) ?? startSnowfall(canvas, snowState(), (yes) => heard(yes ? "shown" : "gone"), () => heard("lost"));
+  const fall = snowWorker(canvas, heard) ?? startSnowfall(canvas, snowState(), () => heard("lost"));
   return fall === null ? null : { ...fall, canvas };
 }
 

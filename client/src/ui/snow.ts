@@ -11,7 +11,10 @@ const FLAKES = 340;
 const MAX_FLAKES = 580;
 /** The part of the flakes that falls over a match or the map editor: what is on the canvas has to stay easy to see. */
 const IN_GAME = 0.45;
-/** Without a graphics card the processor draws the snow as well: a picture this often, and none over a match or the editor. */
+/**
+ * Without a graphics card the processor draws the snow as well: a picture this often. It falls over matches there, too: a
+ * browser whose graphics process has crashed draws that way until it is restarted, on a computer with any card.
+ */
 const SOFTWARE_FRAME_MS = 45;
 /**
  * Over a page the snow moves this often at most. The nearest flake falls a pixel in that time, and the snow is all that a
@@ -169,11 +172,8 @@ export interface Snowfall {
   stop(): void;
 }
 
-/**
- * Snow on `canvas`. `shown` is told when no flake is left to see, and when there are some again; `lost` when the graphics
- * driver took the canvas away. Null where WebGL 2 cannot be had.
- */
-export function startSnowfall(canvas: HTMLCanvasElement | OffscreenCanvas, state: SnowState, shown: (yes: boolean) => void, lost: () => void): Snowfall | null {
+/** Snow on `canvas`. `lost` is told when the graphics driver took the canvas away. Null where WebGL 2 cannot be had. */
+export function startSnowfall(canvas: HTMLCanvasElement | OffscreenCanvas, state: SnowState, lost: () => void): Snowfall | null {
   const gl = canvas.getContext("webgl2", { antialias: false, depth: false, stencil: false }) as WebGL2RenderingContext | null;
   if (gl === null) return null;
   const program = compile(gl);
@@ -206,9 +206,8 @@ export function startSnowfall(canvas: HTMLCanvasElement | OffscreenCanvas, state
   let flakes = 0;
   let time = START_S;
   let wind = 0;
-  const goal = (): number => (!state.inGame ? 1 : software ? 0 : IN_GAME);
+  const goal = (): number => (state.inGame ? IN_GAME : 1);
   let amount = goal();
-  let visible = true;
   let last = 0;
   let frame = 0;
   let restUntil = 0;
@@ -234,9 +233,6 @@ export function startSnowfall(canvas: HTMLCanvasElement | OffscreenCanvas, state
     gl.uniform1f(uAmount, amount);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.POINTS, 0, flakes);
-    if (visible === amount > 0) return;
-    visible = amount > 0;
-    shown(visible);
   };
   const step = (now: number): void => {
     frame = 0;
@@ -246,7 +242,6 @@ export function startSnowfall(canvas: HTMLCanvasElement | OffscreenCanvas, state
       resting = setTimeout(fall, rest);
       return;
     }
-    if (amount === 0 && goal() === 0) return;
     frame = requestAnimationFrame(step);
     if (now - last < (software ? SOFTWARE_FRAME_MS : state.inGame ? 0 : PAGE_FRAME_MS)) return;
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
