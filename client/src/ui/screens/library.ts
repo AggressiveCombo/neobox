@@ -29,6 +29,7 @@ import type { AppCtx, ScreenFactory } from "../../ctx";
 import type { ClientMsg } from "../../protocol";
 import type { AppState } from "../../state";
 import { h, type Child } from "../dom";
+import { afterPress } from "../press";
 import { icon, type IconName } from "../icons";
 import { confirmDialog, field, openModal, page, pageHead, seg, setFieldError, uid, type SegOption } from "../kit";
 import {
@@ -432,8 +433,11 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       } finally {
         if (hitboxAbort === controller) hitboxAbort = null;
       }
-      paintHitboxList(!append);
-      settled();
+      afterPress(() => {
+        if (req !== seq) return;
+        paintHitboxList(!append);
+        settled();
+      });
       return;
     }
 
@@ -461,8 +465,11 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       }
       return;
     }
-    paintList(!append);
-    settled();
+    afterPress(() => {
+      if (req !== seq) return;
+      paintList(!append);
+      settled();
+    });
   }
 
   /** A failed next page keeps what is on screen; a failed list clears it, so old maps never pass for the answer. */

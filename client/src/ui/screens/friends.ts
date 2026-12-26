@@ -18,6 +18,7 @@ import type { AppCtx, ScreenFactory } from "../../ctx";
 import { MAX_NAME_LEN, NAME_RE } from "../../protocol";
 import type { AppState } from "../../state";
 import { h, type Child } from "../dom";
+import { afterPress } from "../press";
 import { icon, type IconName } from "../icons";
 import { avatar, iconButton, page, pageHead } from "../kit";
 import { confirmBlock, showProfile } from "../profile";
@@ -93,7 +94,7 @@ export const friendsScreen: ScreenFactory = (ctx) => {
       if (listed && list.some((f) => f.state === "incoming" && !friends.some((old) => old.name === f.name && old.state === "incoming"))) ctx.sfx.ui("notify");
       listed = true;
       friends = list;
-      paint();
+      afterPress(paint);
     } catch (err) {
       if (req === seq) status.textContent = errorText(err);
     }

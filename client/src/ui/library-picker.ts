@@ -20,6 +20,7 @@ import {
   tabBar,
   type LibraryTab,
 } from "./map-list";
+import { afterPress } from "./press";
 
 const SEARCH_DELAY_MS = 300;
 
@@ -189,9 +190,12 @@ export function openLibraryPicker(
       } finally {
         if (inflight === controller) inflight = null;
       }
-      grid.replaceChildren(...hitboxMaps.map((m) => hitboxMapCard(ctx, m, () => pickHitbox(m))));
-      status.textContent = hitboxMaps.length === 0 ? (q === "" ? "No maps found on Hitbox.io." : `No Hitbox.io maps match "${q}".`) : "";
-      moreBtn.hidden = !more;
+      afterPress(() => {
+        if (req !== seq) return;
+        grid.replaceChildren(...hitboxMaps.map((m) => hitboxMapCard(ctx, m, () => pickHitbox(m))));
+        status.textContent = hitboxMaps.length === 0 ? (q === "" ? "No maps found on Hitbox.io." : `No Hitbox.io maps match "${q}".`) : "";
+        moreBtn.hidden = !more;
+      });
       return;
     }
 
@@ -215,9 +219,12 @@ export function openLibraryPicker(
       loadFailed(err, append);
       return;
     }
-    grid.replaceChildren(...maps.map((m) => mapCard(ctx, m, () => void pick(m), tab === "mine")));
-    status.textContent = maps.length === 0 ? emptyText() : "";
-    moreBtn.hidden = !more;
+    afterPress(() => {
+      if (req !== seq) return;
+      grid.replaceChildren(...maps.map((m) => mapCard(ctx, m, () => void pick(m), tab === "mine")));
+      status.textContent = maps.length === 0 ? emptyText() : "";
+      moreBtn.hidden = !more;
+    });
   }
 
   function emptyText(): string {

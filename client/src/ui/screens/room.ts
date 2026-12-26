@@ -3,6 +3,7 @@
 // inputs and draft text survive unrelated room updates.
 
 import { h, labelSwap, setHidden, setText, showLabel } from "../dom";
+import { afterPress } from "../press";
 import type { AppCtx, ScreenFactory } from "../../ctx";
 import { PLAYER_REPORT_REASONS, sendReport, type BuiltinMap } from "../../api";
 import type { AppState, ChatLine } from "../../state";
@@ -563,8 +564,12 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     );
   }
 
-  /** Rebuilds the roster when anything it shows has changed. */
   function refreshPlayers(): void {
+    afterPress(paintPlayers);
+  }
+
+  /** Rebuilds the roster when anything it shows has changed. */
+  function paintPlayers(): void {
     const room = st.room;
     if (room === null) return;
     if (menuFor !== null && !room.players.some((p) => p.id === menuFor)) menuFor = null;
@@ -1668,7 +1673,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
         next.settingRefusals !== prev.settingRefusals ||
         next.account !== prev.account
       ) {
-        renderRoom();
+        afterPress(renderRoom);
       } else if (next.typing !== prev.typing) {
         refreshPlayers();
       }
