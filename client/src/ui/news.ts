@@ -21,6 +21,10 @@ interface NewsEntry {
 const NEWS: NewsEntry[] = [
   {
     date: "2026-12-26",
+    items: ["The first page you open after loading the game no longer makes it stop for a moment."],
+  },
+  {
+    date: "2026-12-26",
     items: [
       "The snow keeps falling in matches in every browser. It used to stop during the countdown if your browser was drawing without the graphics card, which also happens after its graphics process has crashed. Restart the browser then, and it uses the card again.",
       "Going from one page to another is quicker on slower computers and phones, most of all when you leave Settings or the map editor.",

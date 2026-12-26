@@ -381,9 +381,9 @@ export function start(): Store<AppState> {
     if (!renderer) return null;
     const scene = readScene(fb);
     syncSurround();
-    if (!backdrop && scene.viewAspect !== viewAspect) {
-      viewAspect = scene.viewAspect;
-      resizeAll();
+    if (viewStale || (!backdrop && scene.viewAspect !== viewAspect)) {
+      if (!backdrop) viewAspect = scene.viewAspect;
+      fitCanvases();
     }
     scene.localKeys = input.mask();
     const local = computeCamera(scene, findLocal(scene));
@@ -965,10 +965,20 @@ export function start(): Store<AppState> {
     return { x: left + v.x, y: top + v.y, w: v.w, h: v.h };
   }
 
-  /** Size the game canvases to the view rect (the original's aspect, centred in the window) and publish it. */
+  /** The canvases do not have the size the window gives them: the next picture sizes them first (present). */
+  let viewStale = false;
+  /** Fit the game canvases to the window as it is now, where they are on screen. */
   function resizeAll(): void {
     // The last screen's frame keeps its place until the new screen covers it (releaseView resizes then).
     if (lingering) return;
+    // Not under a page: a new size waits for the graphics card to finish what it has, which held up the page for up to 0.2 s.
+    if (backdrop || viewShown || inGame()) fitCanvases();
+    else viewStale = true;
+  }
+
+  /** Size the game canvases to the view rect (the original's aspect, centred in the window) and publish it. */
+  function fitCanvases(): void {
+    viewStale = false;
     const view = gameView();
     publishView(stage, view);
     overlay.setView(view);
