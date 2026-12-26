@@ -1,12 +1,12 @@
 // One-shot sound effects. Engine sounds (docs/CLIENT-API.md sound kinds) and interface
-// sounds share one path: short clips cut from CC0 recordings (client/public/sfx, see CREDITS.md)
-// decoded once and played through WebAudio. Each action has one sound, so a player learns it.
+// sounds share one path: short recorded or produced clips (client/public/sfx, from the Kenney
+// CC0 packs and earshot, see CREDITS.md) decoded once and played through WebAudio. Each action
+// has one sound, so a player learns it.
 
 import type { Scene } from "./frame";
 import { prefs } from "./prefs";
 import { fetchPrecached } from "./precached";
 import { HttpError } from "./http-error";
-import { music } from "./music";
 import { TEAM_BLUE, TEAM_RED, isTeamMode, type RoomState } from "./protocol";
 import { CLIPS, CLIP_GAIN_DB, HOVER_LEVEL, SOUND, UI_LEVEL, type SoundKey } from "./sfx-levels";
 
@@ -88,33 +88,20 @@ const NEWS: Partial<Record<UiSound, true>> = { join: true, leave: true, starting
 /** Sim cues only the player they happen to hears. */
 const OWN_ONLY: ReadonlySet<number> = new Set([SOUND.pushEmpty, SOUND.hurt, SOUND.checkpoint, SOUND.finish]);
 
-/** Other players' sounds play under the local player's own. */
-const OTHERS_LEVEL = 0.6;
-/** The local player's moments the match music steps back for: death, last life, the round's and the game's end. */
-const DIPS: ReadonlySet<number> = new Set([11, 20, SOUND.finish, SOUND.roundWin, SOUND.roundLose, SOUND.roundDraw, SOUND.lastLife]);
-
-/** Things and bodies hitting each other: a light touch is duller than a hard hit, not only quieter. */
-const STRUCK: ReadonlySet<number> = new Set([6, 7, 12]);
-/** Touches below this volume are not heard under anything else, so they are no sound: no caption either. */
-const FAINT = 0.04;
-
 /** QA hook (like __qaClip): the sounds asked for this session (engine kinds, interface names), and the kinds that got a caption. The game never reads it. */
 const qaSounds = { emitted: new Set<number>(), captioned: new Set<number>(), ui: new Set<UiSound>() };
 Object.assign(globalThis, { __qaSounds: qaSounds });
 
-/** Every distinct file, loaded once. */
+/** Every distinct file, loaded once on the first gesture. */
 const FILES = [...new Set(Object.values(CLIPS).filter((clip): clip is string => clip !== undefined))];
 
-/** A repeat of one key sooner than this is dropped (a burst of ticks reads as noise), unless it is LOUDER times as loud. */
+/** A repeat of one key sooner than this is dropped (a burst of ticks reads as noise). */
 const MIN_GAP_MS = 35;
-const LOUDER = 1.5;
 /** Longer gaps for what many bodies or players set off at once, or what repeats all match. */
 const GAP_MS: Partial<Record<Key, number>> = {
   6: 80,
   7: 80,
   12: 80,
-  // a ghost asks 20 times a second; at this gap the swells of its clip overlap into one breath
-  19: 380,
   [SOUND.pushEmpty]: 300,
   [SOUND.hurt]: 500,
   [SOUND.grab]: 150,
@@ -153,10 +140,6 @@ const CAPTION_MS = 1600;
 const LOAD_CONCURRENCY = 6;
 /** A file that fails to fetch or decode is tried this many times before it is given up. */
 const LOAD_ATTEMPTS = 2;
-/** The first gesture starts the audio device, which takes a moment: sounds asked for within this time wait for it. */
-const STARTING_MS = 300;
-/** The page first gets this long to start; then the clips load, so the first click already sounds. */
-const PRELOAD_DELAY_MS = 1500;
 
 /** Time between two tries at the clips that did not load, ms. */
 const RETRY_MS = 5000;
@@ -164,16 +147,12 @@ const RETRY_MS = 5000;
 export class Sfx {
   private ctx: AudioContext | null = null;
   private buffers = new Map<string, AudioBuffer>();
-  /** Seconds of silence each clip starts with. */
-  private leads = new Map<string, number>();
   /** Set when the page starts leaving: pending audio work then rejects by design, not by failure. */
   private leaving = false;
   private loading = false;
   /** Before this (performance.now()) missing clips are not asked for again: in a match every key press is a gesture. */
   private retryAt = 0;
-  /** When the audio context was created (performance.now()). */
-  private createdAt = -Infinity;
-  private lastPlayed = new Map<Key, { at: number; level: number }>();
+  private lastPlayed = new Map<Key, number>();
   /** Silences the engine's scene sounds without touching the saved prefs; interface sounds still play. */
   sceneMuted = false;
   /** Multiplier on engine scene sounds (1 in matches/replays, lower for ambient main-menu replays). */
@@ -183,11 +162,6 @@ export class Sfx {
   /** Active seamless loop for rocket charging (kind 15) while a player holds the rocket key. */
   private rocketLoop: { src: AudioBufferSourceNode; gain: GainNode; panner: StereoPannerNode | null } | null = null;
 
-  /** Loads the clips before the first gesture. Browsers allow no AudioContext to start until then, but an offline one decodes. */
-  preload(): void {
-    if (typeof OfflineAudioContext === "function") void this.load(new OfflineAudioContext(1, 1, 48000));
-  }
-
   /** Call from a user gesture: creates the audio context and loads the clips that are not there yet. */
   unlock(): void {
     if (!this.ctx) {
@@ -195,7 +169,9 @@ export class Sfx {
       const Ctor = window.AudioContext ?? w.webkitAudioContext;
       if (!Ctor) return;
       this.ctx = new Ctor();
-      this.createdAt = performance.now();
+      // beforeunload comes before a reload or navigation cancels pending fetches, so a load aborted by it is not a failure.
+      window.addEventListener("beforeunload", () => (this.leaving = true), { once: true });
+      window.addEventListener("pagehide", () => (this.leaving = true), { once: true });
     }
     void this.load(this.ctx);
     this.ctx.resume().catch((err: unknown) => this.report("Audio could not resume:", err));
@@ -203,11 +179,10 @@ export class Sfx {
 
   /**
    * Play an engine sound kind at a volume (0..1), panned (-1 left .. 1 right). Repeats of one kind are rate-limited.
-   * `own`: the sound is the local player's or nobody's; another player's plays quieter, and some kinds not at all.
-   * `away`: how far outside the view it happens, in half views (0 on screen); it fades with the distance.
+   * `own`: the sound is the local player's (some kinds are heard only by them).
    */
-  play(kind: number, volume: number, pan = 0, own = true, away = 0): void {
-    if (this.sceneMuted || (!own && OWN_ONLY.has(kind)) || (STRUCK.has(kind) && volume < FAINT)) return;
+  play(kind: number, volume: number, pan = 0, own = true): void {
+    if (this.sceneMuted || (!own && OWN_ONLY.has(kind))) return;
     qaSounds.emitted.add(kind);
     const text = CAPTIONS[kind];
     if (text && prefs.value.captions) {
@@ -216,11 +191,8 @@ export class Sfx {
     }
     // Kind 15 (rocket charge) runs as a continuous loop via syncRocketCharge() while held.
     if (kind === 15) return;
-    const near = (own ? 1 : OTHERS_LEVEL) / (1 + away);
-    const level = prefs.value.volume * prefs.value.sfxVolume * this.sceneScale * clamp01(volume) * near;
-    if (own && level > 0 && DIPS.has(kind)) music.dip();
-    const cutoff = STRUCK.has(kind) ? 600 + 6000 * Math.sqrt(clamp01(volume)) : 0;
-    this.trigger(kind, level, OWN_ONLY.has(kind) ? 0 : pan, 1, cutoff);
+    const level = prefs.value.volume * prefs.value.sfxVolume * this.sceneScale * clamp01(volume);
+    this.trigger(kind, level, OWN_ONLY.has(kind) ? 0 : pan);
   }
 
   /**
@@ -326,7 +298,7 @@ export class Sfx {
     const gain = ctx.createGain();
     const now = ctx.currentTime;
     gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(targetGain, now + 0.12);
+    gain.gain.linearRampToValueAtTime(targetGain, now + 0.04);
     src.connect(gain);
     let panner: StereoPannerNode | null = null;
     if (ctx.createStereoPanner) {
@@ -356,23 +328,15 @@ export class Sfx {
     this.trigger(name, prefs.value.volume * UI_LEVEL * (isTick ? HOVER_LEVEL : 1) * effects, 0, rate);
   }
 
-  /** A push hit at the effects volume as it is now, also where no match sound plays: the settings let the player hear the level. */
-  previewEffects(): void {
-    this.trigger(3, prefs.value.volume * prefs.value.sfxVolume * 0.8, 0);
-  }
-
   /** Short pop for a chat line from another player. */
   chatPop(): void {
     this.ui("chat");
   }
 
   /** Fetches and decodes every sound file, a few at a time; a file that fails is retried once, and the rest still load. */
-  private async load(ctx: BaseAudioContext): Promise<void> {
+  private async load(ctx: AudioContext): Promise<void> {
     if (this.loading || performance.now() < this.retryAt) return;
     this.loading = true;
-    // beforeunload comes before a reload or navigation cancels pending fetches, so a load aborted by it is not a failure.
-    window.addEventListener("beforeunload", () => (this.leaving = true), { once: true });
-    window.addEventListener("pagehide", () => (this.leaving = true), { once: true });
     const pending = FILES.filter((name) => !this.buffers.has(name));
     const failed: unknown[] = [];
     const loadOne = async (name: string): Promise<void> => {
@@ -380,9 +344,7 @@ export class Sfx {
         try {
           const res = await fetchPrecached(`/sfx/${name}.mp3`);
           if (!res.ok) throw new HttpError(res.status);
-          const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
-          this.leads.set(name, leadIn(buffer));
-          this.buffers.set(name, buffer);
+          this.buffers.set(name, await ctx.decodeAudioData(await res.arrayBuffer()));
           return;
         } catch (err) {
           if (attempt === LOAD_ATTEMPTS) {
@@ -408,32 +370,22 @@ export class Sfx {
     if (!this.leaving) console.error(what, err);
   }
 
-  /** `cutoff`: a low-pass frequency in Hz, 0 for none. */
-  private trigger(key: Key, level: number, pan: number, rate = 1, cutoff = 0): void {
+  private trigger(key: Key, level: number, pan: number, rate = 1): void {
     const ctx = this.ctx;
-    const now = performance.now();
-    if (!ctx || prefs.value.muted || (ctx.state !== "running" && now - this.createdAt > STARTING_MS)) return;
+    if (!ctx || prefs.value.muted || ctx.state !== "running") return;
     const clip = CLIPS[key];
-    if (clip === undefined) return;
-    const buffer = this.buffers.get(clip);
+    const buffer = clip === undefined ? undefined : this.buffers.get(clip);
     if (buffer === undefined) return;
-    const last = this.lastPlayed.get(key);
-    // a hard hit is heard even right after a faint one
-    if (last && now - last.at < (GAP_MS[key] ?? MIN_GAP_MS) && level < last.level * LOUDER) return;
-    this.lastPlayed.set(key, { at: now, level });
+    const now = performance.now();
+    if (now - (this.lastPlayed.get(key) ?? -Infinity) < (GAP_MS[key] ?? MIN_GAP_MS)) return;
+    this.lastPlayed.set(key, now);
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.playbackRate.value = rate;
     const gain = ctx.createGain();
     gain.gain.value = level * 10 ** ((CLIP_GAIN_DB[key] ?? 0) / 20);
-    if (cutoff > 0) {
-      const filter = ctx.createBiquadFilter();
-      filter.frequency.value = cutoff;
-      src.connect(filter).connect(gain);
-    } else {
-      src.connect(gain);
-    }
+    src.connect(gain);
     if (pan !== 0 && ctx.createStereoPanner) {
       const panner = ctx.createStereoPanner();
       panner.pan.value = Math.max(-1, Math.min(1, pan));
@@ -441,15 +393,8 @@ export class Sfx {
     } else {
       gain.connect(ctx.destination);
     }
-    src.start(ctx.currentTime + (DELAY_S[key] ?? 0), this.leads.get(clip));
+    src.start(ctx.currentTime + (DELAY_S[key] ?? 0));
   }
-}
-
-/** Seconds before the clip's sound begins. MP3 puts silence there, how much depends on the decoder; playing it would make every sound late. */
-function leadIn(buffer: AudioBuffer): number {
-  const samples = buffer.getChannelData(0);
-  const first = samples.findIndex((v) => Math.abs(v) > 0.003);
-  return first < 0 ? 0 : first / buffer.sampleRate;
 }
 
 /** How the round just decided went for player `me` of `team`. */
@@ -508,7 +453,6 @@ const SLIDER_TICK_MS = 55;
  * that mount later are covered.
  */
 export function installUiSounds(): void {
-  window.setTimeout(() => sfx.preload(), PRELOAD_DELAY_MS);
   // A mouse entering a control ticks once; moving inside it, or a touch, does not.
   let hovered: Element | null = null;
   let lastSliderAt = 0;

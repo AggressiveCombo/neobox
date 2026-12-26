@@ -1120,6 +1120,12 @@ export const hudScreen: HudFactory = (ctx) => {
     if (state.showScores && (!same("showScores") || !same("room"))) renderScores(state);
     if (!same("room") || !same("inMatch")) matchingEl.hidden = !aloneInQuickMatch(state);
     if (!same("chat")) renderChat(state.chat);
+    if (!same("chat")) {
+      const last = state.chat[state.chat.length - 1];
+      if (prev !== null && last !== undefined && last !== prev.chat[prev.chat.length - 1] && last.from !== null && last.from !== state.myId) {
+        ctx.sfx.chatPop();
+      }
+    }
     if (!same("typing") || !same("room")) renderTyping();
     if (prev !== null && !same("xp") && state.xp !== null && state.xp.quick) showXp(state.xp);
     if (!same("room") || !same("myId")) {

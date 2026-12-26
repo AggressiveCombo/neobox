@@ -388,15 +388,9 @@ export function start(): Store<AppState> {
     lastPresent = performance.now();
     setViewShown(true);
     for (const s of scene.sounds) {
-      // Global cues (countdown tick, fanfare) and those at the origin (0, 0) have no place: they play centred.
-      const placed = s.kind !== 10 && s.kind !== 20 && (s.x !== 0 || s.y !== 0);
-      const pan = placed ? (s.x - cam.cx) / (cam.w / 2) : 0;
-      // a body impact (12) carries the body's index where the other sounds carry a player's id
-      const nobodys = s.player < 0 || s.kind === 12;
-      const mine = !nobodys && s.player === scene.localId;
-      // the local player's own sounds and any death (11) are news however far off the stage they happen
-      const away = placed && !mine && s.kind !== 11 ? Math.max(0, Math.abs(pan) - 1, Math.abs(s.y - cam.cy) / (cam.h / 2) - 1) : 0;
-      sfx.play(s.kind, s.volume, pan, mine || nobodys, away);
+      // Global cues (countdown tick, fanfare) and origin-anchored (0, 0) sounds always play centered.
+      const pan = s.kind === 10 || s.kind === 20 || (s.x === 0 && s.y === 0) ? 0 : (s.x - cam.cx) / (cam.w / 2);
+      sfx.play(s.kind, s.volume, pan, s.player === scene.localId);
     }
     sfx.scene(scene);
     // Continuous rocket-charge hum while any live player holds rocket aim (sim emits kind 15 only once on frame 4).

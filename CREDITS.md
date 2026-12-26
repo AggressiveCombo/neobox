@@ -22,46 +22,17 @@ Third-party assets shipped with neobox, with their authors, licences and source 
 
 ## Sound effects
 
-### Every sound effect: `client/public/sfx/*.mp3`
+### UI, impact, sci-fi, digital and jingle sounds: `client/public/sfx/`
 
-- Recordings shared on Freesound, https://freesound.org, listed below with the clips made from each.
+- Authors: Kenney (Kenney Vleugels), https://kenney.nl (every file but `es_*.mp3`)
+- Packs: Interface Sounds 1.0, Impact Sounds, Sci-fi Sounds, Digital Audio, Music Jingles
 - Licence: CC0 1.0 Universal (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/
-- Changes: cut to one hit, layered, filtered, tuned and transcoded to MP3. `client/src/sfx-levels.ts` maps clips to events.
+- Source: https://kenney.nl/assets/interface-sounds, https://kenney.nl/assets/impact-sounds, https://kenney.nl/assets/sci-fi-sounds, https://kenney.nl/assets/digital-audio, https://kenney.nl/assets/music-jingles
+- Changes: selected clips transcoded to MP3 and trimmed; the file-to-event map is in `client/src/sfx-levels.ts`.
 
-- "Crate Break 4.wav" by kevinkace, https://freesound.org/people/kevinkace/sounds/66780/ (death)
-- "Wood_Knocks_Muffled_1.aif" by RutgerMuller, https://freesound.org/people/RutgerMuller/sounds/104002/ (impact-body)
-- "Water Drop Sound.wav" by metaepitome, https://freesound.org/people/metaepitome/sounds/165206/ (chat)
-- "Pop sound" by deraj, https://freesound.org/people/deraj/sounds/202230/ (jump, air-jump)
-- "Mute Guitar Bass Kick Hit Percussion.wav" by afleetingspeck, https://freesound.org/people/afleetingspeck/sounds/246286/ (death)
-- "BOOMING PUNCHY EXPLOSION - close, big SCHOEPS MK41.wav" by misosound, https://freesound.org/people/misosound/sounds/251759/ (explosion)
-- "Body fall_01.wav" by deleted_user_2104797, https://freesound.org/people/deleted_user_2104797/sounds/346695/ (hurt)
-- "Umbrella Open, fast" by Kinoton, https://freesound.org/people/Kinoton/sounds/351411/ (parachute)
-- "Claves_Oneshot_Smartphone_Recording_02" by cabled_mess, https://freesound.org/people/cabled_mess/sounds/368521/ (tick, go)
-- "Marimba - F#5 (Marimba_hit_Outrigger_G4_loud_01.wav)" by sgossner, https://freesound.org/people/sgossner/sounds/373586/ (go, kill, checkpoint, capture, captured, last-life, round-win, round-lose, round-draw, finish, fanfare, victory, defeat, join, leave, starting, notify)
-- "mechanical key hard.wav" by bigmonmulgrew, https://freesound.org/people/bigmonmulgrew/sounds/378085/ (click)
-- "20170101 Light Switch ON" by kijjaz, https://freesound.org/people/kijjaz/sounds/378872/ (toggle)
-- "Swing Woosh" by Jofae, https://freesound.org/people/Jofae/sounds/389590/ (air-jump, push-miss)
-- "Swinging staff whoosh (strong) 04.wav" by Nightflame, https://freesound.org/people/Nightflame/sounds/422513/ (bat-swing)
-- "Breaking ice - small 1" by Aurelon, https://freesound.org/people/Aurelon/sounds/422618/ (freeze)
-- "Whoosh #1" by Kinoton, https://freesound.org/people/Kinoton/sounds/427823/ (throw)
-- "Burner Gas Flame Sound (24Bit/48kHz)" by neilraouf, https://freesound.org/people/neilraouf/sounds/435643/ (ghost, rocket-charge)
-- "Hit a ball" by Breviceps, https://freesound.org/people/Breviceps/sounds/457039/ (bat-hit)
-- "BasketballBounce.wav" by Blankened, https://freesound.org/people/Blankened/sounds/505628/ (bounce)
-- "Air Rifle Shot.wav" by aidansamuel, https://freesound.org/people/aidansamuel/sounds/540127/ (rocket-fire, turret)
-- "two door knock.m4a" by melakoma, https://freesound.org/people/melakoma/sounds/541271/ (kill, error)
-- "CDOG_small_box_thud.wav" by CANADIAN_DOG, https://freesound.org/people/CANADIAN_DOG/sounds/575290/ (impact)
-- "Cannon explosion sound 4" by SamsterBirdies, https://freesound.org/people/SamsterBirdies/sounds/621003/ (explosion)
-- "Putting a pencil on paper to write" by ani_music, https://freesound.org/people/ani_music/sounds/632474/ (scroll)
-- "hollow plastic box, dropped" by Lemato, https://freesound.org/people/Lemato/sounds/697092/ (impact-plate)
-- "Grab Item" by Err0rC0de, https://freesound.org/people/Err0rC0de/sounds/704749/ (grab)
-- "WD-40 quarter Full - Finger tapping 6 (mono contact mic)" by Sadiquecat, https://freesound.org/people/Sadiquecat/sounds/739932/ (push-empty, hover)
-- "Page turned" by Beussa, https://freesound.org/people/Beussa/sounds/749880/ (open, close)
-- "BubblePopping" by Sess8it, https://freesound.org/people/Sess8it/sounds/762781/ (spawn)
-- "Keyboard_Tactile_8" by StavSounds, https://freesound.org/people/StavSounds/sounds/766639/ (tab, slider)
-- "OBJPBag-Int_FourHitPunchingBag_Zus_OwSFX_Hard" by ZusIsKing, https://freesound.org/people/ZusIsKing/sounds/766864/ (push-hit)
-- "Sports Tennis Ball Bouncing" by amsaenz03, https://freesound.org/people/amsaenz03/sounds/788264/ (bounce)
-- "Rocket Launch" by qubodup, https://freesound.org/people/qubodup/sounds/840511/ (rocket-fire)
-- "Whoosh - Long Bamboo stick - OS ST 13" by Sadiquecat, https://freesound.org/people/Sadiquecat/sounds/855844/ (dash, ghost)
+### Interface, movement and match sounds: `client/public/sfx/es_*.mp3`
+
+- Made for neobox with earshot (MIT), https://github.com/Leonxlnx/earshot.
 
 ## Fonts
 

@@ -2,7 +2,6 @@
 // switches for mutes and interface sounds. It reads and writes prefs itself, so the
 // settings screen only places it.
 
-import { sfx } from "../audio";
 import { prefs, type Prefs } from "../prefs";
 import { h } from "./dom";
 import { toggle } from "./kit";
@@ -13,8 +12,8 @@ interface Level {
   set(percent: number): void;
 }
 
-/** A 0..100 slider with its current value shown beside the label. `onSettled` runs once the player lets go of it. */
-function level(label: string, onChange: (percent: number) => void, onSettled?: () => void): Level {
+/** A 0..100 slider with its current value shown beside the label. */
+function level(label: string, onChange: (percent: number) => void): Level {
   const out = h("output", { class: "settings-value num" });
   const input = h("input", {
     type: "range",
@@ -28,7 +27,6 @@ function level(label: string, onChange: (percent: number) => void, onSettled?: (
       out.textContent = `${v}%`;
       onChange(v);
     },
-    onchange: onSettled,
   });
   return {
     el: h("div", { class: "settings-field" }, h("div", { class: "settings-field-head" }, h("span", { class: "field-label" }, label), out), input),
@@ -56,7 +54,7 @@ function flag(label: string, hint: string | null, read: (p: Prefs) => boolean, w
 export function soundSettingsSection(): HTMLElement {
   const master = level("Volume", (v) => prefs.set({ volume: v / 100 }));
   const music = level("Music volume", (v) => prefs.set({ musicVolume: v / 100 }));
-  const effects = level("Effects volume", (v) => prefs.set({ sfxVolume: v / 100 }), () => sfx.previewEffects());
+  const effects = level("Effects volume", (v) => prefs.set({ sfxVolume: v / 100 }));
   const jukebox = level("Jukebox volume", (v) => prefs.set({ jukeboxVolume: v / 100 }));
   const muteAll = flag("Mute all sound", null, (p) => p.muted, (on) => prefs.set({ muted: on }));
   const switches = [

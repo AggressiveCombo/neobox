@@ -23,8 +23,6 @@ const MENU: ChannelOptions = { tracks: ["/music/menu.mp3"], loop: true, level: M
 const MATCH: ChannelOptions = { tracks: ["/music/match-1.mp3", "/music/match-2.mp3"], loop: false, level: MUSIC_LEVEL.match };
 const FADE_MS = 2000;
 const FADE_TICK_MS = 50;
-/** The match music steps back to this level under a moment that matters, holds, then returns. */
-const DIP = { level: 0.5, holdMs: 300, returnMs: 800 };
 
 class Channel {
   private readonly els: HTMLAudioElement[];
@@ -34,8 +32,6 @@ class Channel {
   private wanted = false;
   private timer: number | null = null;
   private gestureArmed = false;
-  /** When the last dip began (performance.now()). */
-  private dippedAt = -Infinity;
 
   constructor(private readonly opts: ChannelOptions) {
     this.els = opts.tracks.map((src) => {
@@ -58,20 +54,7 @@ class Channel {
   /** Re-apply the volume prefs (master, music level, fade). */
   applyVolume(): void {
     const el = this.els[this.cur];
-    el.volume = Math.min(1, Math.max(0, prefs.value.volume * prefs.value.musicVolume * this.opts.level * this.fade * this.dipLevel));
-  }
-
-  /** Step back under a sound that matters, then return (DIP). */
-  dip(): void {
-    if (!this.wanted) return;
-    this.dippedAt = performance.now();
-    this.applyVolume();
-    this.ensureTimer();
-  }
-
-  private get dipLevel(): number {
-    const returning = performance.now() - this.dippedAt - DIP.holdMs;
-    return returning <= 0 ? DIP.level : Math.min(1, DIP.level + ((1 - DIP.level) * returning) / DIP.returnMs);
+    el.volume = Math.min(1, Math.max(0, prefs.value.volume * prefs.value.musicVolume * this.opts.level * this.fade));
   }
 
   private get current(): HTMLAudioElement {
@@ -100,7 +83,7 @@ class Channel {
     if (this.fade < target) this.fade = Math.min(target, this.fade + delta);
     else if (this.fade > target) this.fade = Math.max(target, this.fade - delta);
     this.applyVolume();
-    if (this.fade === target && (target === 0 || this.dipLevel === 1)) {
+    if (this.fade === target) {
       window.clearInterval(this.timer ?? undefined);
       this.timer = null;
       if (target === 0) this.halt();
@@ -150,11 +133,6 @@ class Music {
   setScene(scene: MusicScene): void {
     this.scene = scene;
     this.sync();
-  }
-
-  /** The match music steps back for a moment, so the sound that matters is heard over it. */
-  dip(): void {
-    this.match.dip();
   }
 
   /** The room jukebox is playing: both channels fade out until it stops. */

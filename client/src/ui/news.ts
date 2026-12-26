@@ -22,10 +22,8 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-26",
     items: [
-      "All sound effects are new and made from recordings of real things. Each action has its own sound, so you can hear what happened without looking.",
-      "Sounds come from where they happen. Other players are quieter than you, and what happens outside the view is fainter. Some sounds used to play at full volume from anywhere in the arena.",
+      "The sound effects are the ones from before again. The new ones were live for a short time.",
       "Sounds that did not load on a bad connection are loaded again. They used to stay silent until you reloaded the page.",
-      "The music in a match is quieter, and it steps back for a moment when you die or a round ends. When you change Effects volume in Settings > Sound, you hear a hit at the new level.",
       "In Update news, Left and Right turn to a newer or older entry, and Up and Down scroll its text.",
       "On phones, pages no longer slide sideways.",
       "Capture zones with letters are taken in order: Red starts at A, Blue at the last letter. If you stand on one your team can't take yet, the game now tells you which one comes first and where it is.",

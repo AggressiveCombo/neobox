@@ -1617,39 +1617,38 @@ pub fn new_sounds(prev: &State, cur: &State, out: &mut Vec<SoundOut>) {
 }
 
 /// Cues for what the sim does without emitting a sound: being hit, grabbing, dashing, race
-/// checkpoints, throws, turret fire, bounces and capture points, each where it happens. A racer's finish is at (0, 0),
-/// which plays centred: only that player hears it.
+/// checkpoints, throws, turret fire, bounces and capture points. At (0, 0), so they play centred.
 fn state_cues(prev: &State, cur: &State, out: &mut Vec<SoundOut>) {
-    let mut cue = |kind: u32, player: i32, x: f64, y: f64| out.push(SoundOut { kind, x: x as f32, y: y as f32, volume: 1.0, player });
+    let mut cue = |kind: u32, player: i32| out.push(SoundOut { kind, x: 0.0, y: 0.0, volume: 1.0, player });
     let attached = |p: &Player| p.grabs.iter().chain([&p.rope]).any(|a| a.state == ATTACH_ON);
     for (id, p) in cur.players.iter() {
         let Some(pp) = prev.players.get(id) else { continue };
         let me = id as i32;
         if p.attacker_timer > pp.attacker_timer + HURT_QUIET_TICKS && p.attacker != f64::from(id) {
-            cue(SOUND_HURT, me, p.x, p.y);
+            cue(SOUND_HURT, me);
         }
         if attached(p) && !attached(pp) {
-            cue(SOUND_GRAB, me, p.x, p.y);
+            cue(SOUND_GRAB, me);
         }
         if p.dash_frame >= 0.0 && pp.dash_frame < 0.0 {
-            cue(SOUND_DASH, me, p.x, p.y);
+            cue(SOUND_DASH, me);
         }
         if p.checkpoint > pp.checkpoint {
-            cue(SOUND_CHECKPOINT, me, p.x, p.y);
+            cue(SOUND_CHECKPOINT, me);
         }
     }
     // a racer who reaches the finish leaves the players on the same tick: read it off the round record
     for (id, r) in cur.round.players.iter() {
         if r.last_finish_time > 0.0 && prev.round.players.get(id).is_some_and(|pr| pr.last_finish_time != r.last_finish_time) {
-            cue(SOUND_FINISH, id as i32, 0.0, 0.0);
+            cue(SOUND_FINISH, id as i32);
         }
     }
     for (id, q) in cur.projectiles.iter() {
         match prev.projectiles.get(id) {
-            None if q.owner == TURRET_SHOT_OWNER => cue(SOUND_TURRET, -1, q.x, q.y),
+            None if q.owner == TURRET_SHOT_OWNER => cue(SOUND_TURRET, -1),
             // rockets fly aligned and have their sound from the sim; a thrown egg tumbles
-            None if !q.align => cue(SOUND_THROW, q.owner as i32, q.x, q.y),
-            Some(pq) if q.bounce_count > pq.bounce_count => cue(SOUND_BOUNCE, -1, q.x, q.y),
+            None if !q.align => cue(SOUND_THROW, q.owner as i32),
+            Some(pq) if q.bounce_count > pq.bounce_count => cue(SOUND_BOUNCE, -1),
             _ => {}
         }
     }
@@ -1657,9 +1656,9 @@ fn state_cues(prev: &State, cur: &State, out: &mut Vec<SoundOut>) {
     for (pc, c) in prev.caps.iter().zip(&cur.caps) {
         // a new round also changes owners; only the side that was capturing takes a point
         if c.owner != pc.owner && c.owner >= 0.0 && c.owner == pc.capturer {
-            cue(SOUND_CAPTURED, -1, c.x, c.y);
+            cue(SOUND_CAPTURED, -1);
         } else if c.capturer >= 0.0 && (c.capturer != pc.capturer || quarter(c) > quarter(pc)) {
-            cue(SOUND_CAPTURE, -1, c.x, c.y);
+            cue(SOUND_CAPTURE, -1);
         }
     }
 }
@@ -2142,18 +2141,6 @@ mod tests {
         // another tick is a new sound
         feed.add_predicted(9, &State::default(), &sound(101.0, 2.0));
         assert_eq!(feed.sounds.len(), 1);
-    }
-
-    #[test]
-    fn a_cue_sounds_where_it_happens() {
-        let at = |dash_frame: f64| {
-            let mut s = State::default();
-            s.players.insert(1, Player { id: 1.0, x: 120.0, y: 40.0, dash_frame, ..Player::default() });
-            s
-        };
-        let mut out = Vec::new();
-        new_sounds(&at(-1.0), &at(0.0), &mut out);
-        assert_eq!(out.iter().map(|s| (s.kind, s.x, s.y)).collect::<Vec<_>>(), [(SOUND_DASH, 120.0, 40.0)]);
     }
 
     #[test]
