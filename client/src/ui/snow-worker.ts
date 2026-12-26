@@ -18,8 +18,7 @@ let snowfall: Snowfall | null = null;
 
 self.onmessage = ({ data }: MessageEvent<ToSnow>): void => {
   if (data.canvas !== undefined && data.state !== undefined) {
-    const able = typeof requestAnimationFrame === "function";
-    snowfall = able ? startSnowfall(data.canvas, data.state, (yes) => tell(yes ? "shown" : "gone"), () => tell("lost")) : null;
+    snowfall = startSnowfall(data.canvas, data.state, (yes) => tell(yes ? "shown" : "gone"), () => tell("lost"));
     if (snowfall === null) tell("none");
     return;
   }

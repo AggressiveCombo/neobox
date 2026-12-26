@@ -20,25 +20,30 @@ interface NewsEntry {
  */
 const NEWS: NewsEntry[] = [
   {
-    date: "2026-12-25",
+    date: "2026-12-26",
     items: [
-      "Updates no longer end your match. The room you are in stays on its version until everyone has left, and friends can still join it. New rooms are on the new version.",
       "All sound effects are new and made from recordings of real things. Each action has its own sound, so you can hear what happened without looking.",
       "Sounds come from where they happen. Other players are quieter than you, and what happens outside the view is fainter. Some sounds used to play at full volume from anywhere in the arena.",
       "Sounds that did not load on a bad connection are loaded again. They used to stay silent until you reloaded the page.",
       "The music in a match is quieter, and it steps back for a moment when you die or a round ends. When you change Effects volume in Settings > Sound, you hear a hit at the new level.",
-      "You can scroll back through the chat in a match: with the mouse wheel or a finger over it, or with Page Up while the chat box is open. A click on the name of a player with an account opens their profile.",
-      "Names in the match chat have the player's colour, in every line and also after they have left. In modes with teams it is the team's colour.",
       "You can get around with the arrow keys: on every page, in dialogs and in the match menu they go to the next button that way. Home and End go to the ends of a list, and / goes to the search field, or starts a command in the chat of a room or match.",
       "Shift+Tab in the match chat goes to the names, and Enter opens the profile. All keys are listed in Settings > Controls.",
       "Arrow keys and Space scroll pages. Until now they did nothing there.",
       "On phones, pages no longer slide sideways.",
       "Capture zones with letters are taken in order: Red starts at A, Blue at the last letter. If you stand on one your team can't take yet, the game now tells you which one comes first and where it is.",
       "When you spectate, you see exactly what happened. Players used to run past a turn and get pulled back when their keys arrived late. For that, the picture is about a quarter of a second behind the players, on a bad connection a little more.",
-      "The Christmas snow costs your computer much less in Chrome, Edge and Firefox: pages open with about half the work, and matches on slower computers run more evenly.",
+      "The Christmas snow costs your computer less. In Chrome and Edge, pages open with about half the work, and matches on slower computers run more evenly. On fast screens, a page you leave open takes less work in every browser.",
       "On a slow connection the loading screen shows up more than twice as fast. If the page's design fails to load, it stays and tells you to reload.",
       "Map editor: on big maps, zooming and dragging follow the mouse sooner. The snow holds still while you do either.",
       "Map editor: big maps open sooner, and Save opens its dialog at once instead of waiting for the server.",
+    ],
+  },
+  {
+    date: "2026-12-25",
+    items: [
+      "Updates no longer end your match. The room you are in stays on its version until everyone has left, and friends can still join it. New rooms are on the new version.",
+      "You can scroll back through the chat in a match: with the mouse wheel or a finger over it, or with Page Up while the chat box is open. A click on the name of a player with an account opens their profile.",
+      "Names in the match chat have the player's colour, in every line and also after they have left. In modes with teams it is the team's colour.",
     ],
   },
   {

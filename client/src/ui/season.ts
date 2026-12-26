@@ -25,8 +25,11 @@ interface Snow extends Snowfall {
 let snow: Snow | null = null;
 let inGame = false;
 let restSent = 0;
-/** This browser cannot draw the snow in a worker. */
-let onPage = false;
+/**
+ * The page draws the snow itself, not a worker. Only Chromium gains from the worker, and only it has userAgentData: Firefox
+ * needs up to 40% more processor time that way, and Safari has not been measured.
+ */
+let onPage = !("userAgentData" in navigator);
 
 const snowState = (): SnowState => ({
   width: window.innerWidth,

@@ -2,7 +2,7 @@
 // time, so a frame is one draw call and no work per flake.
 //
 // It runs in a worker (snow-worker.ts): drawn by the page, every frame of it made the browser go through the whole page
-// for changes. Where a worker cannot draw, the page does (season.ts). So nothing here touches the page.
+// for changes. Where a worker gains nothing, the page does (season.ts). So nothing here touches the page.
 
 import { graphicsCard } from "../render/graphics-card";
 
@@ -13,6 +13,11 @@ const MAX_FLAKES = 580;
 const IN_GAME = 0.45;
 /** Without a graphics card the processor draws the snow as well: a picture this often, and none over a match or the editor. */
 const SOFTWARE_FRAME_MS = 45;
+/**
+ * Over a page the snow moves this often at most. The nearest flake falls a pixel in that time, and the snow is all that a
+ * page which only stands there costs. Over a match it moves with every picture, as the match does.
+ */
+const PAGE_FRAME_MS = 10.5;
 /** Sharper than this nobody sees on a snowflake, and a phone's screen has three times the pixels. */
 const MAX_SCALE = 2;
 /** Seconds the snow takes to thicken or thin out between a page and a match. */
@@ -243,7 +248,7 @@ export function startSnowfall(canvas: HTMLCanvasElement | OffscreenCanvas, state
     }
     if (amount === 0 && goal() === 0) return;
     frame = requestAnimationFrame(step);
-    if (software && now - last < SOFTWARE_FRAME_MS) return;
+    if (now - last < (software ? SOFTWARE_FRAME_MS : state.inGame ? 0 : PAGE_FRAME_MS)) return;
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
     time += dt;
