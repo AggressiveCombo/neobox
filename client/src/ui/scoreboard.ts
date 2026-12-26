@@ -1,22 +1,28 @@
-// Scoreboard table and kill/hit event log, shared by the in-match HUD and the replay viewer.
+// Scoreboard table and kill log, shared by the in-match HUD and the replay viewer.
 // The table is the DOM view of a scene's score rows; the log is the DOM view of the scene's
-// confirmed kills and bat hits (logHits; the canvas feed draws kills too; this copy is for screen readers and QA).
+// confirmed kills (the canvas feed draws them too; this copy is for screen readers).
 
-import { HIT_KIND_PLAYER, type Scene, type ScoreRow } from "../frame";
+import type { KillRec, LogHitRec, Scene, ScoreRow } from "../frame";
 import { isTeamMode, TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR } from "../protocol";
 import { h, placeChildren, setHidden, setText } from "./dom";
 
 /** Log entries kept in the DOM; older ones drop off. */
-const EVENTS_MAX = 512;
+const EVENTS_MAX = 100;
+
+/** Kills that follow another within this time are read out together: every line put on the page costs a restyle, and a full room has several kills a second. */
+const READ_OUT_MS = 1000;
+
+/** QA hook (like __qaTick): the confirmed kills and bat hits in order, when an instrument has put an array there. The game never reads it. */
+const qa = globalThis as { __qaEvents?: { kills: KillRec[]; hits: LogHitRec[]; names: ReadonlyMap<number, string> }[] };
 
 export interface Scoreboard {
   /** The score table (`.hud-scores`). */
   readonly el: HTMLElement;
-  /** Kill and hit log (`.hud-events` list in a role "log" region); screen-reader only. */
+  /** Kill log (`.hud-events` list in a role "log" region); screen-reader only. */
   readonly events: HTMLElement;
   /** Redraw the table from the scene's score rows. `myId` is highlighted (-1 for none). */
   render(scene: Scene, names: ReadonlyMap<number, string>, myId: number, tickHz: number): void;
-  /** Append the confirmed kills and bat hits this scene adds (each present reports only new events). */
+  /** Log the confirmed kills this scene adds (each present reports only new events). */
   record(scene: Scene, names: ReadonlyMap<number, string>): void;
   /** Empty the log (a replay seek starts a new run of events). */
   clear(): void;
@@ -128,7 +134,9 @@ export function createScoreboard(): Scoreboard {
     ),
   );
   const list = h("ol", { class: "hud-events" });
-  const events = h("div", { role: "log", "aria-label": "Kills and hits" }, list);
+  const events = h("div", { role: "log", "aria-label": "Kills" }, list);
+  let unread: string[] = [];
+  let reading: number | undefined;
   let views = new Map<number, RowView>();
 
   function render(scene: Scene, names: ReadonlyMap<number, string>, myId: number, tickHz: number): void {
@@ -153,27 +161,26 @@ export function createScoreboard(): Scoreboard {
     );
   }
 
+  function readOut(): void {
+    reading = undefined;
+    if (unread.length === 0) return;
+    list.append(...unread.map((text) => h("li", null, text)));
+    unread = [];
+    while (list.childElementCount > EVENTS_MAX) list.firstElementChild?.remove();
+    reading = window.setTimeout(readOut, READ_OUT_MS);
+  }
+
   // Each present's frame feed holds only the events new since the previous frame, so each is logged once.
   function record(scene: Scene, names: ReadonlyMap<number, string>): void {
+    if (scene.kills.length > 0 || scene.logHits.length > 0) qa.__qaEvents?.push({ kills: scene.kills, hits: scene.logHits, names: new Map(names) });
+    if (scene.kills.length === 0) return;
     const who = (id: number): string => (id < 0 ? "nobody" : (names.get(id) ?? `#${id}`));
-    const lines = [
-      ...scene.kills.map((k) => ({ text: `${who(k.killer)} KO ${who(k.victim)}`, kind: "ko" as const, tick: k.tick })),
-      ...scene.logHits.map((hit) => {
-        const target = hit.kind === HIT_KIND_PLAYER ? who(hit.index) : hit.kind === 0 ? "a body" : "a projectile";
-        return { text: `${who(hit.swinger)} hit ${target}`, kind: "hit" as const, tick: hit.tick };
-      }),
-    ];
-    if (lines.length === 0) return;
-    list.append(
-      ...lines.map((l) =>
-        // Only knockouts are read out: every bat swing that touches the map would drown them.
-        h("li", { class: `hud-event hud-event-${l.kind}`, "data-tick": l.tick, "data-kind": l.kind, "aria-hidden": l.kind === "hit" ? "true" : null }, l.text),
-      ),
-    );
-    while (list.childElementCount > EVENTS_MAX) list.firstElementChild?.remove();
+    for (const k of scene.kills) unread.push(`${who(k.killer)} KO ${who(k.victim)}`);
+    if (reading === undefined) readOut();
   }
 
   function clear(): void {
+    unread = [];
     list.replaceChildren();
   }
 

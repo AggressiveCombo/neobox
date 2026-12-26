@@ -522,7 +522,7 @@
   pointer-events: none;
 }
 
-/* The heading, and the kill and hit log (for screen readers and QA): nothing is drawn. */
+/* The heading, and the kill log (for screen readers): nothing is drawn. */
 .hud-sr,
 .hud-events {
   position: absolute;

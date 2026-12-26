@@ -10,15 +10,15 @@
 //   rounds, one swing per round, alternating swingers. Round i presses KeyC at engine tick base + i * ROUND_TICKS
 //   (read from the swinger's own client) and holds it HOLD_TICKS ticks, so each round lands one hit and the
 //   press stagger between clients cannot change the count (crates/net/tests/bat_rounds.rs checks the schedule).
-//   Pass: no resync on either client; the hit log (.hud-events li.hud-event-hit) and the KO log (li.hud-event-ko),
-//   as data-tick|text, are equal on both clients and equal to the server's own record of the match (NEOBOX_QA_EVENTS,
+//   Pass: no resync on either client; the hits and KOs the client reported (__qaEvents, scoreboard.ts),
+//   as tick|text, are equal on both clients and equal to the server's own record of the match (NEOBOX_QA_EVENTS,
 //   crates/server/src/qa_events.rs); the hit count is HITBOX_SWINGS; the scoreboards agree; at least 5 checksum
 //   frames arrived. Hits are often one-way (sim rule, crates/net/tests/bat_hits.rs); the direction is reported.
 // - replay.fidelity (per match, 1 = pass): the match is recorded with objectiveLimit 2 (kills mode: it ends at
 //   the second KO), both players keep swinging until "Back to room" (or PLAY_MS, then End match). The replay is
-//   played to the end without seeking. Pass: its KO order (.hud-events li " KO ") equals the server's KO order,
-//   its scoreboard kills equal the server's final kills per player, the replay board equals the live board, the
-//   live host and guest agree, and at least one KO happened. Per engine, `replay.summary` reports
+//   played to the end without seeking. Pass: its KO order equals the server's KO order, the log for screen readers
+//   (.hud-events) holds the same KOs, its scoreboard kills equal the server's final kills per player, the replay board
+//   equals the live board, the live host and guest agree, and at least one KO happened. Per engine, `replay.summary` reports
 //   replay.fidelity = 1 only when every match passed.
 // - replay.log.match (per match, reported): the full ordered event log (kills and hits) equals live.
 //
@@ -28,7 +28,7 @@
 // Run: cd client && NEOBOX_DIST=<build dir> QA_OUT=<dir> bun qa/gameplay.mjs
 // Self-tests (QA_SELF_TEST; only that case runs and it must FAIL):
 // - hitbox: the bat key is pressed for 0 ms, so the bat never fires.
-// - replay: one fake KO line is added to the replay's scoreboard log before it is read.
+// - replay: one fake KO is added to the replay's events before they are read.
 // Output: <QA_OUT>/gameplay-<engine>.{json,md}; evidence under <QA_OUT>/evidence/gameplay-<engine>/.
 
 import path from "node:path";
@@ -93,19 +93,25 @@ const BOARD_JS = (scope) =>
   [...document.querySelectorAll(`${scope} .hud-scores tbody tr`)]
     .map((r) => [0, 1, 2, 3, 4].map((i) => r.cells[i]?.textContent.trim() ?? "").join("|"))
     .sort();
-/** The ordered event log as the HUD prints it. */
-const EVENTS_JS = (scope) => [...document.querySelectorAll(`${scope} .hud-events li`)].map((li) => li.textContent.trim());
-/** Bat hits as tick|text, sorted: the same hit must carry the same tick and text on both clients. */
-const HITS_JS = () =>
-  [...document.querySelectorAll(".hud-events li.hud-event-hit")]
-    .map((li) => `${li.dataset.tick}|${li.textContent.trim()}`)
+/** Every KO and bat hit the game has reported since the page loaded, in order (instrument() sets the hook up). */
+const EVENTS_JS = () =>
+  globalThis.__qaEvents.flatMap(({ kills, hits, names }) => {
+    const who = (id) => (id < 0 ? "nobody" : (names.get(id) ?? `#${id}`));
+    const target = (hit) => (hit.kind === 1 ? who(hit.index) : hit.kind === 0 ? "a body" : "a projectile");
+    return [
+      ...kills.map((k) => ({ kind: "ko", tick: k.tick, text: `${who(k.killer)} KO ${who(k.victim)}` })),
+      ...hits.map((hit) => ({ kind: "hit", tick: hit.tick, text: `${who(hit.swinger)} hit ${target(hit)}` })),
+    ];
+  });
+/** The KO log for screen readers. */
+const READ_OUT_JS = (scope) => [...document.querySelectorAll(`${scope} .hud-events li`)].map((li) => li.textContent);
+/** Events of one kind as tick|text, sorted: the same event must carry the same tick and text on both clients and the server. */
+const ticked = (events, kind) =>
+  events
+    .filter((e) => e.kind === kind)
+    .map((e) => `${e.tick}|${e.text}`)
     .sort();
-
-/** KO log as tick|text, sorted: the server's record of the match is compared to this. */
-const KOS_JS = () =>
-  [...document.querySelectorAll(".hud-events li.hud-event-ko")]
-    .map((li) => `${li.dataset.tick}|${li.textContent.trim()}`)
-    .sort();
+const texts = (events) => events.map((e) => e.text);
 
 /** Reads a scoreboard with Tab held (the HUD shows the board while Tab is down). */
 async function readBoard(page, scope = "body") {
@@ -117,11 +123,14 @@ async function readBoard(page, scope = "body") {
   }
 }
 
-/** Wraps s.open so that every page counts resync messages sent and checksum frames received (binary frames starting 0x83). */
+/** Wraps s.open so that every page keeps the game's events and counts resync messages sent and checksum frames received (binary frames starting 0x83). */
 function instrument(s) {
   const openOrig = s.open.bind(s);
   s.open = async (label, opts) => {
     const h = await openOrig(label, opts);
+    await h.context.addInitScript(() => {
+      globalThis.__qaEvents = [];
+    });
     h.n = { resync: 0, checksum: 0 };
     h.page.on("websocket", (ws) => {
       ws.on("framesent", (e) => {
@@ -229,10 +238,12 @@ async function hitboxCase(s, out, logFile) {
   await waitTick(host.page, end);
   await waitTick(guest.page, end);
 
-  const hitsHost = await host.page.evaluate(HITS_JS);
-  const hitsGuest = await guest.page.evaluate(HITS_JS);
-  const kosHost = await host.page.evaluate(KOS_JS);
-  const kosGuest = await guest.page.evaluate(KOS_JS);
+  const eventsHost = await host.page.evaluate(EVENTS_JS);
+  const eventsGuest = await guest.page.evaluate(EVENTS_JS);
+  const hitsHost = ticked(eventsHost, "hit");
+  const hitsGuest = ticked(eventsGuest, "hit");
+  const kosHost = ticked(eventsHost, "ko");
+  const kosGuest = ticked(eventsGuest, "ko");
   const truth = readServerLog(logFile);
   const hitsServer = truth.hits.map((h) => `${h.tick}|${h.text}`).sort();
   const kosServer = truth.kos.map((k) => `${k.tick}|${k.text}`).sort();
@@ -308,13 +319,13 @@ async function replayCase(s, n, out, logFile) {
   const over = async () => Date.now() >= deadline || (await backToRoom.isVisible().catch(() => false));
   let live = { board: [], guestBoard: [], events: [], guestEvents: [] };
   const sample = async () => {
-    const events = await host.page.evaluate(EVENTS_JS, "body");
+    const events = texts(await host.page.evaluate(EVENTS_JS));
     if (events.length === 0 || events.length === live.events.length) return;
     live = {
       board: await readBoard(host.page),
       guestBoard: await readBoard(guest.page),
       events,
-      guestEvents: await guest.page.evaluate(EVENTS_JS, "body"),
+      guestEvents: texts(await guest.page.evaluate(EVENTS_JS)),
     };
   };
   const sampler = (async () => {
@@ -360,19 +371,17 @@ async function replayCase(s, n, out, logFile) {
     null,
     { timeout: PLAY_MS + 120000 },
   );
-  await sleep(1000);
+  await sleep(1500); // the last KOs are read out up to a second later
   if (SELF === "replay") {
-    // Self-test defect: a KO line the match never had.
+    // Self-test defect: a KO the match never had.
     await host.page.evaluate(() => {
-      const li = document.createElement("li");
-      li.className = "hud-event hud-event-ko";
-      li.textContent = "guest KO host";
-      document.querySelector(".replay-board .hud-events")?.append(li);
+      globalThis.__qaEvents.push({ kills: [{ killer: 1, victim: 0, tick: 0 }], hits: [], names: new Map([[0, "host"], [1, "guest"]]) });
     });
   }
   const replay = {
     board: await readBoard(host.page, ".replay-board"),
-    events: await host.page.evaluate(EVENTS_JS, ".replay-board"),
+    events: texts(await host.page.evaluate(EVENTS_JS)),
+    readOut: await host.page.evaluate(READ_OUT_JS, ".replay-board"),
   };
   const shot = path.join(out.evidenceDir, `replay-${n}-end.png`);
   await host.page.screenshot({ path: shot }).catch(() => {});
@@ -383,6 +392,7 @@ async function replayCase(s, n, out, logFile) {
   const koServer = truth.kos.map((k) => k.text);
   const koMatch = same(koLive, koReplay);
   const koServerMatch = same(koReplay, koServer);
+  const readOutMatch = same(replay.readOut, koServer);
   // kills per player, from the replay's board and from the server's final record
   const killsOf = (rows) => rows.map((r) => r.split("|")).map((c) => `${c[0]}|${c[2]}`).sort();
   const killsServer = (truth.end?.players ?? []).map((p) => `${p.name}|${p.kills}`).sort();
@@ -391,7 +401,7 @@ async function replayCase(s, n, out, logFile) {
   const logMatch = same(live.events, replay.events);
   const liveAgree = same(live.board, live.guestBoard) && same(live.events, live.guestEvents);
   // A match with no KO proves nothing about KO order, so it cannot pass.
-  const fidelity = koServer.length > 0 && koServerMatch && scoreMatch && boardMatch && liveAgree && truth.end !== null;
+  const fidelity = koServer.length > 0 && koServerMatch && readOutMatch && scoreMatch && boardMatch && liveAgree && truth.end !== null;
   return {
     pass: fidelity,
     metrics: {
@@ -399,6 +409,7 @@ async function replayCase(s, n, out, logFile) {
       "replay.log.match": logMatch ? 1 : 0,
       "replay.koMatch": koMatch ? 1 : 0,
       "replay.koServerMatch": koServerMatch ? 1 : 0,
+      "replay.readOutMatch": readOutMatch ? 1 : 0,
       "replay.scoreMatch": scoreMatch ? 1 : 0,
       "replay.boardMatch": boardMatch ? 1 : 0,
       "replay.liveAgree": liveAgree ? 1 : 0,

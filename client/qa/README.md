@@ -157,7 +157,7 @@ Two cases on a fixture map (one flat 12-unit platform with a pit below): a bat h
 - Command: `cd client && NEOBOX_DIST=<build dir> QA_OUT=<dir> node qa/gameplay.mjs`. `QA_ENGINES` narrows the cells; `QA_REPLAY_MATCHES` (default 3) and `QA_REPLAY_MS` (default 60000) size the replay case. Self-tests: `QA_SELF_TEST=hitbox|replay`.
 - `gameplay.hitbox.agree` (1 = pass): both clients, no relay, each player swings point-blank `HITBOX_SWINGS` (10) times, the first presser alternating by round (a fixed order credits one direction only: the first key lands the hit before the victim's bat fires, `crates/net/tests/bat_hits.rs`). Pass: no resync, equal non-empty hit logs on both clients, scoreboards agree, at least 5 checksum frames. `gameplay.hitbox.hits.hostToGuest` and `guestToHost` report each direction; they are not passed or failed on their own.
 - `replay.fidelity` (1 = pass): a match recorded with objectiveLimit 2 is replayed without seeking; its KO order and scoreboard equal the live host's, the live clients agree, and at least one KO happened. `replay.log.match` reports whether the full event log equals live.
-- Hit and KO truth comes from the client logs (the `.hud-events` rows), compared client to client. No server-side hit record is read here.
+- Hit and KO truth comes from the client logs (the `__qaEvents` hook of `scoreboard.ts`), compared client to client. No server-side hit record is read here.
 
 ## audit.mjs
 

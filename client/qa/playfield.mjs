@@ -816,8 +816,7 @@ async function feedbackCase(results, browser, engine, base) {
         log = await host.page.evaluate(() => window.__qaPF.log.slice());
         if (feedbackMetric(log).events >= FEEDBACK_MIN_EVENTS || Date.now() - started >= FEEDBACK_CAP_MS) break;
       }
-      const hud = await host.page.evaluate(() => document.querySelectorAll(".hud-events li.hud-event-hit").length);
-      await writeFile(path.join(results.evidenceDir, "feedback-events.json"), JSON.stringify({ logLength: log.length, logHits: log.reduce((n, f) => n + f.hits, 0), hudHitEvents: hud, events: feedbackEvents(log) }, null, 1));
+      await writeFile(path.join(results.evidenceDir, "feedback-events.json"), JSON.stringify({ logLength: log.length, logHits: log.reduce((n, f) => n + f.hits, 0), events: feedbackEvents(log) }, null, 1));
       const verdict = feedbackVerdict(log);
       const file = path.join(results.evidenceDir, "feedback-hit-frames.png");
       const saved = await shot(host.page, file);
