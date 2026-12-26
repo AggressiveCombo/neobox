@@ -7,7 +7,7 @@
 import { cpSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DIST_DIR, button, distBuildId, matchWithGuest, menuName, navTo, sleep, startServer, uniqueName } from "./lib.mjs";
+import { DIST_DIR, button, distBuildId, editorReady, matchWithGuest, menuName, navTo, sleep, startServer, uniqueName } from "./lib.mjs";
 
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -165,8 +165,8 @@ async function versionReload(s) {
   await menuName(page).waitFor();
   await sleep(3_000);
   check((await page.locator("#update-ready").count()) === 0, "the page on the new build shows the prompt again");
-  // The menu may be loading its next recording while the server is down: the browser logs that request.
-  user.problems = user.problems.filter((p) => !/\/clips\//.test(p));
+  // The menu may be loading its next recording, or the page its sounds, while the server is down: the browser logs that request.
+  user.problems = user.problems.filter((p) => !/\/clips\/|\/sfx\/|Sound effects failed to load/.test(p));
   return "prompt shown, page reloaded to the new build on the menu";
 }
 
@@ -207,8 +207,7 @@ async function versionEditor(s) {
   await menuName(page).waitFor();
   await navTo(page, "Map editor");
   const canvas = page.locator("canvas.editor-canvas");
-  await canvas.waitFor({ state: "visible" });
-  let box = await canvas.boundingBox();
+  let box = await editorReady(page);
   for (let settled = 0; settled < 3; ) {
     await sleep(100);
     const next = await canvas.boundingBox();

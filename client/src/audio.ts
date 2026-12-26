@@ -158,6 +158,9 @@ const STARTING_MS = 300;
 /** The page first gets this long to start; then the clips load, so the first click already sounds. */
 const PRELOAD_DELAY_MS = 1500;
 
+/** Time between two tries at the clips that did not load, ms. */
+const RETRY_MS = 5000;
+
 export class Sfx {
   private ctx: AudioContext | null = null;
   private buffers = new Map<string, AudioBuffer>();
@@ -166,6 +169,8 @@ export class Sfx {
   /** Set when the page starts leaving: pending audio work then rejects by design, not by failure. */
   private leaving = false;
   private loading = false;
+  /** Before this (performance.now()) missing clips are not asked for again: in a match every key press is a gesture. */
+  private retryAt = 0;
   /** When the audio context was created (performance.now()). */
   private createdAt = -Infinity;
   private lastPlayed = new Map<Key, { at: number; level: number }>();
@@ -183,7 +188,7 @@ export class Sfx {
     if (typeof OfflineAudioContext === "function") void this.load(new OfflineAudioContext(1, 1, 48000));
   }
 
-  /** Call from a user gesture: creates the audio context and loads the clips. */
+  /** Call from a user gesture: creates the audio context and loads the clips that are not there yet. */
   unlock(): void {
     if (!this.ctx) {
       const w: Window & { webkitAudioContext?: typeof AudioContext } = window;
@@ -191,8 +196,8 @@ export class Sfx {
       if (!Ctor) return;
       this.ctx = new Ctor();
       this.createdAt = performance.now();
-      void this.load(this.ctx);
     }
+    void this.load(this.ctx);
     this.ctx.resume().catch((err: unknown) => this.report("Audio could not resume:", err));
   }
 
@@ -363,7 +368,7 @@ export class Sfx {
 
   /** Fetches and decodes every sound file, a few at a time; a file that fails is retried once, and the rest still load. */
   private async load(ctx: BaseAudioContext): Promise<void> {
-    if (this.loading) return;
+    if (this.loading || performance.now() < this.retryAt) return;
     this.loading = true;
     // beforeunload comes before a reload or navigation cancels pending fetches, so a load aborted by it is not a failure.
     window.addEventListener("beforeunload", () => (this.leaving = true), { once: true });
@@ -392,8 +397,9 @@ export class Sfx {
     };
     await Promise.all(Array.from({ length: LOAD_CONCURRENCY }, worker));
     if (failed.length === 0) return;
-    // what is missing gets another try on the first gesture
+    // what is missing gets another try on a later gesture
     this.loading = false;
+    this.retryAt = performance.now() + RETRY_MS;
     this.report(`Sound effects failed to load (${failed.length} of ${FILES.length}):`, failed[0]);
   }
 

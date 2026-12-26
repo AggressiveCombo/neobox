@@ -25,6 +25,7 @@ const NEWS: NewsEntry[] = [
       "Updates no longer end your match. The room you are in stays on its version until everyone has left, and friends can still join it. New rooms are on the new version.",
       "All sound effects are new and made from recordings of real things. Each action has its own sound, so you can hear what happened without looking.",
       "Sounds come from where they happen. Other players are quieter than you, and what happens outside the view is fainter. Some sounds used to play at full volume from anywhere in the arena.",
+      "Sounds that did not load on a bad connection are loaded again. They used to stay silent until you reloaded the page.",
       "The music in a match is quieter, and it steps back for a moment when you die or a round ends. When you change Effects volume in Settings > Sound, you hear a hit at the new level.",
       "You can scroll back through the chat in a match: with the mouse wheel or a finger over it, or with Page Up while the chat box is open. A click on the name of a player with an account opens their profile.",
       "Names in the match chat have the player's colour, in every line and also after they have left. In modes with teams it is the team's colour.",
@@ -33,6 +34,7 @@ const NEWS: NewsEntry[] = [
       "Arrow keys and Space scroll pages. Until now they did nothing there.",
       "On phones, pages no longer slide sideways.",
       "Map editor: on big maps, zooming and dragging follow the mouse sooner. The snow holds still while you do either.",
+      "Map editor: big maps open sooner, and Save opens its dialog at once instead of waiting for the server.",
     ],
   },
   {
