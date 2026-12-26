@@ -1782,7 +1782,8 @@ mod tests {
         let code = format!("{}{}{}", &code[..1], " ".repeat(300 * 1024), &code[1..]);
         let map = hub.store().unwrap().upload(id, "Big", &code, Visibility::Private, "").unwrap();
         let get = |ip: &'static str| call(Method::GET, format!("{base}/api/library/{map}"), ip, &cookie, Value::Null);
-        let taken = SENDING.places.try_acquire_many(SENDING.places.available_permits() as u32).unwrap();
+        // all of them, waiting for what another test holds: given back later, it would let the request through
+        let taken = SENDING.places.acquire_many(128 * 1024).await.unwrap();
         assert_eq!(get("198.51.100.40").await.0, StatusCode::SERVICE_UNAVAILABLE);
         drop(taken);
         // readers at one address hold all of its share: it gets no more, another address still does
