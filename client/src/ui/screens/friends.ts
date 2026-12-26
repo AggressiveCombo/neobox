@@ -71,33 +71,39 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     h("p", { class: "field-hint" }, "They need an account."),
   );
 
-  /** Run a friend action, show its result, then reload the list. Resolves true on success. */
-  async function act(run: () => Promise<void>, ok: string): Promise<boolean> {
+  /** Run a friend action, show its result and the list it answers with. Resolves true on success. */
+  async function act(run: () => Promise<Friend[]>, ok: string): Promise<boolean> {
     status.textContent = "";
-    let done = false;
+    const req = ++seq;
     try {
-      await run();
+      const list = await run();
       status.textContent = ok;
-      done = true;
+      if (req === seq) show(list);
+      // another action or the poll asked meanwhile, and may have been answered before this change
+      else void refresh();
+      return true;
     } catch (err) {
       status.textContent = errorText(err);
+      await refresh();
+      return false;
     }
-    await refresh();
-    return done;
   }
 
   async function refresh(): Promise<void> {
     const req = ++seq;
     try {
       const list = await listFriends();
-      if (req !== seq) return;
-      if (listed && list.some((f) => f.state === "incoming" && !friends.some((old) => old.name === f.name && old.state === "incoming"))) ctx.sfx.ui("notify");
-      listed = true;
-      friends = list;
-      afterPress(paint);
+      if (req === seq) show(list);
     } catch (err) {
       if (req === seq) status.textContent = errorText(err);
     }
+  }
+
+  function show(list: Friend[]): void {
+    if (listed && list.some((f) => f.state === "incoming" && !friends.some((old) => old.name === f.name && old.state === "incoming"))) ctx.sfx.ui("notify");
+    listed = true;
+    friends = list;
+    afterPress(paint);
   }
 
   function blockButton(f: Friend): HTMLElement {

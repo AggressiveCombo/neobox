@@ -35,6 +35,7 @@ import {
   removeFriend,
   requestFriend,
   unblockPlayer,
+  type Friend,
   type FriendState,
 } from "../../account";
 import { filterProfanity } from "../../profanity";
@@ -306,15 +307,15 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
 
   const toastError = (err: unknown): void => ctx.toast(errorMessage(err), "error");
 
-  /** Loads the viewer's friend relations for the roster; the latest request wins. */
-  function loadFriends(): Promise<void> {
+  /** Loads the viewer's friend relations for the roster, or takes them from the answer to a change; the latest request wins. */
+  function loadFriends(ask: () => Promise<Friend[]> = listFriends): Promise<void> {
     const seq = ++relationsSeq;
     if (st.account === null) {
       relations = new Map();
       refreshPlayers();
       return Promise.resolve();
     }
-    return listFriends().then(
+    return ask().then(
       (list) => {
         if (!alive || seq !== relationsSeq) return;
         relations = new Map<string, FriendState>(list.map((f): [string, FriendState] => [f.name.toLowerCase(), f.state]));
@@ -326,9 +327,18 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     );
   }
 
-  /** Runs a friend action from the roster, toasts its result, then reloads the relations. */
-  function friendAction(run: () => Promise<void>, done: string): void {
-    void run().then(() => ctx.toast(done), toastError).then(loadFriends);
+  /** Runs a friend action from the roster, toasts its result and shows the relations it answers with. */
+  function friendAction(run: () => Promise<Friend[]>, done: string): void {
+    void run().then(
+      (list) => {
+        ctx.toast(done);
+        void loadFriends(() => Promise.resolve(list));
+      },
+      (err: unknown) => {
+        toastError(err);
+        void loadFriends();
+      },
+    );
   }
 
   /** Friend mark on a roster row: a pending request to the viewer, a friend, or a player they blocked. */

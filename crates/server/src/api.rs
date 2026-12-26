@@ -776,11 +776,24 @@ struct FriendJson {
     room: Option<RoomRef>,
 }
 
-/// Friends with their presence, then the players the account has blocked. Only friends show presence or a room.
 async fn friends(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Result<Json<Vec<FriendJson>>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    let (list, blocked) = db(&hub, move |s| Ok((s.friends(me)?, s.blocked(me)?))).await?;
-    let nodes = cluster::live_nodes(&hub);
+    friends_after(&hub, me, |_| Ok(())).await
+}
+
+/// Runs `change`, then answers with the friends of `me` and their presence, and the players `me` has blocked. Only friends
+/// show presence or a room. Every change answers with the new list, so the page does not ask for it in a second trip.
+async fn friends_after(
+    hub: &Hub,
+    me: i64,
+    change: impl FnOnce(&Store) -> neobox_store::Result<()> + Send + 'static,
+) -> Result<Json<Vec<FriendJson>>, Fail> {
+    let (list, blocked) = db(hub, move |s| {
+        change(s)?;
+        Ok((s.friends(me)?, s.blocked(me)?))
+    })
+    .await?;
+    let nodes = cluster::live_nodes(hub);
     let mut rooms: HashMap<i64, RoomRef> = HashMap::new();
     for r in hub.summaries().into_iter().chain(nodes.iter().flat_map(|n| n.rooms.iter().cloned())) {
         for p in r.players.iter().filter(|p| p.connected) {
@@ -816,37 +829,32 @@ struct NameBody {
     name: String,
 }
 
-async fn friend_request(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<StatusCode, Fail> {
+async fn friend_request(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<Json<Vec<FriendJson>>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
     if !FRIEND_REQUESTS.allow(me) {
         return Err(Fail::new(StatusCode::TOO_MANY_REQUESTS, "You sent many friend requests. Try again in an hour"));
     }
-    db(&hub, move |s| s.request(me, &b.name)).await?;
-    Ok(StatusCode::NO_CONTENT)
+    friends_after(&hub, me, move |s| s.request(me, &b.name)).await
 }
 
-async fn friend_accept(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<StatusCode, Fail> {
+async fn friend_accept(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<Json<Vec<FriendJson>>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    db(&hub, move |s| s.accept(me, &b.name)).await?;
-    Ok(StatusCode::NO_CONTENT)
+    friends_after(&hub, me, move |s| s.accept(me, &b.name)).await
 }
 
-async fn friend_remove(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<StatusCode, Fail> {
+async fn friend_remove(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<Json<Vec<FriendJson>>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    db(&hub, move |s| s.remove(me, &b.name)).await?;
-    Ok(StatusCode::NO_CONTENT)
+    friends_after(&hub, me, move |s| s.remove(me, &b.name)).await
 }
 
-async fn friend_block(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<StatusCode, Fail> {
+async fn friend_block(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<Json<Vec<FriendJson>>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    db(&hub, move |s| s.block(me, &b.name)).await?;
-    Ok(StatusCode::NO_CONTENT)
+    friends_after(&hub, me, move |s| s.block(me, &b.name)).await
 }
 
-async fn friend_unblock(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<StatusCode, Fail> {
+async fn friend_unblock(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(b): Json<NameBody>) -> Result<Json<Vec<FriendJson>>, Fail> {
     let me = signed_in(&hub, &headers).await?.id;
-    db(&hub, move |s| s.unblock(me, &b.name)).await?;
-    Ok(StatusCode::NO_CONTENT)
+    friends_after(&hub, me, move |s| s.unblock(me, &b.name)).await
 }
 
 // Library
@@ -1878,21 +1886,21 @@ mod tests {
         };
         let entry = |name: &str, state: &str| json!({ "name": name, "state": state, "online": false, "room": null });
         let _online = hub.presence(al_id);
-        assert_eq!(post(&bea, "request", "Al").await.0, StatusCode::NO_CONTENT);
-        assert_eq!(post(&al, "accept", "Bea").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(post(&bea, "request", "Al").await.0, StatusCode::OK);
+        assert_eq!(post(&al, "accept", "Bea").await.0, StatusCode::OK);
         assert_eq!(get(&bea, "/api/friends").await.2[0]["online"], true);
         let stranger = get(&bea, "/api/players/Al").await.2;
 
         assert_eq!(get("", "/api/players/Bea").await.2.get("blocked"), None, "a guest has no block list");
         assert_eq!(get(&al, "/api/players/Bea").await.2["blocked"], false);
         assert_eq!(post("", "block", "Bea").await.0, StatusCode::UNAUTHORIZED);
-        assert_eq!(post(&al, "block", "Bea").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(post(&al, "block", "Bea").await.2, json!([entry("Bea", "blocked")]), "a change answers with the new list");
         assert_eq!(get(&al, "/api/players/Bea").await.2["blocked"], true);
         assert_eq!(get(&al, "/api/friends").await.2, json!([entry("Bea", "blocked")]));
         assert_eq!(get(&bea, "/api/friends").await.2, json!([]));
 
         let (status, _, body) = post(&bea, "request", "Al").await;
-        assert_eq!((status, body), (StatusCode::NO_CONTENT, Value::Null));
+        assert_eq!((status, body), (StatusCode::OK, json!([entry("Al", "outgoing")])));
         assert_eq!(get(&bea, "/api/friends").await.2, json!([entry("Al", "outgoing")]), "no presence, and it looks sent");
         assert_eq!(get(&al, "/api/friends").await.2, json!([entry("Bea", "blocked")]));
         // the profile tells a viewer about their own block list only
@@ -1900,7 +1908,7 @@ mod tests {
         assert_eq!(seen["blocked"], stranger["blocked"]);
         assert_eq!(seen["blocked"], false);
 
-        assert_eq!(post(&al, "unblock", "Bea").await.0, StatusCode::NO_CONTENT);
+        assert_eq!(post(&al, "unblock", "Bea").await.0, StatusCode::OK);
         assert_eq!(get(&al, "/api/friends").await.2, json!([]));
         assert_eq!(get(&bea, "/api/friends").await.2, json!([]));
     }

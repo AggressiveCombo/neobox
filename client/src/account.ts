@@ -139,17 +139,19 @@ export interface Friend {
 
 export const listFriends = (): Promise<Friend[]> => request<Friend[]>("GET", "/api/friends");
 
-export const requestFriend = (name: string): Promise<void> => request<void>("POST", "/api/friends/request", { name });
+// Every change below answers with the new list.
 
-export const acceptFriend = (name: string): Promise<void> => request<void>("POST", "/api/friends/accept", { name });
+export const requestFriend = (name: string): Promise<Friend[]> => request<Friend[]>("POST", "/api/friends/request", { name });
+
+export const acceptFriend = (name: string): Promise<Friend[]> => request<Friend[]>("POST", "/api/friends/accept", { name });
 
 /** Removes a friend, declines an incoming request or cancels an outgoing one. */
-export const removeFriend = (name: string): Promise<void> => request<void>("POST", "/api/friends/remove", { name });
+export const removeFriend = (name: string): Promise<Friend[]> => request<Friend[]>("POST", "/api/friends/remove", { name });
 
 /** Blocks a player: a friendship and requests in either direction go. They are not told. */
-export const blockPlayer = (name: string): Promise<void> => request<void>("POST", "/api/friends/block", { name });
+export const blockPlayer = (name: string): Promise<Friend[]> => request<Friend[]>("POST", "/api/friends/block", { name });
 
-export const unblockPlayer = (name: string): Promise<void> => request<void>("POST", "/api/friends/unblock", { name });
+export const unblockPlayer = (name: string): Promise<Friend[]> => request<Friend[]>("POST", "/api/friends/unblock", { name });
 
 // Library
 
@@ -164,6 +166,8 @@ export interface LibraryMap {
   votes: number;
   upvotes?: number;
   downvotes?: number;
+  /** How many players starred the map. */
+  favourites: number;
   plays: number;
   created: string;
   visibility: Visibility;
