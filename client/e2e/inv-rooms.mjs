@@ -1290,13 +1290,13 @@ async function waitTick(page, tick) {
   }
 }
 
-/** One run from the started match: holds ArrowRight from `delayTicks` after the HUD appears for 8 s (the finish is a few units away), then ends the match and returns to the room. */
-async function raceRun(page, delayTicks) {
+/** One run from the started match: holds ArrowRight from `delayTicks` after the HUD appears until the match announces the personal best that comes after the `before` earlier ones, then ends the match and returns to the room. */
+async function raceRun(page, delayTicks, before) {
   await page.bringToFront();
   const t0 = await tickOf(page);
   await waitTick(page, t0 + delayTicks);
   await page.keyboard.down("ArrowRight");
-  await sleep(6800);
+  await page.locator(".hud-chat-line").filter({ hasText: "personal best" }).nth(before).waitFor({ state: "attached", timeout: 60000 });
   await page.keyboard.up("ArrowRight");
   const end = page.locator(".hud-end");
   if (await end.isVisible()) {
@@ -1331,7 +1331,7 @@ async function racePersonalBest(s) {
   for (const delay of [240, 0]) {
     const before = await page.locator("div.room-chat-log .room-chat-line").filter({ hasText: "personal best" }).count();
     await startMatch(user, []);
-    await raceRun(page, delay);
+    await raceRun(page, delay, before);
     seconds.push(await personalBestSeconds(page, before));
   }
   check(seconds[1] < seconds[0], `the faster run was not faster: ${seconds[0]}s then ${seconds[1]}s`);
