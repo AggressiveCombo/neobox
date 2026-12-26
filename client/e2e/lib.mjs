@@ -919,7 +919,7 @@ export async function ensureRoomMap(page) {
 
 /**
  * Host starts the match; waits until every listed page shows the HUD. On a portrait phone the rotate gate hides the
- * HUD (hud.css `:has(> .hud-rotate:not([hidden]))`) until it is dismissed; `keepRotateGate` leaves the gate up, for
+ * HUD (hud.css `.hud-rotate:not([hidden]) ~ *`) until it is dismissed; `keepRotateGate` leaves the gate up, for
  * a state that is the gate itself.
  */
 export async function startMatch(host, others = [], { keepRotateGate = false } = {}) {

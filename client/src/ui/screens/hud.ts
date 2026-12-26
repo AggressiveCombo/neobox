@@ -177,6 +177,7 @@ document.addEventListener("fullscreenchange", () => {
  * Portrait gate for game screens on phones: asks for landscape, offers full
  * screen, and can be dismissed for this screen. It comes back after the phone
  * has been landscape again. An upright tablet is wide enough to play on.
+ * `el` goes first into its parent: while it shows, it hides what follows it (hud.css).
  */
 export function rotateGate(): { el: HTMLElement; destroy(): void } {
   const portrait = matchMedia("(orientation: portrait) and (max-width: 699px)");
@@ -617,6 +618,7 @@ export const hudScreen: HudFactory = (ctx) => {
   const el = h(
     "main",
     { class: "hud-root" },
+    rotate.el,
     h("h1", { class: "hud-sr" }, "Match"),
     spectateLayer,
     touch.el,
@@ -627,7 +629,6 @@ export const hudScreen: HudFactory = (ctx) => {
     topBar,
     matchingEl,
     spectateLabelEl,
-    rotate.el,
   );
 
   function drawStatsGraph(): void {
@@ -683,8 +684,7 @@ export const hudScreen: HudFactory = (ctx) => {
 
   /**
    * Whole names while they fit the rows the bar has; a crowd shares the rows, and whoever still does not fit is counted.
-   * `widths` unchanged since the last time (somebody died): the bar is right as it stands unless its count is off, and one
-   * layout tells, where fitting takes up to three.
+   * `widths` unchanged since the last time (somebody died): names stay as short as they are, only the count can be off.
    */
   function fitLives(widths = ""): void {
     const items = objectiveBody.classList.contains("hud-lives") ? ([...objectiveBody.children] as HTMLElement[]) : [];
@@ -693,7 +693,16 @@ export const hudScreen: HudFactory = (ctx) => {
       const left = items.filter((el) => el.offsetTop >= height).length;
       return left === 0 ? "" : `+${left}`;
     };
-    if (widths !== "" && widths === livesFitted && cutOff() === moreEl.textContent) return;
+    if (widths !== "" && widths === livesFitted) {
+      const crowded = objectiveBody.classList.contains("is-crowded");
+      for (let pass = 0; pass < 2; pass++) {
+        const left = cutOff();
+        if (left === moreEl.textContent) return;
+        if (!crowded) break;
+        moreEl.textContent = left;
+      }
+      if (crowded) return;
+    }
     if (widths !== "") livesFitted = widths;
     moreEl.textContent = "";
     objectiveBody.classList.remove("is-crowded");
@@ -706,13 +715,19 @@ export const hudScreen: HudFactory = (ctx) => {
     }
   }
 
-  /** Puts `items` into the lives bar in their order; one already in its place is not touched. */
+  /**
+   * Puts `items` into the lives bar in their order. From the back, because whoever loses a life goes down the bar: that
+   * player is then the only one moved, where going from the front moves everybody passed on the way.
+   */
   function placeLives(items: readonly HTMLElement[]): void {
-    items.forEach((el, i) => {
-      const there = objectiveBody.children[i];
-      if (there !== el) objectiveBody.insertBefore(el, there ?? null);
-    });
-    while (objectiveBody.children.length > items.length) objectiveBody.lastChild?.remove();
+    const wanted = new Set<Element>(items);
+    for (const el of [...objectiveBody.children]) if (!wanted.has(el)) el.remove();
+    let next: HTMLElement | null = null;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const el = items[i];
+      if (el.parentElement !== objectiveBody || el.nextElementSibling !== next) objectiveBody.insertBefore(el, next);
+      next = el;
+    }
   }
 
   function renderObjective(scene: Scene): void {
@@ -1193,9 +1208,9 @@ export const hudScreen: HudFactory = (ctx) => {
   chatInput.addEventListener("input", onTypingInput);
   sync(ctx.store.state, null);
   const typingTimer = setInterval(renderTyping, TYPING_TICK_MS);
-  // The window and the log's height change which players and lines fit.
-  const refit = new ResizeObserver(() => {
-    fitLives();
+  // The window changes which players fit, and with the log's height which lines do.
+  const refit = new ResizeObserver((entries) => {
+    if (entries.some((e) => e.target === el)) fitLives();
     fitChat();
   });
   refit.observe(el);

@@ -367,7 +367,7 @@ export const trainingScreen: ScreenFactory = (ctx) => {
     cardEl = card;
     engineUi?.destroy();
     engineUi = null;
-    root.replaceChildren(h("main", { class: "offline-play" }, touch.el, bar, card), rotate.el);
+    root.replaceChildren(rotate.el, h("main", { class: "offline-play" }, touch.el, bar, card));
     releaseTop = ctx.reserveTop(bar);
     // an endless hall has no score to count: no objective bar over the arena
     ctx.setObjectiveInTopbar(true);

@@ -184,7 +184,7 @@ export const practiceScreen: ScreenFactory = (ctx) => {
       h("h1", { class: "offline-title" }, mapName),
       h("button", { type: "button", onclick: restart }, icon("rotate-ccw", 18), "Restart"),
     );
-    root.replaceChildren(h("main", { class: "offline-play" }, touch.el, bar), rotate.el);
+    root.replaceChildren(rotate.el, h("main", { class: "offline-play" }, touch.el, bar));
     releaseTop = ctx.reserveTop(bar);
     loop.start();
   }

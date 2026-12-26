@@ -439,8 +439,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* While the table is open the chat waits: on narrow screens the table cut its lines in half. */
-.hud-root:has(> .hud-scores:not([hidden])) :is(.hud-chat-log, .hud-typing) {
+/* While the table is open the chat waits: on narrow screens the table cut its lines in half.
+   A sibling rule, not :has() on the root: that one restyles the whole HUD whenever anything is added anywhere in it. */
+.hud-scores:not([hidden]) ~ .hud-topleft :is(.hud-chat-log, .hud-typing) {
   visibility: hidden;
 }
 
@@ -1030,8 +1031,8 @@
   pointer-events: auto;
 }
 
-/* While the gate is up, the HUD underneath is out of reach: no focus stops, no hits. */
-:is(.hud-root, .offline):has(> .hud-rotate:not([hidden])) > :not(.hud-rotate) {
+/* While the gate is up, the HUD underneath is out of reach: no focus stops, no hits. The gate comes first in its parent. */
+.hud-rotate:not([hidden]) ~ * {
   visibility: hidden;
 }
 

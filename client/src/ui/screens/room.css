@@ -400,7 +400,8 @@ button.room-profile-link:hover:not(:disabled) {
   text-overflow: ellipsis;
 }
 
-.room-player-facts > span + span::before {
+/* not `span + span`: see .room-all-settings below */
+.room-player-facts > span:not(:first-child)::before {
   content: "·";
   margin-inline: 5px;
 }
@@ -800,7 +801,9 @@ button.room-menu-item.is-danger {
   margin-bottom: 16px;
 }
 
-.room-all-settings > :not(summary) + :not(summary) {
+/* All but the summary and the block after it. Not `:not(summary) + :not(summary)`: with nothing named left of the +,
+   Chromium restyles everything around an element that is added or removed, on every page and in a match. */
+.room-all-settings > :nth-child(n + 3) {
   margin-top: 16px;
 }
 
