@@ -107,6 +107,8 @@ export function librarySave(
   show: (source: DocumentSource, toast: string) => void,
 ): LibrarySave {
   let busy = false;
+  /** The player's library as last read, newest map first. */
+  let library: LibraryMap[] = [];
 
   /** Run one library request at a time; the editor shows "Saving…" meanwhile, and failures are toasted. */
   async function run<T>(task: () => Promise<T>): Promise<T | undefined> {
@@ -314,27 +316,24 @@ export function librarySave(
 
   /**
    * Upload the map as a new library entry. A name one of the player's maps already has offers to replace that map or
-   * keep both (the new one numbered), so saving does not quietly pile up maps of the same name.
+   * keep both (the new one numbered), so saving does not quietly pile up maps of the same name. The dialog does not wait
+   * for the list of those maps; the upload does.
    */
   async function saveNew(title: string, initialName: string, copy = false): Promise<void> {
     if (!ctx.store.state.account) {
       await saveOnDevice();
       return;
     }
-    let own: LibraryMap[] = [];
-    await run(async () => {
-      // Without the list there is only the duplicate check missing; the upload itself reports a real failure.
-      own = await listMine().catch(() => []);
-    });
-
     const origin = doc.origin;
     const credit = origin ? creditLine(origin) : null;
-    const name = nameInput(copy && initialName !== "" ? copyName(initialName, own) : initialName);
+    const newName = (): string => (copy && initialName !== "" ? copyName(initialName, library) : initialName);
+    let filled = newName();
+    const name = nameInput(filled);
     const newDescription = credit ?? ownLink()?.description ?? "";
-    // Someone else's map starts private; otherwise the visibility of the map last saved (the list is newest first).
-    const newVisibility: Visibility = origin ? "private" : (own[0]?.visibility ?? "private");
+    // Someone else's map starts private; otherwise the visibility of the map last saved.
+    const newVisibility = (): Visibility => (origin ? "private" : (library[0]?.visibility ?? "private"));
     const description = descriptionInput(newDescription);
-    let visibility = newVisibility;
+    let visibility = newVisibility();
     // What the player set here stays when the name changes which map the dialog is about.
     let described = false;
     let chosen = false;
@@ -350,7 +349,7 @@ export function librarySave(
     const submit = h("button", { type: "submit", class: "primary" });
     const namesake = (): LibraryMap | undefined => {
       const wanted = name.value.trim().toLowerCase();
-      return own.find((m) => m.name.toLowerCase() === wanted);
+      return library.find((m) => m.name.toLowerCase() === wanted);
     };
     const paint = (): void => {
       const taken = namesake();
@@ -360,23 +359,38 @@ export function librarySave(
       // A taken name shows that map's own description and visibility, which replacing it keeps unless changed here.
       // An imported map's credit stays, though, when that description does not give it.
       if (!described) description.value = taken && (!credit || taken.description.includes(credit)) ? taken.description : newDescription;
-      if (!chosen) visibilityRow.set((visibility = taken?.visibility ?? newVisibility));
+      if (!chosen) visibilityRow.set((visibility = taken?.visibility ?? newVisibility()));
     };
     name.addEventListener("input", paint);
     paint();
+    const listed = listMine().then(
+      (maps) => {
+        library = maps;
+        if (name.value === filled) name.value = filled = newName();
+        paint();
+      },
+      // Only the check for a taken name goes without the list; the upload itself reports a real failure.
+      () => {},
+    );
 
     const upload = (replacing: LibraryMap | undefined): void => {
       setFieldError(name, null);
-      const typed = name.value.trim();
-      if (typed === "") {
+      if (name.value.trim() === "") {
         setFieldError(name, "Give the map a name.");
         name.focus();
         return;
       }
-      const finalName = !replacing && namesake() ? copyName(typed, own) : typed;
+      const taken = namesake();
+      // Who may see the map is what the dialog said at the press, not what the list may still change it to.
+      const shown = visibility;
       void run(async () => {
         replace.disabled = submit.disabled = true;
         try {
+          await listed;
+          // The name turns out to be taken: the dialog asks now.
+          if (!taken && namesake()) return;
+          const typed = name.value.trim();
+          const finalName = !replacing && taken ? copyName(typed, library) : typed;
           const sent = ctrl.doc;
           const opened = doc.id;
           const code = await encode(sent);
@@ -386,13 +400,12 @@ export function librarySave(
             // Only what differs from the replaced map goes: it keeps the rest, its public listing with it.
             const changed = {
               ...(text !== replacing.description && { description: text }),
-              ...(visibility !== replacing.visibility && { visibility }),
+              ...(shown !== replacing.visibility && { visibility: shown }),
             };
             link = { ...(await updateMap(replacing.id, { name: finalName, code, ...changed })), code };
           } else {
             // Kept beside a map of the same name, someone else's map still starts private.
-            const shown = origin && !chosen ? "private" : visibility;
-            link = { ...(await uploadMap({ name: finalName, description: text, visibility: shown, code })), code };
+            link = { ...(await uploadMap({ name: finalName, description: text, visibility: origin && !chosen ? "private" : shown, code })), code };
           }
           if (doc.id === opened) {
             doc.rename(finalName);

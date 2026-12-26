@@ -10,6 +10,7 @@ import {
   button,
   createRoom,
   draftWhere,
+  editorReady,
   gotoApp,
   ipIn,
   menuName,
@@ -32,13 +33,6 @@ const check = (ok, message) => {
 const toast = (page, text) => page.locator(".toast").filter({ hasText: text }).first().waitFor();
 
 /** The editor with its map loaded; returns the canvas box. */
-async function editorReady(page) {
-  const canvas = page.locator("canvas.editor-canvas");
-  await canvas.waitFor({ state: "visible" });
-  await page.locator(".editor-loading").waitFor({ state: "hidden" });
-  return waitStable(canvas);
-}
-
 async function openSoloEditor(page) {
   await navTo(page, "Map editor");
   return editorReady(page);
@@ -86,6 +80,37 @@ async function saveNewMap(page, name, title = "Save to library") {
   await dialog.getByLabel("Map name", { exact: true }).fill(name);
   await button(dialog, "Save").click();
   await toast(page, "Saved to your library");
+}
+
+/** The save dialog is there before the library has answered. A name that turns out to be taken is asked about, not saved twice. */
+async function editorSaveAtOnce(s) {
+  const user = await signedIn(s, "early");
+  const { page } = user;
+  await upload(user, s.base, "Tower", "unlisted", RACE);
+  const box = await openSoloEditor(page);
+  await drawBox(page, box, 0.3, 0.3);
+  let answer;
+  const held = new Promise((resolve) => (answer = resolve));
+  await page.route("**/api/library/mine", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.keyboard.press("Control+s");
+  const dialog = page.getByRole("dialog", { name: "Save to library", exact: true });
+  await dialog.getByRole("radio", { name: "Private", exact: true, checked: true }).waitFor();
+  await dialog.getByLabel("Map name", { exact: true }).fill("Tower");
+  await button(dialog, "Save").click();
+  await state(page, "Saving…");
+  answer();
+  await dialog.getByText("You already have a map called “Tower”.").waitFor();
+  await dialog.getByRole("radio", { name: "Unlisted", exact: true, checked: true }).waitFor();
+  const before = await mine(user, s.base);
+  check(before.join() === "Tower", `the library has ${before.join(", ")} before the question was answered`);
+  await button(dialog, "Keep both").click();
+  await toast(page, "Saved to your library");
+  const after = await mine(user, s.base);
+  check(after.join() === "Tower,Tower (2)", `the library has ${after.join(", ")} after keeping both`);
+  return "the dialog opens at once and a taken name is asked about when the list arrives";
 }
 
 /** Save updates the map that was opened, reopening shows it, unsaved work survives, and a name clash is said. */
@@ -1186,6 +1211,7 @@ export const editorScenarios = [
   { name: "library refused update by id", run: libraryRefusedById },
   { name: "editor game server kick", run: editorGameServerKick, topology: regionServers },
   { name: "editor save flow", run: editorSaveFlow },
+  { name: "editor save at once", run: editorSaveAtOnce },
   { name: "editor room save", run: editorRoomSave },
   { name: "editor room lost", run: editorRoomLost },
   { name: "editor versions", run: editorVersions },

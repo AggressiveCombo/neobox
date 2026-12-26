@@ -687,7 +687,7 @@ pub unsafe extern "C" fn nb_map_encode(json: u32, len: u32) -> i32 {
             Ok(v) => v,
             Err(e) => return fail(a, e),
         };
-        match MapData::from_json(&v) {
+        match MapData::from_value(v) {
             Ok(m) => {
                 a.out = m.to_code().into_bytes();
                 a.out.len() as i32
@@ -869,7 +869,7 @@ pub unsafe extern "C" fn nb_local_start(json: u32, len: u32, player: u32) -> i32
             Err(e) => return fail(a, e),
         };
         let m = match map {
-            Some(map) => MapData::from_json(&map)
+            Some(map) => MapData::from_value(map)
                 .map(|md| ServerMatch::with_maps(start, vec![State::from_map(&md)]))
                 .map_err(|e| e.to_string()),
             None => ServerMatch::new(start).map_err(|e| e.to_string()),

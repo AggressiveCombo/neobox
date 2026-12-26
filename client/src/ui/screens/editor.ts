@@ -8,7 +8,7 @@
 import { errorText, getMap, type LibraryMap } from "../../account";
 import type { ScreenFactory } from "../../ctx";
 import { EditorController, lagVerdict, type Tool } from "../../editor/controller";
-import { listDrafts, putDraft, type Draft } from "../../editor/drafts";
+import { lastSoloDraft, listDrafts, putDraft, type Draft } from "../../editor/drafts";
 import { objectLabel } from "../../editor/objects";
 import { decodeMap, downloadMap, isEmptyDoc, mapText, readMapFile } from "../../editor/io";
 import { keptDraft, OpenDocument, type DocumentSource } from "../../editor/open-document";
@@ -64,6 +64,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
   let starting = false;
   /** The canvas and the top bar's actions wait for a map to open. */
   let loading = false;
+  /** The map last worked on here. Asked for before anything else: the browser reads it while the screen is put together. */
+  let lastWork: Promise<Draft | undefined> | null = lastSoloDraft(keptDraft()).catch(() => undefined);
   /** The engine's loading or failure strip, shown while a test play waits for it. */
   let engineUi: EngineStatus | null = null;
   let testing: TestPlay | null = null;
@@ -96,7 +98,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
   const observer = new ResizeObserver(() => {
     if (viewport.isConnected) ctrl.resize();
   });
-  observer.observe(viewport);
+  observer.observe(canvas);
 
   const panel = createPanel(ctrl);
   const inspectorId = uid("editor-inspector");
@@ -273,7 +275,8 @@ export const editorScreen: ScreenFactory = (ctx) => {
     setAttr(sideToggle, "title", sideName);
     setAttr(sideToggle, "aria-label", sideName);
     controls.refresh();
-    panel.refresh();
+    // Drawn once the map is there: the empty one in its place has nothing to set.
+    if (!loading) panel.refresh();
     if (menu.el.dataset.open === "true") menu.paint();
   }
 
@@ -559,9 +562,9 @@ export const editorScreen: ScreenFactory = (ctx) => {
         if (!destroyed) show({ doc: map, name: queued.name.slice(0, NAME_MAX), link, origin: queued.origin }, `Opened ${queued.name}`);
       } else {
         // A browser that keeps no drafts says so when the first one fails to save.
-        const drafts = (await listDrafts().catch((): Draft[] => [])).filter((d) => d.room === null);
         // This tab goes back to its own work, though another tab has written since.
-        const last = drafts.find((d) => d.id === keptDraft()) ?? drafts[0];
+        const last = await (lastWork ?? lastSoloDraft(keptDraft()).catch(() => undefined));
+        lastWork = null;
         if (!destroyed && last) {
           doc.open({ doc: last.doc, name: last.name, link: last.link, origin: last.origin, dirty: last.dirty, draft: last });
           void saver.catchUp();
@@ -670,7 +673,6 @@ export const editorScreen: ScreenFactory = (ctx) => {
   // Docked and shown on desktop; the sheet starts closed on phones and narrow windows.
   setSide(desktopSide.matches);
   paintRoomMode();
-  refresh();
   const room = ctx.store.state.room;
   if (inRoom && room && roomHost(ctx.store.state)) {
     takeQueuedMap();
@@ -682,6 +684,7 @@ export const editorScreen: ScreenFactory = (ctx) => {
   } else {
     void openSolo(takeQueuedMap());
   }
+  refresh();
 
   return {
     el: root,

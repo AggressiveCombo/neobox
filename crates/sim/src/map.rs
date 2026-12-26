@@ -1069,7 +1069,8 @@ impl MapData {
         MapData::from_value(v.clone())
     }
 
-    fn from_value(v: Value) -> Result<MapData, MapError> {
+    /// `from_json` of an object that is not needed afterwards: nothing is copied.
+    pub fn from_value(v: Value) -> Result<MapData, MapError> {
         use crate::map_keys::root as top;
         let mut root = obj(v)?;
         let mut map = MapData::default();

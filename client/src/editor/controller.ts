@@ -358,6 +358,7 @@ export class EditorController {
   /** The last select-tool press, for double-click and double-tap detection. */
   private lastTap: { t: number; p: Pt } | null = null;
   private paintFrame = 0;
+  private box: { w: number; h: number } | null = null;
   private note = "";
   private shownZoom = 100;
   private colour = DEFAULT_FILL;
@@ -924,6 +925,7 @@ export class EditorController {
 
   /** Called when the canvas box changes size. */
   resize(): void {
+    this.box = null;
     if (this.view === this.fitted || !this.fitted) this.fit();
     this.reveal();
     this.paint();
@@ -2308,8 +2310,13 @@ export class EditorController {
     return { anchor: { x: x.a, y: y.a }, p: { x: x.p, y: y.p } };
   }
 
+  /** The canvas box, measured once until resize(): asked after a change to the page, the browser lays all of it out first. */
   private size(): { w: number; h: number } {
-    return { w: this.canvas.clientWidth, h: this.canvas.clientHeight };
+    if (this.box) return this.box;
+    const box = { w: this.canvas.clientWidth, h: this.canvas.clientHeight };
+    // Not on the page yet.
+    if (box.w > 0) this.box = box;
+    return box;
   }
 
   private pos(e: MouseEvent): Pt {

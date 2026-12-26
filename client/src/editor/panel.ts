@@ -121,7 +121,10 @@ export function createPanel(ctrl: EditorController): Panel {
   function refresh(): void {
     const label = ctrl.sel.length > 0 || ctrl.scope ? "Selection" : "Map settings";
     if (selectionLabel.textContent !== label) selectionLabel.textContent = label;
-    if (!ctrl.dragging && (ctrl.doc !== shownDoc || selectionKey() !== shownSel)) schedule();
+    if (ctrl.dragging || (ctrl.doc === shownDoc && selectionKey() === shownSel)) return;
+    // The first content waits for the frame that draws the map.
+    if (body.firstChild) schedule();
+    else requestAnimationFrame(schedule);
   }
 
   return { tabs, body, refresh };

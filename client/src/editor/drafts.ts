@@ -155,6 +155,35 @@ export async function listDrafts(): Promise<Draft[]> {
   return (request.result as Draft[]).reverse();
 }
 
+/** Draft `id`, or else the newest one, of those that belong to no room. The others are not read: a big map takes a while. */
+export async function lastSoloDraft(id: string | null): Promise<Draft | undefined> {
+  const tx = (await database()).transaction(STORE, "readonly");
+  const store = tx.objectStore(STORE);
+  let found: Draft | undefined;
+  const newest = (): void => {
+    const request = store.index("savedAt").openCursor(null, "prev");
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const draft = cursor.value as Draft;
+      if (draft.room === null) found = draft;
+      else cursor.continue();
+    };
+  };
+  if (id === null) {
+    newest();
+  } else {
+    const request = store.get(id);
+    request.onsuccess = () => {
+      const draft = request.result as Draft | undefined;
+      if (draft?.room === null) found = draft;
+      else newest();
+    };
+  }
+  await committed(tx);
+  return found;
+}
+
 export async function putDraft(draft: Draft): Promise<void> {
   const db = await database();
   // The record goes in its own transaction, committed at once: a page that is closing may not finish the tidying.
