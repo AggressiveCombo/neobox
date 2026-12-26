@@ -16,6 +16,7 @@ import path from "node:path";
 import {
   DIST_DIR,
   launchEngine,
+  PANIC_RE,
   rtcServer,
   runCleanups,
   Scenario,
@@ -232,6 +233,8 @@ async function runTask(scenario, browser, label, outcome) {
     where = origin(err);
   }
   const problems = s.problems();
+  const panic = PANIC_RE.exec(world?.output() ?? "");
+  if (panic) problems.push(`the server panicked: ${panic[0]}`);
   if (!error && problems.length > 0) error = problems.join("; ");
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   if (error) {

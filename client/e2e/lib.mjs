@@ -383,6 +383,9 @@ function lanExe(exe) {
   return LAN_EXE;
 }
 
+/** What the server prints when one of its tasks panics: the request or room it served is gone, the server goes on. */
+export const PANIC_RE = /thread '.*' .*panicked at .*\n.*/;
+
 const isLoopbackBind = (v) => v === undefined || v === "off" || /^(127\.|\[?::1\]?:|localhost:)/.test(v);
 
 /**
@@ -414,8 +417,12 @@ export async function startServer({ port: wantPort, extraEnv = {}, staticDir = p
   };
   const proc = spawn(exe, [], { env, cwd: dataDir, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   let output = "";
+  let panic = "";
   const keep = (chunk) => {
-    output = (output + chunk.toString()).slice(-8000);
+    output += chunk.toString();
+    // kept when the log is cut to its end: run.mjs fails the scenario for it
+    panic ||= PANIC_RE.exec(output)?.[0] ?? "";
+    output = output.slice(-8000);
   };
   proc.stdout.on("data", keep);
   proc.stderr.on("data", keep);
@@ -445,7 +452,7 @@ export async function startServer({ port: wantPort, extraEnv = {}, staticDir = p
     if (Date.now() > deadline) throw new Error(`server did not answer /healthz:\n${output}`);
     await sleep(100);
   }
-  return { base, port, build, exited, output: () => output, stop };
+  return { base, port, build, exited, output: () => (output.includes(panic) ? output : `${panic}\n...\n${output}`), stop };
 }
 
 /** Built-in maps from the server: [{ name, code }]. */
