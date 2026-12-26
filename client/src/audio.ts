@@ -3,6 +3,7 @@
 // CC0 packs and earshot, see CREDITS.md) decoded once and played through WebAudio. Each action
 // has one sound, so a player learns it.
 
+import { engineLoader } from "./engine-loader";
 import type { Scene } from "./frame";
 import { prefs } from "./prefs";
 import { fetchPrecached } from "./precached";
@@ -333,10 +334,11 @@ export class Sfx {
     this.ui("chat");
   }
 
-  /** Fetches and decodes every sound file, a few at a time; a file that fails is retried once, and the rest still load. */
+  /** Fetches and decodes every sound file after the engine, a few at a time; a file that fails is retried once, and the rest still load. */
   private async load(ctx: AudioContext): Promise<void> {
     if (this.loading || performance.now() < this.retryAt) return;
     this.loading = true;
+    await new Promise<void>((resolve) => engineLoader.after(resolve));
     const pending = FILES.filter((name) => !this.buffers.has(name));
     const failed: unknown[] = [];
     const loadOne = async (name: string): Promise<void> => {

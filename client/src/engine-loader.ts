@@ -33,6 +33,15 @@ class EngineLoader {
     return this.attempt;
   }
 
+  /**
+   * Calls `fn` once no engine is on its way: at once, or when the running load ends either way. For downloads that can
+   * wait: sharing a slow line with them, the engine kept a player out of the match for seconds.
+   */
+  after(fn: () => void): void {
+    if (this.attempt === null || this.current.status !== "loading") fn();
+    else this.attempt.then(fn, fn);
+  }
+
   /** Try again after a failure. Does nothing while loading or once loaded. */
   retry(): void {
     if (this.current.status === "failed") this.get().catch(() => {});

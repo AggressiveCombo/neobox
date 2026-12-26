@@ -4,6 +4,7 @@
 // Browsers refuse audio before the player has interacted with the page, so a
 // refused start waits for the next pointer or key press.
 
+import { engineLoader } from "./engine-loader";
 import { prefs } from "./prefs";
 import { MUSIC_LEVEL } from "./sfx-levels";
 
@@ -62,6 +63,10 @@ class Channel {
   }
 
   private play(): void {
+    engineLoader.after(() => this.start());
+  }
+
+  private start(): void {
     if (!this.wanted) return;
     this.applyVolume();
     const el = this.current;
