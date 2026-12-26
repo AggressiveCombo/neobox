@@ -1028,7 +1028,10 @@ export const libraryScreen: ScreenFactory = (ctx) => {
             ctx.toast(errorText(err), "error");
             return;
           }
-          if (patch.code !== undefined) cards.delete(map.id);
+          if (patch.code !== undefined) {
+            keepCode({ ...saved, code: patch.code });
+            cards.delete(map.id);
+          }
           show(saved);
           replacement.input.value = "";
           void replacement.check();
@@ -1160,10 +1163,16 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       submit.disabled = true;
       formError.textContent = "";
       try {
-        await uploadMap({ name, description: oneLine(descInput.value), code, visibility });
+        const added = await uploadMap({ name, description: oneLine(descInput.value), code, visibility });
+        keepCode({ ...added, code });
         modal?.close();
         ctx.toast(visibility === "public" ? "Map uploaded. It shows once an admin approves it." : "Map uploaded.");
-        if (tab === "mine") reload();
+        if (tab === "mine") {
+          // first in the list, as the reload has it
+          maps = [added, ...maps];
+          paintList(true);
+          reload();
+        }
       } catch (err) {
         formError.textContent = errorText(err);
       } finally {
