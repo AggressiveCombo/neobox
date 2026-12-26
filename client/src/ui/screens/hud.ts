@@ -609,6 +609,10 @@ export const hudScreen: HudFactory = (ctx) => {
   const releaseTop = ctx.reserveTop(topBar);
   ctx.setObjectiveInTopbar(true);
   let lastObjectiveKey = "";
+  /** The players in the lives bar by id; `look` is what their element was made from, all but the lives. */
+  let lifeItems = new Map<number, { el: HTMLElement; num: HTMLElement; look: string }>();
+  /** Everything that sets the widths in the lives bar, as it was last fitted. */
+  let livesFitted = "";
   const rotate = rotateGate();
   const el = h(
     "main",
@@ -677,18 +681,38 @@ export const hudScreen: HudFactory = (ctx) => {
     drawStatsGraph();
   }
 
-  /** Whole names while they fit the rows the bar has; a crowd shares the rows, and whoever still does not fit is counted. */
-  function fitLives(): void {
+  /**
+   * Whole names while they fit the rows the bar has; a crowd shares the rows, and whoever still does not fit is counted.
+   * `widths` unchanged since the last time (somebody died): the bar is right as it stands unless its count is off, and one
+   * layout tells, where fitting takes up to three.
+   */
+  function fitLives(widths = ""): void {
     const items = objectiveBody.classList.contains("hud-lives") ? ([...objectiveBody.children] as HTMLElement[]) : [];
+    const cutOff = (): string => {
+      const height = objectiveBody.clientHeight;
+      const left = items.filter((el) => el.offsetTop >= height).length;
+      return left === 0 ? "" : `+${left}`;
+    };
+    if (widths !== "" && widths === livesFitted && cutOff() === moreEl.textContent) return;
+    if (widths !== "") livesFitted = widths;
     moreEl.textContent = "";
     objectiveBody.classList.remove("is-crowded");
     // first squeeze the names, then count; counted twice because showing the count narrows the rows
     for (let pass = 0; pass < 3; pass++) {
-      const left = items.filter((el) => el.offsetTop >= objectiveBody.clientHeight).length;
-      if (left === 0) return;
+      const left = cutOff();
+      if (left === "") return;
       if (pass === 0) objectiveBody.classList.add("is-crowded");
-      else moreEl.textContent = `+${left}`;
+      else moreEl.textContent = left;
     }
+  }
+
+  /** Puts `items` into the lives bar in their order; one already in its place is not touched. */
+  function placeLives(items: readonly HTMLElement[]): void {
+    items.forEach((el, i) => {
+      const there = objectiveBody.children[i];
+      if (there !== el) objectiveBody.insertBefore(el, there ?? null);
+    });
+    while (objectiveBody.children.length > items.length) objectiveBody.lastChild?.remove();
   }
 
   function renderObjective(scene: Scene): void {
@@ -713,14 +737,26 @@ export const hudScreen: HudFactory = (ctx) => {
       const key = `1|${round}|${pct}|${rows.map((r) => `${r.id}:${r.name}:${r.lives}:${r.team}`).join(",")}`;
       if (key === lastObjectiveKey) return;
       lastObjectiveKey = key;
-      const items: Node[] = rows.map((r) => {
-        const swatch = h("span", { class: "hud-life-swatch" });
-        swatch.style.background = cssHex(playerRgb(r.team, r.id));
+      const kept = lifeItems;
+      lifeItems = new Map();
+      const items = rows.map((r) => {
+        const colour = cssHex(playerRgb(r.team, r.id));
         const cls = r.lives === 0 ? "hud-life-item is-out" : r.local ? "hud-life-item is-local" : "hud-life-item";
-        return h("span", { class: cls }, swatch, h("span", { class: "hud-life-name" }, r.name), h("span", { class: "hud-life-num" }, String(r.lives)));
+        const look = `${colour}|${cls}|${r.name}`;
+        let item = kept.get(r.id);
+        if (item?.look !== look) {
+          const swatch = h("span", { class: "hud-life-swatch" });
+          swatch.style.background = colour;
+          const num = h("span", { class: "hud-life-num" });
+          item = { el: h("span", { class: cls }, swatch, h("span", { class: "hud-life-name" }, r.name), num), num, look };
+        }
+        setText(item.num, String(r.lives));
+        lifeItems.set(r.id, item);
+        return item.el;
       });
-      objectiveBody.replaceChildren(...items);
-      fitLives();
+      placeLives(items);
+      const width = (r: (typeof rows)[number]): string => `${r.id}:${r.name}:${String(r.lives).length}:${r.local && r.lives > 0}`;
+      fitLives(rows.map(width).sort().join(","));
     } else if (isTeamMode(scene.mode)) {
       const label = objectiveLabel(scene);
       const red = Math.round(scene.red);
