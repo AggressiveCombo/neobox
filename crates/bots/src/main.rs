@@ -2,12 +2,14 @@
 //!
 //! ```sh
 //! neobox-bots ws://127.0.0.1:8080/ws 32 120
+//! neobox-bots ws://127.0.0.1:8080/ws 31 120 K7QPMX
 //! ```
 //!
 //! Connects `players` bots (default 8) to one new room, starts a match
 //! (again whenever one ends) and plays with random inputs for `seconds`
 //! (default 60), running the same prediction/rollback session as the
-//! browser. Prints per-bot statistics summed over all matches and exits
+//! browser. With a room code they join that room instead and leave its
+//! host to start. Prints per-bot statistics summed over all matches and exits
 //! non-zero if any bot desynchronised or lost its connection.
 //!
 //! All bots connect from one address: start the server with
@@ -67,7 +69,7 @@ async fn play(
     let send_json = |m: &ClientMsg| Message::Text(serde_json::to_string(m).unwrap().into());
     let build = std::env::var("NEOBOX_BUILD_ID").ok();
     tx.send(send_json(&ClientMsg::Hello { version: PROTOCOL_VERSION, name: name.to_string(), color: None, ticket: None, build, key: None })).await.map_err(|e| e.to_string())?;
-    let host = index == 0;
+    let host = room_rx.is_none();
     if host {
         tx.send(send_json(&ClientMsg::CreateRoom { name: "bots".into(), password: None, max_players: players as u8, public: false }))
             .await
@@ -127,13 +129,13 @@ async fn play(
                                 let mut s = ClientSession::from_snapshot(start, you, tick, &bytes, &held).map_err(|e| e.to_string())?;
                                 if let Some(old) = &session {
                                     s.continue_input_seq(old.last_input_seq() + 1);
+                                    report.resyncs += 1;
                                 }
                                 let mut c = TickClock::new(hz, s.head() as f64, rtt / 2000.0 * hz + 2.0);
                                 c.continue_frames(frames_sent);
                                 clock = Some(c);
                                 fold(report, session.replace(s), session_base);
                                 session_base = tick;
-                                report.resyncs += 1;
                             }
                             ServerMsg::MatchEnd { .. } => {
                                 fold(report, session.take(), session_base);
@@ -225,11 +227,16 @@ async fn main() {
     let url = args.get(1).cloned().unwrap_or_else(|| "ws://127.0.0.1:8080/ws".into());
     let players: usize = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(8).clamp(1, MAX_ROOM_PLAYERS as usize);
     let seconds: u64 = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(60);
+    let room = args.get(4).cloned();
 
-    // the host bot publishes the room code to the others
+    // the host bot, or the room code given, tells the others where to go
     let (code_tx, mut code_rx) = mpsc::unbounded_channel::<String>();
+    let hosts = usize::from(room.is_none());
+    if let Some(code) = room {
+        let _ = code_tx.send(code);
+    }
     let mut joiners = Vec::new();
-    for _ in 1..players {
+    for _ in hosts..players {
         let (tx, rx) = mpsc::unbounded_channel();
         joiners.push((tx, Some(rx)));
     }
@@ -243,10 +250,13 @@ async fn main() {
             }
         }
     });
-    let mut tasks = vec![tokio::spawn(bot(url.clone(), 0, code_tx, None, players, seconds))];
+    let mut tasks = Vec::new();
+    if hosts == 1 {
+        tasks.push(tokio::spawn(bot(url.clone(), 0, code_tx, None, players, seconds)));
+    }
     for (i, (_, rx)) in joiners.iter_mut().enumerate() {
         let (dummy, _) = mpsc::unbounded_channel();
-        tasks.push(tokio::spawn(bot(url.clone(), i + 1, dummy, rx.take(), players, seconds)));
+        tasks.push(tokio::spawn(bot(url.clone(), i + hosts, dummy, rx.take(), players, seconds)));
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let mut failed = 0;
