@@ -21,6 +21,13 @@ interface NewsEntry {
 const NEWS: NewsEntry[] = [
   {
     date: "2026-12-26",
+    items: [
+      "Votes and stars on maps show the moment you press them, however far you are from the server.",
+      "Friend requests, blocking and saving your own maps show their result twice as fast.",
+    ],
+  },
+  {
+    date: "2026-12-26",
     items: ["Searching for maps in the Library and in the lobby shows results sooner while you type."],
   },
   {

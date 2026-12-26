@@ -547,12 +547,31 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     paintSelection();
   }
 
-  /** Reload one map's counts and flags. On the favourites tab an un-starred map leaves the list. */
-  async function refresh(id: number): Promise<void> {
-    const key = detail?.id === id ? detail.map.key : undefined;
+  /** Shows a map's new state on its card and in its dialog. The favourites tab lists the starred maps, so there it comes or goes. */
+  function show(fresh: LibraryMap): void {
+    const listed = maps.some((m) => m.id === fresh.id);
+    if (tab === "favourites" && listed !== (fresh.favourite === true)) maps = listed ? maps.filter((m) => m.id !== fresh.id) : [fresh, ...maps];
+    else maps = maps.map((m) => (m.id === fresh.id ? fresh : m));
+    paintList();
+    if (detail?.id === fresh.id) {
+      detail.map = fresh;
+      paintInfo();
+    }
+  }
+
+  /** Shows what the server has once no press is held, unless the player has changed the map again meanwhile. */
+  function settle(fresh: LibraryMap): void {
+    afterPress(() => {
+      if (!sending.has(fresh.id)) show(fresh);
+    });
+  }
+
+  /** Reload one map's counts and flags. */
+  async function refresh({ id, key }: LibraryMap): Promise<void> {
     let fresh: LibraryMap;
     try {
-      fresh = await getMap(id, key);
+      const { code: _, ...map } = await getMap(id, key);
+      fresh = map;
     } catch (err) {
       if (!(err instanceof ApiError && err.status === 404)) throw err;
       // An unlisted map opened through the star alone closes with it.
@@ -563,36 +582,48 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     }
     // the key of a followed link stays with the map
     fresh.key ??= key;
-    const keep = tab !== "favourites" || fresh.favourite === true;
-    maps = maps.flatMap((m) => (m.id !== id ? [m] : keep ? [fresh] : []));
-    paintList();
-    if (detail?.id === id) {
-      detail.map = fresh;
-      paintInfo();
-    }
+    settle(fresh);
   }
 
-  /** Run a map action, then show the map's new state. Failures go to a toast. */
-  async function act(run: () => Promise<void>, id: number): Promise<boolean> {
-    try {
-      await run();
-      await refresh(id);
-      return true;
-    } catch (err) {
-      ctx.toast(errorText(err), "error");
-      return false;
-    }
+  /** Maps with a vote or star on its way: the map as the server has it, and the changes still to be answered. */
+  const sending = new Map<number, { held: LibraryMap; left: number; last: Promise<void> }>();
+
+  /** Shows `next` at once and sends the change, one after the other for each map. A refused change is taken back. */
+  function change(map: LibraryMap, next: LibraryMap, send: () => Promise<void>): void {
+    const job = sending.get(map.id) ?? { held: map, left: 0, last: Promise.resolve() };
+    sending.set(map.id, job);
+    job.left += 1;
+    show(next);
+    job.last = job.last.then(async () => {
+      try {
+        await send();
+        job.held = next;
+      } catch (err) {
+        ctx.toast(errorText(err), "error");
+      }
+      job.left -= 1;
+      if (job.left > 0) return;
+      sending.delete(map.id);
+      settle(job.held);
+      // the votes of others since the list was loaded; without them the page is still right about your own
+      await refresh(job.held).catch(() => {});
+    });
   }
 
-  async function vote(map: LibraryMap, v: 1 | -1): Promise<void> {
+  function vote(map: LibraryMap, v: 1 | -1): void {
     if (needAccount("vote")) return;
-    const next = map.my_vote === v ? 0 : v;
-    await act(() => voteMap(map.id, next, map.key), map.id);
+    const had = map.my_vote ?? 0;
+    const next = had === v ? 0 : v;
+    const upvotes = (map.upvotes ?? Math.max(0, map.votes)) + Number(next === 1) - Number(had === 1);
+    const downvotes = (map.downvotes ?? Math.max(0, -map.votes)) + Number(next === -1) - Number(had === -1);
+    change(map, { ...map, my_vote: next, upvotes, downvotes, votes: upvotes - downvotes }, () => voteMap(map.id, next, map.key));
   }
 
-  async function toggleFavourite(map: LibraryMap): Promise<void> {
+  function toggleFavourite(map: LibraryMap): void {
     if (needAccount("star maps")) return;
-    await act(() => favouriteMap(map.id, map.favourite !== true, map.key), map.id);
+    const on = map.favourite !== true;
+    const favourites = map.favourites + (on ? 1 : -1);
+    change(map, { ...map, favourites, favourite: on }, () => favouriteMap(map.id, on, map.key));
   }
 
   /** Puts what `text` gives on the clipboard and says `done`. */
@@ -878,7 +909,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
           "aria-pressed": map.my_vote === v ? "true" : "false",
           disabled: own,
           title: own ? "You can't vote on your own map" : undefined,
-          onclick: () => void vote(map, v),
+          onclick: () => vote(map, v),
         },
         icon(glyph, 18),
         label,
@@ -904,7 +935,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
         voteBtn(-1, "Downvote", "thumbs-down", map.downvotes ?? Math.max(0, -map.votes)),
         h(
           "button",
-          { type: "button", class: "map-star-btn", "aria-pressed": starred ? "true" : "false", onclick: () => void toggleFavourite(map) },
+          { type: "button", class: "map-star-btn", "aria-pressed": starred ? "true" : "false", onclick: () => toggleFavourite(map) },
           icon("star", 18),
           starred ? "Starred" : "Star",
         ),
@@ -990,12 +1021,15 @@ export const libraryScreen: ScreenFactory = (ctx) => {
             ctx.toast("No changes to save.");
             return;
           }
-          let saved: LibraryMap | undefined;
-          const update = async (): Promise<void> => {
+          let saved: LibraryMap;
+          try {
             saved = await updateMap(map.id, patch);
-            if (patch.code !== undefined) cards.delete(map.id);
-          };
-          if (!(await act(update, map.id)) || !saved) return;
+          } catch (err) {
+            ctx.toast(errorText(err), "error");
+            return;
+          }
+          if (patch.code !== undefined) cards.delete(map.id);
+          show(saved);
           replacement.input.value = "";
           void replacement.check();
           onSaved(saved, patch.code !== undefined);
