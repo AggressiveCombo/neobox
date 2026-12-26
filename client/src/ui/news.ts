@@ -21,6 +21,10 @@ interface NewsEntry {
 const NEWS: NewsEntry[] = [
   {
     date: "2026-12-26",
+    items: ["If your connection drops for a moment during a match, you are back in it half a second sooner."],
+  },
+  {
+    date: "2026-12-26",
     items: ["Matches with many players run more smoothly on phones and slower computers."],
   },
   {

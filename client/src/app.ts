@@ -107,7 +107,9 @@ const VIEW_IDLE_MS = 250;
 /** Room codes: 6 characters from the server's alphabet (no I, O, 0 or 1). */
 const ROOM_CODE_RE = /^[A-HJ-NP-Z2-9]{6}$/;
 /** Delays before each reconnect attempt after an unexpected drop; the last one repeats. */
-const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000, 8000];
+const RECONNECT_DELAYS_MS = [0, 500, 1000, 2000, 4000, 8000];
+/** After a second drop this soon, the first attempt waits too: a server that keeps dropping the seat is not hammered. */
+const DROPPED_AGAIN_MS = 5_000;
 /** Stop retrying this long after the first drop. */
 const RECONNECT_GIVE_UP_MS = 60_000;
 /** Shown when a room is gone because the game server restarted (its rooms do not survive a restart). */
@@ -1568,8 +1570,9 @@ export function start(): Store<AppState> {
   /** The socket dropped while in a room: show the banner and retry with the resume token. */
   function beginReconnect(): void {
     if (!store.state.reconnecting) {
-      reconnectSince = performance.now();
-      reconnectAttempt = 0;
+      const now = performance.now();
+      reconnectAttempt = now - reconnectSince < DROPPED_AGAIN_MS ? 1 : 0;
+      reconnectSince = now;
       // The room editor stays up: it says it is reconnecting, and keeps the work if the room does not come back.
       store.set({ reconnecting: true, inMatch: false, tickHz: 0, showScores: false, screen: editingRoomMap() ? "editor" : "room" });
     }
@@ -1581,7 +1584,7 @@ export function start(): Store<AppState> {
     if (!store.state.reconnecting) return;
     if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
     reconnectTimer = null;
-    reconnectAttempt = 0;
+    reconnectAttempt = 1;
     connectForResume();
   }
 
