@@ -143,7 +143,7 @@ export function feedbackButton(ctx: AppCtx, kind: FeedbackKind, text: "short" | 
     "button",
     { type: "button", class: className, title: label, "aria-label": label, onclick: () => ctx.openFeedback(kind) },
     icon(glyph, text === "short" ? 14 : 18),
-    h("span", null, text === "short" ? short : label),
+    h("span", { class: "feedback-text" }, text === "short" ? short : label),
   );
 }
 

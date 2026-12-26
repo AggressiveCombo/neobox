@@ -1751,6 +1751,8 @@ dialog.modal {
 }
 .wip-btn svg {
   flex: 0 0 auto;
+  width: var(--wip-icon, 14px);
+  height: var(--wip-icon, 14px);
 }
 /* Touch: one finger tall, so Bug and Suggest meet the 44px touch-target floor. */
 @media (pointer: coarse) {
@@ -1768,7 +1770,9 @@ dialog.modal {
 }
 /* Phones, upright or on their side: a second bar over the page's own head read as two headers. On screens with a page head
    the line takes no height, and Bug and Suggest sit at the head's end, which stays pinned under them. The narrowest phones
-   get Bug alone, whose form also takes suggestions. The head's own rules hold while its page leaves, too, or it would move. */
+   get Bug alone, whose form also takes suggestions. The head's own rules hold while its page leaves, too, or it would move.
+   What a :root:has() rule ends in is a class of its own, never a bare tag or attribute: whenever anything is added to the
+   page, the browser restyles every element that matches that end, which was all the lives in a full match. */
 @media (max-width: 600px) and (orientation: portrait), (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
   .screen-box:has(.page-head),
   :root:has(.page-head:not(.screen-out *)) :is(.reconnect-banner, dialog.modal) {
@@ -1784,8 +1788,7 @@ dialog.modal {
     box-shadow: none;
     background: none;
   }
-  :root:has(.page-head:not(.screen-out *)) .wip-mark > [aria-hidden],
-  :root:has(.page-head:not(.screen-out *)) .wip-btn span {
+  :root:has(.page-head:not(.screen-out *)) :is(.wip-mark-text, .feedback-text) {
     display: none;
   }
   :root:has(.page-head:not(.screen-out *)) .wip-actions {
@@ -1794,14 +1797,11 @@ dialog.modal {
     gap: 0;
   }
   :root:has(.page-head:not(.screen-out *)) .wip-btn {
+    --wip-icon: 20px;
     width: 44px;
     min-width: 44px;
     height: 44px;
     padding: 0;
-  }
-  :root:has(.page-head:not(.screen-out *)) .wip-btn svg {
-    width: 20px;
-    height: 20px;
   }
   :root:has(.page .page-head) .page-head {
     position: sticky;
