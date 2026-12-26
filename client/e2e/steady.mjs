@@ -37,8 +37,9 @@ async function menuLoad(s) {
     await gotoApp(h.page, s.base);
     await menuName(h.page).waitFor();
     await sleep(600);
+    // a slow machine draws few frames in that time
+    await h.page.waitForFunction(() => window.__strip.frames > 10);
     const { frames, shown } = await h.page.evaluate(() => window.__strip);
-    check(frames > 10, `${label}: only ${frames} frames were watched`);
     check(shown === 0, `${label}: the site strip was on screen in ${shown} of ${frames} frames of the menu's load`);
     details.push(`${label} ${frames} frames`);
   }
@@ -159,13 +160,13 @@ async function pagesOpenInPlace(s) {
   return `${pages.length} pages on desktop and phone`;
 }
 
-/** The scrollers in front whose content gets narrower when their scrollbar appears. */
+/** The scrollers in front whose content gets narrower when their scrollbar appears; not those of a page still fading out. */
 const narrowed = (page) =>
   page.evaluate((popups) => {
     const front = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.getElementById("ui");
     const out = [];
     for (const el of [front, ...front.querySelectorAll("*")]) {
-      if (el.getClientRects().length === 0 || el.closest(popups) || getComputedStyle(el).overflowY !== "auto") continue;
+      if (el.getClientRects().length === 0 || el.closest(popups) || el.closest(".screen-out") || getComputedStyle(el).overflowY !== "auto") continue;
       const inline = el.style.overflowY;
       el.style.overflowY = "hidden";
       const without = el.clientWidth;
