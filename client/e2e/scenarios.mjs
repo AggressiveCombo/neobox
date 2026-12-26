@@ -1039,6 +1039,73 @@ async function keyboardPages(s) {
 }
 
 /**
+ * The arrow keys where nothing has the focus, where a dialog has more text than it shows, at the end of a list of options,
+ * and on the server's own pages. qa/arrows.mjs goes through every page and dialog.
+ */
+async function keyboardEdges(s) {
+  const h = await s.open("edges", { name: uniqueName("edges") });
+  const { page } = h;
+  await gotoApp(page, s.base);
+  await menuName(page).waitFor();
+  const blur = async () => {
+    await page.evaluate(() => document.activeElement.blur());
+    check(await page.evaluate(() => document.activeElement === document.body), "something has the focus: this tests nothing");
+  };
+  const focusIn = (selector) => page.evaluate((q) => document.activeElement.closest(q) !== null, selector);
+
+  await playFromMenu(page, null);
+  await page.getByLabel("Search rooms").waitFor();
+  await blur();
+  await page.keyboard.press("ArrowDown");
+  check((await focusIn("#ui .page *")), "with the focus nowhere, ArrowDown does not lead into the page");
+  await page.keyboard.press("Escape");
+  await menuName(page).waitFor();
+
+  await navTo(page, "Settings");
+  await button(page, "Choose colour").click();
+  const dialog = page.getByRole("dialog", { name: "Your colour", exact: true });
+  await dialog.waitFor();
+  await blur();
+  await page.keyboard.press("ArrowDown");
+  check(await focusIn("dialog[open]"), "with the focus nowhere, ArrowDown does not lead into the dialog");
+  await page.setViewportSize({ width: 500, height: 200 });
+  const body = dialog.locator(".modal-body");
+  check(await body.evaluate((el) => el.scrollHeight > el.clientHeight + 40), "the dialog fits the window: there is nothing to scroll");
+  const top = () => body.evaluate((el) => el.scrollTop);
+  await button(dialog, "Save colour").focus();
+  await body.evaluate((el) => el.scrollTo(0, 0));
+  await page.keyboard.press("ArrowDown");
+  for (let i = 0; i < 40 && (await top()) === 0; i++) await sleep(50);
+  check((await top()) > 0, "ArrowDown on the last button does not scroll the rest of the dialog into view");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  const select = page.locator(".settings-page select").first();
+  const last = await select.evaluate((el) => {
+    el.selectedIndex = el.options.length - 1;
+    el.focus();
+    return el.value;
+  });
+  await page.keyboard.press("ArrowDown");
+  check(!(await hasFocus(select)), "ArrowDown at a select's last option does not go on");
+  check((await select.inputValue()) === last, "leaving a select changed it");
+
+  await page.goto(`${s.base}/status`);
+  await button(page, "Refresh").waitFor();
+  for (const [key, to] of [["ArrowDown", page.getByRole("link", { name: "Server status" })], ["ArrowRight", button(page, "Refresh")], ["ArrowRight", page.getByRole("link", { name: "Play neobox" })], ["ArrowLeft", button(page, "Refresh")]]) {
+    await page.keyboard.press(key);
+    check(await hasFocus(to), `${key} does nothing on the status page`);
+  }
+  await page.goto(`${s.base}/no/such/page`);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  check(await hasFocus(page.getByRole("link", { name: "Back to neobox" })), "ArrowDown does not lead to the way back on the 404 page");
+  h.problems = h.problems.filter((p) => !p.includes("status of 404"));
+  return "arrows with no focus, past a dialog's last button, out of a select, on /status and the 404 page";
+}
+
+/**
  * Update news: opens, closes; the menu shows players online. Left and Right turn to a newer or older entry and Up and Down
  * scroll it: as it opens, with the focus on each button, after a click on the title, and with the focus nowhere.
  */
@@ -3086,6 +3153,7 @@ export const scenarios = [
   { name: "room match", run: roomMatch },
   { name: "match menu", run: matchMenu },
   { name: "keyboard focus", run: keyboardFocus },
+  { name: "keyboard edges", run: keyboardEdges },
   { name: "keyboard pages", run: keyboardPages },
   { name: "touch cancel", run: touchCancel },
   { name: "reconnect", run: reconnect },

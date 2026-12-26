@@ -22,6 +22,16 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-26",
     items: [
+      "The arrow keys work on every page and in every dialog, also when nothing is selected. Up and Down scroll what does not fit on the screen, and go on from the last button, list or slider.",
+      "In the menu of a match, the arrow keys also reach the buttons of the top bar. In a replay, Up and Down go through the controls.",
+      "Map editor: with the keyboard on a button or field, the arrow keys go along the controls. With an object selected they still move it.",
+      "The server status page and the page for a wrong address can be used with the arrow keys too.",
+      "A map that is too much for the server is stopped after a moment. Some could hold up every match for a long time.",
+    ],
+  },
+  {
+    date: "2026-12-26",
+    items: [
       "The sound effects are the ones from before again. The new ones were live for a short time.",
       "Sounds that did not load on a bad connection are loaded again. They used to stay silent until you reloaded the page.",
       "In Update news, Left and Right turn to a newer or older entry, and Up and Down scroll its text.",

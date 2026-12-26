@@ -88,7 +88,8 @@ export function editorMenu(ctx: AppCtx, ctrl: EditorController, doc: OpenDocumen
   const id = uid("editor-menu");
   const el = h(
     "div",
-    { class: "editor-menu", id, role: "dialog", "aria-label": "Map menu", "data-open": "false" },
+    // focusable, so that the arrow keys scroll it (page-keys.ts)
+    { class: "editor-menu", id, role: "dialog", "aria-label": "Map menu", "data-open": "false", tabindex: "-1" },
     h("div", { class: "editor-menu-head" }, h("h2", null, "Map"), close),
     h(
       "div",

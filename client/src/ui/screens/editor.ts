@@ -25,6 +25,7 @@ import { engineStatus, type EngineStatus } from "../engine-status";
 import { icon, type IconName } from "../icons";
 import { confirmDialog, iconButton, openModal, uid } from "../kit";
 import { openLibraryPicker, type PickedMap } from "../library-picker";
+import { pageKeys } from "../page-keys";
 import { canvasControls, setAttr, setDisabled } from "./editor-controls";
 import { takeQueuedMap, type QueuedMap } from "./editor-entry";
 import { editorMenu } from "./editor-menu";
@@ -665,6 +666,19 @@ export const editorScreen: ScreenFactory = (ctx) => {
     e.preventDefault();
     e.returnValue = "";
   }
+  /**
+   * The arrows move what is selected, or else the view (editor/controller.ts). In a field they go on from it, and from a
+   * button the keyboard went to they go along the controls: in the inspector always, elsewhere while nothing is selected.
+   */
+  function onControlKey(e: KeyboardEvent): void {
+    if (testing || e.shiftKey || !e.key.startsWith("Arrow") || !(e.target instanceof HTMLElement)) return;
+    if (document.querySelector('[role="dialog"][data-open="true"]')) return;
+    const onControl = ctx.input.onKeyboardControl() && (!ctrl.hasSelection || e.target.closest(".editor-side") !== null);
+    if (!onControl && !e.target.matches("input, select, textarea")) return;
+    pageKeys(e, root);
+    e.stopPropagation();
+  }
+  root.addEventListener("keydown", onControlKey);
   window.addEventListener("keydown", onSaveKey);
   window.addEventListener("pagehide", flushDraft);
   document.addEventListener("visibilitychange", flushDraft);

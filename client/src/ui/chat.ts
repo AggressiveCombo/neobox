@@ -33,14 +33,15 @@ export function sendLine(ctx: AppCtx, text: string): void {
   ctx.send({ t: "chat", text });
 }
 
-/** Up (1) steps back through the sent lines, Down (-1) forward again; past the newest, what was typed returns. */
-export function recallLine(input: HTMLInputElement, step: 1 | -1): void {
+/** Up (1) steps back through the sent lines, Down (-1) forward again; past the newest, what was typed returns. False when there is no line that way. */
+export function recallLine(input: HTMLInputElement, step: 1 | -1): boolean {
   if (back === -1) {
-    if (step < 0 || sent.length === 0) return;
+    if (step < 0 || sent.length === 0) return false;
     typed = input.value;
   }
   back = Math.max(-1, Math.min(back + step, sent.length - 1));
   input.value = back === -1 ? typed : sent[sent.length - 1 - back];
+  return true;
 }
 
 /** Recall starts again from the newest line (the box was cleared). */

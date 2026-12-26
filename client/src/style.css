@@ -1382,7 +1382,8 @@ dialog.modal[open]::backdrop {
   }
 }
 
-dialog.modal:focus {
+dialog.modal:focus,
+#ui:focus {
   outline: none;
 }
 

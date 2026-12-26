@@ -28,6 +28,8 @@ const snow = await Bun.build({
   sourcemap: "linked",
   target: "browser",
 });
+// The arrow keys of the server's own pages, which name this file (crates/server/src: status.html, admin.html, not_found.html).
+const serverPages = await Bun.build({ entrypoints: [`${root}/src/server-pages.ts`], outdir: out, naming: "page-keys.[ext]", format: "iife", minify: true, sourcemap: "linked", target: "browser" });
 const snowUrl = `/${basename(snow.outputs.find((o) => o.kind === "entry-point")?.path ?? "")}`;
 const result = await Bun.build({
   entrypoints: [`${root}/index.html`],
@@ -47,7 +49,7 @@ const result = await Bun.build({
   define: { ENGINE_URL: JSON.stringify(`/${engineName}`), SNOW_URL: JSON.stringify(snowUrl), BUILD_ID: JSON.stringify(id), SOURCE_URL: JSON.stringify(sourceUrl) },
 });
 
-for (const { success, logs } of [snow, result]) {
+for (const { success, logs } of [snow, serverPages, result]) {
   if (success) continue;
   for (const log of logs) console.error(log);
   process.exit(1);
@@ -172,7 +174,7 @@ async function writeServiceWorker(dir: string, build: string): Promise<void> {
 }
 
 let total = 0;
-for (const o of [...snow.outputs, ...result.outputs]) {
+for (const o of [...snow.outputs, ...serverPages.outputs, ...result.outputs]) {
   if (!(await Bun.file(o.path).exists())) continue;
   const gz = Bun.gzipSync(new Uint8Array(await o.arrayBuffer())).byteLength;
   total += gz;

@@ -518,7 +518,7 @@ export const hudScreen: HudFactory = (ctx) => {
     }
   }
 
-  /** In the menu, Up, Down, Home and End are the menu's. A key held since before it opened is still the player's. */
+  /** In the menu, Up, Down, Home and End are the menu's, and on a low window, where it has two columns, Left and Right too. A key held since before it opened is still the player's. */
   function onMenuKey(e: KeyboardEvent): void {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -526,7 +526,12 @@ export const hudScreen: HudFactory = (ctx) => {
     } else {
       if (ctx.input.holds(e.code)) return;
       const items = Array.from(menuPanel.querySelectorAll<HTMLElement>("button, input")).filter((el) => el.getClientRects().length > 0);
-      if (!menuKeys(e, items)) return;
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      const beside = e.key === "ArrowRight" ? items[at + 1] : e.key === "ArrowLeft" ? items[at - 1] : undefined;
+      if (beside !== undefined && !items[at].matches("input") && beside.getBoundingClientRect().top === items[at].getBoundingClientRect().top) {
+        e.preventDefault();
+        beside.focus();
+      } else if (!menuKeys(e, items)) return;
     }
     e.stopPropagation();
   }
@@ -562,6 +567,19 @@ export const hudScreen: HudFactory = (ctx) => {
     }
   }
   menuPanel.addEventListener("keydown", onMenuKey);
+
+  /** While the menu is open and the keyboard is on the bar, Left and Right go along its buttons and Down into the menu. */
+  function onBarKey(e: KeyboardEvent): void {
+    if (menuPanel.hidden || e.defaultPrevented || !ctx.input.onKeyboardControl() || ctx.input.holds(e.code)) return;
+    const buttons = Array.from(topBar.querySelectorAll<HTMLElement>("button")).filter((el) => !menuPanel.contains(el) && el.getClientRects().length > 0);
+    const at = buttons.indexOf(document.activeElement as HTMLElement);
+    if (at < 0) return;
+    if (e.key === "ArrowDown") menuPanel.querySelector<HTMLButtonElement>("button:not([hidden])")?.focus();
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") buttons[Math.max(0, at + (e.key === "ArrowRight" ? 1 : -1))]?.focus();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  }
   const unsubPrefs = prefs.subscribe(() => {
     syncMenu();
     tintNames();
@@ -587,6 +605,7 @@ export const hudScreen: HudFactory = (ctx) => {
   // Thin top bar above the playfield (.playfield-clear via reserveTop) combining Menu, ping,
   // objective/lives readout, End match and Leave in one unified strip outside the arena.
   const topBar = h("header", { class: "hud-topbar" }, barLeft, objectiveEl, barRight);
+  topBar.addEventListener("keydown", onBarKey);
   const releaseTop = ctx.reserveTop(topBar);
   ctx.setObjectiveInTopbar(true);
   let lastObjectiveKey = "";

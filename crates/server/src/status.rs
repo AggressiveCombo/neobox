@@ -170,13 +170,13 @@ mod tests {
     async fn status_html_and_script_have_no_inline_script() {
         let html = include_str!("status.html");
         assert!(html.contains("/status/status.js"));
-        // CSP `script-src 'self'` rejects inline scripts; only the external script tag is allowed.
-        assert_eq!(html.matches("<script").count(), 1);
+        // CSP `script-src 'self'` rejects inline scripts; only external script tags are allowed.
+        assert_eq!(html.matches("<script").count(), html.matches("<script defer src=\"/").count());
         assert!(html.contains("<script defer src=\"/status/status.js\"></script>"));
         assert!(html.contains("src=\"/logo.svg\""));
 
         let not_found = include_str!("not_found.html");
-        assert_eq!(not_found.matches("<script").count(), 0);
+        assert_eq!(not_found.matches("<script").count(), not_found.matches("<script defer src=\"/").count());
         assert!(not_found.contains("Page not found"));
         assert!(not_found.contains("href=\"/status\""));
         assert!(not_found.contains("src=\"/logo.svg\""));

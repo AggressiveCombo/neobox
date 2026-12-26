@@ -10,6 +10,7 @@ import { h } from "../dom";
 import { engineStatus } from "../engine-status";
 import { icon, type IconName } from "../icons";
 import { page, pageHead, seg } from "../kit";
+import { pageKeys } from "../page-keys";
 import { createScoreboard, type Scoreboard } from "../scoreboard";
 import "./replay.css";
 
@@ -265,6 +266,11 @@ export const replayScreen: ScreenFactory = (ctx) => {
       case "ArrowRight":
         jump(JUMP_SECONDS);
         break;
+      case "ArrowUp":
+      case "ArrowDown":
+        // with the focus on no control: Space plays and pauses there as before
+        playBtn?.focus();
+        break;
       case "Escape":
         leave();
         break;
@@ -274,6 +280,13 @@ export const replayScreen: ScreenFactory = (ctx) => {
     if (handled) e.preventDefault();
   };
   window.addEventListener("keydown", onKey);
+  // On a control of the playback, Up and Down go on to the next one, and Left and Right on the speeds choose the speed only.
+  root.addEventListener("keydown", (e) => {
+    if (!info || !e.key.startsWith("Arrow")) return;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") pageKeys(e, root);
+    else if (!(e.target as HTMLElement).matches("[role=radio]")) return;
+    e.stopPropagation();
+  });
 
   /** Open replay text (a file or a clip) and start playing it at its first frame. */
   async function openText(name: string, text: string): Promise<void> {

@@ -26,7 +26,8 @@ export interface Panel {
 export function createPanel(ctrl: EditorController): Panel {
   const state: PanelState = { folds: new Map(), filter: "", shapeLimit: SHAPE_PAGE };
   const objects = createObjectsList(ctrl);
-  const body = h("div", { class: "editor-side-body", role: "tabpanel" });
+  // focusable, so that the arrow keys scroll it (page-keys.ts)
+  const body = h("div", { class: "editor-side-body", role: "tabpanel", tabindex: "-1" });
   let tab: Tab = "selection";
   /** What the body shows: the map and the selection (null before the first draw and after a tab change). */
   let shownDoc: Obj | null = null;

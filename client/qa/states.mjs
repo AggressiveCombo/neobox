@@ -345,6 +345,7 @@ export const STATES = [
     const { code } = await passwordRoom(s, uniqueName("pw"));
     const g = await guestHome(s, "guest");
     await g.page.goto(`${s.base}/${code}`);
+    await answerInvite(g.page);
     await g.page.getByRole("heading", { name: /needs a password/ }).waitFor();
     return g;
   }),

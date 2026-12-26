@@ -3,7 +3,7 @@
 // nearest to that place takes it, which is the same one again where a list was only redrawn.
 
 import type { Input } from "../input";
-import { TAB_STOPS } from "./kit";
+import { TAB_STOPS } from "./page-keys";
 
 /** `toScreen` focuses the start of the screen: the way back when the control was in a dialog that closed. */
 export function keepFocus(input: Input, toScreen: () => void): void {

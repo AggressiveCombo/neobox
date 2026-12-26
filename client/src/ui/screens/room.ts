@@ -863,7 +863,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     syncChatSend(st.reconnecting);
   };
 
-  /** Enter sends; Up/Down recall earlier messages and return to the draft. */
+  /** Enter sends; Up/Down recall earlier messages and return to the draft, and with none that way leave the box (page-keys.ts). */
   function chatKey(e: KeyboardEvent): void {
     if (e.isComposing) return;
     if (commands.key(e)) {
@@ -871,8 +871,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     } else if (e.key === "Enter") {
       sendChat();
     } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-      e.preventDefault();
-      recallLine(chatInput, e.key === "ArrowUp" ? 1 : -1);
+      if (recallLine(chatInput, e.key === "ArrowUp" ? 1 : -1)) e.preventDefault();
     }
     syncChatSend(st.reconnecting);
   }

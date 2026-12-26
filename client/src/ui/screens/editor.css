@@ -683,6 +683,11 @@
   font-weight: 500;
 }
 
+.editor-menu:focus,
+.editor-side-body:focus {
+  outline: none;
+}
+
 .editor-menu-body {
   display: flex;
   flex-direction: column;

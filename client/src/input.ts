@@ -253,7 +253,7 @@ export class Input {
    */
   onKeyboardControl(): boolean {
     const el = document.activeElement;
-    return el !== null && el === this.keyFocus && el.matches("button, a[href]");
+    return el !== null && el === this.keyFocus && el.matches("button, a[href], summary, [role=tabpanel]");
   }
 
   /** The key went down as the game's and is still held. */

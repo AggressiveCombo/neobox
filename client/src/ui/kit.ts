@@ -7,9 +7,7 @@ import { reducedMotion } from "./a11y";
 import { raiseSnow } from "./season";
 import { PALETTES } from "../render/geometry";
 import { prefs } from "../prefs";
-
-/** What Tab can land on. */
-export const TAB_STOPS = 'a[href],button:not(:disabled),summary,input:not(:disabled):not([type=hidden]),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
+import { TAB_STOPS } from "./page-keys";
 
 /** The name, one element per letter: at Christmas they are white and red in turn (season.css). */
 export function brandName(): HTMLElement {
@@ -139,7 +137,7 @@ export function seg<T extends string>(
   onchange: (v: T) => void,
 ): { el: HTMLElement; set(v: T): void } {
   const buttons = options.map((o) =>
-    h("button", { type: "button", class: "seg-option", role: "radio", "data-value": o.value, disabled: o.disabled === true }, o.icon ? icon(o.icon, 16) : null, o.label),
+    h("button", { type: "button", class: "seg-option", role: "radio", "data-value": o.value, "data-focus-key": `${label} ${o.value}`, disabled: o.disabled === true }, o.icon ? icon(o.icon, 16) : null, o.label),
   );
   const indicator = h("span", { class: "seg-indicator", "aria-hidden": "true" });
   const el = h("div", { class: "seg is-indicated", role: "radiogroup", "aria-label": label }, indicator, ...buttons);
