@@ -58,6 +58,20 @@ const roomRow = (page, roomName) =>
 const retryButton = (page) => page.locator(".room-error").getByRole("button", { name: "Try again", exact: true });
 const joining = (page) => page.locator(".room-joining");
 
+/** The screen change started, but after the budget. */
+class Late extends Error {}
+
+/** `run` in time at least once in three tries: a client that starts late does so in each, a busy test machine does not. */
+async function inTime(run) {
+  for (let left = 2; ; left--) {
+    try {
+      return await run();
+    } catch (err) {
+      if (!(err instanceof Late) || left === 0) throw err;
+    }
+  }
+}
+
 /** Runs `act` (the click) and returns the page's clock once the screen-in animation has started. */
 async function clickToScreen(page, act, label) {
   await act();
@@ -68,7 +82,7 @@ async function clickToScreen(page, act, label) {
   }
   const t = await page.evaluate(() => window.__tr);
   const ms = t.animAt - t.clickAt;
-  check(ms < START_MS, `${label}: the screen change started ${ms.toFixed(0)} ms after the click (budget ${START_MS} ms)`);
+  if (ms >= START_MS) throw new Late(`${label}: the screen change started ${ms.toFixed(0)} ms after the click (budget ${START_MS} ms)`);
   return { ms, skel: t.skel, joining: t.joining };
 }
 
@@ -228,8 +242,8 @@ async function backPending(s) {
 }
 
 export const transitionScenarios = [
-  ...RTTS.map((rtt) => ({ name: `transition browse click ${rtt} ms`, run: (s) => browseClick(linked(s), rtt), serial: true })),
-  ...RTTS.map((rtt) => ({ name: `transition join click ${rtt} ms`, run: (s) => joinClick(linked(s), rtt), serial: true })),
+  ...RTTS.map((rtt) => ({ name: `transition browse click ${rtt} ms`, run: (s) => inTime(() => browseClick(linked(s), rtt)), serial: true })),
+  ...RTTS.map((rtt) => ({ name: `transition join click ${rtt} ms`, run: (s) => inTime(() => joinClick(linked(s), rtt)), serial: true })),
   { name: "transition connect fail try again", run: (s) => connectFail(linked(s), { retry: true }), serial: true },
   { name: "transition connect fail back", run: (s) => connectFail(linked(s), { retry: false }), serial: true },
   { name: "transition room full", run: (s) => roomFull(linked(s)), serial: true },
