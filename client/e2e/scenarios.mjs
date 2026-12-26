@@ -3170,7 +3170,7 @@ async function libraryPickBack(s) {
 /**
  * What happens under a held mouse button: text selected with the release outside a dialog leaves it open, and so does a
  * button that moves away; a roster that changes meanwhile keeps the button under the press, also when that press closes
- * another player's menu.
+ * another player's menu, with the mouse and with a finger.
  */
 async function heldPresses(s) {
   const host = await signedIn(s, "presser");
@@ -3208,10 +3208,16 @@ async function heldPresses(s) {
   const names = [uniqueName("pa"), uniqueName("pb")];
   const guests = [];
   for (const name of names) {
-    const guest = await s.open(name, { name });
+    const guest = await s.open(name, { name, phone: guests.length > 0 });
     await joinByInvite(guest, s.base, code, roomName);
     guests.push(guest);
   }
+  // the phone taps from the menu of the row below to the row above
+  const phone = guests[1].page;
+  await button(phone, `Actions for ${names[0]}`).tap();
+  await phone.getByRole("menu", { name: `Actions for ${names[0]}`, exact: true }).waitFor();
+  await button(phone, `Actions for ${host.userName}`).tap();
+  await phone.getByRole("menu", { name: `Actions for ${host.userName}`, exact: true }).waitFor({ timeout: 3000 });
   const actions = (name) => button(page, `Actions for ${name}`);
   const menu = (name) => page.getByRole("menu", { name: `Actions for ${name}`, exact: true });
   // the lower row's menu: it opens downwards and leaves the upper row's button free
@@ -3231,7 +3237,7 @@ async function heldPresses(s) {
   await page.mouse.up();
   await menu(names[1]).waitFor({ timeout: 3000 });
   await page.getByRole("heading", { name: "Spectating (1)", exact: true }).waitFor();
-  return "dialog kept through a text selection and a moved button; roster menus open through a roster change";
+  return "dialog kept through a text selection and a moved button; roster menus open through a roster change, by mouse and by finger";
 }
 
 /** No WebGL 2: the first game screen gets the dialog, a later one gets a toast instead of a silent empty arena. */
