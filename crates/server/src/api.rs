@@ -16,6 +16,7 @@ use axum::middleware::{self, Next};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use neobox_net::level_of;
 use neobox_store::{
     limit_key, Account, Error, FeedbackKind, FriendState, MapDetail, MapSummary, MapVersion, MatchStats, NewFeedback, NewReport, Notification,
@@ -747,7 +748,7 @@ fn send_slowly(mut doc: Bytes, place: impl Send + 'static) -> Body {
         };
         let _ = tokio::time::timeout(SEND_TIME, send).await;
     });
-    Body::from_stream(futures_util::stream::unfold((rx, len), |(mut rx, left)| async move {
+    let pieces = futures_util::stream::unfold((rx, len), |(mut rx, left)| async move {
         match rx.recv().await {
             Some(piece) => {
                 let left = left - piece.len();
@@ -757,7 +758,9 @@ fn send_slowly(mut doc: Bytes, place: impl Send + 'static) -> Body {
             None if left > 0 => Some((Err(std::io::Error::from(std::io::ErrorKind::TimedOut)), (rx, 0))),
             None => None,
         }
-    }))
+    });
+    // compressing asks for trailers after the last piece: a bare `unfold` panics when it is polled past its end
+    Body::from_stream(pieces.fuse())
 }
 
 // Friends

@@ -142,7 +142,8 @@ async fn bound_bodies(req: Request, next: middleware::Next) -> Response {
                 Err(late) => Some((Err(axum::Error::new(late)), None)),
             }
         });
-        Body::from_stream(pieces)
+        // a body may be polled past its end, a bare `unfold` panics then
+        Body::from_stream(pieces.fuse())
     });
     next.run(req).await
 }

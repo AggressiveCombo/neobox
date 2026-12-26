@@ -345,6 +345,33 @@ async fn password_rooms() {
     assert_eq!(room.quick.as_deref(), Some("qp_1"), "the first mode");
 }
 
+/// Browsers ask for compressed answers. A large one is sent in pieces, and the compressed body has to end properly.
+#[tokio::test]
+async fn a_large_map_reaches_a_browser_whole() {
+    let server = Server::start();
+    let alice = server.register("alice").await;
+    // a valid code grown large: the decoder skips blanks inside it
+    let code = neobox_sim::MapData::default().to_code();
+    let code = format!("{}{}{}", &code[..1], " ".repeat(300 * 1024), &code[1..]);
+    let body = json!({ "name": "Big", "description": "", "code": code, "visibility": "private" });
+    let (status, _, map) = server.http("POST", "/api/library", Some(&alice), Some(body)).await;
+    assert_eq!(status, 201, "{map}");
+    for encoding in ["gzip", "br"] {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", server.port)).await.unwrap();
+        let req = format!(
+            "GET /api/library/{} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nAccept-Encoding: {encoding}\r\nCookie: {alice}\r\n\r\n",
+            map["id"]
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let end = raw.windows(4).position(|w| w == b"\r\n\r\n").expect("http response head");
+        let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
+        assert!(head.contains(&format!("content-encoding: {encoding}")), "{head}");
+        assert!(raw.ends_with(b"\r\n0\r\n\r\n"), "{encoding}: cut off after {} bytes", raw.len());
+    }
+}
+
 #[tokio::test]
 async fn friends_see_presence_and_room() {
     let server = Server::start();

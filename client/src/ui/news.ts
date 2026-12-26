@@ -21,6 +21,10 @@ interface NewsEntry {
 const NEWS: NewsEntry[] = [
   {
     date: "2026-12-26",
+    items: ["Very large maps load from the Library again, and so do the Hitbox.io searches that failed since yesterday."],
+  },
+  {
+    date: "2026-12-26",
     items: [
       "Votes and stars on maps show the moment you press them, however far you are from the server.",
       "Friend requests, blocking and saving your own maps show their result twice as fast.",
