@@ -20,8 +20,8 @@ import {
   TURRET,
   flag,
   num,
-  zoneLetter,
 } from "./schema";
+import { zoneLetter } from "../frame";
 
 const MOTION: Option[] = [
   { value: MOTION_STATIC, label: "Static" },
@@ -387,7 +387,7 @@ export const CAP_GROUPS: Group[] = [
         label: "Sequence",
         kind: "select",
         options: [{ value: -1, label: "None" }, ...ZONES],
-        help: "Red takes zones from A onwards, blue from the last letter back. None can be taken any time.",
+        help: "Red takes zones from A onwards, blue from the last letter back. None can be taken any time. For a course both teams run the same way, use Race checkpoint on platforms.",
       },
       { key: CAP.owner, label: "Owner", kind: "select", options: CAP_OWNERS, help: "The team that holds it at the start." },
       { key: CAP.captureTime, label: "Capture time (ticks)", kind: "num", step: 1, min: 1, help: "For one player; more players are faster. 30 ticks are one second." },

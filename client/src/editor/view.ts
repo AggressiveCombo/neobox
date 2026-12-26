@@ -32,7 +32,8 @@ import {
   shapeWorld,
   toWorld,
 } from "./model";
-import { BODY, CAP, JOINT, MAP, MARKER, SETTINGS, SETTINGS_DEFAULTS, SHAPE, SPAWN, TURRET, type Obj, asObj, colorHex, flag, list, num, zoneLetter } from "./schema";
+import { BODY, CAP, JOINT, MAP, MARKER, SETTINGS, SETTINGS_DEFAULTS, SHAPE, SPAWN, TURRET, type Obj, asObj, colorHex, flag, list, num } from "./schema";
+import { zoneLetter } from "../frame";
 
 /** `scale` is screen pixels per map unit; (x, y) is the map point at the canvas centre. */
 export interface View {

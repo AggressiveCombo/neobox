@@ -6,7 +6,8 @@ import { icon, type IconName } from "../ui/icons";
 import { plural } from "../ui/map-list";
 import type { EditorController } from "./controller";
 import { drawOrder, getList, isCircle, type Kind, type Ref, sameRef, shapeOutline } from "./model";
-import { BODY, CAP, JOINT, JOINT_KINDS, type Obj, SHAPE, asObj, flag, list, num, shapeColor, zoneLetter } from "./schema";
+import { BODY, CAP, JOINT, JOINT_KINDS, type Obj, SHAPE, asObj, flag, list, num, shapeColor } from "./schema";
+import { zoneLetter } from "../frame";
 
 /** Rows listed per kind before "Show more": thousands of rows would stall the panel. */
 const PAGE = 100;

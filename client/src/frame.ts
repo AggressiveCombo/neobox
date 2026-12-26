@@ -123,6 +123,18 @@ export interface SoundRec {
   player: number;
 }
 
+/** A capture zone: its number (0 is A) and place. */
+export interface ZoneRec {
+  n: number;
+  x: number;
+  y: number;
+}
+
+/** The letter of a capture zone or spawn sequence number: 0 is A, 25 is Z. Imported maps can number further. */
+export function zoneLetter(n: number): string {
+  return n >= 0 && n < 26 && Number.isInteger(n) ? String.fromCharCode(65 + n) : String(n);
+}
+
 export interface Scene {
   version: number;
   viewWidth: number;
@@ -148,6 +160,8 @@ export interface Scene {
   wraps: boolean;
   /** True when the map contains objective bodies (e.g. flags), header word 27 bit 1. */
   hasObjectives: boolean;
+  /** You stand on a capture zone your team cannot take yet: the one it has to take first. Header words 52 to 54. */
+  takeFirst: ZoneRec | null;
   /** `localId` is a player being watched (a replay or clip), not yours; header word 27 bit 2. */
   replay: boolean;
   /** The map's background parallax (0 the gradient covers the arena, 1 it stays on screen). */
@@ -325,6 +339,7 @@ export function readScene(fb: FrameView): Scene {
     round: f32[26] ?? 0,
     wraps: ((u32[27] ?? 0) & 1) !== 0,
     hasObjectives: ((u32[27] ?? 0) & 2) !== 0,
+    takeFirst: u32[52] ? { n: u32[52] - 1, x: f32[53] ?? 0, y: f32[54] ?? 0 } : null,
     replay: ((u32[27] ?? 0) & 4) !== 0,
     bgParallax: f32[47] ?? 0,
     playerSize: f32[48] ?? 0,

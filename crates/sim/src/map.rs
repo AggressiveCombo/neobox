@@ -709,6 +709,16 @@ pub struct MapCap {
     pub extra: Extra,
 }
 
+impl MapCap {
+    /// The zone `team` has to hold before it can take the one numbered `sequence`: red goes from A up, blue from the last
+    /// letter down. None when it can take it.
+    pub fn before<'a>(mut zones: impl Iterator<Item = &'a MapCap>, sequence: f64, team: f64) -> Option<f64> {
+        let before = if team == 2.0 { sequence - 1.0 } else { sequence + 1.0 };
+        let held_by_others = sequence != -1.0 && before >= 0.0 && zones.any(|z| z.sequence == before && z.owner != team);
+        held_by_others.then_some(before)
+    }
+}
+
 impl Default for MapCap {
     fn default() -> Self {
         MapCap {

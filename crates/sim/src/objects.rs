@@ -1040,16 +1040,7 @@ pub(crate) fn cap_post_step(ctx: &mut Ctx<'_>, i: usize) {
         let count = ctx.caps[i].per_team[team as usize] as f64;
         let (owner, seq) = (ctx.caps[i].row.owner, ctx.caps[i].row.sequence);
         if owner != team {
-            let mut allowed = true;
-            if seq != -1.0 {
-                let prev = if team == 2.0 { seq - 1.0 } else { seq + 1.0 };
-                for c in ctx.caps.iter() {
-                    if c.row.sequence == prev && c.row.owner != team && prev >= 0.0 {
-                        allowed = false;
-                    }
-                }
-            }
-            if allowed {
+            if MapCap::before(ctx.caps.iter().map(|c| &c.row), seq, team).is_none() {
                 let e = &mut ctx.caps[i].row;
                 if e.capturer != team {
                     e.progress -= count;

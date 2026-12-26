@@ -6,7 +6,7 @@
 import type { Camera, ViewRect } from "../camera";
 import { findLocal, ownPlayer, stageMap, worldXf } from "../camera";
 import type { PlayerRec, Scene } from "../frame";
-import { FLAG_AIR_JUMP, FLAG_FROZEN, FLAG_GHOST, FLAG_LOCAL, HIT_KIND_PLAYER } from "../frame";
+import { FLAG_AIR_JUMP, FLAG_FROZEN, FLAG_GHOST, FLAG_LOCAL, HIT_KIND_PLAYER, zoneLetter } from "../frame";
 import { TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR, isTeamMode } from "../protocol";
 import { reducedMotion } from "../ui/a11y";
 import { dressed } from "../ui/season";
@@ -299,6 +299,7 @@ export class Overlay {
     if (!chrome) return;
     this.publishAway(scene.tick, this.drawAway(scene, cam, names, cssW, cssH));
     if (off) this.drawBubble(scene, cam, names, off, cssW, cssH);
+    if (own) this.drawTakeFirst(scene, cam, own, off !== undefined, cssW, cssH);
     this.drawStageMap(scene, cam, cssW, cssH);
     this.drawWinnerCard(scene, names, tickHz, cssW, cssH);
     this.drawBanner(scene, names, cssW, cssH);
@@ -555,6 +556,17 @@ export class Overlay {
     ctx.stroke();
   }
 
+  /** The centre of your bubble while you are out of the view, and the direction to you from there. */
+  private bubbleAt(cam: Camera, p: PlayerRec, cssW: number, cssH: number): [x: number, y: number, angle: number] {
+    const [sx, sy, ox, oy] = worldXf(cam);
+    const px = ((p.x * sx + ox) + 1) * cssW / 2;
+    const py = (1 - (p.y * sy + oy)) * cssH / 2;
+    const margin = BUBBLE_EDGE + BUBBLE_R;
+    const x = Math.min(Math.max(px, margin), cssW - margin);
+    const y = Math.min(Math.max(py, this.clearTop() + margin + NAME_BOX_H + NAME_BOX_GAP), cssH - margin);
+    return [x, y, Math.atan2(py - y, px - x)];
+  }
+
   /**
    * Your own player while it is out of the view, as a bubble at the edge nearest to it: your square with the jump emblem
    * (it shows whether the air jump is left), a pointer towards you and your faint name with its stamina bar. It stays
@@ -562,15 +574,9 @@ export class Overlay {
    */
   private drawBubble(scene: Scene, cam: Camera, names: ReadonlyMap<number, string>, p: PlayerRec, cssW: number, cssH: number): void {
     const ctx = this.ctx;
-    const [sx, sy, ox, oy] = worldXf(cam);
-    const px = ((p.x * sx + ox) + 1) * cssW / 2;
-    const py = (1 - (p.y * sy + oy)) * cssH / 2;
-    const margin = BUBBLE_EDGE + BUBBLE_R;
-    const x = Math.min(Math.max(px, margin), cssW - margin);
-    const y = Math.min(Math.max(py, this.clearTop() + margin + NAME_BOX_H + NAME_BOX_GAP), cssH - margin);
+    const [x, y, a] = this.bubbleAt(cam, p, cssW, cssH);
     const colour = this.colourCss(playerRgb(p.team, p.id));
 
-    const a = Math.atan2(py - y, px - x);
     ctx.beginPath();
     ctx.moveTo(x + Math.cos(a) * (BUBBLE_R + BUBBLE_POINTER), y + Math.sin(a) * (BUBBLE_R + BUBBLE_POINTER));
     ctx.arc(x, y, BUBBLE_R, a + 0.45, a - 0.45 + 2 * Math.PI);
@@ -720,6 +726,51 @@ export class Overlay {
       chips.push({ id, x: this.view.x + left, y: this.view.y + chipY - height / 2, w: width, h: height });
     }
     return chips;
+  }
+
+  /**
+   * While you stand on a capture zone your team cannot take yet: which one it takes first, and the way there. Under you,
+   * or under your bubble while you are out of the view (above its name at the bottom edge).
+   */
+  private drawTakeFirst(scene: Scene, cam: Camera, own: PlayerRec, off: boolean, cssW: number, cssH: number): void {
+    const zone = scene.takeFirst;
+    if (zone === null || scene.replay) return;
+    const ctx = this.ctx;
+    let x: number;
+    let mid: number;
+    if (off) {
+      const [bx, by] = this.bubbleAt(cam, own, cssW, cssH);
+      x = bx;
+      mid = by + BUBBLE_R + BUBBLE_POINTER + AWAY_CHIP_GAP + AWAY_CHIP_H / 2;
+      if (mid + AWAY_CHIP_H / 2 > cssH) mid = by - BUBBLE_R - 2 * NAME_BOX_GAP - NAME_BOX_H - AWAY_CHIP_H / 2;
+    } else {
+      const [sx, sy, ox, oy] = worldXf(cam);
+      x = ((own.x * sx + ox) + 1) * cssW / 2;
+      const y = (1 - (own.y * sy + oy)) * cssH / 2;
+      mid = Math.min(y + (own.size / 2 + 1) * (cssW / cam.w) + AWAY_CHIP_H / 2, cssH - AWAY_CHIP_H / 2 - 2);
+    }
+    const text = `Take ${zoneLetter(zone.n)} first`;
+    const textW = this.textSize(this.fonts.bar, text).w;
+    const arrow = AWAY_ARROW * 2;
+    const w = AWAY_CHIP_PAD * 2 + textW + AWAY_CHIP_GAP + arrow;
+    const left = Math.min(Math.max(x - w / 2, 2), cssW - w - 2);
+    ctx.fillStyle = PANEL;
+    ctx.fillRect(left, mid - AWAY_CHIP_H / 2, w, AWAY_CHIP_H);
+    ctx.fillStyle = TEXT;
+    ctx.font = this.fonts.bar;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, left + AWAY_CHIP_PAD, mid + 0.5);
+    ctx.save();
+    ctx.translate(left + w - AWAY_CHIP_PAD - arrow / 2, mid);
+    ctx.rotate(Math.atan2(zone.y - own.y, zone.x - own.x));
+    ctx.beginPath();
+    ctx.moveTo(AWAY_ARROW * 0.6, 0);
+    ctx.lineTo(-AWAY_ARROW * 0.4, AWAY_ARROW * 0.6);
+    ctx.lineTo(-AWAY_ARROW * 0.4, -AWAY_ARROW * 0.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   /** QA hook (like __qaCam): this frame's edge chips in window CSS px, keyed by the scene tick. */

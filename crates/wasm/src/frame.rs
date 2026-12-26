@@ -10,8 +10,8 @@ use neobox_sim::{GameSettings, JOINT_DISTANCE, JOINT_PRISMATIC};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
-pub const LAYOUT_VERSION: u32 = 12;
-pub const HEADER_WORDS: usize = 52;
+pub const LAYOUT_VERSION: u32 = 13;
+pub const HEADER_WORDS: usize = 55;
 pub const PLAYER_WORDS: usize = 14;
 pub const SOUND_WORDS: usize = 5;
 pub const SCORE_WORDS: usize = 15;
@@ -1407,11 +1407,38 @@ impl FrameBuilder {
         w[27] = (st.wrap as u32) | ((has_objectives as u32) << 1) | ((meta.watching as u32) << 2);
         w[28] = meta.prediction.to_bits();
         w[29] = meta.rollbacks_per_s.to_bits();
+        if let Some(zone) = take_first(cur, gs, meta.local) {
+            w[52] = (zone.sequence as u32).saturating_add(1);
+            w[53] = f(zone.x);
+            w[54] = f(zone.y);
+        }
         // static geometry extent (all infinite when the map has no visible static body)
         for (i, v) in fixed.iter().enumerate() {
             w[38 + i] = v.to_bits();
         }
     }
+}
+
+/// The zone the local player's team has to take first, while they stand on one it cannot take yet.
+fn take_first<'a>(cur: &'a State, gs: &GameSettings, local: i32) -> Option<&'a MapCap> {
+    if !gs.is_team_mode() || local < 0 {
+        return None;
+    }
+    let p = cur.players.get(local as u32)?;
+    let half = gs.player_width / 2.0;
+    let on = |z: &&MapCap| {
+        let above = z.y - p.y;
+        z.owner != p.team && (p.x - z.x).abs() <= z.width / 2.0 + 0.5 + half && above > -half && above <= half + 0.6
+    };
+    let zones = || cur.caps.iter();
+    let here = zones().find(on)?.sequence;
+    let mut first = here;
+    // An imported map can number zones so high that one more is the same number: no more steps than zones.
+    for _ in zones() {
+        let Some(before) = MapCap::before(zones(), first, p.team) else { break };
+        first = before;
+    }
+    zones().find(|z| z.sequence == first && first != here)
 }
 
 /// World point of the local point `(lx, ly)` on body `id` at the frame's pose. Ground (-1) has no body, so its points are
@@ -2033,6 +2060,36 @@ mod tests {
         assert!(has(0x347bd4));
         assert!(has(0xcccccc));
         assert!(!has(0x777777) && !has(0x9a9a9a) && !has(0xffd440));
+    }
+
+    #[test]
+    fn a_player_on_a_zone_the_team_cannot_take_yet_reads_which_comes_first() {
+        let mut s = State::default();
+        let zone = |sequence: f64, owner: f64| MapCap { x: 100.0 * sequence, y: 10.0, width: 4.0, sequence, owner, ..MapCap::default() };
+        s.caps.extend([zone(0.0, -1.0), zone(1.0, -1.0), zone(2.0, -1.0)]);
+        let gs = GameSettings { game_mode: 4, ..GameSettings::default() };
+        let half = gs.player_width / 2.0;
+        let told = |s: &mut State, team: f64, x: f64, y: f64| {
+            s.players.insert(7, Player { id: 7.0, team, x, y, ..Player::default() });
+            let mut f = FrameBuilder::default();
+            f.build(s, s, 0.5, &gs, Meta { local: 7, ..Meta::default() }, &Feed::default());
+            (f.words[52] > 0).then(|| (f.words[52] - 1, f32::from_bits(f.words[53]), f32::from_bits(f.words[54])))
+        };
+        let stand = 9.5 - half;
+        // blue goes from the last zone down, red from the first up
+        assert_eq!(told(&mut s, 3.0, 0.0, stand), Some((2, 200.0, 10.0)));
+        assert_eq!(told(&mut s, 2.0, 0.0, stand), None);
+        assert_eq!(told(&mut s, 2.0, 200.0, stand), Some((0, 0.0, 10.0)));
+        assert_eq!(told(&mut s, 3.0, 200.0, stand), None);
+        // beside or above it nothing is said
+        assert_eq!(told(&mut s, 3.0, 0.0, stand - 2.0), None);
+        assert_eq!(told(&mut s, 3.0, 50.0, stand), None);
+        // with the last one held, the middle one comes first
+        s.caps[2].owner = 3.0;
+        assert_eq!(told(&mut s, 3.0, 0.0, stand), Some((1, 100.0, 10.0)));
+        // numbers too large to count on
+        s.caps[0].sequence = 1e300;
+        assert_eq!(told(&mut s, 3.0, 0.0, stand), None);
     }
 
     #[test]

@@ -459,11 +459,6 @@ export function emptyDoc(): Obj {
   };
 }
 
-/** The letter of a capture zone or spawn sequence number: 0 is A, 25 is Z. Imported maps can number further. */
-export function zoneLetter(n: number): string {
-  return n >= 0 && n < 26 && Number.isInteger(n) ? String.fromCharCode(65 + n) : String(n);
-}
-
 /** A new body or entity: the given fields, with default-equal ones dropped. */
 export function compact(fields: Obj, defaults: Obj): Obj {
   const out: Obj = {};
