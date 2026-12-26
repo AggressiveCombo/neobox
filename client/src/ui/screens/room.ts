@@ -2,7 +2,7 @@
 // Room-derived sections rebuild only when the inputs they read change, so settings
 // inputs and draft text survive unrelated room updates.
 
-import { h, labelSwap, setText, showLabel } from "../dom";
+import { h, labelSwap, setHidden, setText, showLabel } from "../dom";
 import type { AppCtx, ScreenFactory } from "../../ctx";
 import { PLAYER_REPORT_REASONS, sendReport, type BuiltinMap } from "../../api";
 import type { AppState, ChatLine } from "../../state";
@@ -595,10 +595,12 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     for (const p of room.players) {
       const el = playersBody.querySelector<HTMLElement>(`[data-ping="${p.id}"]`);
       if (el === null) continue;
+      const text = el.querySelector(".room-ping-text");
+      const label = p.ping_ms >= 0 ? `${p.ping_ms} ms` : "-";
+      if (text === null || text.textContent === label) continue;
+      setText(text, label);
       el.className = `room-ping ${pingTier(p.ping_ms)}`;
       el.title = p.ping_ms >= 0 ? "ping" : "no ping";
-      const text = el.querySelector(".room-ping-text");
-      if (text !== null) text.textContent = p.ping_ms >= 0 ? `${p.ping_ms} ms` : "-";
     }
   }
 
@@ -1336,9 +1338,14 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
 
   // The reconnect banner floats over the top edge of the app. While it shows, the room's top padding starts below it (room.css), so no content scrolls under it.
   const banner = document.querySelector<HTMLElement>(".reconnect-banner");
+  let reserved = 0;
   const bannerSpace = (): void => {
-    const space = banner && !banner.hidden ? banner.getBoundingClientRect().bottom - root.getBoundingClientRect().top : 0;
-    root.style.setProperty("--reconnect-space", `${space > 0 ? space + 8 : 0}px`);
+    const under = banner && !banner.hidden ? banner.getBoundingClientRect().bottom - root.getBoundingClientRect().top : 0;
+    const space = under > 0 ? under + 8 : 0;
+    // everything in the room inherits it: a write restyles the whole page
+    if (space === reserved) return;
+    reserved = space;
+    root.style.setProperty("--reconnect-space", `${space}px`);
   };
   const bannerSize = new ResizeObserver(bannerSpace);
   if (banner) bannerSize.observe(banner);
@@ -1539,12 +1546,12 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
   function renderRoom(): void {
     const room = st.room;
     const joinCode = st.pending?.kind === "room" ? st.pending.code : null;
-    joining.hidden = joinCode === null;
+    setHidden(joining, joinCode === null);
     setText(joiningText, joinCode === null ? "" : `Joining room ${joinCode}…`);
-    tabBar.hidden = room === null;
-    header.hidden = room === null;
-    main.hidden = room === null;
-    dock.hidden = room === null;
+    setHidden(tabBar, room === null);
+    setHidden(header, room === null);
+    setHidden(main, room === null);
+    setHidden(dock, room === null);
     if (room === null) return;
 
     const host = isHost();
@@ -1558,11 +1565,11 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     setText(dockStatus, dockText(room, host));
     refreshPlayers();
     renderMode(JSON.stringify([host, mode, room.settings["objective_limit"], room.in_match, st.settingRefusals]));
-    mapName.textContent = room.map_name;
+    setText(mapName, room.map_name);
     renderMapHead(JSON.stringify([host, room.in_match, room.quick === null]));
     renderMapInfo(JSON.stringify([room.map, st.account !== null, room.map === null ? null : ageText(room.map.created)]));
     // last in its column, so a first ban moves nothing the host is using
-    bansPanel.hidden = !host || room.bans.length === 0;
+    setHidden(bansPanel, !host || room.bans.length === 0);
     renderBans(JSON.stringify([host, room.bans]));
     // a picker's list is built when it opens; while open it follows builtins, the current map and the mode
     if (closeMapPicker !== null) refreshMapList();

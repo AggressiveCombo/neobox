@@ -716,11 +716,12 @@ export function start(): Store<AppState> {
     mounted = screen;
     wipWatch.disconnect();
     wipWatch.observe(handle.el, { attributeFilter: ["class"] });
-    syncWipLine();
     backdrop = screen === "menu";
     // A page draws nothing on the game view, so the canvases take their size when it has faded in (below), not during it.
     const sized = held === null || backdrop || inGame();
     uiRoot.replaceChildren(handle.el);
+    // Every element inherits the strip's height. Set while the old page is still there, that page is styled anew to be removed.
+    syncWipLine();
     // Before coversView, so the page's styles are worked out once.
     if (held !== null) playScreenTransition(uiRoot, held, handle.el);
     // Under a page that fades in, the menu's clip or the match's last frame stays and is covered. Any other change takes it

@@ -4,7 +4,7 @@
 
 import { HIT_KIND_PLAYER, type Scene, type ScoreRow } from "../frame";
 import { isTeamMode, TEAM_BLUE, TEAM_FFA, TEAM_RED, TEAM_SPECTATOR } from "../protocol";
-import { h } from "./dom";
+import { h, placeChildren, setHidden, setText } from "./dom";
 
 /** Log entries kept in the DOM; older ones drop off. */
 const EVENTS_MAX = 512;
@@ -61,19 +61,42 @@ function standing(row: ScoreRow, mode: number): number {
   return mode === 1 ? row.lives : mode === 2 ? row.wins : row.kills;
 }
 
-function scoreRow(row: ScoreRow, name: string, self: boolean, tickHz: number, mode: number): HTMLTableRowElement {
-  const team = teamInfo(row.team);
-  const hide = hiddenColumns(mode);
-  return h(
-    "tr",
-    { class: self ? "hud-row hud-row-self" : "hud-row", "data-id": row.id },
-    h("td", { class: "hud-name" }, name),
-    h("td", { class: team.cls, hidden: hide.team }, team.label),
-    h("td", { class: "hud-num" }, String(Math.round(row.kills))),
-    h("td", { class: "hud-num", hidden: hide.wins }, String(Math.round(row.wins))),
-    h("td", { class: "hud-num", hidden: hide.lives }, String(Math.round(row.lives))),
-    h("td", null, statusText(row, tickHz)),
-  );
+interface RowView {
+  readonly el: HTMLTableRowElement;
+  /** Shows `row`, writing only what changed: with a full room somebody's respawn countdown moves on at every redraw. */
+  show(row: ScoreRow, name: string, self: boolean, tickHz: number, mode: number): void;
+}
+
+function rowView(id: number): RowView {
+  const name = h("td", { class: "hud-name" });
+  const team = h("td");
+  const kills = h("td", { class: "hud-num" });
+  const wins = h("td", { class: "hud-num" });
+  const lives = h("td", { class: "hud-num" });
+  const status = h("td");
+  const el = h("tr", { "data-id": id }, name, team, kills, wins, lives, status);
+  return {
+    el,
+    show(row, nameText, self, tickHz, mode) {
+      const { label, cls } = teamInfo(row.team);
+      const hide = hiddenColumns(mode);
+      setClass(el, self ? "hud-row hud-row-self" : "hud-row");
+      setText(name, nameText);
+      setClass(team, cls);
+      setText(team, label);
+      setHidden(team, hide.team);
+      setText(kills, String(Math.round(row.kills)));
+      setText(wins, String(Math.round(row.wins)));
+      setHidden(wins, hide.wins);
+      setText(lives, String(Math.round(row.lives)));
+      setHidden(lives, hide.lives);
+      setText(status, statusText(row, tickHz));
+    },
+  };
+}
+
+function setClass(el: Element, cls: string): void {
+  if (el.className !== cls) el.className = cls;
 }
 
 export function createScoreboard(): Scoreboard {
@@ -106,23 +129,27 @@ export function createScoreboard(): Scoreboard {
   );
   const list = h("ol", { class: "hud-events" });
   const events = h("div", { role: "log", "aria-label": "Kills and hits" }, list);
-  let lastKey = "";
+  let views = new Map<number, RowView>();
 
   function render(scene: Scene, names: ReadonlyMap<number, string>, myId: number, tickHz: number): void {
     const mode = scene.mode;
     const rows = [...scene.scores].sort(
       (a, b) => teamRank(a.team) - teamRank(b.team) || standing(b, mode) - standing(a, mode) || b.kills - a.kills || a.id - b.id,
     );
-    // Rebuild only when a shown value changed: the table would otherwise be redrawn every frame.
-    const key = `${myId}|${tickHz}|${mode}|${rows.map((r) => [r.id, r.team, r.kills, r.wins, r.lives, r.alive, r.respawn, r.eliminated].join(",")).join(";")}`;
-    if (key === lastKey) return;
-    lastKey = key;
     const hide = hiddenColumns(mode);
-    teamHead.hidden = hide.team;
-    winsHead.hidden = hide.wins;
-    livesHead.hidden = hide.lives;
-    tbody.replaceChildren(
-      ...rows.map((row) => scoreRow(row, names.get(row.id) ?? `#${row.id}`, row.id === myId, tickHz, mode)),
+    setHidden(teamHead, hide.team);
+    setHidden(winsHead, hide.wins);
+    setHidden(livesHead, hide.lives);
+    const kept = views;
+    views = new Map();
+    for (const row of rows) {
+      const view = kept.get(row.id) ?? rowView(row.id);
+      view.show(row, names.get(row.id) ?? `#${row.id}`, row.id === myId, tickHz, mode);
+      views.set(row.id, view);
+    }
+    placeChildren(
+      tbody,
+      [...views.values()].map((v) => v.el),
     );
   }
 

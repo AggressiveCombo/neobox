@@ -15,7 +15,7 @@ import { objectiveLabel, objectiveProgress } from "../../render/overlay";
 import type { AppState, ChatLine, Stats } from "../../state";
 import { chatDraft, chatPlaceholder, endRecall, keepDraft, recallLine, sendLine } from "../chat";
 import { commandList } from "../commands";
-import { h, setText } from "../dom";
+import { h, placeChildren, setText } from "../dom";
 import { icon, type IconName } from "../icons";
 import { openJukebox } from "../jukebox";
 import { confirmDialog, contrastRatio, menuKeys } from "../kit";
@@ -715,21 +715,6 @@ export const hudScreen: HudFactory = (ctx) => {
     }
   }
 
-  /**
-   * Puts `items` into the lives bar in their order. From the back, because whoever loses a life goes down the bar: that
-   * player is then the only one moved, where going from the front moves everybody passed on the way.
-   */
-  function placeLives(items: readonly HTMLElement[]): void {
-    const wanted = new Set<Element>(items);
-    for (const el of [...objectiveBody.children]) if (!wanted.has(el)) el.remove();
-    let next: HTMLElement | null = null;
-    for (let i = items.length - 1; i >= 0; i--) {
-      const el = items[i];
-      if (el.parentElement !== objectiveBody || el.nextElementSibling !== next) objectiveBody.insertBefore(el, next);
-      next = el;
-    }
-  }
-
   function renderObjective(scene: Scene): void {
     const round = scene.round > 0 ? Math.round(scene.round) : 0;
     roundEl.textContent = round > 0 ? `R${round}` : "";
@@ -769,7 +754,7 @@ export const hudScreen: HudFactory = (ctx) => {
         lifeItems.set(r.id, item);
         return item.el;
       });
-      placeLives(items);
+      placeChildren(objectiveBody, items);
       const width = (r: (typeof rows)[number]): string => `${r.id}:${r.name}:${String(r.lives).length}:${r.local && r.lives > 0}`;
       fitLives(rows.map(width).sort().join(","));
     } else if (isTeamMode(scene.mode)) {

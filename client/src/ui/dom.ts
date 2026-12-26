@@ -65,6 +65,26 @@ export function setHidden(el: HTMLElement, hide: boolean): void {
   if (el.hidden !== hide) el.hidden = hide;
 }
 
+/**
+ * Makes `items` the children of `parent`, in their order, touching only what is out of place: where one player moved up or
+ * down a list, that one is moved, not everybody passed on the way.
+ */
+export function placeChildren(parent: Element, items: readonly Element[]): void {
+  const wanted = new Set(items);
+  for (const el of [...parent.children]) if (!wanted.has(el)) el.remove();
+  let next: Element | null = null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const el = items[i];
+    const there: Element | null = next === null ? parent.lastElementChild : next.previousElementSibling;
+    if (there !== el) {
+      // the one in its place came from further up and leaves; else `el` itself moves
+      if (there !== null && there.previousElementSibling === el) there.remove();
+      else parent.insertBefore(el, next);
+    }
+    next = el;
+  }
+}
+
 /** Remove all children of a node. */
 export function clear(el: Element): void {
   el.replaceChildren();
