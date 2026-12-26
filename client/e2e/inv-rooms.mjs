@@ -251,6 +251,8 @@ async function browseRows(s) {
   await page.getByText(/wrong password/i).first().waitFor({ state: "visible" });
   check(await button(page, "New room").isVisible(), "a wrong password left Browse rooms");
   check(await pw.isVisible(), "the password field closed after a wrong password");
+  // the cursor is put back in the field a frame later; text for another field typed before that would land here
+  await page.waitForFunction(() => document.activeElement?.matches(".join-password[aria-invalid='true']"));
 
   // browse-empty-filter: a search with no hit says so; clearing it lists the rooms again.
   await roomSearch(page).fill("zzz-nothing");

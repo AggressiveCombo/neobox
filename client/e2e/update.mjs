@@ -279,6 +279,8 @@ async function updateMidPractice(s) {
   await menuName(page).waitFor();
   await playFromMenu(page, null);
   await onVersion(h, world.versions[0].build);
+  // Back while the list is still loading gives up the connection
+  await page.locator("button:enabled", { hasText: "Refresh" }).waitFor();
   await page.goBack();
   await menuName(page).waitFor();
   await navTo(page, "Practice");

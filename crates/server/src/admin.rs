@@ -1230,6 +1230,9 @@ mod tests {
             let body = Json(LoginBody { password: "not the password".into() });
             login(State(hub.clone()), from, HeaderMap::new(), body)
         };
+        // tracing remembers per log line whether anyone listens, and another test's thread may have logged this one first
+        guess(0).await;
+        tracing::callsite::rebuild_interest_cache();
         // many addresses, each past its own limit of five a minute
         for n in 0..300 {
             for _ in 0..8 {
