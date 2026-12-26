@@ -8,6 +8,7 @@ import { raiseSnow } from "./season";
 import { PALETTES } from "../render/geometry";
 import { prefs } from "../prefs";
 import { TAB_STOPS } from "./page-keys";
+import { pressStart } from "./press";
 
 /** The name, one element per letter: at Christmas they are white and red in turn (season.css). */
 export function brandName(): HTMLElement {
@@ -392,8 +393,9 @@ export function openModal(opts: ModalOptions): { dialog: HTMLDialogElement; clos
     e.preventDefault();
     close();
   });
+  // Text selected with the mouse and let go outside clicks the dialog too: only a press that began on the scrim closes it.
   dialog.addEventListener("click", (e) => {
-    if (e.target === dialog) close();
+    if (e.target === dialog && pressStart() === dialog) close();
   });
   dialog.addEventListener("close", () => {
     const i = openStack.indexOf(entry);
@@ -475,8 +477,8 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
   dialog.setAttribute("aria-describedby", messageId);
   // Listeners added after openModal's run after its own (Escape and scrim close it first, synchronously).
   dialog.addEventListener("cancel", () => finish(false));
-  dialog.addEventListener("click", (e) => {
-    if (e.target === dialog) finish(false);
+  dialog.addEventListener("click", () => {
+    if (!dialog.open) finish(false);
   });
   cancel.addEventListener("click", () => finish(false));
   actionBtn.addEventListener("click", () => finish(true));

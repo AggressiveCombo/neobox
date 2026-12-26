@@ -1075,7 +1075,10 @@ function mapCell(m, chips = "") {
 let modalState = null;
 const mapModal = $("#mapmodal");
 $("#modalclose").onclick = () => mapModal.close();
-mapModal.addEventListener("click", (e) => { if (e.target === mapModal) mapModal.close(); });
+// a press that began on the map and ends outside clicks the dialog too: only one that began outside closes it
+let modalPress = null;
+mapModal.addEventListener("pointerdown", (e) => { modalPress = e.target; });
+mapModal.addEventListener("click", (e) => { if (e.target === mapModal && modalPress === mapModal) mapModal.close(); });
 $("#modalspawns").onchange = () => redrawModalCanvas();
 mapModal.addEventListener("close", () => { modalState = null; });
 
