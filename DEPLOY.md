@@ -179,6 +179,14 @@ systemctl enable --now neobox-guard
 cp deploy/neobox-sysctl.conf /etc/sysctl.d/60-neobox.conf
 sysctl -p /etc/sysctl.d/60-neobox.conf
 
+# a quicker first visit for players far away. For a server that gets its address by DHCP; its network is gone for a
+# moment, so do it while nobody plays
+dev=$(ip -4 route show default | sed -E 's/.* dev ([^ ]+).*/\1/;q')
+file=$(networkctl status "$dev" | sed -n 's/.*Network File: //p')
+install -D -m 644 deploy/neobox-network.conf "/etc/systemd/network/$(basename "$file").d/neobox.conf"
+networkctl reload
+ip -4 route show default    # says initcwnd 48
+
 # restart for kernel updates by itself, only while nobody is online (needs jq)
 install -m 755 deploy/neobox-reboot.sh /usr/local/sbin/neobox-reboot
 cp deploy/neobox-reboot.service deploy/neobox-reboot.timer /etc/systemd/system/
