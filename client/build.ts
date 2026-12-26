@@ -18,6 +18,17 @@ const engineName = (await wasmFile.exists())
 const sourceUrl = runningSourceUrl();
 // The build id names this build to the bundle (BUILD_ID), the service worker and the server (build-id.txt).
 const id = await buildId();
+// The worker that draws the snow (src/ui/snow-worker.ts), a script of its own under a bundle's name.
+const snow = await Bun.build({
+  entrypoints: [`${root}/src/ui/snow-worker.ts`],
+  outdir: out,
+  naming: "chunk-[hash].[ext]",
+  format: "iife",
+  minify: true,
+  sourcemap: "linked",
+  target: "browser",
+});
+const snowUrl = `/${basename(snow.outputs.find((o) => o.kind === "entry-point")?.path ?? "")}`;
 const result = await Bun.build({
   entrypoints: [`${root}/index.html`],
   outdir: out,
@@ -33,11 +44,12 @@ const result = await Bun.build({
   // Fonts are served from public/fonts (also used by the server's admin page), not inlined; so is the Christmas artwork,
   // which nobody loads the rest of the year.
   external: ["/fonts/*", "/season/*"],
-  define: { ENGINE_URL: JSON.stringify(`/${engineName}`), BUILD_ID: JSON.stringify(id), SOURCE_URL: JSON.stringify(sourceUrl) },
+  define: { ENGINE_URL: JSON.stringify(`/${engineName}`), SNOW_URL: JSON.stringify(snowUrl), BUILD_ID: JSON.stringify(id), SOURCE_URL: JSON.stringify(sourceUrl) },
 });
 
-if (!result.success) {
-  for (const log of result.logs) console.error(log);
+for (const { success, logs } of [snow, result]) {
+  if (success) continue;
+  for (const log of logs) console.error(log);
   process.exit(1);
 }
 
@@ -159,7 +171,7 @@ async function writeServiceWorker(dir: string, build: string): Promise<void> {
 }
 
 let total = 0;
-for (const o of result.outputs) {
+for (const o of [...snow.outputs, ...result.outputs]) {
   if (!(await Bun.file(o.path).exists())) continue;
   const gz = Bun.gzipSync(new Uint8Array(await o.arrayBuffer())).byteLength;
   total += gz;
