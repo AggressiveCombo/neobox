@@ -23,6 +23,7 @@ const NEWS: NewsEntry[] = [
     date: "2026-12-26",
     items: [
       "Full rooms run on slower computers and phones too. With many players, the game there could get slower and slower until the picture almost stood still. On fast computers, full rooms take less work.",
+      "On a slow computer, the lobby or Settings opened during a match no longer close by themselves.",
     ],
   },
   {

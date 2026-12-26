@@ -879,14 +879,30 @@ async function opponentStamina(s) {
   return `stamina bars: ${rows.map((r) => `${r.local ? "you" : "opponent"} ${r.green}/${r.width} px green`).join(", ")}`;
 }
 
-/** In-match menu (the original's): the lobby and the controls while the match runs, then back to the game. */
+/**
+ * In-match menu (the original's): the lobby and the controls while the match runs, then back to the game. A page that
+ * falls behind is sent the running match again, which must not close the lobby.
+ */
 async function matchMenu(s) {
-  const { host } = await matchWithGuest(s, { clipboard: false });
+  const { host, code } = await matchWithGuest(s, { clipboard: false });
   const { page } = host;
   await waitForPixels(host, "host canvas");
 
   await button(page, "Menu").click();
   await button(page, "Show lobby").click();
+  await button(page, "Back to game").waitFor();
+  const resent = () => (s.env.output?.() ?? "").split("\n").filter((l) => l.includes("sending a snapshot") && l.includes(`room=${code}`)).length;
+  const before = resent();
+  await page.evaluate(() => {
+    const end = performance.now() + 4000;
+    while (performance.now() < end) {
+      // busy: the page acknowledges nothing, and the server sends it the match again
+    }
+  });
+  for (let i = 0; i < 50 && resent() === before; i++) await sleep(100);
+  check(resent() > before, "the server did not send the stalled page the match again");
+  await sleep(1000);
+  check(await page.locator(".hud-root").count() === 0, "the lobby closed by itself when the page caught up");
   await button(page, "Back to game").click();
   await page.locator(".hud-root").waitFor();
 
@@ -902,7 +918,7 @@ async function matchMenu(s) {
   await page.locator("#hud-menu").waitFor();
   await page.keyboard.press("Escape");
   await page.locator("#hud-menu").waitFor({ state: "hidden" });
-  return "lobby and controls during a match, back to the running game";
+  return "lobby and controls during a match, the lobby stays open when the page falls behind, back to the running game";
 }
 
 const hasFocus = (locator) => locator.evaluate((el) => el === document.activeElement);

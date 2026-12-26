@@ -283,6 +283,9 @@ export function start(): Store<AppState> {
   let loop: MatchLoop | null = null;
   /** A match whose start arrived while the engine still loads (a reload resumes its match during the download). */
   let pendingMatch: { match: MatchStart; you: number | null; snap: SnapshotBytes | null; frames: { bytes: Uint8Array; at: number }[] } | null = null;
+  /** The seat the running match was entered with (null = watching), and whether the player asked for another team since. */
+  let matchSeat: number | null = null;
+  let teamAsked = false;
   /** Binary frames kept for a pending match; past this cap the gap they leave makes the engine ask for a resync. */
   const PENDING_FRAMES_MAX = 600;
   let namesRoom: RoomState | null = null;
@@ -471,6 +474,7 @@ export function start(): Store<AppState> {
     matchNames: () => [...matchNames],
     send: (msg) => {
       if (msg.t === "join_room") noteJoin(msg.room, msg.password);
+      else if (msg.t === "set_team") teamAsked = true;
       net.send(msg);
     },
     toast,
@@ -1154,7 +1158,12 @@ export function start(): Store<AppState> {
       toast(`Match failed: ${errText(err)}`, "error");
       return;
     }
-    store.set({ inMatch: true, tickHz: match.tick_hz, screen: "match", showScores: false, replayReady: false, xp: null });
+    // A page that fell behind gets the match it is in once more: whoever has the lobby or the settings open stays there.
+    const again = store.state.inMatch && snap !== null && you === matchSeat && !teamAsked;
+    matchSeat = you;
+    teamAsked = false;
+    if (again) store.set({ tickHz: match.tick_hz });
+    else store.set({ inMatch: true, tickHz: match.tick_hz, screen: "match", showScores: false, replayReady: false, xp: null });
   }
 
   function noteJoin(room: string, password: string | null): void {
