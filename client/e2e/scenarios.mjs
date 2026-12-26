@@ -1121,8 +1121,8 @@ async function news(s) {
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
 
-  // low enough that every entry is longer than its box
-  await page.setViewportSize({ width: 700, height: 360 });
+  // every entry is longer than its box, however little it says
+  await page.addStyleTag({ content: '.news-body::after { content: ""; display: block; height: 800px; }' });
   const body = dialog.locator(".news-body");
   const entry = async () => Number.parseInt(await dialog.locator(".news-count").textContent(), 10);
   const until = async (what, ok) => {
