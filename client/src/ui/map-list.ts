@@ -22,6 +22,11 @@ import { tabKeys } from "./kit";
 
 export type LibraryTab = "browse" | "mine" | "favourites" | "hitbox";
 
+/** Milliseconds typing rests before a search starts. Hitbox.io searches are few per minute, our own list takes many. */
+export function searchDelay(tab: LibraryTab): number {
+  return tab === "hitbox" ? 300 : 120;
+}
+
 export const HITBOX_BROWSE_SORTS: readonly (readonly [HitboxSort, string])[] = [
   ["hot", "Hot"],
   ["top", "Top rated"],
@@ -297,6 +302,42 @@ export function mapCard(
           icon("trash-2", 16),
         );
   return h("li", { class: del !== null ? "map-card-wrap" : undefined }, card(previewThumb(ctx, map), chip, map.name, foot, onOpen), del);
+}
+
+/** Built cards by map id. `key` is the content a card was built from. */
+export type CardCache = Map<number, { key: string; el: HTMLElement }>;
+
+/** How many cards of maps outside the list stay built. */
+const SPARE_CARDS = 100;
+
+/**
+ * The cards of `maps`. A card is built once and kept while its map and the tab stay the same, so a repaint keeps the drawn
+ * previews. Cards that leave the list stay for a while: changing or clearing a search brings them back.
+ */
+export function keptCards(
+  cache: CardCache,
+  tab: LibraryTab,
+  maps: readonly LibraryMap[],
+  make: (map: LibraryMap) => HTMLElement,
+): HTMLElement[] {
+  const els = maps.map((map) => {
+    const key = `${tab}|${JSON.stringify(map)}`;
+    const cached = cache.get(map.id);
+    if (cached?.key === key) return cached.el;
+    const el = make(map);
+    cache.set(map.id, { key, el });
+    return el;
+  });
+  let extra = cache.size - maps.length - SPARE_CARDS;
+  if (extra > 0) {
+    const listed = new Set(maps.map((map) => map.id));
+    for (const id of cache.keys()) {
+      if (listed.has(id)) continue;
+      cache.delete(id);
+      if (--extra === 0) break;
+    }
+  }
+  return els;
 }
 
 /** No break after "by": a long name otherwise leaves "by" alone on its line. */

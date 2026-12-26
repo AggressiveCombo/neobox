@@ -28,7 +28,7 @@ import { fetchHitboxMaps, MAP_REPORT_REASONS, sendReport, type HitboxMap, type H
 import type { AppCtx, ScreenFactory } from "../../ctx";
 import type { ClientMsg } from "../../protocol";
 import type { AppState } from "../../state";
-import { h, type Child } from "../dom";
+import { h, placeChildren, type Child } from "../dom";
 import { afterPress } from "../press";
 import { icon, type IconName } from "../icons";
 import { confirmDialog, field, openModal, page, pageHead, seg, setFieldError, uid, type SegOption } from "../kit";
@@ -44,6 +44,7 @@ import {
   UPDATE_PENDING_NOTE,
   descriptionInput,
   keepCode,
+  keptCards,
   loadTab,
   mapCard,
   mapCode,
@@ -53,7 +54,9 @@ import {
   previewCode,
   previewCodeThumb,
   previewThumb,
+  searchDelay,
   tabBar,
+  type CardCache,
   type LibraryTab,
 } from "../map-list";
 import { signInPrompt } from "./account";
@@ -61,7 +64,6 @@ import { queueEditorMap } from "./editor-entry";
 import { guestName, nameProblem, readStoredName } from "./menu";
 import { creditLine, originOf, rememberOrigin } from "../../editor/origins";
 
-const SEARCH_DELAY_MS = 300;
 const PREVIEW_DELAY_MS = 300;
 const ROOM_WAIT_MS = 15_000;
 const ROOM_MAX_PLAYERS = 32;
@@ -363,7 +365,7 @@ export const libraryScreen: ScreenFactory = (ctx) => {
 
   function onSearch(): void {
     clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(applySearch, SEARCH_DELAY_MS);
+    searchTimer = window.setTimeout(applySearch, searchDelay(tab));
   }
 
   function applySearch(): void {
@@ -527,27 +529,17 @@ export const libraryScreen: ScreenFactory = (ctx) => {
     moreBtn.hidden = !more;
   }
 
-  /** Cards by map, kept while the map's content and tab are unchanged, so a repaint keeps their drawn previews. */
-  const cards = new Map<number, { key: string; el: HTMLElement }>();
+  const cards: CardCache = new Map();
 
-  /** Paint the cards. `fresh` (a new list, not a refresh) lets the cards rise in once. */
+  /** Paint the cards. In a `fresh` list (not a refresh) the cards that were not there rise in once. */
   function paintList(fresh = false): void {
     grid.classList.toggle("enter", fresh);
     const list = shownMaps();
-    const els = list.map((m) => {
-      const key = `${tab}|${JSON.stringify(m)}`;
-      const cached = cards.get(m.id);
-      if (cached?.key === key) return cached.el;
+    const els = keptCards(cards, tab, list, (m) => {
       const onDel = tab === "mine" ? () => void confirmAndDelete(m) : undefined;
-      const el = mapCard(ctx, m, () => (selecting ? toggleSelected(m.id) : openDetail(m)), tab === "mine", onDel);
-      cards.set(m.id, { key, el });
-      return el;
+      return mapCard(ctx, m, () => (selecting ? toggleSelected(m.id) : openDetail(m)), tab === "mine", onDel);
     });
-    const kept = new Set(maps.map((m) => m.id));
-    for (const id of cards.keys()) if (!kept.has(id)) cards.delete(id);
-    const have = Array.from(grid.children);
-    if (!fresh && have.every((el, i) => el === els[i])) grid.append(...els.slice(have.length));
-    else grid.replaceChildren(...els);
+    placeChildren(grid, els);
     status.textContent = "";
     if (list.length === 0) paintEmpty();
     else emptyBox.hidden = true;

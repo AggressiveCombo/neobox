@@ -6,7 +6,7 @@ import { errorText, getMap, LIBRARY_PAGE_SIZE, type LibraryMap } from "../accoun
 import { fetchHitboxMaps, type HitboxMap, type HitboxSearchBy, type HitboxSort } from "../api";
 import type { AppCtx } from "../ctx";
 import { rememberOrigin, type HitboxOrigin } from "../editor/origins";
-import { h } from "./dom";
+import { h, placeChildren } from "./dom";
 import { icon } from "./icons";
 import { openModal } from "./kit";
 import {
@@ -14,15 +14,16 @@ import {
   HITBOX_BY_OPTIONS,
   HITBOX_SEARCH_SORTS,
   hitboxMapCard,
+  keptCards,
   loadMore,
   loadTab,
   mapCard,
+  searchDelay,
   tabBar,
+  type CardCache,
   type LibraryTab,
 } from "./map-list";
 import { afterPress } from "./press";
-
-const SEARCH_DELAY_MS = 300;
 
 export interface PickedMap {
   /** Library map id, or null when imported from Hitbox.io. */
@@ -49,6 +50,7 @@ export function openLibraryPicker(
   let hitboxBy: HitboxSearchBy = "both";
   let more = false;
   let maps: LibraryMap[] = [];
+  const cards: CardCache = new Map();
   let hitboxMaps: HitboxMap[] = [];
   let seq = 0;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -157,7 +159,7 @@ export function openLibraryPicker(
       q = searchInput.value.trim();
       syncToolbar();
       reload();
-    }, SEARCH_DELAY_MS);
+    }, searchDelay(tab));
   }
 
   function reload(): void {
@@ -221,7 +223,7 @@ export function openLibraryPicker(
     }
     afterPress(() => {
       if (req !== seq) return;
-      grid.replaceChildren(...maps.map((m) => mapCard(ctx, m, () => void pick(m), tab === "mine")));
+      placeChildren(grid, keptCards(cards, tab, maps, (m) => mapCard(ctx, m, () => void pick(m), tab === "mine")));
       status.textContent = maps.length === 0 ? emptyText() : "";
       moreBtn.hidden = !more;
     });
