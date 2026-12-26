@@ -1038,7 +1038,10 @@ async function keyboardPages(s) {
   return "arrows, Home, End and / in a list and the settings; Space scrolls; a removed control hands the focus on";
 }
 
-/** Update news: opens, pages, closes; the menu shows players online. */
+/**
+ * Update news: opens, closes; the menu shows players online. Left and Right turn to a newer or older entry and Up and Down
+ * scroll it: as it opens, with the focus on each button, after a click on the title, and with the focus nowhere.
+ */
 async function news(s) {
   const h = await s.open("news", { name: uniqueName("nw") });
   const { page } = h;
@@ -1050,7 +1053,65 @@ async function news(s) {
   await dialog.waitFor();
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
-  return "players online, news dialog";
+
+  // low enough that every entry is longer than its box
+  await page.setViewportSize({ width: 700, height: 360 });
+  const body = dialog.locator(".news-body");
+  const entry = async () => Number.parseInt(await dialog.locator(".news-count").textContent(), 10);
+  const until = async (what, ok) => {
+    for (let i = 0; i < 40; i++) {
+      if (await ok()) return;
+      await sleep(50);
+    }
+    throw new Error(`Update news, ${what}`);
+  };
+  const top = () => body.evaluate((el) => el.scrollTop);
+  const starts = {
+    "as it opens": async () => {},
+    "Newer focused": () => dialog.getByRole("button", { name: "Newer news", exact: true }).focus(),
+    "Older focused": () => dialog.getByRole("button", { name: "Older news", exact: true }).focus(),
+    "Close focused": () => button(dialog, "Close").focus(),
+    "after a click on the title": () => dialog.getByRole("heading", { name: "Update news", exact: true }).click(),
+    "nothing focused": async () => {
+      await page.evaluate(() => document.activeElement.blur());
+      check(await page.evaluate(() => document.activeElement === document.body), "something has the focus: this tests nothing");
+    },
+  };
+  for (const [start, focus] of Object.entries(starts)) {
+    for (const [there, back, moved] of [["ArrowRight", "ArrowLeft", entry], ["ArrowDown", "ArrowUp", top]]) {
+      await navTo(page, "News");
+      await dialog.waitFor();
+      if (start !== "as it opens") {
+        // Newer is off on the first entry
+        await page.keyboard.press("ArrowRight");
+        await until(`${start}: no second entry`, async () => (await entry()) === 2);
+      }
+      check(await body.evaluate((el) => el.scrollHeight > el.clientHeight + 40), "the entry fits its box: Up and Down have nothing to scroll");
+      await focus();
+      const from = await moved();
+      await page.keyboard.press(there);
+      await until(`${start}: ${there} does nothing`, async () => (await moved()) > from);
+      if (moved === entry) check((await entry()) === from + 1, `${start}: ${there} skips an entry`);
+      // Firefox drops an Up that comes while the text still moves down, on any page
+      for (let was = -1; was !== (await top()); await sleep(150)) was = await top();
+      await focus();
+      await page.keyboard.press(back);
+      await until(`${start}: ${back} does not go back`, async () => (await moved()) === from);
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+    }
+  }
+  // to the last entry with the button, which is off there, and back with the key
+  await navTo(page, "News");
+  const older = dialog.getByRole("button", { name: "Older news", exact: true });
+  await older.focus();
+  while (await older.isEnabled()) await page.keyboard.press("Enter");
+  const last = await entry();
+  await page.keyboard.press("ArrowRight");
+  check((await entry()) === last, "ArrowRight goes past the last entry");
+  await page.keyboard.press("ArrowLeft");
+  check((await entry()) === last - 1, "ArrowLeft does nothing after the last entry was reached with the button");
+  return `players online; the arrows work in Update news ${Object.keys(starts).join(", ")}, and at its end`;
 }
 
 /** /record in a match saves a clip of the match so far that names its players and plays behind the main menu. */

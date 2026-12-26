@@ -29,7 +29,8 @@ function isShown(el: Element): boolean {
 
 /** Whether `el`, focused, uses the arrow itself. */
 function ownsArrow(el: HTMLElement, { across, sign }: (typeof ARROWS)[string], held: boolean): boolean {
-  if (el.matches(`${PASSED}, [contenteditable=true]`)) return true;
+  // the update news scroll and turn their entries by the arrows alone (news.ts)
+  if (el.matches(`${PASSED}, [contenteditable=true], .news-body`)) return true;
   if (el.matches("input[type=range]")) return across;
   if (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && isTextField(el))) {
     // Up and Down open the browser's saved logins.

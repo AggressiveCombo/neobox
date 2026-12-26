@@ -26,9 +26,7 @@ const NEWS: NewsEntry[] = [
       "Sounds come from where they happen. Other players are quieter than you, and what happens outside the view is fainter. Some sounds used to play at full volume from anywhere in the arena.",
       "Sounds that did not load on a bad connection are loaded again. They used to stay silent until you reloaded the page.",
       "The music in a match is quieter, and it steps back for a moment when you die or a round ends. When you change Effects volume in Settings > Sound, you hear a hit at the new level.",
-      "You can get around with the arrow keys: on every page, in dialogs and in the match menu they go to the next button that way. Home and End go to the ends of a list, and / goes to the search field, or starts a command in the chat of a room or match.",
-      "Shift+Tab in the match chat goes to the names, and Enter opens the profile. All keys are listed in Settings > Controls.",
-      "Arrow keys and Space scroll pages. Until now they did nothing there.",
+      "In Update news, Left and Right turn to a newer or older entry, and Up and Down scroll its text.",
       "On phones, pages no longer slide sideways.",
       "Capture zones with letters are taken in order: Red starts at A, Blue at the last letter. If you stand on one your team can't take yet, the game now tells you which one comes first and where it is.",
       "When you spectate, you see exactly what happened. Players used to run past a turn and get pulled back when their keys arrived late. For that, the picture is about a quarter of a second behind the players, on a bad connection a little more.",
@@ -345,7 +343,7 @@ export function hasUnreadNews(): boolean {
 export function openNews(): () => void {
   writeSeen(NEWS.length);
   let index = 0;
-  const list = h("div", { class: "news-body", role: "region", tabindex: "0", "aria-label": "Update news" });
+  const list = h("div", { class: "news-body", role: "region", tabindex: "0", autofocus: true, "aria-label": "Update news" });
   const pages = NEWS.map((entry) =>
     h(
       "div",
@@ -368,13 +366,29 @@ export function openNews(): () => void {
     counter.textContent = `${index + 1} of ${NEWS.length}`;
     newer.disabled = index === 0;
     older.disabled = index === NEWS.length - 1;
+    // a button that is off would drop the focus on the page
+    if (document.activeElement?.matches(":disabled")) list.focus();
+  }
+
+  /** Left and Right turn to a newer or older entry, Up and Down scroll it, wherever the focus is: also when a click left it nowhere. */
+  function onKey(e: KeyboardEvent): void {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      show(index + (e.key === "ArrowRight" ? 1 : -1));
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      // the browser scrolls what has the focus
+      list.focus();
+    }
   }
 
   show(0);
+  document.addEventListener("keydown", onKey);
   const { dialog, close } = openModal({
     title: "Update news",
     body: [list],
     actions: [h("div", { class: "news-pager" }, newer, counter, older), done],
+    onclose: () => document.removeEventListener("keydown", onKey),
   });
   dialog.classList.add("news-modal");
   return () => close();
