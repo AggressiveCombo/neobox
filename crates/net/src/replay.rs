@@ -38,7 +38,7 @@ pub struct Replay {
     /// With `snapshot`: input masks players held at `first_tick` (player, mask).
     #[serde(default)]
     pub held: Vec<(u32, u8)>,
-    /// Confirmed ticks from `first_tick` on ([`encode_ticks`], base64).
+    /// Confirmed ticks from `first_tick` on: their count, then each as [`write_tick`] writes it, base64.
     pub ticks: String,
     /// Seek checkpoints the match captured as it ran (ascending by tick). Unverified: each is checked when playback or the background build reaches its tick; see [`ReplayPlayer`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -94,35 +94,30 @@ impl std::fmt::Display for ReplayError {
 }
 impl std::error::Error for ReplayError {}
 
-/// Consecutive ticks in a compact binary form (count, then per tick the
-/// input changes and join/leave events, as in a server batch).
-pub fn encode_ticks(ticks: &[TickData]) -> Vec<u8> {
-    let mut w = Writer::default();
-    w.var(ticks.len() as u64);
-    for t in ticks {
-        w.var(t.changes.len() as u64);
-        for (p, m) in &t.changes {
-            w.var(*p as u64);
-            w.u8(*m);
-        }
-        w.var(t.events.len() as u64);
-        for e in &t.events {
-            match e {
-                TickEvent::Leave(p) => {
-                    w.u8(0);
-                    w.var(*p as u64);
-                }
-                TickEvent::Join(p, team) => {
-                    w.u8(1);
-                    w.var(*p as u64);
-                    w.f64(*team);
-                }
+/// One tick in a compact binary form: the input changes and join/leave events, as in a server batch.
+fn write_tick(w: &mut Writer, t: &TickData) {
+    w.var(t.changes.len() as u64);
+    for (p, m) in &t.changes {
+        w.var(*p as u64);
+        w.u8(*m);
+    }
+    w.var(t.events.len() as u64);
+    for e in &t.events {
+        match e {
+            TickEvent::Leave(p) => {
+                w.u8(0);
+                w.var(*p as u64);
+            }
+            TickEvent::Join(p, team) => {
+                w.u8(1);
+                w.var(*p as u64);
+                w.f64(*team);
             }
         }
     }
-    w.buf
 }
 
+/// The ticks of [`Replay::ticks`], the first of them `first`.
 pub fn decode_ticks(b: &[u8], first: u32) -> Result<Vec<TickData>, DecodeError> {
     let mut r = Reader::new(b);
     let n = r.var()? as usize;
@@ -171,7 +166,9 @@ pub struct ReplayRecorder {
     first_tick: u32,
     snapshot: Option<Vec<u8>>,
     held: Vec<(u32, u8)>,
-    ticks: Vec<TickData>,
+    /// how many ticks are recorded, and each as [`write_tick`] writes it
+    count: usize,
+    ticks: Writer,
     checkpoints: Vec<Checkpoint>,
 }
 
@@ -183,7 +180,7 @@ impl ReplayRecorder {
             Some((t, s, h)) => (t, Some(s), h),
             None => (start.start_tick, None, Vec::new()),
         };
-        ReplayRecorder { start, first_tick, snapshot, held, ticks: Vec::new(), checkpoints: Vec::new() }
+        ReplayRecorder { start, first_tick, snapshot, held, count: 0, ticks: Writer::default(), checkpoints: Vec::new() }
     }
 
     /// The match this recording belongs to.
@@ -193,14 +190,14 @@ impl ReplayRecorder {
 
     /// Tick of the next confirmed tick the recording expects.
     pub fn next_tick(&self) -> u32 {
-        self.first_tick + self.ticks.len() as u32
+        self.first_tick + self.count as u32
     }
 
     pub fn push(&mut self, ticks: &[TickData]) {
         for t in ticks {
-            let next = self.first_tick + self.ticks.len() as u32;
-            if t.tick == next && self.ticks.len() < MAX_REPLAY_TICKS {
-                self.ticks.push(t.clone());
+            if t.tick == self.next_tick() && self.count < MAX_REPLAY_TICKS {
+                write_tick(&mut self.ticks, t);
+                self.count += 1;
             }
         }
     }
@@ -216,10 +213,13 @@ impl ReplayRecorder {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.ticks.is_empty()
+        self.count == 0
     }
 
     pub fn finish(&self, names: Vec<(u32, String)>) -> Replay {
+        let mut ticks = Writer::default();
+        ticks.var(self.count as u64);
+        ticks.buf.extend_from_slice(&self.ticks.buf);
         Replay {
             version: REPLAY_VERSION,
             start: self.start.clone(),
@@ -227,7 +227,7 @@ impl ReplayRecorder {
             first_tick: self.first_tick,
             snapshot: self.snapshot.as_ref().map(|s| B64.encode(s)),
             held: self.held.clone(),
-            ticks: B64.encode(encode_ticks(&self.ticks)),
+            ticks: B64.encode(ticks.buf),
             checkpoints: self.checkpoints.iter().filter(|c| c.tick < self.next_tick()).cloned().collect(),
         }
     }
@@ -551,8 +551,11 @@ mod tests {
     #[test]
     fn numbers_no_recording_has_are_refused() {
         let whole = |held: Vec<(u32, u8)>, first_tick: u32, change: (u32, u8)| {
-            let ticks = [TickData { tick: 0, changes: vec![change], events: vec![] }, TickData::default()];
-            let replay = Replay { version: REPLAY_VERSION, start: start(), names: vec![], first_tick, snapshot: None, held, ticks: B64.encode(encode_ticks(&ticks)), checkpoints: vec![] };
+            let mut ticks = Writer::default();
+            ticks.var(2);
+            write_tick(&mut ticks, &TickData { tick: 0, changes: vec![change], events: vec![] });
+            write_tick(&mut ticks, &TickData::default());
+            let replay = Replay { version: REPLAY_VERSION, start: start(), names: vec![], first_tick, snapshot: None, held, ticks: B64.encode(ticks.buf), checkpoints: vec![] };
             ReplayPlayer::new(replay).map(|mut p| p.seek(p.end_tick()))
         };
         assert!(whole(vec![(1, 3)], 0, (0, 1)).is_ok());

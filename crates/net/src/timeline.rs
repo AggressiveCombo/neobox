@@ -164,7 +164,8 @@ pub fn checksum(state: &State) -> u64 {
 /// Compressed binary snapshot of a state.
 pub fn encode_state(state: &State) -> Vec<u8> {
     let raw = postcard::to_allocvec(state).unwrap_or_default();
-    miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6)
+    // Level 6 takes more than twice as long for a few percent less, and a recording does this between two frames.
+    miniz_oxide::deflate::compress_to_vec_zlib(&raw, 3)
 }
 
 pub fn decode_state(b: &[u8]) -> Result<State, MatchError> {

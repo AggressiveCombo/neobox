@@ -427,7 +427,7 @@ pub fn xp_for_level(level: u32) -> u64 {
 
 // ------------------------------------------------------------------ binary codec
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Writer {
     pub buf: Vec<u8>,
 }
