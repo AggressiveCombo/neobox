@@ -1069,6 +1069,8 @@ export const hudScreen: HudFactory = (ctx) => {
     const raw = Array.from(chatInput.value).slice(0, MAX_CHAT_LEN).join("");
     const trimmed = raw.trim();
     const text = raw.length > 0 && trimmed === "" ? " " : trimmed;
+    // while the connection is down the line would be lost: it stays in the box
+    if (text !== "" && ctx.store.state.reconnecting) return;
     if (text !== "") sendLine(ctx, text);
     closeChat();
   }
@@ -1189,6 +1191,7 @@ export const hudScreen: HudFactory = (ctx) => {
     if (!same("room") || !same("myId")) {
       endBtn.hidden = endItem.hidden = state.room?.players.find((p) => p.id === state.myId)?.host !== true;
     }
+    if (!same("reconnecting")) endBtn.disabled = endItem.disabled = state.reconnecting;
   }
 
   window.addEventListener("keydown", onWindowKey, true);

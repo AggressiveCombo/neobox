@@ -112,6 +112,8 @@ const RECONNECT_DELAYS_MS = [0, 500, 1000, 2000, 4000, 8000];
 const DROPPED_AGAIN_MS = 5_000;
 /** Stop retrying this long after the first drop. */
 const RECONNECT_GIVE_UP_MS = 60_000;
+/** A match whose connection dropped keeps its last picture on screen this long, for most drops are over in a moment. Then the lobby shows. */
+const HOLD_MATCH_MS = 5_000;
 /** Shown when a room is gone because the game server restarted (its rooms do not survive a restart). */
 const RESTARTED_TEXT = "The server restarted, so that room is gone.";
 /** The screens a refused version ends. On any other (practice, a replay, the settings) the connection was idle. */
@@ -288,6 +290,10 @@ export function start(): Store<AppState> {
   let pendingMatch: { match: MatchStart; you: number | null; snap: SnapshotBytes | null; frames: { bytes: Uint8Array; at: number }[] } | null = null;
   /** The seat the running match was entered with (null = watching), and whether the player asked for another team since. */
   let matchSeat: number | null = null;
+  /** The seed of the match last entered: tells it from another one. */
+  let matchSeed: number | null = null;
+  /** The match on screen stands still, its connection dropped: the timer that shows the lobby instead. */
+  let heldMatch: number | null = null;
   let teamAsked = false;
   /** Binary frames kept for a pending match; past this cap the gap they leave makes the engine ask for a resync. */
   const PENDING_FRAMES_MAX = 600;
@@ -416,9 +422,9 @@ export function start(): Store<AppState> {
     return scene;
   };
 
-  /** Marks the game view as in use without drawing it; the held frame then stays on screen. */
-  const holdView = (): void => {
-    lastPresent = performance.now();
+  /** Marks the game view as in use without drawing it, for `ms` more: the held frame then stays on screen. */
+  const holdView = (ms = 0): void => {
+    lastPresent = performance.now() + ms;
     // A held frame is not drawn again, so the hum of its last draw must not keep looping over it.
     sfx.stopLoops();
   };
@@ -476,6 +482,10 @@ export function start(): Store<AppState> {
     holdView,
     matchNames: () => [...matchNames],
     send: (msg) => {
+      if (msg.t === "leave_room") {
+        sendLeave();
+        return;
+      }
       if (msg.t === "join_room") noteJoin(msg.room, msg.password);
       else if (msg.t === "set_team") teamAsked = true;
       net.send(msg);
@@ -1173,6 +1183,11 @@ export function start(): Store<AppState> {
       toast(`Match failed: ${errText(err)}`, "error");
       return;
     }
+    // Another match has begun while the connection was down: it gets a screen of its own.
+    if (match.seed !== matchSeed) dropHeldMatch();
+    matchSeed = match.seed;
+    if (heldMatch !== null) window.clearTimeout(heldMatch);
+    heldMatch = null;
     // A page that fell behind gets the match it is in once more: whoever has the lobby or the settings open stays there.
     const again = store.state.inMatch && snap !== null && you === matchSeat && !teamAsked;
     matchSeat = you;
@@ -1421,6 +1436,8 @@ export function start(): Store<AppState> {
           pending: null,
           screen: keep ? store.state.screen : "room",
         });
+        // It ended while the connection was down.
+        if (!msg.room.in_match) dropHeldMatch();
         if (mapChange !== null && msg.room.map?.id === mapChange.library) mapChange.settle(null);
         if (!sameRoom) matchNames.clear();
         for (const p of msg.room.players) matchNames.set(p.id, p.name);
@@ -1567,14 +1584,32 @@ export function start(): Store<AppState> {
     }, delay);
   }
 
+  /** The match held on screen did not come back in time, or is over: the lobby shows. */
+  function dropHeldMatch(): void {
+    if (heldMatch === null) return;
+    window.clearTimeout(heldMatch);
+    heldMatch = null;
+    // The player may have left it meanwhile.
+    if (store.state.inMatch && store.state.room !== null) showRoom();
+  }
+
+  /** The room's page instead of a match. Its editor stays up, and keeps the work if the room does not come back. */
+  function showRoom(): void {
+    store.set({ inMatch: false, tickHz: 0, showScores: false, screen: editingRoomMap() ? "editor" : "room" });
+  }
+
   /** The socket dropped while in a room: show the banner and retry with the resume token. */
   function beginReconnect(): void {
     if (!store.state.reconnecting) {
       const now = performance.now();
       reconnectAttempt = now - reconnectSince < DROPPED_AGAIN_MS ? 1 : 0;
       reconnectSince = now;
-      // The room editor stays up: it says it is reconnecting, and keeps the work if the room does not come back.
-      store.set({ reconnecting: true, inMatch: false, tickHz: 0, showScores: false, screen: editingRoomMap() ? "editor" : "room" });
+      store.set({ reconnecting: true });
+      if (store.state.inMatch) {
+        if (heldMatch !== null) window.clearTimeout(heldMatch);
+        heldMatch = window.setTimeout(dropHeldMatch, HOLD_MATCH_MS);
+        holdView(HOLD_MATCH_MS);
+      } else showRoom();
     }
     scheduleReconnect();
   }
@@ -1902,7 +1937,13 @@ export function start(): Store<AppState> {
 
   async function confirmLeaveMatch(): Promise<void> {
     const leave = await confirmDialog({ title: "Leave the match?", message: "You leave the room.", action: "Leave" });
-    if (leave) net.send({ t: "leave_room" });
+    if (leave) sendLeave();
+  }
+
+  /** Leaves the room. While the connection is down the server would not hear it: then as the banner's Leave does. */
+  function sendLeave(): void {
+    if (store.state.reconnecting) disconnect();
+    else net.send({ t: "leave_room" });
   }
 
   /** A join named a room that is not open: say so, and offer the room list. */

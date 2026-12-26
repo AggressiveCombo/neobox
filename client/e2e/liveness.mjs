@@ -4,7 +4,7 @@
 // relay can drop traffic both ways. The offline case cuts the real socket on chromium (CDP emulation, no routing); the
 // other engines hold the socket silent through the relay while context.setOffline is on, since setOffline leaves an open socket live.
 
-import { button, createRoom, joinByInvite, matchWithGuest, menuName, playFromMenu, setContextOffline, sleep, uniqueName } from "./lib.mjs";
+import { adminPost, button, createRoom, joinByInvite, matchWithGuest, menuName, playFromMenu, setContextOffline, sleep, uniqueName } from "./lib.mjs";
 
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -141,14 +141,33 @@ async function blackhole(s) {
   await banner.waitFor({ state: "visible", timeout: BANNER_MS + 6_000 });
   const shownMs = await bannerMs(host, holeAt);
   check(shownMs <= BANNER_MS, `banner after ${shownMs} ms of silence (budget ${BANNER_MS} ms)`);
+  check(await host.page.locator(".hud-leave").isVisible(), "the match left the screen as soon as its connection was lost");
   await sleep(Math.max(0, HOLD_MS - (Date.now() - holeAt)));
   check(await banner.isVisible(), "the banner hid while the link was still down");
+  check(await host.page.locator(".room-dock-status").isVisible(), "a match that does not come back never gave way to the lobby");
   host.link.hole = false;
   const back = Date.now();
   await banner.waitFor({ state: "hidden", timeout: RECOVER_MS });
   const recoverMs = Date.now() - back;
   await host.page.locator(".hud-leave").waitFor({ state: "visible", timeout: RECOVER_MS });
   return `banner ${shownMs} ms after the link went silent; match back ${recoverMs} ms after the link returned`;
+}
+
+/** The match ends while a player's link is down: they come back to the lobby, not to the match's last picture. */
+async function overMeanwhile(s) {
+  const { host, guest, code } = await matchWithGuest(s, { clipboard: false });
+  const banner = guest.page.locator(BANNER);
+  guest.link.hole = true;
+  await banner.waitFor({ state: "visible", timeout: BANNER_MS + 6_000 });
+  const ended = await adminPost(s.base, `/admin/api/rooms/${code}`, { action: "end_match" });
+  check(ended.status < 300, `end_match: HTTP ${ended.status}`);
+  await host.page.locator(".room-dock").waitFor({ state: "visible" });
+  guest.link.hole = false;
+  await banner.waitFor({ state: "hidden", timeout: RECOVER_MS });
+  await guest.page.locator(".room-dock").waitFor({ state: "visible" });
+  await sleep(1_000);
+  check((await guest.page.locator(".hud-leave").count()) === 0, "the ended match is still on screen");
+  return "back in the lobby of a match that ended meanwhile";
 }
 
 async function slowLink(s) {
@@ -283,6 +302,7 @@ async function liveRegions(s) {
 export const livenessScenarios = [
   { name: "live regions", run: (s) => liveRegions(linked(s, { route: s.env.browser.browserType().name() !== "chromium" })) },
   { name: "liveness blackhole", run: (s) => blackhole(linked(s)), serial: true },
+  { name: "liveness match over meanwhile", run: (s) => overMeanwhile(linked(s)), serial: true },
   { name: "liveness slow link", run: (s) => slowLink(linked(s)) },
   { name: "liveness offline", run: (s) => offlineLink(linked(s, { route: s.env.browser.browserType().name() !== "chromium" })), serial: true },
   { name: "liveness drop closes create room", run: (s) => dropClosesCreateRoom(linked(s)) },

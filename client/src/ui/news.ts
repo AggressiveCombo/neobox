@@ -21,7 +21,11 @@ interface NewsEntry {
 const NEWS: NewsEntry[] = [
   {
     date: "2026-12-26",
-    items: ["If you live far from the server, the game opens about a fifth of a second sooner on your first visit."],
+    items: [
+      "When your connection drops during a match, the match stays on screen while the game reconnects. The lobby used to flash up every time. What you write in the chat meanwhile is kept.",
+      "Once your connection is back after a longer outage, you are in the match again within two seconds. It could take up to eight.",
+      "If you live far from the server, the game opens about a fifth of a second sooner on your first visit.",
+    ],
   },
   {
     date: "2026-12-26",
