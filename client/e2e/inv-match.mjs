@@ -1,7 +1,7 @@
 // Inventory rows for the match HUD, its menu, chat, input, offline, phone and editor screens. Each scenario names
 // the rows it proves in `inv`; every check asserts a row's "shows" column, with role/name locators where they exist.
 
-import { allowYouTube, answerInvite, builtinMaps, button, createRoom, DIST_DIR, dismissRotateGate, joinByInvite, matchWithGuest, menuName, navTo, playFromMenu, probeChanges, roomTitle, signedIn, sleep, startMatch, startServer, uniqueName, waitForPixels, waitQuiet, waitStable } from "./lib.mjs";
+import { allowYouTube, answerInvite, builtinMaps, button, createRoom, DIST_DIR, dismissRotateGate, editorReady, joinByInvite, matchWithGuest, menuName, navTo, playFromMenu, probeChanges, roomTitle, signedIn, sleep, startMatch, startServer, uniqueName, waitForPixels, waitQuiet, waitStable } from "./lib.mjs";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1351,7 +1351,7 @@ async function matchEditorMenu(s) {
   const { page } = user;
   await navTo(page, "Map editor");
   const canvas = editorCanvas(page);
-  await canvas.waitFor({ state: "visible" });
+  await editorReady(page);
   // The canvas takes the stage's size (the side panel and viewport decide it); its first paint, a frame or more after the box is known, sets its backing store at the device ratio. Wait for that paint: a snapshot right after "visible" still sees the 300x150 default.
   await page.waitForFunction(
     () => {
@@ -1407,7 +1407,7 @@ async function matchEditorSave(s) {
   const user = await signedIn(s, "edsave");
   const { page } = user;
   await navTo(page, "Map editor");
-  await editorCanvas(page).waitFor({ state: "visible" });
+  await editorReady(page);
   const modal = page.locator("dialog.modal[open]");
   await button(page, "Menu").click();
   await page.getByRole("button", { name: "Save to library", exact: true }).click();
@@ -1433,7 +1433,7 @@ async function matchEditorGuest(s) {
   await page.goto(s.base);
   await menuName(page).waitFor();
   await navTo(page, "Map editor");
-  await editorCanvas(page).waitFor({ state: "visible" });
+  await editorReady(page);
   await button(page, "Menu").click();
   for (const name of ["Save on this device", "Load file", "Download", "Copy map code", "New map"]) {
     check(await page.getByRole("button", { name, exact: true }).first().isVisible(), `editor menu has no ${name}`);
@@ -1463,7 +1463,7 @@ async function matchEditorInspector(s) {
   const { page } = user;
   await navTo(page, "Map editor");
   const canvas = editorCanvas(page);
-  await canvas.waitFor({ state: "visible" });
+  await editorReady(page);
   const box = await waitStable(canvas);
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
@@ -1520,7 +1520,7 @@ async function matchEditorPanelAndMode(s) {
   const { page } = user;
   await navTo(page, "Map editor");
   const canvas = editorCanvas(page);
-  await canvas.waitFor({ state: "visible" });
+  await editorReady(page);
   const side = page.getByRole("complementary", { name: "Inspector", exact: true });
   await side.waitFor({ state: "visible" });
   const wideBefore = (await waitStable(canvas)).width;
@@ -1560,7 +1560,7 @@ async function matchEditorDrawnPlays(s) {
   const { page } = user;
   await navTo(page, "Map editor");
   const canvas = editorCanvas(page);
-  await canvas.waitFor({ state: "visible" });
+  await editorReady(page);
   const box = await waitStable(canvas);
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
@@ -1615,7 +1615,7 @@ async function matchEditorDraftTitle(s) {
   });
   await navTo(page, "Map editor");
   const canvas = editorCanvas(page);
-  await canvas.waitFor({ state: "visible" });
+  await editorReady(page);
   const title = page.getByRole("textbox", { name: "Editor map name", exact: true });
   const name = uniqueName("eddraft");
   await title.fill(name);
@@ -1653,7 +1653,7 @@ async function matchEditorPasteMessages(s) {
   const { page } = user;
   await navTo(page, "Map editor");
   const canvas = editorCanvas(page);
-  await canvas.waitFor({ state: "visible" });
+  await editorReady(page);
   const menu = page.locator(".editor-menu");
   const toast = (text, kind) => page.locator(`.toast-${kind}`).filter({ hasText: text });
   const pasteBox = page.getByRole("textbox", { name: "Map code to open", exact: true });
@@ -1710,10 +1710,8 @@ async function matchEditorTestPlayPending(s) {
   await page.goto(s.base);
   await menuName(page).waitFor();
   await navTo(page, "Map editor");
-  const canvas = page.locator("canvas.editor-canvas");
-  await canvas.waitFor({ state: "visible" });
   // Test play refuses a map with no spawn before it loads the engine; one spawn is enough for Endless.
-  const box = await waitStable(canvas);
+  const box = await editorReady(page);
   await button(page, "Spawn").click();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   const test = page.locator('button[aria-label="Test play"]');

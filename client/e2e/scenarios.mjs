@@ -18,6 +18,7 @@ import {
   measureFirstChange,
   navTo,
   drumOption,
+  editorReady,
   rollDrum,
   waitStable,
   PASSWORD,
@@ -2032,7 +2033,7 @@ async function editor(s) {
 
   // Save to library (signed in).
   await navTo(page, "Map editor");
-  await canvas.waitFor({ state: "visible" });
+  await editorReady(page);
   const name = uniqueName("edsave");
   await button(page, "Menu").click();
   await page.getByRole("button", { name: "Save to library", exact: true }).click();
@@ -2070,9 +2071,7 @@ async function editorPanel(s) {
   await page.goto(s.base);
   await menuName(page).waitFor();
   await navTo(page, "Map editor");
-  const canvas = page.locator("canvas.editor-canvas");
-  await canvas.waitFor({ state: "visible" });
-  const box = await waitStable(canvas);
+  const box = await editorReady(page);
   const at = (x, y) => ({ x: box.x + box.width * x, y: box.y + box.height * y });
   const tap = async (p) => page.mouse.click(p.x, p.y);
   const drag = async (from, to) => {

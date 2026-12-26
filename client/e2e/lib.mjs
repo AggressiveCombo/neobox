@@ -124,6 +124,14 @@ export async function waitStable(locator, timeoutMs = STEP_TIMEOUT) {
   }
 }
 
+/** Waits until the map editor has loaded its map (it takes no input before) and stands still; returns the canvas box. */
+export async function editorReady(page) {
+  const canvas = page.locator("canvas.editor-canvas");
+  await canvas.waitFor({ state: "visible" });
+  await page.locator(".editor-loading").waitFor({ state: "hidden" });
+  return waitStable(canvas);
+}
+
 /** Cleanup callbacks (server, browser, temp dirs); run on exit, in reverse order. */
 const cleanups = [];
 export function onCleanup(fn) {

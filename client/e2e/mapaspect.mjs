@@ -1,5 +1,5 @@
 import { PNG } from "pngjs";
-import { button, createRoom, draftWhere, menuName, navTo, sleep, signedIn, uniqueName } from "./lib.mjs";
+import { button, createRoom, draftWhere, editorReady, menuName, navTo, sleep, signedIn, uniqueName } from "./lib.mjs";
 
 const check = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -61,7 +61,7 @@ async function mapAspectEditor(s) {
   const { page } = user;
   await navTo(page, "Map editor");
   const canvas = page.locator("canvas.editor-canvas");
-  await canvas.waitFor({ state: "visible" });
+  await editorReady(page);
   await sleep(500);
   const box = await canvas.boundingBox();
   check(box && box.width > 100 && box.height > 100, "editor canvas has no size");
@@ -152,7 +152,7 @@ async function matchStageSurround(s) {
   });
   await navTo(page, "Map editor");
   const canvas = page.locator("canvas.editor-canvas");
-  await canvas.waitFor({ state: "visible" });
+  await editorReady(page);
   await button(page, "Menu").click();
   await page.locator(".editor-list .editor-item").first().click();
   const replace = page.getByRole("alertdialog", { name: "Replace the current map?", exact: true });
