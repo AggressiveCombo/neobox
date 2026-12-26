@@ -10,6 +10,16 @@ import { LOGO_URL } from "./ui/logo";
 import { startSeason } from "./ui/season";
 import { returnToRoom } from "./versions";
 
+/**
+ * Waits for the stylesheet, which comes after the boot screen (build.ts). WebKit does not hold a module script back for it,
+ * and the app reads its font, colours and sizes from it. One that failed never loads: the app is no use without it, and the
+ * boot screen stays and says to reload the page.
+ */
+async function stylesReady(): Promise<void> {
+  if (getComputedStyle(document.documentElement).getPropertyValue("--font") !== "") return;
+  await new Promise((resolve) => document.querySelector('link[rel="stylesheet"]')?.addEventListener("load", resolve, { once: true }));
+}
+
 /** Longest the boot screen waits for the UI typeface before the app draws with the fallback (a very slow first visit). */
 const FONT_WAIT_MS = 1500;
 
@@ -25,6 +35,7 @@ async function fontReady(): Promise<void> {
   await Promise.race([loads, new Promise((resolve) => setTimeout(resolve, FONT_WAIT_MS))]);
 }
 
+await stylesReady();
 startTheme();
 startSeason();
 // the page is about to be replaced: nothing of this one starts

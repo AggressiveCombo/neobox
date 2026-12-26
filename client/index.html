@@ -21,6 +21,130 @@
     <link rel="apple-touch-icon" href="./public/icons/apple-touch-icon.png" />
     <link rel="manifest" href="./public/manifest.webmanifest" />
     <link rel="stylesheet" href="./src/style.css" />
+    <style>
+      /* What shows before the stylesheet has arrived: the boot screen, in the first colours of src/style.css. build.ts puts the
+         stylesheet behind it. */
+      :root {
+        --brand-tile: #000000;
+        --brand: linear-gradient(90deg, #0095ff, #0080ff);
+        --ground: #f7f7f7;
+        --ink: #0a0a0a;
+        --muted: #5c5c5c;
+        --ease: cubic-bezier(0.2, 0, 0, 1);
+        --tilt: -30deg;
+        --margin: 16px;
+      }
+
+      /* until the script knows the theme (theme.ts) */
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme]) {
+          color-scheme: dark;
+          --brand-tile: transparent;
+          --ground: #0a0a0a;
+          --ink: #f2f2f2;
+          --muted: #a6a6a6;
+        }
+      }
+
+      .mark {
+        flex: none;
+        display: inline-block;
+        width: 28px;
+        height: 28px;
+        background: var(--brand-tile);
+        position: relative;
+      }
+
+      .mark::after {
+        content: "";
+        position: absolute;
+        inset: 20%;
+        background: var(--brand);
+        transform: rotate(var(--tilt));
+      }
+
+      .loader {
+        display: inline-block;
+        width: 18px;
+        height: 18px;
+        background: var(--ink);
+        animation: box-tip 900ms infinite;
+      }
+
+      @keyframes box-tip {
+        0% {
+          animation-timing-function: ease-out;
+        }
+        /* On its edge the box stands half its diagonal over the ground. */
+        30% {
+          transform: translateY(-20.7%) rotate(45deg);
+          animation-timing-function: ease-in;
+        }
+        60%,
+        100% {
+          transform: rotate(90deg);
+        }
+      }
+
+      #boot {
+        position: fixed;
+        inset: 0;
+        z-index: 7;
+        display: grid;
+        place-items: center;
+        background: var(--ground);
+        font-family: var(--font, system-ui, sans-serif);
+        transition: opacity 180ms var(--ease);
+      }
+
+      #boot.is-leaving {
+        opacity: 0;
+      }
+
+      .boot-stack {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 28px;
+        animation: boot-in 200ms var(--ease) both;
+      }
+
+      .boot-mark {
+        width: 56px;
+        height: 56px;
+      }
+
+      /* A script that never arrives or never starts says so instead of spinning forever; CSS only, as the script is what failed. */
+      .boot-slow {
+        max-width: 40ch;
+        margin: 0;
+        padding-inline: var(--margin);
+        color: var(--muted);
+        text-align: center;
+        text-wrap: balance;
+        animation: boot-slow 200ms var(--ease) 8s both;
+      }
+
+      /* Here, or the work-in-progress line would stand over the boot screen and fade out when the stylesheet arrives. */
+      :root[data-wip-off] .wip-mark {
+        opacity: 0;
+        visibility: hidden;
+        transition: opacity 160ms var(--ease), visibility 0s 160ms;
+      }
+
+      @keyframes boot-in {
+        from {
+          opacity: 0;
+        }
+      }
+
+      @keyframes boot-slow {
+        from {
+          opacity: 0;
+          visibility: hidden;
+        }
+      }
+    </style>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",

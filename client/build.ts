@@ -61,14 +61,15 @@ for (const [file, { entryPoint }] of Object.entries(result.metafile?.outputs ?? 
   await rm(`${out}/${basename(file)}.map`, { force: true });
 }
 
-// The menu waits for this font (src/main.ts), so it starts with the page, not after the stylesheet. Added here: Bun looks
-// for every file index.html names among the sources.
+// The boot screen shows as soon as the page is there: its styles are in index.html, and the stylesheet comes after it, so it
+// holds up only what follows. The scripts still wait for it. The menu also waits for the font (src/main.ts), so that starts
+// with the page, not after the stylesheet; added here, as Bun looks for every file index.html names among the sources.
 const page = `${out}/index.html`;
 const html = await Bun.file(page).text();
+const stylesheet = /<link rel="stylesheet"[^>]*>/.exec(html)?.[0];
+if (stylesheet === undefined || !html.includes("</body>")) throw new Error("the built index.html has no stylesheet link to move");
 const font = '<link rel="preload" href="/fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>';
-const stylesheet = '<link rel="stylesheet"';
-if (!html.includes(stylesheet)) throw new Error("the built index.html has no stylesheet link to put the font before");
-await Bun.write(page, html.replace(stylesheet, () => font + stylesheet));
+await Bun.write(page, html.replace(stylesheet, () => font).replace("</body>", () => `${stylesheet}</body>`));
 
 await cp(`${root}/public`, out, { recursive: true });
 if (await wasmFile.exists()) await rename(`${out}/neobox.wasm`, `${out}/${engineName}`);

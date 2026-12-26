@@ -1253,24 +1253,8 @@ table.data .r {
 
 /* ------------------------------------------------------------- the box */
 
-/* The mark: the logo itself (public/logo.svg), drawn in CSS so it scales crisply. */
-.mark {
-  flex: none;
-  display: inline-block;
-  width: 28px;
-  height: 28px;
-  background: var(--brand-tile);
-  position: relative;
-}
-
-.mark::after {
-  content: "";
-  position: absolute;
-  inset: 20%;
-  background: var(--brand);
-  transform: rotate(var(--tilt));
-}
-
+/* .mark (the logo, public/logo.svg, drawn in CSS so it scales crisply), .loader (one box tipping over on the spot, again and
+   again) and the boot screen are styled in index.html: they show before this file has arrived. */
 .wordmark {
   display: inline-flex;
   align-items: center;
@@ -1283,32 +1267,8 @@ table.data .r {
   text-decoration: none;
 }
 
-/* Loading: one box tipping over on the spot, again and again. */
-.loader {
-  display: inline-block;
-  width: 18px;
-  height: 18px;
-  background: var(--ink);
-  animation: box-tip 900ms infinite;
-}
-
 .loader.accent {
   background: var(--accent);
-}
-
-@keyframes box-tip {
-  0% {
-    animation-timing-function: ease-out;
-  }
-  /* On its edge the box stands half its diagonal over the ground. */
-  30% {
-    transform: translateY(-20.7%) rotate(45deg);
-    animation-timing-function: ease-in;
-  }
-  60%,
-  100% {
-    transform: rotate(90deg);
-  }
 }
 
 .loading-line {
@@ -1557,51 +1517,6 @@ body:has(.hud-root) #update-ready {
   background: color-mix(in srgb, var(--ground) 32%, transparent);
 }
 
-#boot {
-  position: fixed;
-  inset: 0;
-  z-index: 7;
-  display: grid;
-  place-items: center;
-  background: var(--ground);
-  transition: opacity 180ms var(--ease);
-}
-
-#boot.is-leaving {
-  opacity: 0;
-}
-
-.boot-stack {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 28px;
-  animation: appear 200ms var(--ease) both;
-}
-
-.boot-mark {
-  width: 56px;
-  height: 56px;
-}
-
-/* A script that never arrives or never starts says so instead of spinning forever; CSS only, as the script is what failed. */
-.boot-slow {
-  max-width: 40ch;
-  margin: 0;
-  padding-inline: var(--margin);
-  color: var(--muted);
-  text-align: center;
-  text-wrap: balance;
-  animation: boot-slow 200ms var(--ease) 8s both;
-}
-
-@keyframes boot-slow {
-  from {
-    opacity: 0;
-    visibility: hidden;
-  }
-}
-
 /* --------------------------------------------------------------- motion */
 
 @keyframes appear {
@@ -1778,9 +1693,9 @@ body:has(.hud-root) #update-ready {
 }
 /* Work in progress: one quiet line across the top of the window, with Bug and Suggest at its end. It takes its own height
    (--wip-h on the root), and every full-window layer starts below it (#ui, .hud-root, .offline.playing, the game
-   view in app.ts). Game views and the main menu drop it (app.ts, data-wip-off, which index.html starts with so the line
-   never shows before the first screen): a match needs the height and its menu
-   has Bug and Suggest; the main menu has its own. */
+   view in app.ts). Game views and the main menu drop it (app.ts, data-wip-off, which index.html starts with and styles, so
+   the line never shows before the first screen): a match needs the height and its menu has Bug and Suggest; the main menu has
+   its own. */
 .wip-mark {
   position: fixed;
   top: 0;
@@ -1920,11 +1835,6 @@ body:has(.hud-root) #update-ready {
 }
 :root[data-wip-off] {
   --wip-h: 0px;
-}
-:root[data-wip-off] .wip-mark {
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 160ms var(--ease), visibility 0s 160ms;
 }
 /* Notifications (ui/notifications.ts): the list in the modal; the bell is in the menu's tools (menu.css). */
 .notify-list {
