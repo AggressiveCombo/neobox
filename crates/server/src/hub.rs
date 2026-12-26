@@ -387,11 +387,16 @@ struct Socket {
     evict: mpsc::UnboundedSender<Option<String>>,
 }
 
-/// Maps players send decode one at a time: a small code grows to many times its size while it is parsed.
-static DECODE: Semaphore = Semaphore::const_new(1);
-/// Maps of players being decoded or waiting for it, 8 in all and 3 of one address, so that no address keeps everyone
-/// else out. Each holds its code, up to 2 MB.
-static DECODE_QUEUE: Shares = Shares::new(8, 3);
+/// The decodes of maps players send.
+struct Decodes {
+    /// One at a time: a small code grows to many times its size while it is parsed.
+    turn: Semaphore,
+    /// Those that run or wait, 8 in all and 3 of one address, so that no address keeps everyone else out. Each holds its
+    /// code, up to 2 MB.
+    queue: Shares,
+}
+
+static DECODES: Decodes = Decodes::new();
 /// The server's own decodes (rotation, map review) take turns apart from the players', so nobody's maps hold them up.
 static OWN_DECODE: Semaphore = Semaphore::const_new(1);
 
@@ -407,12 +412,22 @@ pub struct DecodeTurn {
     _place: Held<'static>,
 }
 
+impl Decodes {
+    const fn new() -> Decodes {
+        Decodes { turn: Semaphore::const_new(1), queue: Shares::new(8, 3) }
+    }
+
+    async fn turn_for(&'static self, ip: IpAddr) -> Option<DecodeTurn> {
+        let place = if local_address(ip) { self.queue.take_any(1) } else { self.queue.take(limit_key(ip), 1) }?;
+        let turn = self.turn.acquire().await.expect("the semaphore is never closed");
+        Some(DecodeTurn { _turn: turn, _place: place })
+    }
+}
+
 /// Waits for a turn to decode a map a player at `ip` sent; `None` at once when too many wait already, of everyone or of
 /// that address. A local address (see [`local_address`]) has no share of its own.
 pub async fn decode_turn_for(ip: IpAddr) -> Option<DecodeTurn> {
-    let place = if local_address(ip) { DECODE_QUEUE.take_any(1) } else { DECODE_QUEUE.take(limit_key(ip), 1) }?;
-    let turn = DECODE.acquire().await.expect("the semaphore is never closed");
-    Some(DecodeTurn { _turn: turn, _place: place })
+    DECODES.turn_for(ip).await
 }
 
 /// Runs `f`, the decode of a map a player at `ip` sent, on a blocking thread in its turn. The error says why it did not
@@ -1109,27 +1124,29 @@ mod tests {
     #[tokio::test]
     async fn maps_past_the_queue_are_refused_at_once() {
         use std::task::{Context, Poll, Waker};
+        // not the server's, which the tests beside this one decode their maps with
+        static DECODES: Decodes = Decodes::new();
         let address = |n: u8| IpAddr::from([192, 0, 2, n]);
         {
             // polled once, a turn has its place or has been refused, without any waiting
             let mut cx = Context::from_waker(Waker::noop());
-            let mut mine: Vec<_> = (0..4).map(|_| Box::pin(decode_turn_for(address(91)))).collect();
+            let mut mine: Vec<_> = (0..4).map(|_| Box::pin(DECODES.turn_for(address(91)))).collect();
             let asked: Vec<_> = mine.iter_mut().map(|turn| turn.as_mut().poll(&mut cx)).collect();
             assert!(matches!(asked[3], Poll::Ready(None)), "a fourth of one address is refused");
             assert!(asked[..3].iter().all(|turn| !matches!(turn, Poll::Ready(None))));
-            let mut theirs = Box::pin(decode_turn_for(address(92)));
+            let mut theirs = Box::pin(DECODES.turn_for(address(92)));
             assert!(!matches!(theirs.as_mut().poll(&mut cx), Poll::Ready(None)), "another address is still let in");
         }
         let ip = address(90);
         let local = "127.0.0.1".parse().unwrap();
-        let mut turns = vec![decode_turn_for(local).await.unwrap()];
-        let waiting: Vec<_> = (0..7).map(|_| tokio::spawn(decode_turn_for(local))).collect();
+        let mut turns = vec![DECODES.turn_for(local).await.unwrap()];
+        let waiting: Vec<_> = (0..7).map(|_| tokio::spawn(DECODES.turn_for(local))).collect();
         tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(decoding(ip, || ()).await, Err(BUSY));
+        assert!(DECODES.turn_for(ip).await.is_none());
         turns.clear();
         for w in waiting {
             assert!(w.await.unwrap().is_some());
         }
-        assert_eq!(decoding(ip, || ()).await, Ok(()));
+        assert!(DECODES.turn_for(ip).await.is_some());
     }
 }
