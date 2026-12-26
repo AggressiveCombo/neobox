@@ -697,8 +697,8 @@ async function matchSpectateJoin(s) {
   await menuItem(late.page, "Show lobby").click();
   await late.page.locator(".room-team-pick").getByText("Spectate", { exact: true }).click();
   // Choosing Spectate can return the lobby to the match by itself, so "Back to game" may be gone before a click lands: the spectator bar is the signal.
-  // Of the page itself: who was watching before has the old bar in the copy of the old page, too, while that fades.
-  const label = late.page.locator("#ui > .hud-root > .hud-spectate-label");
+  // Of the page itself: who was watching before has the old bar in the old page, too, while that fades.
+  const label = late.page.locator(".screen-box:not(.screen-out) > .hud-root > .hud-spectate-label");
   await label.waitFor({ state: "visible" });
   const text = await label.locator(".hud-spectate-name").textContent();
   check(text.startsWith("Spectating"), `late joiner's spectator bar reads "${text}"`);

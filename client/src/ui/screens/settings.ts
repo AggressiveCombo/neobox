@@ -774,7 +774,6 @@ export const settingsScreen: ScreenFactory = (ctx) => {
       closePicker?.();
       unsubscribe();
       sound.destroy();
-      el.remove();
     },
   };
 };

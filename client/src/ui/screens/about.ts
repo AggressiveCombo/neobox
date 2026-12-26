@@ -197,8 +197,6 @@ export const aboutScreen: ScreenFactory = (ctx) => {
   return {
     el,
     update() {},
-    destroy() {
-      el.remove();
-    },
+    destroy() {},
   };
 };

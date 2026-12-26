@@ -1241,7 +1241,6 @@ export const hudScreen: HudFactory = (ctx) => {
       setPlayerColors(new Map());
       ctx.setObjectiveInTopbar(false);
       releaseTop();
-      el.remove();
     },
   };
 };

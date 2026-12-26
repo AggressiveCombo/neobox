@@ -430,7 +430,6 @@ export const trainingScreen: ScreenFactory = (ctx) => {
       window.removeEventListener("keydown", onKey);
       stopGame();
       engineUi?.destroy();
-      root.remove();
     },
   } satisfies ScreenHandle;
 };

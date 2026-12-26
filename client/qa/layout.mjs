@@ -187,7 +187,7 @@ async function scrollCase(s, base, screen, { nogutter }) {
   await sleep(SETTLE_MS);
   const scrollsNow = () =>
     page.evaluate(() => {
-      const ui = document.querySelector("#ui");
+      const ui = document.querySelector(".screen-box");
       return ui.scrollHeight > ui.clientHeight;
     });
   // before: the menu with no scrollbar; after: the screen opened from it, at the first height where it scrolls

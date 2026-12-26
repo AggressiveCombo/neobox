@@ -22,6 +22,13 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-26",
     items: [
+      "The snow keeps falling in matches in every browser. It used to stop during the countdown if your browser was drawing without the graphics card, which also happens after its graphics process has crashed. Restart the browser then, and it uses the card again.",
+      "Going from one page to another is quicker on slower computers and phones, most of all when you leave Settings or the map editor.",
+    ],
+  },
+  {
+    date: "2026-12-26",
+    items: [
       "In full rooms on slower computers, the game stays smoother while the scoreboard is open, and going from the lobby to the match and back takes less time.",
       "On big maps and slow computers, matches had a tiny hitch every five seconds. It is about half as long now.",
     ],
@@ -85,7 +92,7 @@ const NEWS: NewsEntry[] = [
   {
     date: "2026-12-25",
     items: [
-      "Merry Christmas! Snow falls over the whole game until January 6. You can turn it off with Christmas theme in Settings > Display. In a browser that draws without a graphics card, no snow falls in matches, so the game keeps its speed.",
+      "Merry Christmas! Snow falls over the whole game until January 6. You can turn it off with Christmas theme in Settings > Display.",
       "You can block a player: in a friend request, your friends list, a profile or a room's player menu. Their friend requests no longer reach you, and they are not told.",
       "Mute music in a match now mutes the match music. Until now it only muted the main menu's.",
       "Explosions are easier to see: a white blast with an orange rim, as wide as the blast really is.",

@@ -265,7 +265,6 @@ export const friendsScreen: ScreenFactory = (ctx) => {
     },
     destroy() {
       clearInterval(timer);
-      el.remove();
     },
   };
 };

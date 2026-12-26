@@ -88,6 +88,7 @@ export interface AppCtx {
 export interface ScreenHandle {
   readonly el: HTMLElement;
   update(state: AppState, prev: AppState): void;
+  /** Ends the screen's work. Its element stays: the app takes it out once it has faded (ui/transition.ts). */
   destroy(): void;
 }
 

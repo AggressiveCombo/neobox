@@ -1262,7 +1262,7 @@ export const roomScreen: ScreenFactory = (ctx: AppCtx) => {
     },
     { passive: true },
   );
-  // Keep chat pinned to the newest message once mounted into #ui, resized, or revealed on the mobile Chat tab.
+  // Keep chat pinned to the newest message once mounted, resized, or revealed on the mobile Chat tab.
   const chatSize = new ResizeObserver(() => {
     if (stickChatToBottom) scrollChatToBottom();
   });

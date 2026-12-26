@@ -67,7 +67,7 @@
 
 /* Playing layer */
 
-:is(#ui, .screen-out) > .offline.playing {
+#ui > .screen-box > .offline.playing {
   position: fixed;
   inset: var(--wip-h) 0 0 0;
   z-index: 2;
@@ -86,7 +86,7 @@
   user-select: none;
 }
 
-:is(#ui, .screen-out) > .offline.playing > * {
+#ui > .screen-box > .offline.playing > * {
   pointer-events: auto;
 }
 
@@ -326,7 +326,7 @@
 }
 
 @media (max-height: 500px) {
-  :is(#ui, .screen-out) > .offline.playing {
+  #ui > .screen-box > .offline.playing {
     padding-block: 4px;
   }
 

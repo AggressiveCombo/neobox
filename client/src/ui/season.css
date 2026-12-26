@@ -123,7 +123,7 @@
 /* Snow on the upper edge of a thing: a stretch of one long picture, its ends rounded off. */
 :root[data-season="christmas"] :is(.panel, dialog.modal)::before,
 :root[data-season="christmas"] .home-title::before,
-:root[data-season="christmas"] #stage:has(~ #ui > .page.home)::after {
+:root[data-season="christmas"] #stage:has(~ #ui > .screen-box:not(.screen-out) > .page.home)::after {
   content: "";
   position: absolute;
   z-index: 1;
@@ -179,7 +179,7 @@
 }
 
 /* On the menu's card: its corners are round, so the snow lies between them. */
-:root[data-season="christmas"] #stage:has(~ #ui > .page.home)::after {
+:root[data-season="christmas"] #stage:has(~ #ui > .screen-box:not(.screen-out) > .page.home)::after {
   position: fixed;
   z-index: 1;
   top: calc(var(--view-y) - 19px);

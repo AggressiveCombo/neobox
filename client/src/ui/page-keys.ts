@@ -27,7 +27,7 @@ function isTextField(el: Element): boolean {
 }
 
 function isShown(el: Element): boolean {
-  return el.checkVisibility({ visibilityProperty: true }) && el.closest("[inert]") === null;
+  return el.checkVisibility({ visibilityProperty: true }) && el.closest("[inert], .screen-out") === null;
 }
 
 /** Whether `el` scrolls and has more that way. */
@@ -140,7 +140,7 @@ function listEnd(from: HTMLElement, last: boolean): HTMLElement | null {
  * or in a text field. On a page with several parts (the editor) only the part the focus is in.
  */
 function unread(scope: HTMLElement, sign: 1 | -1): HTMLElement | null {
-  const boxes = [scope, ...scope.querySelectorAll<HTMLElement>(scope === document.body ? "#ui" : "[tabindex]")].filter((el) => hasMore(el, sign) && isShown(el));
+  const boxes = [scope, ...scope.querySelectorAll<HTMLElement>(scope === document.body ? ".screen-box" : "[tabindex]")].filter((el) => hasMore(el, sign) && isShown(el));
   const active = document.activeElement;
   const around = boxes.find((el) => el.contains(active));
   if (around !== undefined) return active !== null && isTextField(active) ? around : null;
@@ -152,7 +152,7 @@ export function pageKeys(e: KeyboardEvent, scope: HTMLElement): void {
   if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
   const active = document.activeElement;
   // With the focus nowhere, or behind the dialog, the way starts at the whole of the page or the dialog.
-  const from = active instanceof HTMLElement && active !== document.body && scope.contains(active) ? active : (scope.querySelector<HTMLElement>("#ui") ?? scope);
+  const from = active instanceof HTMLElement && active !== document.body && scope.contains(active) ? active : (scope.querySelector<HTMLElement>(".screen-box") ?? scope);
   let to: HTMLElement | null = null;
   if (e.key === "/") {
     if (isTextField(from)) return;

@@ -66,5 +66,5 @@ export function openEditor(ctx: AppCtx, reopen: () => void): ScreenHandle {
       );
     },
   );
-  return { el, update() {}, destroy: () => el.remove() };
+  return { el, update() {}, destroy() {} };
 }

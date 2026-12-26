@@ -231,7 +231,6 @@ export const doctorScreen: ScreenFactory = (ctx) => {
     update() {},
     destroy() {
       run++;
-      el.remove();
     },
   };
 };

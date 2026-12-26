@@ -26,7 +26,7 @@
 //   - boxes with no width or no height (an empty list or status line shows nothing, so its move is not seen);
 //   - a change of an element's height alone: it grew or shrank below what it shows (a list filling in). Whatever it
 //     pushes is still a move of the elements below it;
-//   - layout-shift entries whose only source is a screen root (#ui's child): the same root switching views (Training's
+//   - layout-shift entries whose only source is a screen root (a .screen-box's child): the same root switching views (Training's
 //     loading page to its game view) is a screen change, which the anchors check covers;
 //   - the scroll Playwright makes to bring a control into view before clicking it (done before the "before" sample).
 //
@@ -118,9 +118,9 @@ const LS_INIT = () => {
     new PerformanceObserver((list) => {
       for (const e of list.getEntries()) {
         const nodes = (e.sources ?? []).map((s) => s.node);
-        // A screen root (a direct child of #ui) that moves is the same root switching views (Training's loading page to
+        // A screen root (the child of a .screen-box) that moves is the same root switching views (Training's loading page to
         // its game view): a screen change, which the anchors check covers, not content moving inside a screen.
-        const root = nodes.length > 0 && nodes.every((n) => n?.parentElement?.id === "ui");
+        const root = nodes.length > 0 && nodes.every((n) => n?.parentElement?.classList.contains("screen-box"));
         window.__lsEntries.push({ v: e.value, t: e.startTime, rec: e.hadRecentInput, root, src: nodes.map(name) });
       }
     }).observe({ type: "layout-shift", buffered: true });

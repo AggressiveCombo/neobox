@@ -55,7 +55,8 @@ import { needsServer, offlinePage } from "./ui/offline-page";
 import { pageKeys } from "./ui/page-keys";
 import { showToast } from "./ui/toast";
 import { publishScrollbarWidth } from "./ui/scrollbars";
-import { ENTER_MS, holdScreen, playScreenTransition } from "./ui/transition";
+import { reducedMotion } from "./ui/a11y";
+import { ENTER_MS, showScreen } from "./ui/transition";
 import { snowInGame } from "./ui/season";
 
 const SCREEN_FACTORIES: Record<Exclude<Screen, "match" | "editor">, ScreenFactory> = {
@@ -666,7 +667,10 @@ export function start(): Store<AppState> {
   function focusScreen(el: HTMLElement): void {
     if (el.contains(document.activeElement) || document.querySelector("dialog[open]")) return;
     const target = el.querySelector<HTMLElement>("[data-screen-focus]") ?? el.querySelector("h1");
-    if (!target) return;
+    if (!target) {
+      document.querySelector<HTMLElement>(".screen-out :focus")?.blur();
+      return;
+    }
     if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
     target.focus({ preventScroll: true });
   }
@@ -675,7 +679,7 @@ export function start(): Store<AppState> {
    *  The main menu has its own. */
   function syncWipLine(): void {
     const off = mounted === "menu" || mounted === "editor" || inGame();
-    document.documentElement.toggleAttribute("data-wip-off", off);
+    for (const el of [document.documentElement, uiRoot.firstElementChild]) el?.toggleAttribute("data-wip-off", off);
   }
 
   /** The screen's own ground covers the window (a page, the lobby), so nothing under it shows once it has faded in. */
@@ -693,8 +697,7 @@ export function start(): Store<AppState> {
 
   /** Mount a screen factory's output, replacing whatever is shown. */
   function mount(screen: Screen): void {
-    // Read before anything changes: afterwards it would cost a layout of the whole page.
-    const held = current === null ? null : holdScreen(uiRoot, current.el);
+    const fade = current !== null && !reducedMotion();
     // A change right after another one: the screen before the last is done with.
     if (lingering) dropView();
     if (viewShown) sfx.stopLoops();
@@ -718,15 +721,13 @@ export function start(): Store<AppState> {
     wipWatch.observe(handle.el, { attributeFilter: ["class"] });
     backdrop = screen === "menu";
     // A page draws nothing on the game view, so the canvases take their size when it has faded in (below), not during it.
-    const sized = held === null || backdrop || inGame();
-    uiRoot.replaceChildren(handle.el);
-    // Every element inherits the strip's height. Set while the old page is still there, that page is styled anew to be removed.
+    const sized = !fade || backdrop || inGame();
+    // Both before coversView, so the page's styles are worked out once.
+    showScreen(uiRoot, handle.el, fade);
     syncWipLine();
-    // Before coversView, so the page's styles are worked out once.
-    if (held !== null) playScreenTransition(uiRoot, held, handle.el);
     // Under a page that fades in, the menu's clip or the match's last frame stays and is covered. Any other change takes it
     // off at once: a game or the menu draws its own view, and without motion there is nothing to wait for.
-    if (held !== null && viewShown && coversView(handle.el)) {
+    if (fade && viewShown && coversView(handle.el)) {
       lingering = true;
       lingerTimer = window.setTimeout(releaseView, ENTER_MS);
     } else {
@@ -913,9 +914,10 @@ export function start(): Store<AppState> {
     if (store.state.inMatch) ensureRenderer(true);
   }
 
-  /** The work-in-progress strip's height (CSS --wip-h): the game view and the menu fallback sit below it. */
+  /** The work-in-progress strip's height (CSS --wip-h) on this screen: the game view and the menu fallback sit below it. */
   function wipHeight(): number {
-    return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--wip-h")) || 0;
+    const box = uiRoot.firstElementChild;
+    return box === null ? 0 : parseFloat(getComputedStyle(box).getPropertyValue("--wip-h")) || 0;
   }
 
   /**

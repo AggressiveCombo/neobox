@@ -430,8 +430,6 @@ export const browserScreen: ScreenFactory = (ctx) => {
       if (state.notice !== prev.notice) renderNotice(state.notice);
       if (state.invite !== prev.invite) renderInvite(state.invite);
     },
-    destroy() {
-      el.remove();
-    },
+    destroy() {},
   };
 };

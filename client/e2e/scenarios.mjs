@@ -1001,7 +1001,7 @@ async function keyboardPages(s) {
 
   await button(page, "Privacy").click();
   await page.getByRole("heading", { name: "Privacy", exact: true }).waitFor();
-  const scrolled = () => page.evaluate(() => document.querySelector("#ui").scrollTop);
+  const scrolled = () => page.evaluate(() => document.querySelector(".screen-box").scrollTop);
   await page.keyboard.press("Space");
   await until("Space does not scroll a page", async () => (await scrolled()) > 0);
   await page.keyboard.press("Home");
@@ -1542,7 +1542,7 @@ function wipProbe() {
   return {
     shown: visible(strip),
     strip: { left: r.left, top: r.top, width: r.width, height: r.height },
-    want: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--wip-h")),
+    want: parseFloat(getComputedStyle(document.querySelector(".screen-box")).getPropertyValue("--wip-h")),
     vw: document.documentElement.clientWidth,
     lines: span.getClientRects().length,
     fits: strip.scrollWidth <= strip.clientWidth + 0.5,
@@ -2465,8 +2465,8 @@ async function pinnedPartsHoldStill(s) {
   await menuName(page).waitFor();
   const sticky = () =>
     page.evaluate(() => {
-      // #ui is the scrollport, inset by the WIP strip: pinning is measured from its top edge.
-      const ui = document.getElementById("ui").getBoundingClientRect().top;
+      // The page's box is the scrollport, inset by the WIP strip: pinning is measured from its top edge.
+      const ui = document.querySelector(".screen-box").getBoundingClientRect().top;
       return [...document.querySelectorAll("#ui *")]
         .filter((el) => getComputedStyle(el).position === "sticky" && el.getClientRects().length > 0)
         .map((el) => ({ cls: el.className, top: Math.round(el.getBoundingClientRect().top - ui), pin: Math.round(parseFloat(getComputedStyle(el).top) || 0) }));

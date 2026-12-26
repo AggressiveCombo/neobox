@@ -112,10 +112,9 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --fast: 140ms;
   --tilt: -30deg;
-  /* The work-in-progress line's height (.wip-mark below), and the room it takes: every full-window layer starts below it. */
+  /* The work-in-progress line's height (.wip-mark below). */
   --wip-line: 24px;
-  --wip-h: var(--wip-line);
-  /* The page head's height: its least, until kit.ts (headSize) has measured the shown one. */
+  /* The page head's height: its least. kit.ts (headSize) measures the shown one and tells its page. */
   --page-head-h: calc(56px + env(safe-area-inset-top));
 }
 
@@ -249,8 +248,8 @@ h1:focus {
   outline: none;
 }
 
-/* A length, so that the measured height equals its default where it is the same: every element inherits it, and any
-   difference, even in how it is written, styles the whole page again. */
+/* A length, so that the measured height equals its default where it is the same: every element of the page inherits it, and
+   any difference, even in how it is written, styles the whole page again. */
 @property --page-head-h {
   syntax: "<length>";
   inherits: true;
@@ -310,36 +309,41 @@ button,
 }
 
 /*
- * Screens mount into #ui, which lies over the game view and passes clicks
+ * Screens mount into #ui, each in a box of its own (ui/transition.ts), which lies over the game view and passes clicks
  * through except where a screen element sits. A `.page` fills the viewport on
  * the ground colour and scrolls; game screens stay transparent.
  */
 #ui {
   position: fixed;
-  inset: var(--wip-h) 0 0 0;
+  inset: 0;
   z-index: 2;
+  pointer-events: none;
+}
+
+.screen-box {
+  position: absolute;
+  inset: var(--wip-h) 0 0 0;
   display: flex;
   overflow-y: auto;
   scrollbar-gutter: stable;
   /* Focus scrolling keeps a control clear of the sticky page head. */
   scroll-padding-top: var(--page-head-h);
-  pointer-events: none;
 }
 
 /* The menu fits its window, and its card is centred between equal margins: no track to keep. */
-#ui:has(> .page.home) {
+.screen-box:has(> .page.home) {
   scrollbar-gutter: auto;
 }
 
 /* Engines without scrollbar-gutter (Safari before 18.2): a page always keeps its scrollbar's track, so a page that starts
    to scroll does not narrow and move sideways (E52, E74). Game screens show no page, so the view gets no track. */
 @supports not (scrollbar-gutter: stable) {
-  #ui:has(> .page:not(.home)) {
+  .screen-box:has(> .page:not(.home)) {
     overflow-y: scroll;
   }
 }
 
-#ui > * {
+#ui > .screen-box > * {
   pointer-events: auto;
 }
 
@@ -348,7 +352,7 @@ button,
 .page {
   width: 100%;
   min-height: 100%;
-  /* #ui is a row flex box: a stretched page would take the viewport's height and its head and content would shrink into it. Size to the content; min-height still fills the viewport. */
+  /* Its box is a row flex box: a stretched page would take the viewport's height and its head and content would shrink into it. Size to the content; min-height still fills the viewport. */
   align-self: flex-start;
   background: var(--ground);
   padding: 0 var(--margin) calc(24px + env(safe-area-inset-bottom));
@@ -1383,7 +1387,7 @@ dialog.modal[open]::backdrop {
 }
 
 dialog.modal:focus,
-#ui:focus {
+.screen-box:focus {
   outline: none;
 }
 
@@ -1547,31 +1551,15 @@ body:has(.hud-root) #update-ready {
   animation-delay: 80ms;
 }
 
-/* Screen changes (ui/transition.ts): a crossfade. The new screen fades in while a still copy of the old one fades out
-   over it, in a box of the window's old size. Nothing travels, inside the copy either: put back in the page, its own
-   entrances would play again. */
+/* Screen changes (ui/transition.ts): a crossfade. The new screen fades in over the old one, which stays as it is and fades
+   out. Nothing travels. */
 .screen-in {
   animation: screen-in 240ms var(--ease) both;
 }
 
 .screen-out {
-  position: fixed;
-  z-index: 1;
-  display: flex;
-  overflow: hidden;
+  z-index: -1;
   animation: screen-out 160ms var(--ease) both;
-}
-
-.screen-out,
-.screen-out * {
-  pointer-events: none !important;
-}
-
-.screen-out *,
-.screen-out *::before,
-.screen-out *::after {
-  animation: none !important;
-  transition: none !important;
 }
 
 @keyframes screen-in {
@@ -1693,10 +1681,17 @@ body:has(.hud-root) #update-ready {
   margin: 0;
 }
 /* Work in progress: one quiet line across the top of the window, with Bug and Suggest at its end. It takes its own height
-   (--wip-h on the root), and every full-window layer starts below it (#ui, .hud-root, .offline.playing, the game
+   (--wip-h), and every full-window layer starts below it (.screen-box, .hud-root, .offline.playing, the game
    view in app.ts). Game views and the main menu drop it (app.ts, data-wip-off, which index.html starts with and styles, so
    the line never shows before the first screen): a match needs the height and its menu has Bug and Suggest; the main menu has
-   its own. */
+   its own.
+   The height is set on the boxes that make room for the line, never on the root: every element inherits a root value, so
+   each screen change would style the whole page again, and move the screen that leaves. */
+.screen-box,
+.reconnect-banner,
+dialog.modal {
+  --wip-h: var(--wip-line);
+}
 .wip-mark {
   position: fixed;
   top: 0;
@@ -1773,9 +1768,10 @@ body:has(.hud-root) #update-ready {
 }
 /* Phones, upright or on their side: a second bar over the page's own head read as two headers. On screens with a page head
    the line takes no height, and Bug and Suggest sit at the head's end, which stays pinned under them. The narrowest phones
-   get Bug alone, whose form also takes suggestions. */
+   get Bug alone, whose form also takes suggestions. The head's own rules hold while its page leaves, too, or it would move. */
 @media (max-width: 600px) and (orientation: portrait), (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
-  :root:has(.page-head:not(.screen-out *)) {
+  .screen-box:has(.page-head),
+  :root:has(.page-head:not(.screen-out *)) :is(.reconnect-banner, dialog.modal) {
     --wip-h: 0px;
   }
   :root:has(.page-head:not(.screen-out *)) .wip-mark {
@@ -1807,22 +1803,22 @@ body:has(.hud-root) #update-ready {
     width: 20px;
     height: 20px;
   }
-  :root:has(.page-head:not(.screen-out *)) .page-head {
+  :root:has(.page .page-head) .page-head {
     position: sticky;
     min-height: 60px;
   }
-  :root:has(.page-head:not(.screen-out *)) .page-head h1 {
+  :root:has(.page .page-head) .page-head h1 {
     font-size: 1.5rem;
   }
 }
 @media (max-width: 600px) and (orientation: portrait) {
-  :root:has(.page-head:not(.screen-out *)) .page-head {
+  :root:has(.page .page-head) .page-head {
     padding-right: calc(var(--margin) - 12px + 88px);
   }
 }
 /* On its side the head is not full bleed: its own right edge is already one margin in. */
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
-  :root:has(.page-head:not(.screen-out *)) .page-head {
+  :root:has(.page .page-head) .page-head {
     padding-right: 88px;
   }
 }
@@ -1830,11 +1826,12 @@ body:has(.hud-root) #update-ready {
   :root:has(.page-head:not(.screen-out *)) .wip-btn + .wip-btn {
     display: none;
   }
-  :root:has(.page-head:not(.screen-out *)) .page-head {
+  :root:has(.page .page-head) .page-head {
     padding-right: calc(var(--margin) - 12px + 44px);
   }
 }
-:root[data-wip-off] {
+.screen-box[data-wip-off],
+:root[data-wip-off] :is(.reconnect-banner, dialog.modal) {
   --wip-h: 0px;
 }
 /* Notifications (ui/notifications.ts): the list in the modal; the bell is in the menu's tools (menu.css). */

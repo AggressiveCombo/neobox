@@ -1206,7 +1206,6 @@ export const libraryScreen: ScreenFactory = (ctx) => {
       seq += 1;
       detail?.close();
       hitboxDetail?.close();
-      el.remove();
     },
   };
 };

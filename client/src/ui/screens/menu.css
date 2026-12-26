@@ -105,7 +105,8 @@ button.home-account {
   margin: 0;
 }
 
-.home-line:has(> .field-error:not([hidden])) > :not(.field-error),
+/* Named, not ":not(.field-error)": Chromium then styles everything around any element that is hidden or shown, on every page. */
+.home-line:has(> .field-error:not([hidden])) > :is(.status, .menu-online),
 .home-line:has(> .status:not(:empty)) > .menu-online {
   visibility: hidden;
 }

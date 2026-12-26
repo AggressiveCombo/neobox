@@ -659,7 +659,6 @@ export const menuScreen: ScreenFactory = (ctx) => {
         setMask("");
       });
       drum.destroy();
-      el.remove();
     },
   };
 };

@@ -76,7 +76,14 @@ const watchLeaving = (page) =>
 
 /** The screen a player leaves stands still while the next one fades in over it. */
 async function leavingStandsStill(s) {
-  const h = await s.open("leaving", { viewport: DESKTOP });
+  for (const [label, opts] of [["desktop", { viewport: DESKTOP }], ["phone", { phone: true }]]) await leavePages(s, label, opts);
+  return `${LEFT_PAGES.length} pages there and back on desktop and phone`;
+}
+
+const LEFT_PAGES = ["Settings", "Library", "Quick play", "Browse rooms", "Friends", "Practice", "Replay", "Map editor", "About"];
+
+async function leavePages(s, device, opts) {
+  const h = await s.open(`leaving-${device}`, opts);
   const { page } = h;
   await gotoApp(page, s.base);
   // A real window at 125% is a fraction of a CSS px larger than a whole number; the browser under test only takes whole ones.
@@ -87,21 +94,19 @@ async function leavingStandsStill(s) {
     await act();
     await page.waitForFunction(() => window.__leaving.frames > 0 && !document.querySelector(".screen-out"));
     const { moved } = await page.evaluate(() => window.__leaving);
-    check(moved.length === 0, `${label}: the old screen moved while it faded out: ${moved.slice(0, 4).join("; ")}`);
+    check(moved.length === 0, `${label} on ${device}: the old screen moved while it faded out: ${moved.slice(0, 4).join("; ")}`);
   };
-  const pages = ["Settings", "Library", "Quick play", "Browse rooms", "Friends", "Practice", "Replay", "Map editor", "About"];
-  for (const name of pages) {
+  for (const name of LEFT_PAGES) {
     await rollDrum(page, name);
     // The clip's card settles after the drum.
     await sleep(400);
     await leave(`menu to ${name}`, () => navTo(page, name));
     // A page scrolled down stays where the player saw it.
-    await page.evaluate(() => document.getElementById("ui").scrollTo(0, 200));
+    await page.evaluate(() => document.querySelector(".screen-box").scrollTo(0, 200));
     await sleep(300);
     await leave(`${name} to menu`, () => page.goBack());
     await menuName(page).waitFor();
   }
-  return `${pages.length} pages there and back`;
 }
 
 /** From the click on, each frame: the parts of the new page that leave the place they first had. A part may grow downwards. */

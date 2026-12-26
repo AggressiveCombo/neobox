@@ -295,7 +295,6 @@ export const quickScreen: ScreenFactory = (ctx) => {
       destroyed = true;
       dropSizes();
       window.clearInterval(timer);
-      el.remove();
     },
   };
 };

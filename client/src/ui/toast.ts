@@ -76,9 +76,7 @@ function sync(host: HTMLElement): void {
     resizeBound = true;
     window.addEventListener("resize", () => sync(host));
   }
-  const doc = host.ownerDocument;
-  if (host.childElementCount > 0) doc.documentElement.style.setProperty("--toast-clear", `${clearance(doc)}px`);
-  else doc.documentElement.style.removeProperty("--toast-clear");
+  if (host.childElementCount > 0) host.style.setProperty("--toast-clear", `${clearance(host.ownerDocument)}px`);
 }
 
 /** Height from the bottom of the viewport to the top of the highest bottom-anchored bar or control. */

@@ -484,7 +484,6 @@ export const practiceScreen: ScreenFactory = (ctx) => {
       eng = null;
       phoneQuery.removeEventListener("change", placeStart);
       shortQuery.removeEventListener("change", placeStart);
-      root.remove();
     },
   } satisfies ScreenHandle;
 };

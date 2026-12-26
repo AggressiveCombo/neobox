@@ -329,8 +329,6 @@ export const accountScreen: ScreenFactory = (ctx) => {
     update(state) {
       if ((state.account?.id ?? null) !== shownId) render(state);
     },
-    destroy() {
-      el.remove();
-    },
+    destroy() {},
   };
 };

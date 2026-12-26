@@ -71,7 +71,6 @@ export function offlinePage(ctx: AppCtx, screen: Screen, reopen: () => void): Sc
     update() {},
     destroy() {
       window.removeEventListener("online", onOnline);
-      el.remove();
     },
   };
 }

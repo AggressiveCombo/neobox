@@ -28,7 +28,7 @@ export function keepFocus(input: Input, toScreen: () => void): void {
     let best: HTMLElement | null = null;
     let bestDistance = Infinity;
     for (const el of scope.querySelectorAll<HTMLElement>(TAB_STOPS)) {
-      if (el.tabIndex < 0 || el === held || !el.checkVisibility({ visibilityProperty: true }) || el.closest("[inert]") !== null) continue;
+      if (el.tabIndex < 0 || el === held || !el.checkVisibility({ visibilityProperty: true }) || el.closest("[inert], .screen-out") !== null) continue;
       const box = el.getBoundingClientRect();
       const distance = Math.hypot(box.x + box.width / 2 - place.x - place.width / 2, box.y + box.height / 2 - place.y - place.height / 2);
       if (distance >= bestDistance) continue;

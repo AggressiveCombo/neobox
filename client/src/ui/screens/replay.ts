@@ -567,7 +567,6 @@ export const replayScreen: ScreenFactory = (ctx) => {
       window.removeEventListener("keydown", onKey);
       unload();
       engineMsg.destroy();
-      root.remove();
     },
   } satisfies ScreenHandle;
 };

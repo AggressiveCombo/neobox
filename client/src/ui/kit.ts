@@ -55,15 +55,15 @@ function placeActions(pg: HTMLElement): void {
 phoneQuery.addEventListener("change", () => document.querySelectorAll<HTMLElement>("main.page").forEach(placeActions));
 
 /**
- * The shown page head's height as `--page-head-h` on the root: large text or a wrapped title makes the sticky head taller
- * than its 56px minimum, and focus scrolling (#ui scroll-padding) and parts pinned under it (Settings' section list) follow.
+ * The page head's height as `--page-head-h` on the page's box: large text or a wrapped title makes the sticky head taller
+ * than its 56px minimum, and focus scrolling (.screen-box scroll-padding) and parts pinned under it (Settings' section list) follow.
  * A head leaving the page reports size 0: it is dropped from the observer.
  */
 const headSize = new ResizeObserver((entries) => {
   for (const entry of entries) {
     const el = entry.target as HTMLElement;
     if (!el.isConnected) headSize.unobserve(el);
-    else if (el.offsetHeight > 0) document.documentElement.style.setProperty("--page-head-h", `${el.offsetHeight}px`);
+    else if (el.offsetHeight > 0) el.closest<HTMLElement>(".screen-box")?.style.setProperty("--page-head-h", `${el.offsetHeight}px`);
   }
 });
 

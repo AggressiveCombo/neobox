@@ -42,9 +42,7 @@ export function legalScreen(
   return {
     el,
     update() {},
-    destroy() {
-      el.remove();
-    },
+    destroy() {},
   };
 }
 
