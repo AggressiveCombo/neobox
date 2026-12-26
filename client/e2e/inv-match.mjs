@@ -726,28 +726,32 @@ async function matchTeamChangeClock(s) {
   await guest.page.locator(".room-mode-panel").getByText("Endless", { exact: true }).waitFor({ state: "visible" });
   await startMatch(host, [guest]);
   const { page } = guest;
-  await sleep(6000); // frames enough that a session numbering them from 1 again stays behind for longer than this test
+  await sleep(6000); // frames enough that a session numbering them from 1 again stays behind for longer than readings() waits
   await openMenu(page);
   await menuItem(page, "Show lobby").click();
   await page.locator(".room-team-pick").getByText("Spectate", { exact: true }).click();
   await page.locator(".hud-spectate-label").waitFor({ state: "visible" });
   const readings = async (after) => {
-    // The counters start afresh when the session's warm-up (3 s) ends, which a slow page reaches early: the fullest count is the reading.
-    let margins = 0;
-    let staleMargins = 0;
-    for (let i = 0; i < 10; i += 1) {
+    // Until the server has a frame of the new session its readings are of the old one, and a slow page sends its first
+    // late. From then on the clock takes most of them (one that names the same frame again is dropped): three steps of
+    // 200 ms in which it took more than it dropped.
+    let taking = 0;
+    let last = { margins: 0, staleMargins: 0 };
+    const from = Date.now();
+    while (taking < 3 && Date.now() - from < 5000) {
       await sleep(200);
       const now = await page.evaluate(() => __qaNet.engine.stallStats());
-      if (now.margins > margins) ({ margins, staleMargins } = now);
+      if (now.margins - last.margins > now.staleMargins - last.staleMargins) taking += 1;
+      last = now;
     }
-    check(margins > 5 && staleMargins < margins, `2 s after ${after} the clock took ${margins} timing readings and dropped ${staleMargins}`);
-    return `${after}: ${margins} taken, ${staleMargins} dropped`;
+    check(taking >= 3, `5 s after ${after} the clock still drops its timing readings (${last.margins} taken, ${last.staleMargins} dropped)`);
+    return `${((Date.now() - from) / 1000).toFixed(1)} s after ${after}`;
   };
   const change = await readings("a team change");
   // a reloaded page takes its seat back and numbers its frames from 1 again
   await page.reload();
   await page.locator(".hud-spectate-label").waitFor({ state: "visible" });
-  return `timing readings in 2 s after ${change}; after ${await readings("a reload")}`;
+  return `the clock takes its timing readings ${change} and ${await readings("a reload")}`;
 }
 
 /** Mask-only copy of the qa/input.mjs HOOK: each page records the input mask the engine receives (window.__mask). */
