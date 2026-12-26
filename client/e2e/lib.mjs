@@ -430,6 +430,8 @@ export async function startServer({ port: wantPort, extraEnv = {}, staticDir = p
   onCleanup(stop);
 
   const base = behind ?? `http://127.0.0.1:${port}`;
+  // an earlier server may have had this port: its admin session is not this one's
+  adminCookies.delete(base);
   const deadline = Date.now() + 20_000;
   for (;;) {
     if (proc.exitCode !== null) throw new Error(`server exited with ${proc.exitCode}:\n${output}`);

@@ -927,7 +927,8 @@ async function editorTwoDevices(s) {
   check((await details.getByLabel("Description", { exact: true }).inputValue()) === "From afar", "Map details shows an old description");
   await details.getByLabel("Map name", { exact: true }).fill("Arena two");
   await button(details, "Save details").click();
-  await toast(a, "Saved");
+  // the toast of the save before can still be up; the dialog closes once this one is done
+  await details.waitFor({ state: "hidden" });
   const now = await myMap(first, s.base, "Arena two");
   check(now.visibility === "unlisted" && now.description === "From afar", `after Map details: ${JSON.stringify(now)}`);
   await state(a, "Saved");
