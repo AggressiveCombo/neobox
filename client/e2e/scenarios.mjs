@@ -1124,7 +1124,8 @@ async function keyboardEdges(s) {
 
 /**
  * Update news: opens, closes; the menu shows players online. Left and Right turn to a newer or older entry and Up and Down
- * scroll it: as it opens, with the focus on each button, after a click on the title, and with the focus nowhere.
+ * scroll it: as it opens, with the focus on each button, after a click on the title, and with the focus nowhere. One entry per
+ * day, and News is lit only for whoever has not seen the newest day or its newest line.
  */
 async function news(s) {
   const h = await s.open("news", { name: uniqueName("nw") });
@@ -1195,6 +1196,18 @@ async function news(s) {
   check((await entry()) === last, "ArrowRight goes past the last entry");
   await page.keyboard.press("ArrowLeft");
   check((await entry()) === last - 1, "ArrowLeft does nothing after the last entry was reached with the button");
+
+  const days = await body.locator(".news-date").evaluateAll((dates) => dates.map((date) => date.dateTime));
+  check(days.join() === [...new Set(days)].sort().reverse().join(), `news days twice or out of order: ${days}`);
+  const seen = await page.evaluate(() => localStorage.getItem("neobox.newsSeen"));
+  const [day, lines] = seen.split(" ");
+  check(day === days[0] && Number(lines) > 0, `seen is stored as ${seen}`);
+  for (const [stored, lit] of [[seen, false], [`${day} ${lines - 1}`, true], [`${days[1]} ${lines}`, true], ["40", true], [null, true]]) {
+    await page.evaluate((v) => (v === null ? localStorage.removeItem("neobox.newsSeen") : localStorage.setItem("neobox.newsSeen", v)), stored);
+    await page.reload();
+    await menuName(page).waitFor();
+    check((await page.locator(".home-unread").isVisible()) === lit, `News is ${lit ? "not " : ""}lit after ${stored} was seen`);
+  }
   return `players online; the arrows work in Update news ${Object.keys(starts).join(", ")}, and at its end`;
 }
 

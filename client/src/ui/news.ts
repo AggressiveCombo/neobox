@@ -1,6 +1,5 @@
-// Update news: release notes, one entry per page, shown in a modal over the menu.
-// The player has seen the news when the count of entries they last viewed matches
-// NEWS.length; a new entry at the top lights the menu's News button again.
+// Update news: what changed, one day per page, shown in a modal over the menu.
+// A new day, or another line for the newest one, lights the menu's News button again.
 
 import { h } from "./dom";
 import { openModal } from "./kit";
@@ -15,251 +14,84 @@ interface NewsEntry {
 }
 
 /**
- * Newest first. Player-facing wording only: each entry says what changed for players since the previous public
- * release. Development builds before the public launch get no entries (players never saw them).
+ * One entry per day, newest first. What a release changes for players goes into the entry of its day, small changes together
+ * in one line; there is never a second entry for a day. Player-facing wording only. Development builds before the public
+ * launch get no entries (players never saw them).
  */
 const NEWS: NewsEntry[] = [
   {
     date: "2026-12-26",
-    items: ["Very large maps load from the Library again, and so do the Hitbox.io searches that failed since yesterday."],
-  },
-  {
-    date: "2026-12-26",
     items: [
-      "Votes and stars on maps show the moment you press them, however far you are from the server.",
-      "Friend requests, blocking and saving your own maps show their result twice as fast.",
-      "A map you upload is in your list sooner, with its picture. A map code you paste shows its preview at once, and the preview no longer moves the button away while you press it.",
-    ],
-  },
-  {
-    date: "2026-12-26",
-    items: ["Searching for maps in the Library and in the lobby shows results sooner while you type."],
-  },
-  {
-    date: "2026-12-26",
-    items: [
-      "When your connection drops during a match, the match stays on screen while the game reconnects. The lobby used to flash up every time. What you write in the chat meanwhile is kept.",
-      "Once your connection is back after a longer outage, you are in the match again within two seconds. It could take up to eight.",
-      "If you live far from the server, the game opens about a fifth of a second sooner on your first visit.",
-    ],
-  },
-  {
-    date: "2026-12-26",
-    items: ["If your connection drops for a moment during a match, you are back in it half a second sooner."],
-  },
-  {
-    date: "2026-12-26",
-    items: ["Matches with many players run more smoothly on phones and slower computers."],
-  },
-  {
-    date: "2026-12-26",
-    items: [
-      "Windows such as Report a bug and Upload a map stay open when you select text with the mouse and let go outside them. They used to close, and what you had typed was gone.",
-      "Clicks and taps no longer get lost when a list changes under them, such as the players in a lobby, your friends or the maps you search.",
-    ],
-  },
-  {
-    date: "2026-12-26",
-    items: ["The first page you open after loading the game no longer makes it stop for a moment."],
-  },
-  {
-    date: "2026-12-26",
-    items: [
-      "The snow keeps falling in matches in every browser. It used to stop during the countdown if your browser was drawing without the graphics card, which also happens after its graphics process has crashed. Restart the browser then, and it uses the card again.",
-      "Going from one page to another is quicker on slower computers and phones, most of all when you leave Settings or the map editor.",
-    ],
-  },
-  {
-    date: "2026-12-26",
-    items: [
-      "In full rooms on slower computers, the game stays smoother while the scoreboard is open, and going from the lobby to the match and back takes less time.",
-      "On big maps and slow computers, matches had a tiny hitch every five seconds. It is about half as long now.",
-    ],
-  },
-  {
-    date: "2026-12-26",
-    items: [
-      "Full rooms run on slower computers and phones too. With many players, the game there could get slower and slower until the picture almost stood still. On fast computers, full rooms take less work.",
-      "On a slow computer, the lobby or Settings opened during a match no longer close by themselves.",
-    ],
-  },
-  {
-    date: "2026-12-26",
-    items: [
-      "Joining is quicker, most of all if you live far from the server: Browse rooms, Quick play and invite links connect while you are still pointing at the button or typing your name.",
-      "If you open an invite link on a slow connection, the match appears much sooner. The game itself now loads first, and the music and sounds follow.",
-      "Firefox: on Browse rooms, opening a bookmark or typing another address works again. You used to end up in the main menu instead.",
-      "The game takes less memory if you open the map editor or Settings many times without reloading the page.",
-    ],
-  },
-  {
-    date: "2026-12-26",
-    items: [
-      "The arrow keys work on every page and in every dialog, also when nothing is selected. Up and Down scroll what does not fit on the screen, and go on from the last button, list or slider.",
-      "In the menu of a match, the arrow keys also reach the buttons of the top bar. In a replay, Up and Down go through the controls.",
-      "Map editor: with the keyboard on a button or field, the arrow keys go along the controls. With an object selected they still move it.",
-      "The server status page and the page for a wrong address can be used with the arrow keys too.",
-      "A map that is too much for the server is stopped after a moment. Some could hold up every match for a long time.",
-    ],
-  },
-  {
-    date: "2026-12-26",
-    items: [
-      "The sound effects are the ones from before again. The new ones were live for a short time.",
-      "Sounds that did not load on a bad connection are loaded again. They used to stay silent until you reloaded the page.",
-      "In Update news, Left and Right turn to a newer or older entry, and Up and Down scroll its text.",
-      "On phones, pages no longer slide sideways.",
+      "The game answers sooner, most of all if you live far from the server: joining a room, searching for maps while you type, votes and stars on maps, friend requests and uploads.",
+      "When your connection drops during a match, the match stays on screen while the game reconnects, and you are back in it sooner. What you write in the chat meanwhile is kept.",
+      "Matches run more smoothly, most of all full rooms and on phones and slower computers. Going from one page to another is quicker there too.",
+      "When you spectate, you see exactly what happened. Players used to run past a turn and get pulled back. For that, the picture is about a quarter of a second behind the players, on a bad connection a little more.",
+      "The arrow keys work on every page, in every dialog and in the menu of a match, also when nothing is selected. In this news, Left and Right turn the pages.",
       "Capture zones with letters are taken in order: Red starts at A, Blue at the last letter. If you stand on one your team can't take yet, the game now tells you which one comes first and where it is.",
-      "When you spectate, you see exactly what happened. Players used to run past a turn and get pulled back when their keys arrived late. For that, the picture is about a quarter of a second behind the players, on a bad connection a little more.",
-      "The Christmas snow costs your computer less. In Chrome and Edge, pages open with about half the work, and matches on slower computers run more evenly. On fast screens, a page you leave open takes less work in every browser.",
-      "On a slow connection the loading screen shows up more than twice as fast. If the page's design fails to load, it stays and tells you to reload.",
-      "Map editor: on big maps, zooming and dragging follow the mouse sooner. The snow holds still while you do either.",
-      "Map editor: big maps open sooner, and Save opens its dialog at once instead of waiting for the server.",
-    ],
-  },
-  {
-    date: "2026-12-25",
-    items: [
-      "Updates no longer end your match. The room you are in stays on its version until everyone has left, and friends can still join it. New rooms are on the new version.",
-      "You can scroll back through the chat in a match: with the mouse wheel or a finger over it, or with Page Up while the chat box is open. A click on the name of a player with an account opens their profile.",
-      "Names in the match chat have the player's colour, in every line and also after they have left. In modes with teams it is the team's colour.",
-    ],
-  },
-  {
-    date: "2026-12-25",
-    items: [
-      "The view stops at the edge of the arena, as on hitbox.io. It no longer moves on with a player who leaves the arena. While you are outside, a bubble at the edge shows where you are.",
-      "The Christmas hat no longer covers the stamina bar on a name. On very short names it hid half of it.",
+      "Map editor: big maps open sooner, zooming and dragging follow the mouse sooner, and Save opens its dialog at once.",
+      "The Christmas snow costs your computer less, and it keeps falling in matches in every browser.",
+      "The sound effects are the ones from before again. Sounds that did not load on a bad connection no longer stay silent until you reload the page.",
+      "On a slow connection the loading screen shows up more than twice as fast, and the game itself loads before the music and sounds.",
+      "Windows such as Report a bug and Upload a map stay open when you select text with the mouse and let go outside them, and clicks no longer get lost when a list or a button moves under them.",
+      "On a slow computer, the lobby or Settings opened during a match no longer close by themselves. On phones, pages no longer slide sideways.",
+      "A map that is too much for the server is stopped after a moment. Some could hold up every match for a long time.",
+      "Very large maps load from the Library again, and so do the Hitbox.io searches that failed since yesterday. In Firefox, bookmarks work on Browse rooms again.",
     ],
   },
   {
     date: "2026-12-25",
     items: [
       "Merry Christmas! Snow falls over the whole game until January 6. You can turn it off with Christmas theme in Settings > Display.",
-      "You can block a player: in a friend request, your friends list, a profile or a room's player menu. Their friend requests no longer reach you, and they are not told.",
-      "Mute music in a match now mutes the match music. Until now it only muted the main menu's.",
+      "Updates no longer end your match. The room you are in stays on its version until everyone has left, and friends can still join it. New rooms are on the new version.",
+      "Online matches look steadier: when another player steps left and right, you see the steps they made. Until now they ran too far each time and were pulled back. For this, a player who changes direction is shown a moment late.",
+      "When your network drops out for a second, the match goes on sooner, and you keep the fast connection. On networks that block it, as some schools and offices do, what the others do reaches you sooner too.",
+      "The game is lighter on your device: its code prepares each picture in about half the time, and in Chrome and Edge your graphics card does 15 to 30% less work.",
+      "The view stops at the edge of the arena, as on hitbox.io. While you are outside, a bubble at the edge shows where you are.",
       "Explosions are easier to see: a white blast with an orange rim, as wide as the blast really is.",
-      "/record now saves the last 15 to 20 seconds as the server saw them. Watchers can use it too.",
-      "An unlisted map opens only with its link. Copy the link from the map's page in the library. Old links to unlisted maps no longer work.",
-      "A new map needs two votes before Quick play uses it.",
-      "If you lose the connection as a guest, you get your seat back only in the same browser, and now also from another network. A ban from a room removes every seat of that browser, and nobody else on the same network.",
-    ],
-  },
-  {
-    date: "2026-12-25",
-    items: [
-      "Accounts: after many wrong passwords for a name, only a browser that has been signed in to that account may still try.",
-      "Changing your password disconnects everyone else who uses your account at that moment. It used to leave them playing.",
-      "New accounts cannot use the most common passwords, or names such as Admin or Moderator. Guests cannot use those names either.",
-      "Two guests with the same name in a room: the second one is shown with a number, such as Bob 2.",
-      "Quick play puts at most four players from one address in the same room. The next one is sent to another room.",
-      "Matches count for your profile only when a second person plays: someone with another account, or a guest on another network.",
-      "When players mute someone by reporting them, the mute ends after 10 minutes. Only reports from people who have been in the room for a while count.",
-      "When the clip list is full, a new clip replaces the oldest one of whoever has the most, so nobody can push out everyone else's.",
-    ],
-  },
-  {
-    date: "2026-12-25",
-    items: [
-      "The game server is better protected against attacks that slow it down or stop it.",
-      "A map can have at most 64 turrets, 64 capture points, 512 spawns, 256 joints and 1,024 points in one polygon. Of 376 hitbox.io maps tested, none comes close.",
-      "A match on a map that keeps the server too busy is stopped sooner, and the chat says so.",
-    ],
-  },
-  {
-    date: "2026-12-25",
-    items: [
-      "Online matches: when another player steps left and right, you see the steps they made. Until now they ran too far each time and were pulled back. For this, a player who changes direction is shown a moment late, usually less than their own width behind.",
-      "When you switch quickly between left and right, your own player no longer flickers to the side for an instant.",
-    ],
-  },
-  {
-    date: "2026-12-25",
-    items: [
-      "Online matches: when another player makes a small movement, the jump to their new place is spread over a tenth of a second. (This line used to say that they no longer jump. That was wrong.)",
-      "When your network drops out for a second, the match goes on about 0.2 seconds sooner, and you keep the fast connection. It used to be given up, often for up to a minute.",
-      "When you watch a match, the players are drawn closer to where they really are, as exactly as for those who play.",
-      "Clips and saved replays show the names of everyone who plays in them. In a clip, the others used to be called Player 1, Player 2 and so on, and in a saved replay, someone who had left the room had no name. Clips and replays saved before stay as they are.",
+      "Match chat: scroll back with the mouse wheel, a finger or Page Up. A click on the name of a player with an account opens their profile, and names have the player's or the team's colour. In a room, Enter puts the cursor in the chat.",
+      "/record now saves the last 15 to 20 seconds as the server saw them, and watchers can use it too. Clips and saved replays show the names of everyone who plays in them.",
+      "You can block a player: in a friend request, your friends list, a profile or a room's player menu. Their friend requests no longer reach you, and they are not told.",
+      "An unlisted map opens only with its link: copy it from the map's page in the Library, old links no longer work. A new map needs two votes before Quick play uses it.",
+      "Accounts: changing your password disconnects everyone else who uses your account at that moment. New accounts cannot use the most common passwords or names such as Admin. After many wrong passwords for a name, only a browser that has been signed in to that account may still try.",
+      "Fair play: matches count for your profile only when a second person plays, and Quick play puts at most four players from one address in the same room. When players mute someone by reporting them, the mute ends after 10 minutes.",
+      "If you lose the connection as a guest, you get your seat back in the same browser, now also from another network. A ban from a room removes every seat of that browser. Two guests with the same name are told apart by a number, such as Bob 2.",
+      "Jukebox: a song starts again when it is over, until the host stops it, and plays on when a match starts or ends. Mute music in a match now mutes the match music.",
       "A bug report, a suggestion or a report on a player stays open with your text when a match starts or ends while you write.",
-      "In a room, Enter puts the cursor in the chat.",
-      "Jukebox: a song starts again when it is over, until the host stops it. It plays on without a break when a match starts and when you come back to the lobby.",
-      "The game is lighter on your device: preparing each picture takes the game's code about half as long as before.",
-      "In Chrome and Edge, your graphics card does 15 to 30% less work. In Chrome, the game view is also ready about 0.17 seconds sooner.",
-    ],
-  },
-  {
-    date: "2026-12-25",
-    items: [
-      "Online matches feel more direct on networks that block neobox's fast connection, as some schools and offices do: what the others do reaches you about 15 milliseconds sooner.",
-      "On a phone's connection, the game is ready to play about 0.2 seconds sooner.",
-    ],
-  },
-  {
-    date: "2026-12-24",
-    items: ["Replays on the main menu play to their end. A clip saved with /record used to stop there 4 seconds early, often just before the moment it was saved for. Clips saved before play whole too."],
-  },
-  {
-    date: "2026-12-24",
-    items: [
-      "The main menu and every page use the whole window: a larger menu with the replay on its own card, bigger maps in Quick play and Practice, and Friends, Profile, Settings and the lobby side by side.",
-      "One name for your page: Profile, in the menu and everywhere else. Your password, your data and deleting your account are under Account on it.",
-      "Nothing jumps any more: panels keep their size when a scrollbar appears, and the menu stands still while the next page opens.",
-      "Colour picker: your own colour is a square in the grid, next to the others.",
+      "The game server is better protected against attacks that slow it down or stop it. A map can have at most 64 turrets, 64 capture points, 512 spawns, 256 joints and 1,024 points in one polygon, and a match on a map that keeps the server too busy is stopped.",
     ],
   },
   {
     date: "2026-12-24",
     items: [
-      "Map editor: guests can save maps too. Without an account, Save keeps the map on your device, as many as you like, and they open from Menu, My maps (thanks for the suggestion).",
-      "Map editor in a room: when the room's map is slow to arrive or does not load, the editor waits and offers Try again. It no longer opens empty, where one press could replace the room's map.",
-    ],
-  },
-  {
-    date: "2026-12-24",
-    items: [
-      "Matches no longer turn choppy and late after you change team or your connection comes back.",
+      "The main menu and every page use the whole window: a larger menu with the replay on its own card, bigger maps in Quick play and Practice, and Friends, Profile, Settings and the lobby side by side. Nothing jumps any more while a page opens.",
       "Rooms have a new lobby: players, the map and the chat side by side, with Red and Blue apart, and tabs on a phone. The host can change the room's name, password and player limit, and mute a player. When the host loses their connection for 15 seconds, someone else takes over until they return.",
       "Anyone can suggest a map to the host, their own unpublished maps too, from the lobby or straight from the editor.",
-      "Chat: type / to see every command and the values it takes.",
+      "Matches no longer turn choppy and late after you change team or your connection comes back.",
       "In a match, names no longer cover each other, the scoreboard shows only what the mode counts, and shots are drawn over players.",
-      "Map editor: every tool has its name, and on a phone nothing covers the map or the buttons any more. Your map stays safe when you save it from two tabs or it changed somewhere else.",
+      "Replays on the main menu play to their end. A clip saved with /record used to stop there 4 seconds early, often just before the moment it was saved for.",
+      "Chat: type / to see every command and the values it takes.",
+      "Map editor: guests can save maps too. Without an account, Save keeps the map on your device, as many as you like, and they open from Menu, My maps (thanks for the suggestion).",
+      "Map editor: every tool has its name, and on a phone nothing covers the map or the buttons any more. Your map stays safe when you save it from two tabs or it changed somewhere else, and in a room the editor waits when the room's map is slow to arrive.",
+      "One name for your page: Profile, in the menu and everywhere else. Your password, your data and deleting your account are under Account on it.",
+      "The second colour, patterns, banners, titles and drawings for your block are gone again. Your colour stays, as a square in the grid next to the others.",
       "A public map's new description waits for approval, like its code, and the old one stays up until then.",
-      "The second colour, patterns, banners, titles and drawings for your block are gone again. Your colour stays.",
       "Guests can no longer play under a name that belongs to an account.",
     ],
   },
   {
     date: "2026-12-22",
     items: [
-      "Phones and tablets: match settings have a place under the Match tab, the score has its own row on an upright phone, and an upright tablet plays without asking you to turn it.",
+      "Phones and tablets: match settings have a place under the Match tab, the scoreboard opens from the match menu, full screen is one tap away, and nothing covers the arena any more. An upright tablet plays without asking you to turn it.",
+      "Phones: neobox no longer shows an empty page when your browser is a bit behind, for example on an iPhone before iOS 17.4 (thanks for the report, ___).",
       "Menus, rooms and matches work better with a keyboard or a screen reader: dialogs give focus back where you were, chat and knockouts are read out, and Back in a match asks before you leave.",
-    ],
-  },
-  {
-    date: "2026-12-22",
-    items: [
-      "Rooms: anyone can suggest a map from the Library, and the host loads it with one press.",
-      "Rooms: picking a mode sets its usual score (25 kills, 3 rounds, 50 team lives), and the score is next to the mode. If you join and have to wait, a line says why and when you play.",
+      "Rooms: anyone can suggest a map from the Library. Picking a mode sets its usual score (25 kills, 3 rounds, 50 team lives). If you join and have to wait, a line says why and when you play.",
       "Chat: what you are typing stays when a match starts or ends, and Up brings back your earlier lines. /help lists the host's commands on their own line, and a mistyped command is answered with the one you probably meant.",
-      "On phones, the scoreboard opens from the match menu.",
-    ],
-  },
-  {
-    date: "2026-12-22",
-    items: [
       "Map editor: Save updates the map you opened instead of adding another copy to your library. Unsaved work is kept on your device, the last 10 versions of a saved map can be brought back, and leaving the room or losing the connection no longer closes the editor.",
-      "Map editor: a list of everything on the map, with search, names, locking, hiding, groups and draw order. Objects can be turned, resized, flipped, aligned and spaced evenly, and every setting explains itself.",
+      "Map editor: a list of everything on the map, with search, names, locking, hiding, groups and draw order. Objects can be turned, resized, flipped, aligned and spaced evenly, joints can be moved on the canvas, and sliders have a track with ends you can drag.",
       "Map editor: checkpoints and capture points go from A to Z (thanks for the suggestion, whaleice), and Can be grabbed decides whether players can hold on to a body (thanks, whaleice).",
-      "Map editor: sliders have a track with ends you can drag, and joints can be moved on the canvas.",
       "Maps show their scenery again: mountains and other backdrops that had gone missing are back (thanks for the report, whaleice), and parallax moves as it does in Hitbox.io (thanks for the suggestion, Nitric_).",
       "Library: open your maps in the editor, search them, rename them and delete several at once. A public map stays up while its update waits for approval.",
-    ],
-  },
-  {
-    date: "2026-12-22",
-    items: [
-      "Phones: neobox no longer shows an empty page when your browser is a bit behind, for example on an iPhone before iOS 17.4 (thanks for the report, ___). In a match nothing covers the arena any more, full screen is one tap away, and End match has its name.",
-      "Matches no longer freeze when your connection hiccups. The game could stand still for seconds at a time, sometimes until the match ended, while everyone else played on; now it switches to another connection within about half a second.",
+      "Matches no longer freeze when your connection hiccups. The game could stand still for seconds at a time; now it switches to another connection within about half a second.",
       "After you die the view follows your next spawn, and spectators follow the players (thanks for the suggestion, ___). Off the stage, a bubble at the edge shows where you are, and Settings has a small stage map for it (thanks, Elemental).",
       "More sounds: hits, grabs, dashes, throws, turrets, checkpoints, capture points, round results, your last life, players joining and leaving, and new messages (thanks for the suggestion, ErolDede31).",
       "Jukebox: sound only, with nothing over the page or the game. Its controls open from the Jukebox button in the lobby or the match menu.",
@@ -308,9 +140,7 @@ const NEWS: NewsEntry[] = [
   },
   {
     date: "2026-11-29",
-    items: [
-      "Chat: the limit on repeating a message also catches small changes such as extra letters, punctuation or one swapped character (mango, mangoo, mango1), so a line can't be spammed by tweaking it (thanks for the report, whaleice).",
-    ],
+    items: ["Chat: the limit on repeating a message also catches small changes such as extra letters, punctuation or one swapped character (mango, mangoo, mango1), so a line can't be spammed by tweaking it (thanks for the report, whaleice)."],
   },
   {
     date: "2026-11-28",
@@ -395,18 +225,22 @@ const NEWS: NewsEntry[] = [
   },
 ];
 
-function readSeen(): number {
+/** What a player who opens the news now has seen: the newest day and its number of lines. */
+const newest = `${NEWS[0]?.date} ${NEWS[0]?.items.length}`;
+
+function readSeen(): string | null {
   try {
-    const n = Number(local.getItem(NEWS_SEEN_KEY));
-    return Number.isFinite(n) ? n : 0;
+    const seen = local.getItem(NEWS_SEEN_KEY);
+    // Until December 26, 2026 the number of entries was stored: whoever had seen all 41 has seen that day's first 14 lines.
+    return seen === "41" ? "2026-12-26 14" : seen;
   } catch {
-    return 0;
+    return null;
   }
 }
 
-function writeSeen(count: number): void {
+function writeSeen(): void {
   try {
-    local.setItem(NEWS_SEEN_KEY, String(count));
+    local.setItem(NEWS_SEEN_KEY, newest);
   } catch {
     // Storage blocked (private mode, quota): the news shows as unread next time.
   }
@@ -415,14 +249,14 @@ function writeSeen(count: number): void {
 // The entries' dates are calendar days, so they are written out in UTC: no zone moves them a day.
 const longDate = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
 
-/** True while entries exist that the player has not opened the news for. */
+/** True while there is something the player has not opened the news for. */
 export function hasUnreadNews(): boolean {
-  return readSeen() < NEWS.length;
+  return readSeen() !== newest;
 }
 
 /** Open the news modal (marks it read). Returns a function that closes it; calling it again does nothing. */
 export function openNews(): () => void {
-  writeSeen(NEWS.length);
+  writeSeen();
   let index = 0;
   const list = h("div", { class: "news-body", role: "region", tabindex: "0", autofocus: true, "aria-label": "Update news" });
   const pages = NEWS.map((entry) =>
@@ -451,7 +285,7 @@ export function openNews(): () => void {
     if (document.activeElement?.matches(":disabled")) list.focus();
   }
 
-  /** Left and Right turn to a newer or older entry, Up and Down scroll it, wherever the focus is: also when a click left it nowhere. */
+  /** Left and Right turn to a newer or older day, Up and Down scroll it, wherever the focus is: also when a click left it nowhere. */
   function onKey(e: KeyboardEvent): void {
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
